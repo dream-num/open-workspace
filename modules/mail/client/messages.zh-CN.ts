@@ -4,6 +4,7 @@ export default {
   "mail.import.personalTitle": "导入旧邮件",
   "mail.import.toPersonal": "导入到 {address}",
   "mail.import.personalUnavailable": "组织未允许为此邮箱开始个人导入。",
+  "mail.import.authorize": "通过 {service} 授权此次导入",
   "mail.import.imapProvider": "来源邮件服务",
   "mail.import.customImap": "其他 IMAP 服务器",
   "mail.import.allowedHost": "组织的邮件设置须允许通过 IMAP 连接到 {host}。",

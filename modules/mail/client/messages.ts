@@ -4,6 +4,7 @@ export default {
   "mail.import.personalTitle": "Import old mail",
   "mail.import.toPersonal": "Import into {address}",
   "mail.import.personalUnavailable": "Your organization does not allow new personal imports for this mailbox.",
+  "mail.import.authorize": "Authorize this import with {service}",
   "mail.import.imapProvider": "Source mail service",
   "mail.import.customImap": "Other IMAP server",
   "mail.import.allowedHost": "Your organization must allow IMAP connections to {host} in its Mail settings.",

@@ -1,6 +1,7 @@
 import { createHash, createSign, randomBytes, randomUUID } from "node:crypto";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { importImapProviders, type ImportImapProvider, type PrivateImportGrant } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import {
   mailConnectKinds, type MailAccount, type MailboxAccess, type MailConnectKind, type MailConnectOption, type MailServerAddress, type MailSharedCandidate,
@@ -47,6 +48,9 @@ const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 /** What a sealed credential holds. */
 type Kept = { access: string; refresh?: string; expiresAt?: number } | { password: string };
 /** What a sign-in at an IMAP server's authorization server keeps sealed until the person comes back. */
+interface ImportIntent { id: string; revision: number; personal: boolean }
+interface ImportGrant extends PrivateImportGrant { access: string }
+export const importStatePrefix = "import.";
 interface PendingImap { verifier: string; address: string; name?: string; server: NonNullable<MailBindingRecord["server"]> }
 
 /** Who answers for a provider's sign-in, as messages name it. */
@@ -171,10 +175,10 @@ export function createAccounts(deps: AccountsDeps) {
     const endpoints = await settings.endpoints(workspace);
     return app.provider === "gmail" ? endpoints.googleToken : `${endpoints.microsoftLogin}/${encodeURIComponent(app.tenant ?? "organizations")}/oauth2/v2.0/token`;
   }
-  async function tokens(workspace: string, app: MailApplication, form: Record<string, string>) {
+  async function tokens(workspace: string, app: MailApplication, form: Record<string, string>, scope?: string) {
     const endpoints = await settings.endpoints(workspace);
     const body = new URLSearchParams({
-      ...form, client_id: app.clientId, ...(app.clientSecret ? { client_secret: app.clientSecret } : {}), ...(app.provider === "microsoft" ? { scope: graphScopes(endpoints.graph) } : {}),
+      ...form, client_id: app.clientId, ...(app.clientSecret ? { client_secret: app.clientSecret } : {}), ...(app.provider === "microsoft" ? { scope: scope ?? graphScopes(endpoints.graph) } : {}),
     });
     let response: Response;
     try {
@@ -182,7 +186,7 @@ export function createAccounts(deps: AccountsDeps) {
     } catch (error) {
       throw new WorkspaceError("unavailable", `${who(app.provider)} does not answer: ${(error as Error).message}`, { retryable: true });
     }
-    const answer = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+    const answer = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string };
     return { ok: response.ok && Boolean(answer.access_token), status: response.status, answer };
   }
 
@@ -217,7 +221,7 @@ export function createAccounts(deps: AccountsDeps) {
     } catch (error) {
       throw new WorkspaceError("unavailable", `Google does not answer: ${(error as Error).message}`, { retryable: true });
     }
-    const answer = await response.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string };
+    const answer = await response.json().catch(() => ({})) as { access_token?: string; expires_in?: number; scope?: string; error?: string };
     if (response.ok && answer.access_token) return { token: answer.access_token, expiresAt: now() + (answer.expires_in ?? 3600) * 1000 };
     if (response.status >= 500) throw new WorkspaceError("unavailable", `Google did not give the service account a token (${response.status}).`, { retryable: true });
     return { refused: String(answer.error ?? response.status).slice(0, 100), status: response.status };
@@ -372,15 +376,69 @@ export function createAccounts(deps: AccountsDeps) {
   }
 
   /** Starts a sign-in: its state's hash and what waits for the person's return sealed for ten minutes. */
-  async function startSignIn(context: ExecutionContext, provider: "gmail" | "microsoft" | "imap", sealedOf: (verifier: string) => string) {
+  async function startSignIn(context: ExecutionContext, provider: "gmail" | "microsoft" | "imap", sealedOf: (verifier: string) => string, prefix = "") {
     for (const expired of await repository.expiredSignIns(now())) await forget(expired.verifier);
-    const state = randomBytes(32).toString("base64url");
+    const state = prefix + randomBytes(32).toString("base64url");
     const verifier = randomBytes(48).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const uri = redirectUri();
     await repository.addSignIn({ workspace: context.workspace, id: sha256(state), user: context.actor.id, provider, verifier: await secrets().write(sealedOf(verifier)), redirectUri: uri, createdAt: now(), expiresAt: now() + SIGN_IN_MS });
     return { state, challenge, uri };
   }
+
+  async function takeSignIn(context: ExecutionContext, state: string) {
+    const signIn = await repository.takeSignIn(sha256(state), context.workspace, context.actor.id);
+    if (!signIn) throw new WorkspaceError("not_found", "There is no sign-in of yours with this state: it was finished already, or started by someone else.");
+    const sealed = await secrets().read(signIn.verifier);
+    await forget(signIn.verifier);
+    if (signIn.expiresAt < now() || !sealed) throw new WorkspaceError("precondition_failed", "The sign-in took too long. Start it again.");
+    return { signIn, sealed };
+  }
+
+  const imapScopes = (provider: ImportImapProvider) => (provider === "microsoft" ? "offline_access " : "") + importImapProviders[provider].scope;
+  async function importApp(workspace: string, provider: ImportImapProvider) {
+    const app = await application(workspace, provider);
+    const authority = await tokenAt(workspace, app);
+    return { app, identity: sha256(JSON.stringify([provider, app.clientId, authority])) };
+  }
+  async function importToken(workspace: string, provider: ImportImapProvider, priorApp: string, form: Record<string, string>, oldRefresh?: string): Promise<ImportGrant> {
+    const { app, identity } = await importApp(workspace, provider);
+    if (identity !== priorApp) throw new WorkspaceError("precondition_failed", "The organization changed the source application. Authorize the import again.");
+    const { ok, status, answer } = await tokens(workspace, app, form, imapScopes(provider));
+    if (!ok && (status === 429 || status >= 500)) throw new WorkspaceError("unavailable", "The mail service cannot renew authorization now.", { retryable: true });
+    const scope = importImapProviders[provider].scope;
+    const granted = answer.scope?.split(/\s+/);
+    const refresh = answer.refresh_token || oldRefresh;
+    if (!ok || !refresh || !(Number.isFinite(answer.expires_in) && answer.expires_in! > 0)
+      || (granted && !granted.includes(scope) && !(provider === "microsoft" && granted.includes("IMAP.AccessAsUser.All")))) {
+      throw new WorkspaceError("precondition_failed", "The mail service did not grant renewable IMAP access. Authorize the source mailbox again.");
+    }
+    const duration = answer.expires_in! * 1000, expiresAt = now() + duration;
+    return { access: answer.access_token!, refresh, expiresAt, renewAt: expiresAt - Math.min(EARLY_MS, duration / 3), application: identity };
+  }
+  const importOAuth = {
+    async begin(context: ExecutionContext, provider: ImportImapProvider, intent: ImportIntent, login: string) {
+      const { app, identity } = await importApp(context.workspace, provider);
+      const endpoints = await settings.endpoints(context.workspace);
+      const { state, challenge, uri } = await startSignIn(context, provider, verifier => JSON.stringify({ verifier, intent, application: identity }), importStatePrefix);
+      const query = new URLSearchParams({ client_id: app.clientId, redirect_uri: uri, response_type: "code", state, login_hint: login,
+        code_challenge: challenge, code_challenge_method: "S256", scope: imapScopes(provider),
+        ...(provider === "gmail" ? { access_type: "offline", prompt: "consent" } : { response_mode: "query" }) });
+      const url = provider === "gmail" ? endpoints.googleAuthorize : endpoints.microsoftLogin + "/" + encodeURIComponent(app.tenant ?? "organizations") + "/oauth2/v2.0/authorize";
+      return { authorizationUrl: url + "?" + query };
+    },
+    async returned(context: ExecutionContext, state: string) {
+      if (!state.startsWith(importStatePrefix)) throw new WorkspaceError("not_found", "Unknown import sign-in.");
+      const { signIn, sealed } = await takeSignIn(context, state);
+      if (signIn.provider === "imap") throw new WorkspaceError("not_found", "Unknown import sign-in.");
+      const provider = signIn.provider;
+      const pending = JSON.parse(sealed) as { verifier: string; application: string; intent: ImportIntent };
+      return { ...pending.intent, provider, exchange: (code: string) => importToken(context.workspace, provider, pending.application,
+        { grant_type: "authorization_code", code, redirect_uri: signIn.redirectUri, code_verifier: pending.verifier }) };
+    },
+    refresh: (workspace: string, provider: ImportImapProvider, grant: Pick<PrivateImportGrant, "application" | "refresh">) =>
+      importToken(workspace, provider, grant.application, { grant_type: "refresh_token", refresh_token: grant.refresh }, grant.refresh),
+  };
 
   /** An IMAP mailbox's address and servers, each one the organization allows and reached over TLS unless on this machine. */
   async function imapServers(context: ExecutionContext, input: { address: string; user?: string; imap: MailServerAddress; smtp: MailServerAddress }, carried: string) {
@@ -452,6 +510,7 @@ export function createAccounts(deps: AccountsDeps) {
 
   return {
     credentials,
+    importOAuth,
     allowed,
     options,
     redirectUri,
@@ -507,13 +566,8 @@ export function createAccounts(deps: AccountsDeps) {
      * the person asked for, once both of its servers took the token.
      */
     async finish(context: ExecutionContext, input: { state: string; code?: string; error?: string }) {
-      const signIn = await repository.takeSignIn(sha256(input.state));
-      if (!signIn || signIn.workspace !== context.workspace || signIn.user !== context.actor.id) {
-        throw new WorkspaceError("not_found", "There is no sign-in of yours with this state: it was finished already, or started by someone else.");
-      }
-      const sealed = await secrets().read(signIn.verifier);
-      await forget(signIn.verifier);
-      if (signIn.expiresAt < now() || !sealed) throw new WorkspaceError("precondition_failed", "The sign-in took too long. Start it again.");
+      if (input.state.startsWith(importStatePrefix)) throw new WorkspaceError("not_found", "Finish the import sign-in in your browser.");
+      const { signIn, sealed } = await takeSignIn(context, input.state);
       let pending: PendingImap | undefined;
       if (signIn.provider === "imap") {
         try { pending = JSON.parse(sealed) as PendingImap; } catch { /* refused below */ }

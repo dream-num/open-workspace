@@ -405,6 +405,10 @@ export default function WebMail({ app, route }: AppPageProps) {
   const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
+  const returnedImport = new URLSearchParams(route.split("?")[1] ?? "").get("import") === "ready";
+  useEffect(() => {
+    if (returnedImport && current?.address) setSettingsDialog({ type: "import", mailbox: current.address });
+  }, [returnedImport, current?.address]);
   const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 

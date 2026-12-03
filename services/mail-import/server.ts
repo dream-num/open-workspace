@@ -1,10 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { chmod, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sealer, secretKey } from "@open-workspace/server-core/config/sealer";
-import { ImportSourceError } from "@open-workspace/mail-server/import-identities";
+import { ImportSourceError, type PrivateImportGrant } from "@open-workspace/mail-server/import-identities";
 import type { Progress } from "./verified-export.ts";
 import { copyMailbox } from "./copy.ts";
 
@@ -17,7 +17,10 @@ interface Run {
 }
 type Pair = Pick<Parameters<typeof copyMailbox>[0], "source" | "target"> & { retryOnly?: boolean };
 
-async function payload(request: IncomingMessage): Promise<Pair & { revision: number; sourceVersion?: string }> {
+type Source = Pair["source"] & { grant?: PrivateImportGrant; claim?: { id: string; until: number }; lastRefresh?: string; revoked?: true };
+type Change = Omit<Pair, "source"> & { source?: Source; revision: number; sourceVersion?: string; force?: boolean; claim?: string; grant?: PrivateImportGrant; access?: string; revoked?: boolean };
+
+async function payload(request: IncomingMessage): Promise<Change> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -64,12 +67,17 @@ export async function createImportWorker(options: { directory: string; token: st
   const encryption = sealer(() => secretKey(undefined, join(root, "import.key")));
   const sourceFile = (id: string, version: string) => join(root, id, "source-" + version + ".sealed");
   const validVersion = (version: unknown): version is string => typeof version === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(version);
-  async function login(id: string, version: string): Promise<Pair["source"] | undefined> {
+  async function login(id: string, version: string): Promise<Source | undefined> {
     const file = await readFile(sourceFile(id, version), "utf8").catch(error => {
       if (error.code !== "ENOENT") throw error;
       return undefined;
     });
     return file && JSON.parse(encryption.open(file));
+  }
+  async function saveSource(id: string, version: string, source: Source) {
+    const path = sourceFile(id, version);
+    await writeFile(path + ".next", encryption.seal(JSON.stringify(source)), { mode: 0o600 });
+    await rename(path + ".next", path);
   }
   const erase = (id: string) => rm(join(root, id), { recursive: true, force: true });
   async function expire() {
@@ -144,9 +152,38 @@ export async function createImportWorker(options: { directory: string; token: st
     })();
     active.set(id, { controller, done, renewed: now() });
   }
-  async function change(id: string, action: string | undefined, body: Pair & { revision: number; sourceVersion?: string }): Promise<[number, unknown]> {
+  async function change(id: string, action: string | undefined, body: Change): Promise<[number, unknown]> {
     const current = read(id);
     if (!Number.isSafeInteger(body.revision) || body.revision < 1) return [400, { error: "invalid_revision" }];
+    if (action === "grant" || action === "refresh") {
+      if (!validVersion(body.sourceVersion) || !current || current.revision > body.revision || current.state === "ending" || current.state === "ended") return [409, { error: "stale" }];
+      const source = await login(id, body.sourceVersion);
+      if (!source?.grant || source.revoked) return [200, { reconnect: true }];
+      if (action === "grant") {
+        if (!body.force && source.grant.renewAt > now()) return [200, { renewAt: source.grant.renewAt }];
+        if (source.claim && source.claim.until > now()) return [429, { error: "busy" }];
+        const claim = { id: randomUUID(), until: now() + 30_000 };
+        await saveSource(id, body.sourceVersion, { ...source, claim });
+        return [200, { claim: claim.id, refresh: source.grant.refresh, application: source.grant.application }];
+      }
+      if (!body.claim || body.claim !== source.claim?.id) {
+        return body.claim && source.lastRefresh === body.claim ? [200, { renewAt: source.grant.renewAt }] : [409, { error: "stale" }];
+      }
+      if (body.revoked || (body.grant && body.access)) {
+        const next: Source = body.revoked ? { ...source, revoked: true, grant: undefined, token: undefined } : { ...source, grant: body.grant, token: body.access };
+        await saveSource(id, body.sourceVersion, { ...next, claim: undefined, lastRefresh: body.claim });
+        // Do not leave a process with a superseded token. Its next attempt reopens the same native checkpoint.
+        if (current.revision === body.revision && current.state === "running") {
+          save(id, { ...current, state: "stopped", reason: "interrupted" });
+          const running = active.get(id);
+          running?.controller.abort();
+          await running?.done;
+        }
+        return body.revoked ? [200, { reconnect: true }] : [200, { renewAt: body.grant!.renewAt }];
+      }
+      await saveSource(id, body.sourceVersion, { ...source, claim: undefined });
+      return [200, { released: true }];
+    }
     if (action === "source" || action === "match" || action === "discard") {
       if (!validVersion(body.sourceVersion)) return [400, { error: "invalid_version" }];
       const path = sourceFile(id, body.sourceVersion);
@@ -168,8 +205,7 @@ export async function createImportWorker(options: { directory: string; token: st
       // An official task only sees the immutable source version selected by the workspace CAS. Stage no generation change.
       if (!current) save(id, { state: "stopped", revision: 0 });
       await mkdir(join(root, id), { recursive: true, mode: 0o700 });
-      await writeFile(path + ".next", encryption.seal(JSON.stringify(body.source)), { mode: 0o600 });
-      await rename(path + ".next", path);
+      await saveSource(id, body.sourceVersion, body.source);
       return [200, read(id)];
     }
     if (current && body.revision < current.revision) return [409, { error: "stale" }];
@@ -179,7 +215,7 @@ export async function createImportWorker(options: { directory: string; token: st
       if (running && body.revision === current?.revision && current.state === "running") running.renewed = now();
       return current ? [200, current] : [404, { error: "not_found" }];
     }
-    const recovering = action === "resume" && current?.state === "stopped" && current.reason === "interrupted" && current.revision === body.revision;
+    const recovering = action === "resume" && current?.revision === body.revision && ((current.state === "stopped" && current.reason === "interrupted") || (current.state === "failed" && current.reason === "reconnect" && validVersion(body.sourceVersion) && (await login(id, body.sourceVersion))?.lastRefresh));
     if (action === "resume" && !recovering) return [409, { error: "stale" }];
     if (action && !recovering) {
       if (current?.state === "ending" && action !== "end") return [409, { error: "ending" }];
@@ -188,7 +224,7 @@ export async function createImportWorker(options: { directory: string; token: st
       const cancelledRun = action === "cancel" && current?.revision === body.revision && current.state === "running";
       if (action === "cancel" && !cancelledRun) return [200, current ?? { revision: body.revision, state: "stopped" }];
       if (current?.revision === body.revision && current.state !== "ending" && action !== "end" && !cancelledRun) return [409, { error: "stale" }];
-      save(id, { revision: body.revision, state: action === "end" ? "ending" : "stopped" });
+      save(id, { revision: body.revision, state: action === "end" ? "ending" : "stopped", ...(cancelledRun && { reason: "interrupted" as const }) });
       const running = active.get(id);
       running?.controller.abort();
       await running?.done;
@@ -207,7 +243,7 @@ export async function createImportWorker(options: { directory: string; token: st
       catch { return [409, { error: "source_unavailable" }]; }
     }
     if (!source?.server?.host || !source.user || !(source.password || source.token) || !body.target?.account || !body.target.password) return [400, { error: "pair_required" }];
-    start(id, body.revision, { source, target: body.target, retryOnly: body.retryOnly === true });
+    start(id, body.revision, { source: { server: source.server, user: source.user, password: source.password, token: source.token }, target: body.target, retryOnly: body.retryOnly === true });
     return [202, read(id)];
   }
   // Starts run in the background. Serialize short control operations including a stop's wait for the actual child.
@@ -227,7 +263,7 @@ export async function createImportWorker(options: { directory: string; token: st
     try {
       const actual = createHash("sha256").update(request.headers.authorization ?? "").digest();
       if (!timingSafeEqual(actual, token)) return send(401, { error: "unauthorized" });
-      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end|cancel|renew|resume|source|match|discard))?$/.exec(request.url ?? "");
+      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end|cancel|renew|resume|source|match|discard|grant|refresh))?$/.exec(request.url ?? "");
       if (!match) return send(404, { error: "not_found" });
       const [, id, action] = match;
       if (request.method === "GET" && !action) {

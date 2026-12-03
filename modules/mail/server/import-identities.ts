@@ -1,3 +1,4 @@
+export type { PrivateImportGrant } from "@open-workspace/core/mail-import";
 import { astring, imapSession, SignInRefused, type ImapSecret, type ImapServer } from "./providers/imap-client.ts";
 
 export class ImportSourceError extends Error {

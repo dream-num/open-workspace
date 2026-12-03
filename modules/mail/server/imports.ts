@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { importAddressPattern, importImapProvider, importOwnerPattern, type MailImportView, type ImportImapProvider, type ImportSourceServer, type PersonalMailImport, type PrivateImportLogin } from "@open-workspace/core/mail-import";
+import { importAddressPattern, importImapProvider, importOwnerPattern, type MailImportView, type ImportImapProvider, type ImportSourceServer, type PersonalMailImport, type PrivateImportGrant, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import type { MailImportWorker } from "./import-worker.ts";
+import { ImportGrantRefused, type MailImportWorker } from "./import-worker.ts";
+import type { MailAccounts } from "./accounts.ts";
 import type { MailImportRecord, MailRepository } from "./repository.ts";
 
 type Action = NonNullable<MailImportView["pending"]>;
@@ -28,7 +29,7 @@ function view({ id, source, target, sourceServer, imapProvider, revision, state,
 }
 
 export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications, memberships?: Memberships,
-  personalImports?: (workspace: string) => Promise<boolean>) {
+  personalImports?: (workspace: string) => Promise<boolean>, oauth?: MailAccounts["importOAuth"]) {
   notifications?.catalog("mail", {
     "en-US": { "mail.import.notify.started": "{actor} started copying your mailbox.", "mail.import.notify.ended": "{actor} ended your mailbox migration." },
     "zh-CN": { "mail.import.notify.started": "{actor} 已开始复制您的邮箱。", "mail.import.notify.ended": "{actor} 已结束您的邮箱迁移。" },
@@ -92,7 +93,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     });
   }
 
-  tasks?.defineQueue({ name: "mail.import", concurrency: 1, timeoutMs: 60 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1 });
+  tasks?.defineQueue({ name: "mail.import", concurrency: 1, timeoutMs: 24 * 60 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1 });
   tasks?.define({
     kind: "mail.import.process", queue: "mail.import", description: "Copy a selected IMAP mailbox to its organization's mailbox or stop and erase its private archive.",
     async run({ id, revision }: Change, { task, context, signal }) {
@@ -109,8 +110,11 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
           }
         }
         if (activeCopy) await currentPermission();
-        let remote = await worker.apply(item, item.pending, context, activeCopy ? currentPermission : undefined);
-        while (remote.state === "running" || remote.state === "ending") {
+        const managed = item.renewableSource && (item.pending === "run" || item.pending === "retry");
+        const apply = (renewed = false) => worker.apply(item, item.pending!, context, activeCopy ? currentPermission : undefined, renewed);
+        let renewAt = managed ? await worker.renew(item, context) : Infinity;
+        let recovered = false, remote = await apply();
+        while (remote.state === "running" || remote.state === "ending" || (managed && !recovered && remote.state === "failed" && remote.reason === "reconnect")) {
           signal.throwIfAborted();
           if ((await record(context.workspace, id)).revision !== revision) return;
           await wait(1000, undefined, { signal });
@@ -121,9 +125,17 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
               throw failure;
             }
           }
+          if (managed && !recovered && remote.state === "failed" && remote.reason === "reconnect") {
+            recovered = true;
+            renewAt = await worker.renew(item, context, true);
+            remote = await apply(true);
+            continue;
+          }
+          if (managed && Date.now() >= renewAt) renewAt = await worker.renew(item, context);
           const current = await worker.status(item);
           if (!current) throw new RetryLater("The private worker lost this run's status.", 2_000);
           remote = current;
+          if (managed && current.state === "stopped" && current.reason === "interrupted") remote = await apply();
           if (remote.revision === revision && remote.state === "running" && remote.folders) {
             await repository.putImport({ ...item, folders: remote.folders, failures: remote.failures ?? [] }, revision);
           }
@@ -136,6 +148,11 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
           // Another process can still own this native child. A generation check keeps a newer run untouched.
           await worker.cancelAttempt(item).catch(() => {});
           throw error;
+        }
+        if (error instanceof ImportGrantRefused) {
+          await worker.cancelAttempt(item);
+          await finish(item, { state: "failed", reason: "reconnect" }, context);
+          return { id: item.id, state: "failed" };
         }
         if (error instanceof RetryLater) throw error;
         await finish(item, { state: "failed", reason: "copy_failed" }, context);
@@ -176,27 +193,31 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     if (Boolean(existing.personal) !== personal || existing.imapProvider !== input.imapProvider || existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target || existing.sourceServer?.host !== sourceServer?.host || existing.sourceServer?.port !== sourceServer?.port || existing.sourceServer?.security !== sourceServer?.security) throw conflict();
     return view(existing);
   }
-  async function privateLogin(context: ExecutionContext, input: PrivateImportLogin, personal = false) {
+  async function signInRecord(context: ExecutionContext, id: string, personal: boolean) {
     if (personal) person(context, true); else authorize(context, true);
     if (context.delegation || context.actor.agent || context.actor.kind !== "person") {
       throw new WorkspaceError("forbidden", "Provide this sign-in directly in your signed-in session.");
     }
-    const item = personal ? await owned(context, input.id) : await record(context.workspace, input.id);
+    const item = personal ? await owned(context, id) : await record(context.workspace, id);
     if (item.personal) {
       if (!personal) throw new WorkspaceError("forbidden", "Only the member can supply their personal source sign-in.");
       await requireTarget(item);
     }
     if (!item.sourceServer || item.pending || !["awaiting_source", "failed", "ready"].includes(item.state)) throw conflict();
+    return item;
+  }
+  async function privateLogin(context: ExecutionContext, input: PrivateImportLogin, personal = false, grant?: PrivateImportGrant) {
+    const item = await signInRecord(context, input.id, personal);
     if (item.imapProvider && input.authentication !== "oauth") throw new WorkspaceError("invalid_input", "Provide a delegated IMAP access token for the selected mail service.");
     if (item.revision === input.revision + 1 && item.state === "ready") {
-      if (!item.sourceVersion) throw conflict();
+      if (grant || !item.sourceVersion) throw conflict();
       await worker.privateLogin(item, context, input, item.sourceVersion, true);
       return view(item);
     }
     if (item.revision !== input.revision) throw conflict();
     const version = randomUUID();
-    await worker.privateLogin(item, context, input, version);
-    const next = { ...item, sourceVersion: version, revision: item.revision + 1, state: "ready" as const, reason: undefined };
+    await worker.privateLogin(item, context, input, version, false, grant);
+    const next = { ...item, renewableSource: grant ? true as const : undefined, sourceVersion: version, revision: item.revision + 1, state: "ready" as const, reason: undefined };
     try {
       await repository.atomically(async store => {
         if (personal && !await mayCopy(item.workspace, item.sourceOwner, item.target, store)) throw conflict();
@@ -235,6 +256,22 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
   }
   return {
     create, privateLogin, change,
+    async beginOAuth(context: ExecutionContext, intent: Change & { personal: boolean }) {
+      const item = await signInRecord(context, intent.id, intent.personal);
+      if (!oauth || !item.imapProvider || item.revision !== intent.revision) throw conflict();
+      await worker.check(item, context);
+      return oauth.begin(context, item.imapProvider, intent, item.source);
+    },
+    async finishOAuth(context: ExecutionContext, state: string, code?: string) {
+      if (!oauth || context.delegation || context.actor.agent || context.actor.kind !== "person") throw missing();
+      const pending = await oauth.returned(context, state);
+      const item = await signInRecord(context, pending.id, pending.personal);
+      if (!code || pending.provider !== item.imapProvider || pending.revision !== item.revision) throw conflict();
+      await worker.check(item, context);
+      const { access, ...grant } = await pending.exchange(code);
+      await privateLogin(context, { id: pending.id, revision: pending.revision, login: item.source, authentication: "oauth", credential: access }, pending.personal, grant);
+      return { personal: pending.personal, target: item.target };
+    },
     async get(context: ExecutionContext, id: string) { authorize(context, false); return publicView(await record(context.workspace, id)); },
     async list(context: ExecutionContext) { authorize(context, false); return Promise.all((await repository.imports(context.workspace)).map(item => publicView(item))); },
     createPersonal: (context: ExecutionContext, input: PersonalMailImport) => create(context, { ...input, sourceOwner: context.actor.id }, true),

@@ -31,5 +31,5 @@ export function usePrivateThread(session: string) {
     if (event.type === copilotSessionRemoved) { target.store.startOver(); return; }
     if (!state.turns.some(t => t.run.id === (event.data as { run?: string }).run)) void target.load();
   }, () => void target.load());
-  return { store: target.store, hasTurns: state.turns.length > 0, ready: Boolean(scope && state.session === session), load: target.load, error: state.error };
+  return { scope: target.scope, store: target.store, hasTurns: state.turns.length > 0, hasSources: state.turns.some(turn => turn.run.sourceSelection?.length), ready: Boolean(scope && state.session === session), load: target.load, error: state.error };
 }

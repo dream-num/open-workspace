@@ -1,0 +1,88 @@
+import { Suspense, useId, useRef, useState } from "react";
+import { appById } from "@open-workspace/client-core/apps";
+import { useT } from "@open-workspace/client-core/i18n";
+import { PassageLinks } from "@open-workspace/client-core/knowledge";
+import { Modal } from "@open-workspace/client-core/shell";
+import { BookOpen, Layers, Link, Search, X } from "@open-workspace/client-core/ui/icons";
+import { externalRecordLocator } from "@open-workspace/core/resource";
+import type { RunSourceCitation } from "@open-workspace/copilot-contracts";
+import { sourceKey, sourceName, type SourceOption, type useTurnSources } from "./turn-sources";
+
+type Sources = ReturnType<typeof useTurnSources>;
+
+export function SelectedSources({ sources, disabled }: { sources: Sources; disabled: boolean }) {
+  const t = useT();
+  if (!sources.selected.length) return null;
+  return <div className="cp-selected-sources" role="group" aria-label={t("copilot.source.selected")}>
+    {sources.selected.map(selection => {
+      const key = sourceKey(selection), option = sources.current(selection);
+      const name = option ? sourceName(option) : t(sources.catalog ? "copilot.source.unavailable" : "copilot.loading");
+      return <button type="button" className="cp-selected-source" key={key} disabled={disabled}
+        title={t("copilot.source.remove", { name })} aria-label={t("copilot.source.remove", { name })} onClick={() => sources.remove(selection)}>
+        {selection.kind === "workspace" ? <BookOpen size={16}/> : <Link size={16}/>}<span>{name}</span><X size={14}/>
+      </button>;
+    })}
+  </div>;
+}
+
+export function SourceTrigger({ open, onOpen, disabled }: { open: boolean; onOpen(): void; disabled: boolean }) {
+  const t = useT();
+  return <button type="button" className="cp-source-trigger" onClick={onOpen} disabled={disabled}
+    aria-haspopup="dialog" aria-expanded={open}><Layers size={18}/>{t("copilot.sources")}</button>;
+}
+
+export function SourcePicker({ sources, close, beforeAuthorize }: {
+  sources: Sources; close(): void; beforeAuthorize(): void;
+}) {
+  const t = useT();
+  const title = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [manage, setManage] = useState(false);
+  const Manager = sources.catalog?.manage === false ? undefined : appById("connections")?.connectionManager;
+  const options = sources.catalog?.entries.filter(option => sourceName(option).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  if (manage && Manager) return <Suspense fallback={null}><Manager onClose={() => { setManage(false); sources.refresh(); }} onChanged={sources.refresh}
+    beforeAuthorize={beforeAuthorize} returnTo={location.pathname + location.search + location.hash}/></Suspense>;
+  return <Modal labelledBy={title} className="cp-source-dialog" focus={input} onClose={close}>
+    <header><h2 id={title}>{t("copilot.sources")}</h2><button type="button" className="cp-icon" aria-label={t("workspace.close")} onClick={close}><X size={20}/></button></header>
+    <div className="cp-source-query"><Search size={18}/><input type="search" ref={input} placeholder={t("copilot.source.find")}
+      aria-label={t("copilot.source.find")} value={query} onChange={e => setQuery(e.target.value)}/></div>
+    <div className="cp-source-options">
+      {!options && <p role="status">{t("copilot.loading")}</p>}
+      {sources.catalog?.error && <p role="alert">{t("copilot.source.loadFailed")} <button type="button" className="cp-link" onClick={sources.refresh}>{t("workspace.tryAgain")}</button></p>}
+      {options?.length === 0 && <p role="status">{t("copilot.source.empty")}</p>}
+      {(["workspace", "connection"] as const).map(kind => {
+        const group = options?.filter(o => o.selection.kind === kind);
+        if (!group?.length) return null;
+        return <fieldset key={kind}><legend>{t(kind === "workspace" ? "copilot.source.workspace" : "copilot.source.connections")}</legend>
+          {group.map(option => {
+            const key = sourceKey(option.selection), checked = sources.chosen.has(key);
+            return <label key={key} className="ph-check cp-source-option"><input type="checkbox" checked={checked}
+              disabled={!checked && !sources.canAdd(option)}
+              onChange={event => event.target.checked ? sources.add(option) : sources.remove(option.selection)}/>
+              <span>{option.name}{option.detail && <small>{option.detail}</small>}</span></label>;
+          })}
+        </fieldset>;
+      })}
+    </div>
+    <footer>{Manager && <button type="button" className="text-button" onClick={() => setManage(true)}>{t("copilot.source.manage")}</button>}
+      <button type="button" className="primary" onClick={close}>{t("copilot.source.done")}</button></footer>
+  </Modal>;
+}
+
+export function SourceCitations({ citations, sources }: { citations?: RunSourceCitation[]; sources?: ReadonlyMap<string, SourceOption> }) {
+  const t = useT();
+  if (!citations?.length) return null;
+  const passages = citations.flatMap(c => c.kind === "workspace" ? [c.passage] : []);
+  const outside = citations.filter(c => c.kind === "connection");
+  return <section className="cp-source-citations" aria-label={t("copilot.source.cited")}><h3>{t("copilot.source.cited")}</h3>
+    {passages.length > 0 && <PassageLinks passages={passages} name={p => sources?.get(sourceKey({ kind: "workspace", type: p.resource.type }))?.name} newTab/>}
+    {outside.length > 0 && <ul>{outside.map((c, i) => {
+      const href = externalRecordLocator(c.href, true), id = externalRecordLocator(c.recordId);
+      const account = sources?.get(sourceKey(c));
+      const detail = [account ? sourceName(account) : c.operation, id !== href && id !== c.label ? id : undefined].filter(Boolean).join(" · ");
+      return <li key={i}>{href ? <a href={href} target="_blank" rel="noopener noreferrer">{c.label}</a> : <span>{c.label}</span>}
+        <small>{detail}</small></li>;
+    })}</ul>}
+  </section>;
+}

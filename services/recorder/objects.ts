@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { RecorderObject } from "@open-workspace/core/recorder-service";
 
 export function recorderObjects(ffprobe: string) {
-  async function probe(path: string): Promise<{ playable: boolean; durationMs: number }> {
+  async function probe(path: string, mediaType: string): Promise<{ playable: boolean; durationMs: number }> {
     return new Promise((resolve) => {
-      const child = spawn(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path], { stdio: ["ignore", "pipe", "ignore"] });
+      const child = spawn(ffprobe, ["-v", "error", "-protocol_whitelist", "file", ...(mediaType === "audio/ogg" ? ["-f", "ogg"] : []), "-show_entries", "format=duration:stream=codec_type", "-of", "json", path], { stdio: ["ignore", "pipe", "ignore"] });
       const parts: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => parts.push(chunk));
       child.once("error", () => resolve({ playable: false, durationMs: 0 }));
@@ -22,7 +22,7 @@ export function recorderObjects(ffprobe: string) {
   }
   async function objectOf(folder: string, name: string, mediaType: string): Promise<RecorderObject> {
     const path = join(folder, name);
-    const { playable, durationMs } = await probe(path);
+    const { playable, durationMs } = await probe(path, mediaType);
     const hash = createHash("sha256");
     let size = 0;
     for await (const chunk of createReadStream(path)) { hash.update(chunk as Buffer); size += (chunk as Buffer).length; }

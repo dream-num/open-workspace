@@ -12,7 +12,8 @@ import { token } from "./module.ts";
  *
  * - `of` reads the people present now. An agent in the place is not among them.
  * - `readable` answers for each resource whether every principal may read it, asking the authorization service or
- *   the registered reader once per principal, and never says who could not.
+ *   the registered reader once per principal, and never says who could not. The contexts it checks as are its own:
+ *   the port hands out no context of a person present, so nobody acts as someone who merely is in the room.
  * - Nothing here is provided yet: the platform's part is package AX2.
  */
 
@@ -44,8 +45,6 @@ export interface Audiences {
    * answer is checked against one audience; a verdict is `unreadable` for a kind of resource nobody can check.
    */
   readable(audience: Audience, resources: readonly ResourceRef[], mode?: "candidate"): Promise<AudienceVerdict[]>;
-  /** The contexts the principals are checked as: each a person reading, with their role now and nothing more. */
-  readers(audience: Audience, cause: Pick<ExecutionContext, "requestId" | "channel">): ExecutionContext[];
 }
 
 export const AUDIENCES = token<Audiences>("workspace.audiences", "who is present in a shared place, and what all of them may read");

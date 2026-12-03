@@ -1,6 +1,6 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, CallAgentStage, Caption } from "@open-workspace/core/call-agent";
+import type { AgentBlock, AgentState, CallAgentStage, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -19,31 +19,52 @@ import { token } from "./module.ts";
  *   or the call does. What a part writes about the call goes through the session, which names its fence, so that a
  *   holder that was replaced writes nothing.
  * - No part names a media object, an address or a key: audio comes by participant and goes back as an utterance.
+ * - A hold and a stop need no worker (AGH-004, AGH-302): the process that makes one clears the voice and, for a stop,
+ *   closes the agent's endpoint at the media service itself. The holder reads the delegation and the hold again at
+ *   every renewal of its lease, the call voice service falls silent when its stream ends, and the media service ends
+ *   the agent's endpoint when its short lease is not renewed. Each alone lands within five seconds.
+ * - What an agent has in a call is named by its delegation, not by the call: a hosting agent and an attending one
+ *   each have a participant, a state and a voice of their own, and only the hosting one's voice is played unasked
+ *   (AGH-025, AGH-192).
  */
 
 /** The agent's place in a call, which Meet asks of RTC when an appointment starts, changes and ends (MA1). */
 export interface CallAgents {
   /**
-   * Makes the agent a participant of the call with an endpoint the server holds, as a co-host for this call and the
-   * appointment's time (AGH-100, AGH-103, AGH-104), or answers the one it has. The appointer was checked by the caller.
+   * Makes the agent a participant of the call with an endpoint the server holds, in the role its delegation gives it,
+   * a co-host for a hosting agent (AGH-100, AGH-103, AGH-104), or answers the one it has. The appointer was checked by
+   * the caller. Refused where the call has no media service or no call voice service, with the reason (AGH-105).
    */
   join(context: ExecutionContext, call: string, delegation: AgentDelegation, agent: AgentParticipant & { id: string; name: string }): Promise<ParticipantView>;
-  /** Ends the agent's part in the call: its endpoint, its voice and, where nobody else needs them, its exits. Leaving twice leaves once. */
-  leave(workspace: string, call: string, delegation: string): Promise<void>;
-  /** Turns hearing of the room on or off for the call's agent; everyone in the call is told (AGH-110, AGH-111). */
-  listening(context: ExecutionContext, call: string, on: boolean): Promise<ListeningState | undefined>;
-  /** Turns captions on or off for one participant's own devices (AGH-113). */
-  captions(context: ExecutionContext, call: string, on: boolean): Promise<boolean>;
-  /** Tells the call the agent's state, as its tile shows it. */
-  state(workspace: string, call: string, state: AgentState, detail?: { utterance?: string; reason?: string }): Promise<void>;
   /**
-   * Says audio into the call as its agent, from whichever process asked: the holder plays it, and another process
-   * hands it over. Refused while the agent is held, its audio is stopped by a host, or another agent speaks (AGH-025).
+   * Ends the agent's part in the call, in the calling process: its participant and endpoint are closed at the media
+   * service at once (`endpoint.close`), its voice is cleared, and where nobody else needs them its exits end. It
+   * waits for no worker. Leaving twice leaves once.
    */
-  say(workspace: string, call: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean }): Promise<Spoken>;
-  /** Drops what the agent is saying and has queued, at once: a hold, a stop, a newer utterance that interrupts. */
-  clear(workspace: string, call: string): Promise<{ utterance?: string; playedMs: number }>;
-  /** The final captions of a call after a position, oldest first, for whoever is admitted to it. */
+  leave(workspace: string, call: string, delegation: string): Promise<void>;
+  /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared in the calling process and it says nothing until resumed. */
+  hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
+  /**
+   * Turns an agent's hearing of the room on or off; everyone in the call is told (AGH-110, AGH-111). `notes` keeps
+   * the live transcript as the host's (AGH-114). An attending agent's hearing is turned on by its own joining (AGH-191).
+   */
+  listening(context: ExecutionContext, call: string, delegation: string, on: boolean, notes?: boolean): Promise<ListeningState[]>;
+  /** Turns captions on or off for one participant's own devices (AGH-113). The caller is a person in person. */
+  captions(context: ExecutionContext, call: string, on: boolean): Promise<boolean>;
+  /** Tells the call an agent's state, as its tile shows it. */
+  state(workspace: string, call: string, delegation: string, state: AgentState, detail?: { utterance?: string; blocked?: AgentBlock }): Promise<void>;
+  /**
+   * Says audio into the call as the agent of this delegation, from whichever process asked: the holder plays it, and
+   * another process hands it over. Refused while the agent is held, its audio is stopped by a host, its role may not
+   * speak now, or another agent speaks (AGH-025).
+   */
+  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean }): Promise<Spoken>;
+  /** Drops what the agent is saying and has queued, at once, in the calling process: a hold, a stop, a newer utterance that interrupts. */
+  clear(workspace: string, call: string, delegation: string): Promise<{ utterance?: string; playedMs: number }>;
+  /**
+   * The final captions of a call after a position, oldest first, for a person admitted to it who has captions on:
+   * nothing said before they were admitted (AGH-011).
+   */
   captionsAfter(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
 }
 
@@ -78,8 +99,8 @@ export interface CallHearingSession extends SessionBase {
   heard(): AsyncIterable<Heard>;
   /** Shows a caption to the endpoints that are to get it, and keeps a final one while the call runs. */
   caption(caption: Caption): Promise<void>;
-  /** Whether final captions are to be kept as the meeting's transcript, because the hosting agent takes notes (AGH-114). */
-  readonly kept: boolean;
+  /** Set while final captions are kept as the meeting's transcript, because the hosting agent takes notes: whose it is and since when (AGH-114). */
+  kept(): LiveTranscriptSource | undefined;
 }
 export interface CallHearing {
   /** Runs for as long as the session is held and something is heard; returning or throwing gives it back to be run again. */
@@ -93,8 +114,13 @@ export interface CallAgentSession extends SessionBase {
   readonly delegation: AgentDelegation;
   /** The agent's own participant in the call. */
   readonly participant: ParticipantView;
-  /** The context the agent acts in: its person as the actor, with the agent on it. */
+  /**
+   * The context the agent acts in: its person as the actor, with the agent on it, marked with the delegation
+   * (`withDelegation`), so that the delegation covers this run and no other of the agent's.
+   */
   acting(): Promise<ExecutionContext>;
+  /** Who is in the call now, with each participant's user: what tells the loop that a caption's participant is the appointer (AGH-013). */
+  roster(): Promise<ParticipantView[]>;
   /** Captions as they are made, partial and final, an agent's own among them and marked, until the session ends. */
   captions(): AsyncIterable<Caption>;
   /** The final captions kept after a position: the loop's context after it took a session over. */

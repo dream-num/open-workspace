@@ -194,6 +194,18 @@ export interface RecordedAudio extends AudioBytes {
   /** Recheck the source and its task grant before each release to a provider, after obtaining the connection slot. */
   authorize(): Promise<void>;
 }
+/**
+ * One utterance heard in a call, as the call carries it (MA2; docs/design/agent-host.md, section 3): Opus packets in
+ * Ogg pages, written without decoding, with the duration its packets add up to. It is in memory and kept nowhere; an
+ * engine that takes a file is given it as it is, at interactive priority.
+ */
+export interface LiveAudio extends AudioBytes {
+  mediaType: "audio/ogg";
+  live: true;
+  durationMs: number;
+  /** Recheck that the call is still heard, immediately before the release to a provider. */
+  authorize(): Promise<void>;
+}
 /** Audio as it streams: 16-bit little-endian PCM, with its rate (16 000 Hz unless said) and channels (one). */
 export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
 export interface TranscriptResult {
@@ -207,7 +219,7 @@ export interface TranscriptResult {
 export interface TranscribeInput {
   use: string;
   /** A recording kept as a resource, or audio in memory, as voice input has it (design/voice-input.md, section 4). */
-  audio: ResourceRef | AudioBytes | RecordedAudio;
+  audio: ResourceRef | AudioBytes | RecordedAudio | LiveAudio;
   language?: string;
   /** Names and terms likely to be said, for engines that take them. */
   hints?: string[];
@@ -252,6 +264,23 @@ export interface SpeakInput {
  * much is read at once; `characters` says how much of the text was, and `complete` whether that was all of it.
  */
 export interface SpokenAudio extends AudioBytes { characters: number; complete: boolean }
+/**
+ * Speech as it is made, for a voice that is heard while it is still being made (MA3; docs/design/agent-host.md,
+ * section 3). `formats` are what the caller can carry, in the order it prefers: `opus` is Opus packets in Ogg pages,
+ * `pcm` is 16-bit little-endian mono PCM at `sampleRate`. The engine answers the first it has. Kept nowhere.
+ */
+export const spokenFormats = ["opus", "pcm"] as const;
+export type SpokenFormat = (typeof spokenFormats)[number];
+export interface SpeakStreamInput extends SpeakInput { formats: readonly SpokenFormat[] }
+export interface SpokenStream {
+  format: SpokenFormat;
+  /** For `pcm`: the rate the samples come at. */
+  sampleRate?: number;
+  /** The audio as its bytes arrive; aborting the input's signal ends it. */
+  audio: AsyncIterable<Uint8Array>;
+  /** Once the audio has ended: how much of the text was read, and whether that was all of it. */
+  done: Promise<Pick<SpokenAudio, "characters" | "complete">>;
+}
 export interface TranslateInput {
   use: string; texts: string[]; from?: string; to: string;
   /** Organization glossary id and terms resolved by the requesting module for that actor and language pair. */
@@ -280,6 +309,11 @@ export interface ModelService {
    * back in memory and is kept nowhere. Only the text is sent to the model.
    */
   speak(input: SpeakInput, context: ExecutionContext): Promise<SpokenAudio>;
+  /**
+   * Reads a text aloud as a stream, in one of the formats the caller carries. Optional: an implementation without it
+   * reads whole files, and a caller that needs a stream says that the use cannot serve a call.
+   */
+  speakStream?(input: SpeakStreamInput, context: ExecutionContext): Promise<SpokenStream>;
   /** Translates an ordered batch through the organization’s configured translation use. */
   translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;
   /**

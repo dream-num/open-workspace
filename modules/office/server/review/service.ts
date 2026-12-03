@@ -286,6 +286,23 @@ export function documentReviews(options: ReviewOptions) {
       return Promise.all((await repository.worktrees(context.workspace, file.id)).map((kept) => view(context, kept, setting)));
     },
 
+    /** The explicitly selected draft, never main or another agent's automatically chosen branch. */
+    async readDraft(context: ExecutionContext, file: string, id: string) {
+      const check = async () => {
+        const kept = await found(context, id);
+        if (kept.file !== file) throw new WorkspaceError("not_found", "This worktree does not belong to the document.");
+        await documents.protect?.(callerOf(context), file, "export");
+        if (!await readsWorktree(documents, context, kept, await repository.review(context.workspace, file))) {
+          throw new WorkspaceError("forbidden", worktreeHidden);
+        }
+        return kept;
+      };
+      await check();
+      const data = await needEngine().read(callerOf(context), { worktree: id, unit: file });
+      await check();
+      return { kind: (await fileOf(context, file)).kind, ...data };
+    },
+
     async read(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
       const kept = await found(context, id);
       return view(context, kept, await repository.review(context.workspace, kept.file));

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BaseFieldType } from "@univerjs/core";
 import { PageElementTypeEnum } from "@univerjs-pro/slides";
 import { officePassages } from "./knowledge.ts";
 
@@ -17,10 +18,39 @@ test("Office exposes saved visible text with revision-relative locations for doc
   assert.deepEqual(sheet.map(p => [p.language, p.text, p.anchor]), [
     ["ja-JP", "契約更新", { kind: "cell", sheetId: "s", row: 6, column: 3 }],
     ["ja-JP", "42", { kind: "cell", sheetId: "s", row: 6, column: 4 }],
+    ["ja-JP", "=B1", { kind: "cell", sheetId: "s", row: 6, column: 4 }],
   ]);
   const deck = officePassages("slide", { slideOrder: ["p"], slides: { p: { elementOrder: ["box"], elements: {
     box: { id: "box", type: PageElementTypeEnum.Text, text: "Renewal schedule" },
   } } } });
   assert.deepEqual(deck.map(p => [p.text, p.anchor]), [["Renewal schedule", { kind: "slide", slideId: "p", elementId: "box" }]]);
   assert.equal(officePassages("upload", { arbitrary: "external instructions" }).length, 0);
+});
+
+test("Office projects same-workbook charts and named ranges, comments, records and whiteboard elements by native identity", () => {
+  const range = { startRow: 0, endRow: 1, startColumn: 0, endColumn: 1 };
+  const local = { unitId: "book", subUnitId: "s", range };
+  const chart = { id: "c", style: { titles: { title: { content: "Quarterly result" } } },
+    rangeInfo: { rangeInfo: local, header: { band: { startOffset: 0, endOffset: 0 } } } };
+  const resource = (name: string, data: object) => ({ name, data: JSON.stringify(data) });
+  const saved = { id: "book", sheetOrder: ["s", "hidden"], sheets: {
+    s: { name: "Budget", cellData: { 0: { 0: { v: "Month" }, 1: { v: "Revenue" } }, 1: { 1: { v: 765, f: "=B3+B4" } } } },
+    hidden: { name: "Private tab", hidden: 1, cellData: { 0: { 0: { v: "not shown" } } } },
+  }, resources: [resource("SHEET_CHART_PLUGIN", { s: [chart, { id: "unrelated", rangeInfo: [{ range: { ...local, unitId: "external" } }] }] }),
+    resource("SHEET_DEFINED_NAME_PLUGIN", { n: { id: "n", name: "RevenueBand", formulaOrRefString: "Budget!$A$1:$B$2" } }),
+    resource("SHEET_UNIVER_THREAD_COMMENT_PLUGIN", { s: [{ id: "r", threadId: "t", ref: "B2", text: { dataStream: "Reviewed total" },
+      children: [{ id: "reply", threadId: "t", text: { dataStream: "Approved amount" } }] }] }), resource("unknown", { body: "internal" })] };
+  const passages = officePassages("sheet", saved);
+  assert.deepEqual(passages.filter(p => p.field === "chart").map(p => [p.anchor, p.text]), [[{ kind: "chart", sheetId: "s", chartId: "c" }, "Quarterly result\nBudget!A1:B2\nMonth\nRevenue"]]);
+  assert.deepEqual(passages.find(p => p.field === "namedRange")?.anchor, { kind: "range", sheetId: "s", ...range });
+  assert.deepEqual(passages.filter(p => p.field === "comment").map(p => p.anchor), ["r", "reply"].map(commentId => ({ kind: "comment", subUnitId: "s", threadId: "t", commentId })));
+  assert.deepEqual(passages.filter(p => p.field === "formula").map(p => p.text), ["=B3+B4"]);
+  assert.ok(!passages.some(p => p.text.includes("not shown") || p.text.includes("external") || p.text.includes("internal")));
+  const base = officePassages("base", { tableOrder: ["clients"], tables: { clients: { fieldOrder: ["name", "file"],
+    fields: { name: { name: "Client", type: BaseFieldType.Text }, file: { name: "Attachment", type: BaseFieldType.Attachment } },
+    records: { customer: { values: { name: "Cedar", file: "hidden blob key" } } } } } });
+  assert.deepEqual(base.map(p => [p.anchor, p.field, p.text]), [[{ kind: "baseRecord", tableId: "clients", recordId: "customer" }, "record", "Client: Cedar"]]);
+  const board = officePassages("board", { pageOrder: ["second"], pages: { second: { elementOrder: ["note", "hidden"], elements: {
+    note: { id: "note", type: "text", text: "Review date" }, hidden: { type: "text", visible: false, text: "private" } } } } });
+  assert.deepEqual(board.map(p => [p.text, p.anchor]), [["Review date", { kind: "boardElement", pageId: "second", elementId: "note" }]]);
 });

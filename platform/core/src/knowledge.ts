@@ -10,13 +10,27 @@ export type PassageAnchor =
   | { kind: "file" }
   | { kind: "paragraph"; start: number; segmentId?: string }
   | { kind: "cell"; sheetId: string; row: number; column: number }
+  | { kind: "range"; sheetId: string; startRow: number; endRow: number; startColumn: number; endColumn: number }
+  | { kind: "chart"; sheetId: string; chartId: string }
+  | { kind: "comment"; subUnitId: string; threadId: string; commentId: string }
+  | { kind: "baseRecord"; tableId: string; recordId: string }
+  | { kind: "boardElement"; elementId: string }
+  | { kind: "page"; page: number }
+  | { kind: "source"; href: string }
   | { kind: "slide"; slideId: string; elementId?: string }
   | { kind: "message"; conversation: string; thread?: string }
   | { kind: "minutes"; item: number; revision: number; segmentId: string; startMs: number; endMs: number; href: string };
 
+export const passageFields = ["body", "formula", "chart", "namedRange", "comment", "record"] as const;
+export type PassageField = typeof passageFields[number];
+
 /** A source-owned key identifies the same passage within this resource when the source is indexed again. */
 export interface SourcePassage {
   key: string;
+  /** Omitted on ordinary body text. Formula expressions are searched only by explicit request. */
+  field?: PassageField;
+  /** Source-confirmed participants, never inferred from free text. */
+  people?: string[];
   anchor: PassageAnchor;
   language: string;
   text: string;
@@ -49,13 +63,21 @@ export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
   updatedAt: number;
 }
 
-export interface KnowledgeSearchInput {
-  query: string;
+export interface KnowledgeFilters {
   module?: string;
   type?: string;
   place?: ResourceRef;
   /** Only passages of an entity of the graph: of the resource it is, and of the sources that state a fact about it. */
   entity?: string;
+  field?: PassageField;
+  person?: string;
+  /** Source time, in epoch milliseconds: inclusive start and exclusive end. */
+  from?: number;
+  to?: number;
+}
+
+export interface KnowledgeSearchInput extends KnowledgeFilters {
+  query: string;
   cursor?: string;
   limit?: number;
 }
@@ -75,6 +97,13 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "file" } }),
   object({ kind: { const: "paragraph" }, start: offset, segmentId: nonempty }, ["kind", "start"]),
   object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset }),
+  object({ kind: { const: "range" }, sheetId: nonempty, startRow: offset, endRow: offset, startColumn: offset, endColumn: offset }),
+  object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
+  object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty }),
+  object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
+  object({ kind: { const: "boardElement" }, elementId: nonempty }),
+  object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
+  object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
   object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty }, ["kind", "conversation"]),
   object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" } }),
@@ -82,12 +111,20 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
 
 export const knowledgePassageSchema = object({
   id: nonempty, resource, anchor: passageAnchorSchema, revision: nonempty, language: nonempty, text: nonempty, updatedAt: offset,
-});
+  field: { enum: passageFields }, people: { type: "array", items: nonempty },
+}, ["id", "resource", "anchor", "revision", "language", "text", "updatedAt"]);
 
 const query = {
   version: 1, module: "knowledge", kind: "query", effect: "none", execution: "inline", idempotent: true,
   requires: { scopes: ["read"] }, channels: ["http", "mcp", "cli", "automation"],
 } as const;
+
+const filters = {
+  module: nonempty, type: nonempty, place: resource, field: { enum: passageFields },
+  person: { ...nonempty, description: "Source-confirmed user ID or email address." }, from: offset, to: offset,
+  entity: { ...nonempty, description: "An entity ID from knowledge.entity.get. Limits results to its resource and supporting sources." },
+};
+const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
 export const knowledgeCapabilities = {
   search: {
@@ -97,8 +134,7 @@ export const knowledgeCapabilities = {
       { act: "spend", resource: "models.use" },
     ],
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
-    input: object({ query: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
-      entity: { ...nonempty, description: "An entity's id, as knowledge.entity.get gives it: only passages of the resource it is and of the sources that state a fact about it." },
+    input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
     output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
   },
@@ -210,7 +246,12 @@ export interface MappingPreview {
   flows?: { id: string; name: string }[];
 }
 
-export interface KnowledgeAnswerInput { question: string; module?: string; type?: string; place?: ResourceRef; limit?: number }
+export interface KnowledgeAnswerInput extends KnowledgeFilters {
+  question: string;
+  limit?: number;
+  /** Limit the answer to these previously displayed passages, subject to the same scope and current revision. */
+  evidence?: { id: string; revision: string }[];
+}
 export interface KnowledgeAnswer {
   /** False when nothing the caller may read answers the question; then there is no answer and no source. */
   found: boolean;
@@ -326,7 +367,7 @@ export const knowledgeGraphCapabilities = {
       { act: "spend", resource: "models.use" },
     ],
     description: "Answers a question from the passages the caller may currently read, with the model the organization chose for knowledge answers, and returns the answer with the passages it was built from, each at its source. It says found false, with no answer, when nothing the caller may read answers the question.",
-    input: object({ question: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
+    input: object({ question: { ...nonempty, maxLength: 2000 }, ...filters, evidence: answerEvidence,
       limit: { type: "integer", minimum: 1, maximum: 20, description: "The most passages handed to the model. Default 8." } }, ["question"]),
     output: object({ found: { type: "boolean" }, answer: { type: "string" }, sources: { type: "array", items: knowledgePassageSchema } }, ["found", "sources"]),
   },

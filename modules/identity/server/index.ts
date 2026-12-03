@@ -36,6 +36,7 @@ import { platformGrantServices, registerPlatformGrants } from "./chat-platform-g
 import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
 import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
 import { recordPrivatePair } from "./chat-private-pairs.ts";
+import { privateConversationWorkers } from "./chat-private-events.ts";
 import { privateRevisionWorker } from "./chat-private-revisions.ts";
 import { chatPlatformReceiver, serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { keptChatConnections } from "./chat-platform-connections.ts";
@@ -254,6 +255,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         // Webhooks and the conversations installed apps reach, as targets people may send to (BR2, BRG-001 to BRG-006).
         const targets = services.find(CHAT_TARGET_REPOSITORY);
         if (targets) {
+          privateConversationWorkers(chat, targets, tasks, sender, reach.inbox);
           const service = chatTargets({ ...chat, rosterKey: () => secretKey(context.config.secretKey, join(context.config.data, "secret.key")), registry: catalog, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), forward: () => services.find(CHAT_FORWARD_DISPATCH) });
           running.capabilities = [...running.capabilities, ...service.capabilities];
           services.provide(CHAT_TARGETS, service.port);

@@ -79,10 +79,10 @@ export function chatPlatforms() {
     },
     get: (platform: string) => entries.get(platform),
     /** What an administrator chooses from: each platform, what it supports and the credentials its connector declares. */
-    list: () => Array.from(entries.values(), ({ platform, supports, connect, keep }) => {
+    list: () => Array.from(entries.values(), ({ platform, supports, connect, keep, conversations }) => {
       const { credentials, installationFrom, privateMessage } = connect();
       return { platform, supports, credentials: credentials.map(({ id, secret }) => ({ id, secret })), ...(installationFrom === undefined ? {} : { installationFrom }),
-        ...(privateMessage ? { privatePairing: true } : {}), ...(keep ? { keptConnection: true } : {}) };
+        ...(privateMessage || conversations?.privateEvents ? { privatePairing: true } : {}), ...(keep ? { keptConnection: true } : {}) };
     }),
   };
 }

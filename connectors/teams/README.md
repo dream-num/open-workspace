@@ -58,8 +58,14 @@ An administrator's agent sets it up by the runbook [`admin-teams`](skills/admin-
 | BR4.1 | The interface's two additions (published keys, a bot named by a credential), the connector, its contract tests with tokens signed by a test key | done |
 | BR4.2 | Registration, identity's reading of the keys and naming of the bot, the Admin labels, the API test against stand-ins for Microsoft | done on SQLite and PostgreSQL |
 | BR4.3 | The review: changes confirmed by their person where the speaker is unsigned, the speaker's membership, the private reply in two steps with a notice where the app is missing, retries, the bearer's origins, the delivery id by conversation, the activity's time, the app's version and Chinese texts | done on SQLite and PostgreSQL |
-| BR4.4 | A Workflows webhook as a send-only target | waits for BR2's targets |
+| BR4.4 | A Workflows webhook as a send-only target | available through the [webhook connector](../chat-webhooks/README.md) |
 | BR4.5 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
+
+## Ordinary posts in a private channel
+
+An administrator enables private channel messages in **Admin → Connections → Chat platforms**, installs the generated Teams package in the intended team, adds the app to the named private channel, and registers its Teams channel link. **Check read access** verifies channel metadata, company membership and message read access. A manager of the receiving OWS space selects that channel under **Automatic forwarding** and chooses **Start receiving**. Members of that space can use the Chat message starter in a personal Flow. The manager can pause the rule and the administrator can revoke the installation's access.
+
+Graph supplies the current roots, replies, edits and explicit deletion timestamps. After each poll, OWS verifies the company roster and reads the specific message again before displaying it with its author. A Graph permission denial or an ambiguous missing message keeps the local copy. Intermediate edits between polls may be absent. The source has no sending permission. Outgoing Workflows webhooks and Bot Framework interactions use their own existing authorization.
 
 ## Rules here
 

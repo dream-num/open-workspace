@@ -138,7 +138,19 @@ export const slackTextLimit = 40_000;
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 export const slackTextLength = (text: string) => [...slackText(text)].length;
 
+/** Pages of authoritative events read from an explicitly paired conversation. Event IDs stay inside the receiver. */
+export interface PrivateConversationEvents {
+  scopes: readonly string[];
+  list(conversation: string, start: number, end: number, cursor?: string): PlatformRequest;
+  read(response: PlatformResponse, conversation: string, installation: string, settings: PlatformCredentials):
+    { events: { id: string; at: number; message: PlatformPrivateMessage; threadName?: string }[]; next?: string } | PlatformFailure;
+  /** Resolve a reply to the actual first message of that thread, where the provider has separate IDs. */
+  root?(conversation: string, thread: string): PlatformRequest;
+  rootOf?(response: PlatformResponse, conversation: string, thread: string): { message?: string } | PlatformFailure;
+}
+
 export interface ChatConversations {
+  privateEvents?: PrivateConversationEvents;
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
@@ -149,7 +161,9 @@ export interface ChatConversations {
     revise(conversation: string, message: string, text?: string): PlatformRequest;
     /** An edit to an already removed copy is final and has no successful delivery receipt. */
     revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
-    history?(conversation: string, thread?: string, cursor?: string): PlatformRequest;
+    /** Read the parent's actual thread before creating a paired provider reply. */
+    thread?: { get(conversation: string, message: string): PlatformRequest; read(response: PlatformResponse, conversation: string, message: string): { thread?: string } | PlatformFailure };
+    history?(conversation: string, thread?: string, cursor?: string, marker?: string): PlatformRequest;
     receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
     /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
     deduplicationMs?: number;
@@ -169,7 +183,7 @@ export interface ChatConversations {
   privateRosterNames?: boolean;
   members?: {
     list(conversation: string, cursor?: string): PlatformRequest;
-    read(response: PlatformResponse): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
+    read(response: PlatformResponse, settings?: PlatformCredentials): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
   };
   /** The platform's name, as people know it. */
   readonly name: string;

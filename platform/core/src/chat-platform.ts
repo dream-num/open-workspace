@@ -174,6 +174,8 @@ export interface ChatPlatformConnector {
   /** Where present, the only origins a request that carries the bearer may be sent to; the caller refuses any other
    * before it adds the bearer. */
   readonly origins?: readonly string[];
+  /** Origins that may receive the separate, administrator-approved private-channel bearer. */
+  readonly privateOrigins?: readonly string[];
   /** Where present, the only origin of `authorize`'s exchange, checked apart from `origins`. */
   readonly exchangeOrigin?: string;
   /** Where the platform's own id of an installation is one of these credentials, its id: the administrator then
@@ -222,7 +224,7 @@ export interface ChatPlatformConnector {
   privateMessage?(delivery: PlatformDelivery): PlatformPrivateMessage | undefined;
   /** Present where no credential is itself the bearer: the request that exchanges those of `sendsWith` for one,
    * or a failure while one of them is missing. Without it the single credential of `sendsWith` is the bearer. */
-  authorize?(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure;
+  authorize?(credentials: PlatformCredentials, profile?: "privateChannel"): PlatformCredentialRequest | PlatformFailure;
   /** Reads the answer to authorize. `revoked` means the credential no longer works, not only the bearer. */
   authorized?(response: PlatformResponse): PlatformBearer;
   /** `credentials` are the installation's credentials that are no secret, for a platform whose call names one of

@@ -1,0 +1,418 @@
+{
+  "profile": "reference",
+  "commit": "8a8c73f72ced6029fa1850820d8dd3618ad70d8c",
+  "seedCommit": "6d93ef4bbfcc8b1f5690d9d82514630c4d41cc63",
+  "date": "2026-12-03T12:39:35.611Z",
+  "host": {
+    "platform": "linux",
+    "release": "6.6.114.1-microsoft-standard-WSL2",
+    "architecture": "x64",
+    "cpu": "Intel(R) Core(TM) i7-14700",
+    "availableCpus": 2,
+    "totalMemoryBytes": 23082590208,
+    "node": "v24.22.3"
+  },
+  "deployment": {
+    "backend": "PostgreSQL lexical search, no embedding provider",
+    "network": "loopback HTTP",
+    "databases": {
+      "version": "PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "passages": 10000000,
+      "database_bytes": "10993352039",
+      "passage_table_and_indexes_bytes": "10724499456",
+      "passage_indexes_bytes": "3847405568",
+      "distinct_term_sequences": 10932,
+      "indexed_source_vocabularies": 10000,
+      "resource_table_and_indexes_bytes": "146096128",
+      "lexical_groups_and_indexes_bytes": "42549248"
+    },
+    "indexes": [
+      {
+        "indexname": "knowledge_lexical_groups_pkey",
+        "indexdef": "CREATE UNIQUE INDEX knowledge_lexical_groups_pkey ON public.knowledge_lexical_groups USING btree (workspace_id, signature)"
+      },
+      {
+        "indexname": "knowledge_lexical_ids",
+        "indexdef": "CREATE INDEX knowledge_lexical_ids ON public.knowledge_passages USING btree (workspace_id, word_signature, id) INCLUDE (field, module, resource_type)"
+      },
+      {
+        "indexname": "knowledge_lexical_terms",
+        "indexdef": "CREATE INDEX knowledge_lexical_terms ON public.knowledge_lexical_groups USING gin (terms)"
+      },
+      {
+        "indexname": "knowledge_passage_fields",
+        "indexdef": "CREATE INDEX knowledge_passage_fields ON public.knowledge_passages USING btree (workspace_id, field, resource_key)"
+      },
+      {
+        "indexname": "knowledge_passages_pkey",
+        "indexdef": "CREATE UNIQUE INDEX knowledge_passages_pkey ON public.knowledge_passages USING btree (workspace_id, id)"
+      },
+      {
+        "indexname": "knowledge_passages_resource",
+        "indexdef": "CREATE INDEX knowledge_passages_resource ON public.knowledge_passages USING btree (workspace_id, resource_key)"
+      },
+      {
+        "indexname": "knowledge_passages_vectors",
+        "indexdef": "CREATE INDEX knowledge_passages_vectors ON public.knowledge_passages USING btree (workspace_id, connection, model, dimensions)"
+      },
+      {
+        "indexname": "knowledge_resource_dates",
+        "indexdef": "CREATE INDEX knowledge_resource_dates ON public.knowledge_resources USING btree (workspace_id, passage_updated_at)"
+      },
+      {
+        "indexname": "knowledge_resources_pkey",
+        "indexdef": "CREATE UNIQUE INDEX knowledge_resources_pkey ON public.knowledge_resources USING btree (workspace_id, resource_key)"
+      },
+      {
+        "indexname": "knowledge_search_versions",
+        "indexdef": "CREATE INDEX knowledge_search_versions ON public.knowledge_resources USING btree (workspace_id, search_version, resource_key)"
+      },
+      {
+        "indexname": "knowledge_source_lexical",
+        "indexdef": "CREATE INDEX knowledge_source_lexical ON public.knowledge_resources USING gin (lexical_terms)"
+      },
+      {
+        "indexname": "knowledge_text_search",
+        "indexdef": "CREATE INDEX knowledge_text_search ON public.knowledge_passages USING gin (to_tsvector('simple'::regconfig, words))"
+      }
+    ]
+  },
+  "corpus": {
+    "documents": 10000,
+    "passagesPerDocument": 1000,
+    "passages": 10000000,
+    "templates": 12,
+    "deniedHighFanout": {
+      "documents": 2500,
+      "passages": 605837
+    },
+    "seedSeconds": 1325
+  },
+  "workload": {
+    "limit": 10,
+    "concurrency": 4,
+    "signedInReaders": 4,
+    "cycles": 20,
+    "distinctFirstQueries": 25,
+    "requestsPerSecond": 82.3
+  },
+  "first": {
+    "samples": 25,
+    "p50Ms": 100.3,
+    "p95Ms": 364.42,
+    "p99Ms": 909.17,
+    "maxMs": 909.17
+  },
+  "overall": {
+    "samples": 500,
+    "p50Ms": 47.27,
+    "p95Ms": 75.26,
+    "p99Ms": 108.72,
+    "maxMs": 117.75
+  },
+  "byQuery": [
+    {
+      "query": "renewal terms",
+      "name": "common two-term",
+      "actor": "reader",
+      "firstMs": 201.23,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 42.44,
+      "p95Ms": 47.41,
+      "p99Ms": 50.73,
+      "maxMs": 50.73
+    },
+    {
+      "query": "indemnification",
+      "name": "selective English",
+      "actor": "audit-reader",
+      "firstMs": 205.37,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 40.61,
+      "p95Ms": 46.24,
+      "p99Ms": 48.16,
+      "maxMs": 48.16
+    },
+    {
+      "query": "合同",
+      "name": "Chinese",
+      "actor": "contracts-reader",
+      "firstMs": 100.3,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 29.05,
+      "p95Ms": 34.24,
+      "p99Ms": 35.24,
+      "maxMs": 35.24
+    },
+    {
+      "query": "sealedmemorandum",
+      "name": "private owner",
+      "actor": "private-owner",
+      "firstMs": 120.52,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 43.53,
+      "p95Ms": 51.28,
+      "p99Ms": 56.5,
+      "maxMs": 56.5
+    },
+    {
+      "query": "契約",
+      "name": "Japanese",
+      "actor": "audit-reader",
+      "firstMs": 84.18,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 34.25,
+      "p95Ms": 43.2,
+      "p99Ms": 47.42,
+      "maxMs": 47.42
+    },
+    {
+      "query": "sealedmemorandum records",
+      "name": "private non-owner",
+      "actor": "reader",
+      "firstMs": 122.51,
+      "expectedHitsOnPage": 0,
+      "samples": 20,
+      "p50Ms": 50.84,
+      "p95Ms": 57.89,
+      "p99Ms": 68.48,
+      "maxMs": 68.48
+    },
+    {
+      "query": "nomatchinginvoice",
+      "name": "absent",
+      "actor": "reader",
+      "firstMs": 25.08,
+      "expectedHitsOnPage": 0,
+      "samples": 20,
+      "p50Ms": 7.83,
+      "p95Ms": 10.49,
+      "p99Ms": 15.4,
+      "maxMs": 15.4
+    },
+    {
+      "query": "shipment",
+      "name": "high-frequency English",
+      "actor": "reader",
+      "firstMs": 193.79,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 52.77,
+      "p95Ms": 66.14,
+      "p99Ms": 72.35,
+      "maxMs": 72.35
+    },
+    {
+      "query": "operations team reviewed",
+      "name": "high-frequency disjunction",
+      "actor": "reader",
+      "firstMs": 364.42,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 56.3,
+      "p95Ms": 74.75,
+      "p99Ms": 77.3,
+      "maxMs": 77.3
+    },
+    {
+      "query": "restricted ledger",
+      "name": "denied high fanout",
+      "actor": "reader",
+      "firstMs": 187.55,
+      "expectedHitsOnPage": 0,
+      "samples": 20,
+      "p50Ms": 94.84,
+      "p95Ms": 115.98,
+      "p99Ms": 117.75,
+      "maxMs": 117.75
+    },
+    {
+      "query": "reconciles balances",
+      "name": "high-fanout owner",
+      "actor": "private-owner",
+      "firstMs": 86.93,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 48.61,
+      "p95Ms": 63.85,
+      "p99Ms": 68.48,
+      "maxMs": 68.48
+    },
+    {
+      "query": "upcoming",
+      "name": "upcoming",
+      "actor": "reader",
+      "firstMs": 99.04,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 54.31,
+      "p95Ms": 63.38,
+      "p99Ms": 70.3,
+      "maxMs": 70.3
+    },
+    {
+      "query": "vendor agreement",
+      "name": "vendor agreement",
+      "actor": "contracts-reader",
+      "firstMs": 102.2,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 61.62,
+      "p95Ms": 75.26,
+      "p99Ms": 76.69,
+      "maxMs": 76.69
+    },
+    {
+      "query": "terms cover",
+      "name": "terms cover",
+      "actor": "audit-reader",
+      "firstMs": 68.75,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 46.09,
+      "p95Ms": 53.03,
+      "p99Ms": 65.49,
+      "maxMs": 65.49
+    },
+    {
+      "query": "renewal upcoming agreement",
+      "name": "renewal upcoming agreement",
+      "actor": "private-owner",
+      "firstMs": 99.74,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 51.15,
+      "p95Ms": 62.2,
+      "p99Ms": 70.92,
+      "maxMs": 70.92
+    },
+    {
+      "query": "cover vendor",
+      "name": "cover vendor",
+      "actor": "reader",
+      "firstMs": 55.98,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 42.13,
+      "p95Ms": 56.03,
+      "p99Ms": 58.29,
+      "maxMs": 58.29
+    },
+    {
+      "query": "agreement terms",
+      "name": "agreement terms",
+      "actor": "contracts-reader",
+      "firstMs": 75.9,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 55.11,
+      "p95Ms": 67.31,
+      "p99Ms": 77.59,
+      "maxMs": 77.59
+    },
+    {
+      "query": "supplier",
+      "name": "supplier",
+      "actor": "reader",
+      "firstMs": 50.43,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 39.82,
+      "p95Ms": 48.69,
+      "p99Ms": 56.56,
+      "maxMs": 56.56
+    },
+    {
+      "query": "component supplier",
+      "name": "component supplier",
+      "actor": "contracts-reader",
+      "firstMs": 63.47,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 52.93,
+      "p95Ms": 63.2,
+      "p99Ms": 66.71,
+      "maxMs": 66.71
+    },
+    {
+      "query": "indemnification applies",
+      "name": "indemnification applies",
+      "actor": "audit-reader",
+      "firstMs": 62.56,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 40.85,
+      "p95Ms": 47.92,
+      "p99Ms": 48.95,
+      "maxMs": 48.95
+    },
+    {
+      "query": "component applies supplier",
+      "name": "component applies supplier",
+      "actor": "private-owner",
+      "firstMs": 85.68,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 51.42,
+      "p95Ms": 59.23,
+      "p99Ms": 59.41,
+      "maxMs": 59.41
+    },
+    {
+      "query": "reviewed",
+      "name": "reviewed",
+      "actor": "reader",
+      "firstMs": 117.9,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 42.83,
+      "p95Ms": 50.52,
+      "p99Ms": 52.38,
+      "maxMs": 52.38
+    },
+    {
+      "query": "operations shipment",
+      "name": "operations shipment",
+      "actor": "contracts-reader",
+      "firstMs": 221.19,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 40.81,
+      "p95Ms": 49.84,
+      "p99Ms": 54.9,
+      "maxMs": 54.9
+    },
+    {
+      "query": "team reviewed",
+      "name": "team reviewed",
+      "actor": "audit-reader",
+      "firstMs": 199.21,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 40.3,
+      "p95Ms": 50.44,
+      "p99Ms": 50.8,
+      "maxMs": 50.8
+    },
+    {
+      "query": "operations team shipment",
+      "name": "operations team shipment",
+      "actor": "private-owner",
+      "firstMs": 909.17,
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 65.35,
+      "p95Ms": 78.12,
+      "p99Ms": 80.96,
+      "maxMs": 80.96
+    }
+  ],
+  "referenceP95UnderOneSecond": true
+}

@@ -1,0 +1,437 @@
+{
+  "fixture": "KNO-050 four-reader PostgreSQL 15.20 reference, 10,000,000 passages",
+  "seedCommit": "6d93ef4bbfcc8b1f5690d9d82514630c4d41cc63",
+  "sourcePlans": {
+    "database": "Same seeded database, already exercised by the HTTP workload",
+    "measurement": "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON), track_io_timing=on. Native planner, no index hints. Observations retain the node types, actual row counts, buffer counts and read time from each run. Both predicates use the benchmark words and the production plain-text tsquery expression.",
+    "baseline": "workspace_id=$1 AND module IS NOT NULL AND (term_counts IS NULL OR lexical_terms @@ query)",
+    "indexed": "UNION ALL of the same workspace and module restriction over term_counts IS NULL and lexical_terms @@ query",
+    "observations": [
+      {
+        "words": [
+          "sealedmemorandum",
+          "records"
+        ],
+        "plan": "current",
+        "executionMs": 103.108,
+        "nodes": [
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 37012,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      },
+      {
+        "words": [
+          "sealedmemorandum",
+          "records"
+        ],
+        "plan": "indexed",
+        "executionMs": 2.17,
+        "nodes": [
+          {
+            "Node Type": "Append",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 625,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 0.664
+          },
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 0,
+            "Shared Hit Blocks": 304,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Heap Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 321,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 0.664
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Index Scan",
+            "Index Name": "knowledge_source_lexical",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 18,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 0.664
+          }
+        ]
+      },
+      {
+        "words": [
+          "sealedmemorandum",
+          "records"
+        ],
+        "plan": "indexed",
+        "executionMs": 1.48,
+        "nodes": [
+          {
+            "Node Type": "Append",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 628,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 0,
+            "Shared Hit Blocks": 304,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Heap Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 324,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Index Scan",
+            "Index Name": "knowledge_source_lexical",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 21,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      },
+      {
+        "words": [
+          "sealedmemorandum",
+          "records"
+        ],
+        "plan": "current",
+        "executionMs": 39.495,
+        "nodes": [
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 834,
+            "Shared Hit Blocks": 37012,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      },
+      {
+        "words": [
+          "restricted",
+          "ledger"
+        ],
+        "plan": "current",
+        "executionMs": 48.445,
+        "nodes": [
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 37012,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      },
+      {
+        "words": [
+          "restricted",
+          "ledger"
+        ],
+        "plan": "indexed",
+        "executionMs": 3.217,
+        "nodes": [
+          {
+            "Node Type": "Append",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 627,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 1.225
+          },
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 0,
+            "Shared Hit Blocks": 304,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Heap Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 323,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 1.225
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Index Scan",
+            "Index Name": "knowledge_source_lexical",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 20,
+            "Shared Read Blocks": 3,
+            "I/O Read Time": 1.225
+          }
+        ]
+      },
+      {
+        "words": [
+          "restricted",
+          "ledger"
+        ],
+        "plan": "indexed",
+        "executionMs": 1.841,
+        "nodes": [
+          {
+            "Node Type": "Append",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 630,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 0,
+            "Shared Hit Blocks": 304,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Heap Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 326,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Bitmap Index Scan",
+            "Index Name": "knowledge_source_lexical",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 23,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      },
+      {
+        "words": [
+          "restricted",
+          "ledger"
+        ],
+        "plan": "current",
+        "executionMs": 43.323,
+        "nodes": [
+          {
+            "Node Type": "Seq Scan",
+            "Relation Name": "knowledge_resources",
+            "Actual Rows": 2500,
+            "Shared Hit Blocks": 37012,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Shared Hit Blocks": 16,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          },
+          {
+            "Node Type": "Function Scan",
+            "Actual Rows": 2,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "I/O Read Time": 0.0
+          }
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "conditions": "The API and PostgreSQL shared logical CPUs 2 and 3. The dedicated PostgreSQL and API processes restarted before each of the three full runs. The host kernel retained its file cache. The shared Windows/WSL host was not exclusively reserved. Per-core busy percentages and kernel pressure were sampled for the complete process, including its startup and oracle preparation.",
+    "restartSamples": [
+      {
+        "commit": "8a8c73f72ced6029fa1850820d8dd3618ad70d8c",
+        "rawReport": "restarted-after-1.json",
+        "sampleIntervalSeconds": 1,
+        "samples": 25,
+        "otherContainerAffinities": [
+          "unrestricted",
+          "unrestricted"
+        ],
+        "cores": {
+          "cpu2": {
+            "medianBusyPercent": 57.6,
+            "maxIoWaitPercent": 6.2
+          },
+          "cpu3": {
+            "medianBusyPercent": 76.5,
+            "maxIoWaitPercent": 5.1
+          }
+        },
+        "peakHostPressureAvg10Percent": {
+          "cpu": 4.89,
+          "io": 2.75,
+          "memory": 0.0
+        }
+      },
+      {
+        "commit": "8a8c73f72ced6029fa1850820d8dd3618ad70d8c",
+        "rawReport": "restarted-after-2.json",
+        "sampleIntervalSeconds": 1,
+        "samples": 23,
+        "otherContainerAffinities": [
+          "unrestricted",
+          "unrestricted"
+        ],
+        "cores": {
+          "cpu2": {
+            "medianBusyPercent": 76.0,
+            "maxIoWaitPercent": 1.0
+          },
+          "cpu3": {
+            "medianBusyPercent": 77.0,
+            "maxIoWaitPercent": 1.0
+          }
+        },
+        "peakHostPressureAvg10Percent": {
+          "cpu": 4.8,
+          "io": 2.39,
+          "memory": 0.0
+        }
+      },
+      {
+        "commit": "dbec3faedf17b61b1f321f88ba5b06a1fbaf8ae7",
+        "rawReport": "restarted-before.json",
+        "sampleIntervalSeconds": 1,
+        "samples": 18,
+        "otherContainerAffinities": [],
+        "cores": {
+          "cpu2": {
+            "medianBusyPercent": 29.4,
+            "maxIoWaitPercent": 0.0
+          },
+          "cpu3": {
+            "medianBusyPercent": 89.45,
+            "maxIoWaitPercent": 1.0
+          }
+        },
+        "peakHostPressureAvg10Percent": {
+          "cpu": 15.15,
+          "io": 1.11,
+          "memory": 0.0
+        }
+      }
+    ]
+  }
+}

@@ -13,6 +13,22 @@ export interface ResourceRef {
   source?: { connection: string; id: string };
 }
 
+/** A specific record identified by an outside read. Its location and display text come from the service. */
+export interface ExternalRecordReference {
+  label: string;
+  recordId?: string;
+  href?: string;
+}
+
+export const externalRecordSchema: JsonSchema = {
+  type: "object", required: ["label"], additionalProperties: false,
+  properties: {
+    label: { type: "string", minLength: 1, maxLength: 300 },
+    recordId: { type: "string", minLength: 1, maxLength: 2048 },
+    href: { type: "string", maxLength: 2048, pattern: "^https://" },
+  },
+};
+
 /** A resource a call works on, and what it does to it. */
 export interface ResourceUse { resource: ResourceRef; action: string }
 

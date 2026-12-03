@@ -46,6 +46,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | AP8.2 | Server registry of installed chat platforms | implemented |
 | BR1 | `CHAT_TARGETS` (`chat-targets.ts`): the port through which Chat's recipient search asks for the outside targets and people a person may send to and their own accounts on platforms; the identity module provides it with BR2 | in review |
+| AX1, AX2, MA2 and MA3 (ports) | The interfaces of [the agent as a call participant](../../docs/design/agent-host.md): `AGENT_DELEGATIONS` and `HOST_ACTS` (`agent-delegations.ts`), `AUDIENCES` (`audiences.ts`) and `CALL_AGENT_LOOPS` with a call's agent session (`call-agents.ts`) | interfaces only: nothing provides them, and the pipeline does not ask them yet |
 | AP4 | The audit record names the task, the operation and the grant items of a call, and for an agent's call the acts, the resource, the refusal's way out and the queued task; the audit answers by task, operation, grant and agent; `noteAudit`; `undo.ts` binds a declared undo to a record; `INSIDE_AGENT_FEED`; an agent account's `pausedAt` (AGP-042, AGP-044) | done: `capabilities.test.ts`, `undo.test.ts`, the audit's contract in `work.testing.ts` on memory and both databases |
 | AP1, step 1 | Validate optional acts and expose grant coverage through `AUTHORIZATION` (AGP-022, AGP-024) | implemented on `wp/ap1-grants` |
 | AP1, step 2 | Serve the consent page's Drive lookup through the existing registry under the person's identity | used by `wp/ap1-grants-acts` |

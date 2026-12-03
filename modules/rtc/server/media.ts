@@ -520,7 +520,10 @@ export function createCallMedia({ repository, configuration, permissions, events
     return repository.atomically(async (store) => {
       const { call, endpoint, participant, binding } = await stand(store, session);
       if (opening && endpoint.state === "reconnecting") {
-        await putTimedEndpoint(store, call, { ...endpoint, state: "connected", seenAt: now() });
+        const grace = (await configuration.value<number>("rtc.reconnectGraceSeconds")) ?? CALL_DEFAULTS.reconnectGraceSeconds;
+        const at = now();
+        if (endpoint.seenAt + grace * 1000 <= at) throw new SignalingFailure("forbidden", "The device's reconnection grace expired.", "stale_session");
+        await putTimedEndpoint(store, call, { ...endpoint, state: "connected", seenAt: at });
         call.revision++;
         await store.putCall(call);
         await events.publish(session.context, "rtc.endpoint.changed", { call: call.id, participant: participant.id, endpoint: endpoint.id, state: "connected", reason: "returned" }, { subject: call.id });

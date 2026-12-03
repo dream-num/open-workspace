@@ -197,6 +197,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await eventually(() => rtc.openMediaObjects("default", call.id), (open) => open.length === 0, "the rows closed");
   });
 
+  test(`${engine}: a late signaling handshake cannot resume between expiry and the next lease sweep (RAT-17)`, async t => {
+    const { who, start, enter, http, rtc, port, eventually } = await network(t, engine, {
+      WORKSPACE_RTC_RECONNECT_GRACE_SECONDS: "1", WORKSPACE_RTC_MEDIA_LEASE_SECONDS: "60",
+    });
+    const { call } = await start(["ada", "bob"]);
+    await enter(who.ada, call.id);
+    const bob = await enter(who.bob, call.id);
+    bob.client.socket.close();
+    const lost = await eventually(() => rtc.endpoint("default", bob.endpoint), row => row?.state === "reconnecting", "the original connection closed");
+    const rejoin = await http<JoinAnswer>("rtc.call.join", { call: call.id, endpoint: bob.endpoint }, who.bob);
+    const late = await signalingClient(t, port, who.bob, { callId: call.id, endpointId: bob.endpoint, mediaEpoch: rejoin.call.mediaEpoch });
+    await wait(Math.max(0, lost!.seenAt + 1050 - Date.now()));
+    assert.equal((await rtc.endpoint("default", bob.endpoint))?.state, "reconnecting", "the periodic expiry job has not swept this device");
+    const answer = await late.request("session.open", { grant: rejoin.grant!, resume: true });
+    assert.equal(answer.error?.reason, "stale_session");
+    assert.equal((await rtc.endpoint("default", bob.endpoint))?.state, "reconnecting");
+  });
+
   test(`${engine}: a dropped connection is shown as reconnecting, a return keeps the participant, and a lost room is placed again (RAT-17)`, async (t) => {
     const { app, media, who, http, start, enter, connect, eventually, events, rtc } = await network(t, engine, { WORKSPACE_RTC_RECONNECT_GRACE_SECONDS: "4" });
     const { call } = await start(["ada", "bob"]);

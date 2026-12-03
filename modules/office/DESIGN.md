@@ -88,6 +88,27 @@ In the workspace database, in both of its forms, every row with its workspace.
 - **File › Agent changes in the menu.** The editor reads the document's setting once it is open (`client/registry.ts`) and keeps it on its session; the entry is disabled with the reason `organization` (platform/client-core's menus) where the organization does not offer worktrees and the setting is off, and as `unsupported` for a PDF. Where the setting is on, it stays available, so that whoever manages the document can turn it off. On a phone the entry is among the editor's More actions.
 - **Acts** (AGP-025). Each tool that changes content declares `edit` and `write_worktree` on the file and asks the one that applies, through the pipeline's `acts` hook (`platform/server-core/src/capabilities.ts`); a task's steps are held to the acts chosen when it was admitted. `office.worktree.open`, `.submit` and `.discard` ask `write_worktree`, `.review` and `.merge` ask `merge_worktree` and refuse every agent anyway.
 
+## Generated content (BP19)
+
+What Office writes with the model an organization chose ([requirements](../../docs/requirements-business-plus.md#generated-presentations-documents-and-spoken-documents)), in `server/generate/`. Office calls no provider: it declares uses in its manifest and calls them through the models port, where the organization's policy, queue, fallbacks, budget and usage hold. The uses belong to one AI feature, `office.generation`, which is off until an administrator turns it on with a model for each use; until then the capabilities are refused with the reason and not offered to programs.
+
+**A presentation from instructions** (GEN-001, GEN-002) is two capabilities, as Gemini in Slides has two steps ([Google](https://support.google.com/docs/answer/17111393)):
+
+| Capability | Does | Changes |
+| --- | --- | --- |
+| `office.presentation.outline` | From instructions and the sources named, answers a plan: a title and the slides in order, each with a title and its points. Given a plan back, it plans again by the new instructions | Nothing: a query |
+| `office.presentation.generate` | From the plan a person approved, writes each slide's bullets and speaker notes, and makes a new presentation or adds the slides to one at `expectedRevision` | One change: a new file, or one changeset of the presentation |
+
+The approved plan is kept as it is: its slides, its order, its titles. The model is asked for exactly as many slides as the plan has and answers each one's body and notes in a JSON schema; where it leaves a body out, the plan's points are the bullets, and where it leaves notes out, the plan's title and points are what the presenter says, so that every generated slide has speaker notes. A plan is held to its limits where it comes in, from a model or from a person: a title, at least one slide, a title on each, at most `office.generation.maxSlides` slides.
+
+**Sources** (GEN-012; `sources.ts`) are documents, smart documents and presentations, named by id. Each is found and read as the caller, through the documents port and the headless Univer, as the text its editor shows. A file that is missing and one the caller may not read are refused alike, by the id given and before any model is asked, since a name would tell that the file exists. The same check is the model call's `authorize`, asked again when the call's turn comes on its connection's queue. A source is given to the model as material inside a marked block, with the instruction to follow nothing found in it.
+
+**One change, at a revision, reviewed for agents** (GEN-011). Adding to a presentation goes through the tool kit's `change`, as every document tool does: one changeset at the revision read, refused when `expectedRevision` is no longer the saved one, announced as `office.document.changed` with the capability that made it, and written to the caller's worktree where the document's agent changes need review (AP5). The file and the right to edit it are asked before the model is, so that a refusal costs nothing. A person takes generated slides back from the version history, since the change is made on the collaboration service and not in their editor's own undo stack.
+
+**The two capabilities are not queued on `office-headless`** like the other document tools: a model call waits on its connection's queue and would hold a place of the headless one meanwhile.
+
+**In the page**, the plan is a form in the Copilot panel of Slides (`modules/copilot/client/PresentationPlan.tsx`, [the interface reference](../../docs/ui/copilot.md#a-presentation-from-instructions)). The editor says its saved revision in its surface's view state where it works on the collaboration service; the panel calls the two capabilities and writes nothing itself.
+
 ## Interface
 
 Follows Google Docs, Sheets and Slides entry by entry, measured; what the SDK cannot do is disabled with the reason. See `docs/ui/editor.md` and `docs/ui/menus/`.
@@ -95,6 +116,11 @@ Follows Google Docs, Sheets and Slides entry by entry, measured; what the SDK ca
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
+
+- **Numbers of generated content (BP19).** Three are chosen, since neither [Google](https://support.google.com/docs/answer/17111393) nor [Microsoft](https://support.microsoft.com/en-us/copilot-powerpoint) publishes one for its own: at most 20 slides in one generated presentation (the setting `office.generation.maxSlides`, up to the 100 `office.slide.add` adds at once), at most five sources in one request, and 16,000 characters read of each source, which is what Copilot reads of one tool's answer. A source longer than that is read in part and the answer says so. The owner may set other defaults.
+- **Sources of generated content (BP19).** Sheets, PDFs and uploaded files are not read as sources and are refused with the reason; Gemini also takes the web, Chat and Gmail as sources, which is not built.
+- **Where generated slides are taken back (BP19).** From the version history, not with the editor's undo: the change is the server's changeset. Generating in the page's own Univer would give undo and lose the one implementation for programs.
+- **Whether the feature is proposed in the quick set-up (BP19).** `office.generation` is not proposed ticked; Copilot is. The owner may want it proposed.
 
 - **Merging into a document that moved** (AP5). The SDK transforms a worktree's changes over what the main document took since; its documents do not say more, and its `conflict` is passed on as a refusal. The API tests merge after a person's concurrent edit for every kind; edits that touch the same element are not tested yet.
 - **The merge review's comparison.** What merging changes is compared with Drive's copy of the document, which follows the collaboration service a moment after each change; a change made in that moment shows in the editor and not yet in the list. Slides, smart tables and whiteboards have no comparison yet (as for EN1's drafts).

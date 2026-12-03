@@ -17,7 +17,7 @@ Open Workspace {{version}}.
 - `doc`, a paged document: `text` gives its first paragraphs, one per line; a line that starts with `#` is a heading.
 - `smartdoc`, a pageless document: `text` is Markdown (headings, lists, tables, links, quotes, code).
 - `sheet`, a spreadsheet: `rows` gives its first rows (see the skill `sheets`).
-- `slide`, a presentation. Add slides with `capability:office.slide.add`, giving each slide a title, body and optional speaker notes. Read their IDs with `capability:office.slide.read` and edit an existing slide with `capability:office.slide.change`.
+- `slide`, a presentation. Add slides with `capability:office.slide.add`, giving each slide a title, body and optional speaker notes. Read their IDs with `capability:office.slide.read` and edit an existing slide with `capability:office.slide.change`. Where the organization turned Generated presentations on, `capability:office.presentation.outline` plans a presentation from the person's instructions and the source documents they name, and `capability:office.presentation.generate` makes the slides of a plan they approved, each with speaker notes: show the person the plan and wait for their yes before the second call.
 - `base`, a smart table. Inspect its tables and fields with `capability:office.base.read`. Change fields with `capability:office.base.reshape` and records with `capability:office.base.write`.
 - `board`, a whiteboard. Add sticky notes, shapes, text and connectors with `capability:office.board.add`. A connector's `from` and `to` can refer to the keys of earlier items in the same call. Use the element IDs from `capability:office.board.read` to change text, placement, size or color with `capability:office.board.change`.
 

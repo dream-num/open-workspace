@@ -8,14 +8,16 @@ import type { IndexCandidate, IndexQuery, KnowledgeRepository, SearchCheckpoint 
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const unavailable = () => new WorkspaceError("unavailable", "The configured OpenSearch index is unavailable. Check its connection in Admin.", { retryable: true });
-interface Binding { termKey: Buffer; address: string; target: string; index: string; region?: string; user?: string; password?: string }
+interface Binding { termKey: Buffer; address: string; target: string; stamp: string; requireEnabled: boolean; index: string; region?: string; user?: string }
 type Hit = { _id: string; _source: { revision: string }; sort: [number, string] };
 
 export function openSearch(store: KnowledgeRepository, configuration: ConfigurationService, key: () => Buffer, active: (workspace: string) => Promise<boolean>, policy?: RegionPolicyService) {
   async function binding(workspace: string, requireEnabled: boolean): Promise<Binding | undefined> {
     const at = { organization: workspace };
-    if (requireEnabled && (!(await configuration.value<boolean>(backendKeys.enabled, at)) || !await active(workspace))) return;
+    if (requireEnabled && !await configuration.value<boolean>(backendKeys.enabled, at)) return;
+    if (!await active(workspace)) return;
     const settings = await configuration.snapshot(at);
+    if (requireEnabled && !(await settings.resolve(backendKeys.enabled, at)).value) return;
     const input = (await settings.resolve(backendKeys.address, at)).value;
     if (!input || typeof input !== "string") return;
     const url = URL.parse(input);
@@ -23,12 +25,13 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     const address = url.href.replace(/\/+$/, "");
     const region = (await settings.resolve(backendKeys.region, at)).value as string | undefined;
     const user = (await settings.resolve(backendKeys.user, at)).value as string | undefined;
-    const password = await configuration.secret(backendKeys.password, at);
-    if (password && url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
+    const hasCredential = (await settings.resolve(backendKeys.password, at)).set;
+    if (hasCredential && url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
+    const versions = await Promise.all(Object.values(backendKeys).map(async name => (await settings.stored(name, "organization", at)).version));
     const signingKey = key();
     const index = "ows-knowledge-" + createHmac("sha256", signingKey).update(workspace).digest("hex").slice(0, 32);
     const termKey = createHmac("sha256", signingKey).update("knowledge:words:" + workspace).digest();
-    return { termKey, address, target: digest(JSON.stringify([address, index, region, user])), index, region, user, password };
+    return { termKey, address, target: digest(JSON.stringify([address, index, region, user])), stamp: versions.join(","), requireEnabled, index, region, user };
   }
   policy?.declareProviders("knowledge", async workspace => {
     const address = await configuration.value<string>(backendKeys.address, { organization: workspace });
@@ -37,6 +40,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     return [{ id: "knowledge.opensearch", name: "OpenSearch", kind: "search", region, stores: true, processes: true }];
   });
   async function request(b: Binding, ctx: ExecutionContext, method: string, path: string, body?: string, contentType = "application/json") {
+    const password = await configuration.secret(backendKeys.password, { organization: ctx.workspace });
     const destination = new URL(b.address).hostname;
     const target = { service: "knowledge.opensearch", region: b.region, destination };
     await policy?.check(ctx, "send", target);
@@ -46,8 +50,11 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
       if (!b.region && (await policy?.decide(ctx, action, target))?.limited) throw new WorkspaceError("forbidden", "Declare the search cluster region before using a restricted destination.");
       await policy?.check(ctx, action, target);
     }
+    // Secret resolution and policy checks can span a settings change. Reset versions survive, including a switch away and back.
+    const current = await binding(ctx.workspace, b.requireEnabled);
+    if (current?.target !== b.target || current.stamp !== b.stamp) throw unavailable();
     const headers: Record<string, string> = { "content-type": contentType };
-    if (b.password) headers.authorization = b.user ? "Basic " + Buffer.from(b.user + ":" + b.password).toString("base64") : "Bearer " + b.password;
+    if (password) headers.authorization = b.user ? "Basic " + Buffer.from(b.user + ":" + password).toString("base64") : "Bearer " + password;
     try { return await fetch(b.address + path, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(7000) }); }
     catch { throw unavailable(); }
   }
@@ -163,7 +170,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
         }
         if (page.length < query.limit || candidates.length === query.limit) break;
       }
-      if ((await binding(ctx.workspace, true))?.target !== b.target || (await store.searchChanges(ctx.workspace, checkpoint, 1)).length) throw unavailable();
+      if ((await binding(ctx.workspace, true))?.stamp !== b.stamp || (await store.searchChanges(ctx.workspace, checkpoint, 1)).length) throw unavailable();
       return candidates;
     };
     return { id: b.target, rank };

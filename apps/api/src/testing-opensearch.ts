@@ -5,10 +5,10 @@ import { createServer as httpServer } from "node:http";
 interface Entry { pid: string; words: string; resource?: string; version?: number; revision?: string; module?: string; type?: string }
 
 /** An isolated OpenSearch HTTP protocol fixture. It records requests without retaining credentials. */
-export async function searchCluster() {
+export async function searchCluster(credential = "fixture-search-key") {
   const docs = new Map<string, Entry>(), received: { method: string; path: string; body: string }[] = [];
   let exists = false, offline = false;
-  let pause: (() => Promise<void>) | undefined;
+  let pause: { step: "rank" | "root"; wait(): Promise<void> } | undefined;
   const server = httpServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture"), path = url.pathname.split("/").filter(Boolean);
     const chunks: Buffer[] = [];
@@ -17,8 +17,11 @@ export async function searchCluster() {
     received.push({ method: req.method!, path: url.pathname, body });
     const send = (status: number, result: unknown = {}) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(result)); };
     if (offline) return send(503);
-    if (req.headers.authorization !== "Bearer fixture-search-key") return send(401);
-    if (!path.length) return send(200, { version: { distribution: "opensearch" } });
+    if (req.headers.authorization !== "Bearer " + credential) return send(401);
+    if (!path.length) {
+      if (pause?.step === "root") await pause.wait();
+      return send(200, { version: { distribution: "opensearch" } });
+    }
     if (path.length === 1 && req.method === "PUT") { exists = true; return send(200); }
     if (!exists) return send(404);
     if (req.method === "HEAD") return send(200);
@@ -42,7 +45,7 @@ export async function searchCluster() {
     }
     if (path[1] === "_search") {
       if (query.term) return send(200, { hits: { hits: docs.has(query.term.pid) ? [{ _id: query.term.pid }] : [] } });
-      await pause?.();
+      if (pause?.step === "rank") await pause.wait();
       const { size, search_after: after } = JSON.parse(body);
       const words = String(query.bool.must[0].match.words).split(" ");
       const selections = [...docs.values()].filter(entry => query.bool.filter.every((filter: { term: Partial<Entry> }) =>
@@ -56,10 +59,12 @@ export async function searchCluster() {
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   return { docs, received, url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, online: (value: boolean) => { offline = !value; },
-    holdRank() {
-      const started = Promise.withResolvers<void>(), released = Promise.withResolvers<void>();
-      pause = async () => { started.resolve(); await released.promise; };
-      return { started: started.promise, release: () => { pause = undefined; released.resolve(); } };
+    hold(step: "rank" | "root") {
+      let begin!: () => void, resume!: () => void;
+      const started = new Promise<void>(resolve => { begin = resolve; });
+      const released = new Promise<void>(resolve => { resume = resolve; });
+      pause = { step, async wait() { begin(); await released; } };
+      return { started, release: () => { pause = undefined; resume(); } };
     },
     async close() { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } };
 }

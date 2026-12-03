@@ -714,7 +714,7 @@ export default {
   "identity.platformTarget.sourceTitle": "私有空间事件来源",
   "identity.platformTarget.writeTitle": "向此私有频道发送消息",
   "identity.platformTarget.write.off": "可单独接收频道消息。为此频道开启机器人发信后，OWS 空间管理员可以创建双向文本规则。",
-  "identity.platformTarget.write.waiting": "在此 Teams 私有频道中新建主帖，提及已安装的机器人，然后粘贴下面的命令。命令在 15 分钟后到期。",
+  "identity.platformTarget.write.waiting": "在 {platform} 的此私有频道中新建主帖，提及已安装的机器人，然后粘贴下面的命令。命令在 15 分钟后到期。",
   "identity.platformTarget.write.received": "已收到机器人活动。核对频道中的原帖并发送一条测试消息后，即可启用此路线。",
   "identity.platformTarget.write.checking": "系统已尝试发送测试消息。可以再次检查回执，结果未知时不会重复发送。",
   "identity.platformTarget.write.ready": "已在此私有频道验证该机器人发出的测试消息。OWS 空间管理员创建规则时可以开启双向文本同步。",

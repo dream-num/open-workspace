@@ -706,7 +706,7 @@ export default {
   "identity.platformTarget.sourceTitle": "Private space event source",
   "identity.platformTarget.writeTitle": "Sending to this private channel",
   "identity.platformTarget.write.off": "Receiving can run on its own. Enable Bot sending for this channel to let space managers create two-way text rules.",
-  "identity.platformTarget.write.waiting": "In Teams, start a new top-level post in this private channel. Mention the installed bot, then paste this command. The command expires in 15 minutes.",
+  "identity.platformTarget.write.waiting": "In {platform}, start a new top-level post in this private channel. Mention the installed bot, then paste this command. The command expires in 15 minutes.",
   "identity.platformTarget.write.received": "A Bot activity arrived. Verify it against the original channel post and send one test message to enable this route.",
   "identity.platformTarget.write.checking": "The test was attempted. Check its receipt again. OWS sends no additional copy while the outcome is unknown.",
   "identity.platformTarget.write.ready": "The bot’s test post was verified in this private channel. An OWS space manager can now enable two-way text when creating a rule.",

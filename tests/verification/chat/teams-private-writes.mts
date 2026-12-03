@@ -90,7 +90,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await rules.getByRole("combobox", { name: "Forward new messages to" }).fill("RSC review board");
       await rules.getByRole("option").filter({ hasText: "RSC review board" }).click();
       await rules.getByRole("checkbox", { name: /Bring new text/ }).check();
-      const sending = rules.getByRole("checkbox", { name: /Also send new text and replies/ });
+      const sending = rules.getByRole("checkbox", { name: /Also send new text and replies.*RSC review board/ });
       await expect(sending).not.toBeChecked(); await sending.check();
       await rules.getByRole("button", { name: "Enable forwarding" }).click();
       await expect(rules.getByText(/Two-way text between Joint design review/)).toBeVisible();

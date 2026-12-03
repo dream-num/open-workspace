@@ -302,7 +302,7 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   return <>
     <h1>{name}</h1>
     {target.writeStatus && <section className="ad-card"><h2>{t("identity.platformTarget.writeTitle")}</h2>
-      <p role="status">{t(`identity.platformTarget.write.${target.writeStatus.state}`)}</p>
+      <p role="status">{t(`identity.platformTarget.write.${target.writeStatus.state}`, { platform: target.display.platform })}</p>
       {target.writeStatus.challenge && <p><code>{target.writeStatus.challenge}</code></p>}
       {["off", "expired"].includes(target.writeStatus.state) ? <button className="ad-button" disabled={busy} onClick={() => void write("begin")}>{t("identity.platformTarget.writeBegin")}</button> :
         <div className="id-actions">{target.writeStatus.state !== "ready" && <button key={target.writeStatus.state} className="ad-button" disabled={busy}

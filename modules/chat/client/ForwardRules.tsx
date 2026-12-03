@@ -175,7 +175,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
         {selection?.person.target?.privatePairing && selection.person.target.connection === "app" &&
           <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => { setIncoming(event.currentTarget.checked); if (!event.currentTarget.checked) setSendBoth(false); }}/>
             {t(incomingOnly || pairedTarget ? "chat.rules.receiveOnly" : "chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
-        {pairedTarget && selection?.person.target?.can.post && incoming && <label className="ch-label"><input type="checkbox" disabled={busy} checked={sendBoth} onChange={event => setSendBoth(event.currentTarget.checked)}/>{t("chat.rules.sendPaired")}</label>}
+        {pairedTarget && selection?.person.target?.can.post && incoming && <label className="ch-label"><input type="checkbox" disabled={busy} checked={sendBoth} onChange={event => setSendBoth(event.currentTarget.checked)}/>{t("chat.rules.sendPaired", { target: selection.person.name })}</label>}
         {selection && !incomingOnly && <section aria-label={t("chat.rules.preview")}>
           <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>

@@ -1,0 +1,11 @@
+.ad-https { max-width: 828px; }
+.ad-https-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; border: 1px solid #dadce0; padding: 16px 20px 20px; border-radius: 12px; }
+.ad-https-fields legend, .ad-https h3 { font: 500 16px/24px var(--ph-heading); }
+.ad-https-fields .ad-field { max-width: none; min-width: 0; }
+.ad-https-fields .ad-hint, .ad-https-fields .ad-button { grid-column: 1 / -1; }
+.ad-https-fields .ad-hint { margin: 0; }
+.ad-https-fields .ad-button { justify-self: start; }
+.ad-https > section { margin-top: 24px; }
+.ad-https > section > .ad-button { margin: 4px 4px 4px 0; }
+.ad-https code { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .ad-https-fields { grid-template-columns: 1fr; } }

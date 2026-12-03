@@ -17,6 +17,7 @@ export const reportPages: AdminPage[] = [
   // leaves, above the outbound module's settings, and the notices administrators send.
   { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, Page: lazy(() => import("./mail-sending")) },
   { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
+  { id: "console.https", section: "account", name: "Public HTTPS", messages: "admin", order: 44, deployment: true, Page: lazy(() => import("./public-https")) },
   // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
   { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },
   // Operations the customer's IT runs alone (EN3): the last restore with its release, and the journal; why someone can or cannot.

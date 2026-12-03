@@ -20,6 +20,16 @@ You can install and run the workspace without a model.
 
 Shared storage works on a single server. Several servers sharing one workspace still require collaboration across servers.
 
+## Public HTTPS and private device enrollment
+
+In **Admin › Account › HTTPS and device trust**, a deployment administrator can request a certificate for one public domain on a single-machine installation with an accounts-based API and collaboration service on `127.0.0.1`. Choose a separate public TCP port, the ACME account email and DNS provider. Cloudflare uses a zone-scoped token with DNS Edit and Zone Read. AliDNS uses an access key ID and secret authorized for the relevant zone. Saving seals the credential on this installation. A different domain, provider or account requires a new credential. After first production issuance, the panel indicates when to restart the workspace service so its sign-in origin, MCP address and live updates use the confirmed public URL. Register the new callback with any external identity provider first. A subsequent host-level override takes precedence. Point the domain and the external port mapping at this host, and allow that TCP port through the firewall. The Calls page reports the signed media node's actual UDP/TCP ports.
+
+**Test DNS challenge** uses Let's Encrypt staging. **Issue or renew certificate** confirms the domain and public port before using production and enabling the public listener. The page shows the result, served leaf fingerprint and expiry. While a production certificate is active, the host checks for renewal twice a day and within 30 days of expiry. A failed challenge, chain or replacement leaves the previous valid listener and bundle available. **Disable public HTTPS** closes the managed listener, stops renewal and forgets the saved DNS provider credential. A cluster gateway can continue to use its host-managed `WORKSPACE_GATEWAY_TLS_CERT` and `WORKSPACE_GATEWAY_TLS_KEY`.
+
+The optional [lego v4.32.0 client](https://github.com/go-acme/lego/releases/tag/v4.32.0) is MIT-licensed. On first use the host downloads the pinned release for Windows, Linux or macOS on x64 or ARM64, verifies its SHA-256 and extracts the executable and license using the host's tar utility. The Linux x64 compressed archive is 19,895,185 bytes. Staging and production accounts and keys are separate. The application retains sanitized outcomes and never displays the provider credential. [Cloudflare credential requirements](https://go-acme.github.io/lego/dns/cloudflare/) and [AliDNS credential requirements](https://go-acme.github.io/lego/dns/alidns/) describe provider setup.
+
+For a privately enrolled installation, select **Private device enrollment** on the same page. Choose the public certificate or Apple profile. **Create enrollment QR code** issues one download on the enrolled private IPv4 address for five minutes. Generating another code cancels the previous one. On the receiving device compare the displayed SHA-256 fingerprint with the downloaded public root, then complete its normal OS trust flow. The native installer prepares the private IP and its restricted issuer as described below.
+
 ## HTTPS on a private IPv4 address
 
 Use the address assigned to this machine on the local network. The following example uses a separate installation data directory. Choose the same directory for every command.

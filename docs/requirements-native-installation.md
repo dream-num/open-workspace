@@ -46,3 +46,5 @@ On 2026-11-29 an administrator installed the exported system profile in macOS 26
 ## Open for release
 
 The owner identifies the operating-system versions and architectures to support, signing identities for public packages, and the first DNS provider or existing delegation to qualify. Until an artifact has passed NIT-01 on its target and trust has passed NIT-02, that target remains unqualified. The browser diagnostic can be delivered independently.
+
+The BP1-002/BP1-003 [operator workflow](guides/installation.md#public-https-and-private-device-enrollment) uses sealed DNS credentials and distinct staging/production state. The [listener qualification](../platform/server-core/src/tls/public.test.ts) exercises live TLS, scheduled renewal, recovery from issuance failure and disabling through a controlled issuer. Deployment acceptance uses the UI with the operator’s DNS zone and enrolls a physical device.

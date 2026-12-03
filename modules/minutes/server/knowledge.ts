@@ -5,6 +5,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ArtifactPermissions, MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ExtractionPoint, IndexedSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
@@ -16,13 +17,13 @@ const ref = (workspace: string, id: string): ResourceRef => ({ workspace, type, 
 export function minutesPassages(store: MeetingSummaryRepository, reader: MeetingTranscriptSource, permissions: ArtifactPermissions,
   members: Memberships, tasks: Tasks, enabled: (workspace: string) => Promise<boolean>, registry: CapabilityRegistry,
   expertise: (workspace: string) => Promise<boolean | undefined>, followThrough: IndexedSource["followThrough"]): IndexedSource {
-  async function current(row: MeetingSummaryRecord, context: ExecutionContext) {
+  async function current(row: MeetingSummaryRecord, context: ExecutionContext, mode?: "candidate") {
     if (row.state !== "ready" || !await enabled(context.workspace)) return;
     try {
-      if ((context.actor.agent || context.delegation) && (await registry.check("minutes.summary.get", { summary: row.id }, context)).refusal) return;
       await permissions.artifact(context, ref(row.workspace, row.id), "minutes.read");
       const { transcript } = await reader.read(context, row.transcriptRef.id);
-      if (transcript.state === "ready" && transcript.revision === row.sourceRevision) return transcript;
+      if (transcript.state === "ready" && transcript.revision === row.sourceRevision &&
+        (!needsProductGrant(context) || await registry.admitRead("minutes.summary.get", { summary: row.id }, context, mode))) return transcript;
     } catch (error) {
       if (!isWorkspaceError(error) || !["not_found", "forbidden", "conflict", "not_enabled", "unauthorized"].includes(error.code)) throw error;
     }
@@ -91,12 +92,12 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
       }
       return { resource, places: [meeting], passages, confirmedSpeech, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, points } };
     },
-    async readableRevisions(context, resources) {
+    async readableRevisions(context, resources, mode) {
       const readable = new Map<string, string | undefined>();
       for (const resource of resources) {
         if (resource.type !== type || resource.workspace !== context.workspace || resource.source || readable.has(resource.id)) continue;
         const row = await store.get(context.workspace, resource.id);
-        readable.set(resource.id, row && await current(row, context) ? revision(row) : undefined);
+        readable.set(resource.id, row && await current(row, context, mode) ? revision(row) : undefined);
       }
       return resources.map(resource => resource.type === type && resource.workspace === context.workspace && !resource.source ? readable.get(resource.id) : undefined);
     },

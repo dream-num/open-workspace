@@ -97,12 +97,61 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, program.headers);
   assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
   assert.ok((JSON.parse(tool.body.result.content[0].text) as KnowledgeSearchPage).passages.some(p => p.id === letter.id));
-  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read",
-    items: [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")] });
+  const knowledgeItems = [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")];
+  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read", items: knowledgeItems });
   const narrow = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, restricted.headers);
   assert.ok(!narrow.body.result?.isError, JSON.stringify(narrow.body));
   assert.deepEqual(JSON.parse(narrow.body.result.content[0].text).passages, []);
   await denied(letter, restricted.headers);
+  const filePassage = combined.find(hit => hit.resource.id === contract.id)!;
+  const messagePassage = combined.find(hit => hit.resource.id === post.id)!;
+  const onResource = (hit: KnowledgePassage) => ({ ...kindGrant(hit.resource.type, "read"), resource: { kind: hit.resource.type, id: hit.resource.id } });
+  const sourceApp = await api.app("Read one file and message", ada, { scope: "read", items: [...knowledgeItems, onResource(filePassage), onResource(messagePassage)] });
+  for (const [module, hit] of [["drive", filePassage], ["chat", messagePassage]] as const) {
+    assert.deepEqual(await find(word, { module }, restricted.headers), []);
+    await denied(hit, restricted.headers);
+    assert.ok((await find(word, { module }, sourceApp.headers)).some(entry => entry.id === hit.id));
+    assert.deepEqual(await ok("knowledge.passage.get", { id: hit.id }, sourceApp.headers), hit);
+  }
+  const sibling = await ok("chat.message.send", { conversation: space.id, text: "Another " + word + " outside the approved message" });
+  await t.waitFor(async () => assert.ok((await find("another", { module: "chat" })).some(entry => entry.resource.id === sibling.id)));
+  assert.deepEqual(await find("another", { module: "chat" }, sourceApp.headers), []);
+  const readOnce = (name: string, hits: KnowledgePassage[]) => {
+    const items = [...knowledgeItems, ...hits.map(onResource)];
+    return api.app(name, ada, { scope: "read", items }, undefined, undefined,
+      { selected: items.map((_, index) => ({ index, duration: index >= knowledgeItems.length ? "once" : "P7D" })) });
+  };
+  const singleRead = await readOnce("Read this file once", [filePassage]);
+  // The mixed-source search rechecks its indexed result. Both checks belong to the same read of this particular file.
+  assert.ok((await find(word, {}, singleRead.headers)).some(entry => entry.id === filePassage.id));
+  await denied(filePassage, singleRead.headers);
+  assert.equal((await api.capability("drive.file.read", { id: contract.id }, singleRead.headers)).status, 403);
+  const [siblingPassage] = await find("another", { module: "chat" });
+  const separateReads = await readOnce("Read two messages once", [messagePassage, siblingPassage]);
+  const [firstMessage] = await find(word, { module: "chat", limit: 1 }, separateReads.headers);
+  const remaining = firstMessage.id === messagePassage.id ? siblingPassage : messagePassage;
+  await denied(firstMessage, separateReads.headers);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: remaining.id }, separateReads.headers), remaining, "the page's lookahead did not spend this grant");
+  await denied(remaining, separateReads.headers);
+  await ok("workspace.module.turn", { module: "chat", on: false }, admin);
+  for (const who of [ada, sourceApp.headers]) {
+    assert.deepEqual(await find(word, { module: "chat" }, who), []);
+    await denied(messagePassage, who);
+    assert.deepEqual(await ok("knowledge.passage.get", { id: filePassage.id }, who), filePassage);
+  }
+  await ok("workspace.module.turn", { module: "chat", on: true }, admin);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: messagePassage.id }, sourceApp.headers), messagePassage);
+  const team = await ok("drive.drive.create", { name: "Research" });
+  await ok("drive.drive.member.add", { id: team.id, userId: "bob", role: "viewer" });
+  const teamFile = await ok("office.document.create", { kind: "doc", folder: team.id, name: "Shared research notes", text: "Pinaceaereview is scheduled." });
+  await t.waitFor(async () => assert.ok((await find("Pinaceaereview", { module: "drive" }, bob)).length));
+  const [teamPassage] = await find("Pinaceaereview", { module: "drive" }, bob);
+  const viewerApp = await api.app("Read the research notes", bob, { scope: "read", items: [...knowledgeItems, onResource(teamPassage)] });
+  assert.deepEqual(await ok("knowledge.passage.get", { id: teamPassage.id }, viewerApp.headers), teamPassage);
+  await ok("drive.drive.update", { id: team.id, settings: { allowViewerCopies: false }, expectedVersion: 0 });
+  assert.equal((await api.capability("drive.file.read", { id: teamFile.id }, viewerApp.headers)).status, 403);
+  await denied(teamPassage, viewerApp.headers);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: teamPassage.id }, bob), teamPassage);
   const bobBox = "bob@openworkspace.test", blind = "grace@openworkspace.test";
   await ok("mail.admin.binding.set", { user: "bob", address: bobBox, bound: true }, admin);
   await ok("mail.message.send", { mailbox, to: [bobBox], bcc: [blind], subject: "Alderhandoff", text: "Review the renewal on Thursday." });

@@ -7,6 +7,11 @@ import type { CapabilityRegistry } from "./capabilities.ts";
 import type { AccountAddresses, Memberships } from "./memberships.ts";
 import type { NativeKnowledgeHit } from "./knowledge.ts";
 
+/** An external credential or a personal agent needs the product's own read grant. Shared answers supply their own service and audience. */
+export function needsProductGrant(context: ExecutionContext) {
+  return Boolean(context.delegation || context.actor.agent || context.actor.kind === "agent");
+}
+
 /** Use the product's normal capability, including the caller's program grant, scope and current resource access. */
 export async function productRead<T>(registry: CapabilityRegistry, context: ExecutionContext, capability: string, input: Record<string, unknown>): Promise<T | undefined> {
   try {

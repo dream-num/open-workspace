@@ -138,10 +138,41 @@ test("a failed native decode clears its private scratch and retains the original
   const source = "original.ogg";
   const broken = readFileSync(new URL("../../tests/support/silent-microphone.ogg", import.meta.url)).subarray(0, 48);
   writeFileSync(join(directory, source), broken);
-  const original = { name: source, mediaType: "audio/ogg", size: broken.length, sha256: sha256(broken), durationMs: 1_800_001, playable: true };
-  assert.equal(await prepareSpeechWindows(ffmpeg, directory, original, recorderObjects(ffprobe)), undefined);
+  const inspect = recorderObjects(ffprobe), original = await inspect(directory, source, "audio/ogg");
+  assert.equal(original.playable, false);
+  assert.equal(await prepareSpeechWindows(ffmpeg, directory, { ...original, durationMs: 1_800_001 }, inspect), undefined);
   assert.deepEqual(readdirSync(directory), [source]);
   assert.equal(sha256(readFileSync(join(directory, source))), original.sha256);
+});
+
+test("a 27 MB microphone retries capped FLACs and covers its entire original timeline (RTC-045)", { skip: !usable && "FFmpeg is not installed" }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "recorder-large-microphone-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = "microphone.ogg", inspect = recorderObjects(ffprobe);
+  const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.5:sample_rate=48000:seed=17",
+    "-t", "420", "-ac", "2", "-c:a", "libopus", "-b:a", "512k", "-vbr", "off", "-threads", "1", join(directory, name)], { encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+  const source = await inspect(directory, name, "audio/ogg");
+  assert.ok(source.playable && source.size > 25_000_000 && source.durationMs < 1_800_000);
+  const attempts: { name: string; size: number }[] = [];
+  const prepared = await prepareSpeechWindows(ffmpeg, directory, source, async (...args) => {
+    const object = await inspect(...args);
+    attempts.push({ name: object.name, size: object.size });
+    return object;
+  });
+  assert.ok(prepared?.entries.length);
+  const first = prepared.entries[0].object.name;
+  assert.ok(attempts.filter(o => o.name === first && o.size > 25_000_000).length >= 2, JSON.stringify(attempts));
+  let endMs = 0;
+  for (const { object, startMs } of prepared.entries) {
+    assert.equal(startMs, endMs ? endMs - 30_000 : 0);
+    assert.ok(object.playable && object.size > 0 && object.size <= 25_000_000 && object.durationMs > 30_000);
+    assert.deepEqual(await inspect(directory, object.name, "audio/flac"), object);
+    endMs = startMs + object.durationMs;
+  }
+  assert.deepEqual([endMs, prepared.durationMs], [420_000, 420_000]);
+  assert.deepEqual(await inspect(directory, name, "audio/ogg"), source);
+  assert.equal(readdirSync(directory).some(file => file.endsWith(".pcm")), false);
 });
 
 test("a large encoded window is shortened while retaining its overlap and final samples (RTC-045)", { skip: !usable && "FFmpeg is not installed" }, async t => {

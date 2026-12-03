@@ -83,12 +83,13 @@ export async function prepareSpeechWindows(ffmpeg: string, folder: string, input
         "-af", `atrim=end_sample=${frames}`, "-map_metadata", "-1", "-c:a", "flac", "-compression_level", "3", "-fs", String(byteLimit + 1), path], { stdio: "ignore" });
       if (!await finished(encoder, signal)) throw new Error("Encoding the microphone window failed.");
       const object = await inspect(folder, name, "audio/flac");
-      if (!object.playable) throw new Error("The prepared microphone window did not decode.");
+      // FFmpeg can stop at -fs before completing a playable FLAC header. Retry that cut at a smaller size.
       if (object.size > byteLimit || (object.durationMs < Math.round(frames / 48) && object.size >= byteLimit - 65536)) {
         frames = Math.floor(frames / 96) * 48;
         if (frames <= overlapMs * 48) throw new Error("The overlapping microphone window exceeds the provider's byte limit.");
         continue;
       }
+      if (!object.playable) throw new Error("The prepared microphone window did not decode.");
       if (object.durationMs !== Math.round(frames / 48)) throw new Error("The encoded microphone window changed its duration.");
       entries.push({ startMs, object });
       return frames * 3 * channels!;

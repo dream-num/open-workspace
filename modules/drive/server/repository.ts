@@ -96,6 +96,8 @@ export interface FilesRepository {
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
   /** Files with their owners. Supplying ids selects just those files and their ancestors in the organization. */
   catalog(workspace: string, ids?: string[]): Promise<OwnedFile[]>;
+  /** Keyset page of source IDs for a background scan, without materializing file metadata or their owners. */
+  catalogIds(workspace: string, after: string, limit: number): Promise<string[]>;
   /**
    * Adds an entry, as `owner`'s, or replaces the one with the same id in the organization, which keeps its owner.
    * Another organization's entry is never replaced. Stars and openings are not the entry's: they are marks.

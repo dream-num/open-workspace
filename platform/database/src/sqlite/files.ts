@@ -9,6 +9,7 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 export function sqliteFiles(database: SqliteDatabase): FilesRepository {
   const list = database.prepare("SELECT * FROM files WHERE workspace_id = ? AND owner = ?");
   const catalog = database.prepare(catalogQuery("?"));
+  const catalogIds = database.prepare("SELECT id FROM files WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?");
   const related = database.prepare(catalogQuery("?1", "SELECT value FROM json_each(?2)"));
   // An entry is replaced only within its organization, and keeps its owner.
   const put = database.prepare(`
@@ -96,6 +97,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       `).run(JSON.stringify(drive.settings), JSON.stringify(drive.locks), workspace, drive.id, drive.settingsVersion).changes > 0;
     },
     list: (workspace, owner) => (list.all(workspace, owner) as FileRow[]).map(fileEntry),
+    catalogIds: (workspace, after, limit) => (catalogIds.all(workspace, after, limit) as { id: string }[]).map(row => row.id),
     catalog: (workspace, ids) => {
       const rows = ids ? related.all(workspace, JSON.stringify(ids)) : catalog.all(workspace);
       return (rows as (FileRow & { owner_name: string | null })[]).map(ownedEntry);

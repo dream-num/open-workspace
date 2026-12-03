@@ -2,7 +2,7 @@ import { speakerRelation } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  EntityNeighbourhood, EntityReference, EntityRelatedInput, EntitySearchInput, EntitySearchResult, KnowledgeEntity, KnowledgePassage, KnowledgeRelation, KnowledgeSource, OntologyDescription, TopicSuggestion,
+  EntityNeighbourhood, EntityReference, EntityRelatedInput, EntitySearchInput, EntitySearchResult, KnowledgeEntity, KnowledgeFollowThrough, KnowledgePassage, KnowledgeRelation, KnowledgeSource, OntologyDescription, TopicSuggestion,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
@@ -131,7 +131,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     }
 
     /** Entities as they are answered: with a name the caller may read, and each source with the passage that is it. */
-    async function shown(items: readonly { entity: GraphEntity; sources: readonly GraphSource[] }[], relations: readonly (readonly GraphSource[])[] = []) {
+    async function shown(items: readonly { entity: GraphEntity; sources: readonly GraphSource[] }[], relations: readonly (readonly GraphSource[])[] = [], includeWork = false) {
       const wanted = new Map<string, ResourceRef>();
       for (const ref of [...items.flatMap(({ entity, sources: stated }) => [...owned(entity), ...stated.map(source => source.resource)]), ...relations.flat().map(source => source.resource)]) wanted.set(keyOf(ref), ref);
       const titles = wanted.size ? await store.titles(workspace, [...wanted.values()]) : [];
@@ -140,8 +140,40 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       for (const passage of titles) if (allowed.has(passage.id) && !title.has(keyOf(passage.resource))) title.set(keyOf(passage.resource), passage);
       const principals = [...new Set(items.flatMap(({ entity }) => entity.principal ? [entity.principal] : []))];
       const members = new Map((principals.length && people ? await people.people(workspace, principals) : []).map(person => [person.id, person.name]));
+      const work = new Map<string, KnowledgeFollowThrough[]>();
+      if (includeWork) {
+        const groups = new Map<string, { resource: ResourceRef; citations: Map<string, NonNullable<KnowledgeSource["passage"]>> }>();
+        for (const stated of [...items.flatMap(item => item.sources.slice(0, SOURCES_SHOWN)), ...relations.flat()]) {
+          if (stated.origin !== "model" || !sources.get(stated.resource.type)?.followThrough) continue;
+          const key = keyOf(stated.resource);
+          let group = groups.get(key);
+          if (!group) { group = { resource: stated.resource, citations: new Map() }; groups.set(key, group); }
+          const { passage } = stated.evidence;
+          group.citations.set(passage.id, passage);
+        }
+        for (const { resource, citations } of groups.values()) {
+          const provider = sources.get(resource.type)!;
+          const allowed = async (module: string, place?: ResourceRef) => {
+            if (turnedOff.has(module) || place && place.workspace !== workspace) return false;
+            const scope = place && sources.get(place.type)?.indexingPlace;
+            const parents = scope && place ? await scope.ancestors(place) : [];
+            return Boolean(parents && await store.enabled(workspace, module, place ? [...parents, place] : []));
+          };
+          for (const [id, actions] of await provider.followThrough!(context, resource, [...citations.values()], allowed)) {
+            if (citations.has(id) && actions.length) work.set(id, actions);
+          }
+        }
+        // A cross-product lookup can outlive a source share or an edit. Do not return the earlier graph text either.
+        for (const { resource, citations } of groups.values()) {
+          const [revision] = await sources.get(resource.type)!.readableRevisions(context, [resource]);
+          if (!revision || [...citations.values()].some(passage => passage.revision !== revision)) throw unavailable();
+        }
+      }
       const source = (stated: GraphSource): KnowledgeSource => {
-        if (stated.evidence) return { resource: stated.resource, origin: stated.origin, ...stated.evidence };
+        if (stated.evidence) {
+          const actions = stated.origin === "model" && work.get(stated.evidence.passage.id);
+          return { resource: stated.resource, origin: stated.origin, ...stated.evidence, ...(actions && { followThrough: actions }) };
+        }
         const passage = title.get(keyOf(stated.resource));
         return { resource: stated.resource, origin: stated.origin, ...(passage ? { passage: { id: passage.id, anchor: passage.anchor } } : {}) };
       };
@@ -184,7 +216,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
 
   async function get(reference: EntityReference, context: ExecutionContext): Promise<KnowledgeEntity> {
     const view = await viewOf(context);
-    return (await view.shown([await view.find(reference)])).entities[0];
+    return (await view.shown([await view.find(reference)], [], true)).entities[0];
   }
 
   async function search(input: EntitySearchInput, context: ExecutionContext, topic?: string): Promise<EntitySearchResult> {
@@ -273,7 +305,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         others.set(end, entry);
       }
     }
-    const answer = await view.shown([start, ...others.values()], kept.map(entry => entry.sources));
+    const answer = await view.shown([start, ...others.values()], kept.map(entry => entry.sources), true);
     const relations = kept.map(({ relation, sources: stated }): KnowledgeRelation =>
       ({ id: relation.id, type: relation.type, from: relation.from, to: relation.to, sources: stated.map(answer.source) }));
     return { entity: answer.entities[0], relations, entities: answer.entities.slice(1), ...(more ? { nextCursor: cursorOf(skip + limit) } : {}) };

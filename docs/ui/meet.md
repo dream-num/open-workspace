@@ -183,3 +183,7 @@ The Workspace production browser check uses two signed-in people. At 1440×900 i
 On a 1440×900 desktop, the workspace’s People panel measured 360px wide, with a 312×48px row for each raised hand and a 40×40px button to lower it. The existing Google reference above measured a 358px panel. The [moderator’s reference](https://support.google.com/meet/answer/10159750) puts the raised-hand queue in People and offers individual and collective lowering.
 
 The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a host and a participant. Both see the names in raise-time order. Lowering one hand updates that person’s button and lowering the displayed queue clears it in both windows. Actions on an older roster require a refresh if a selected hand changed. Auto-lowering after someone speaks and camera gestures remain separate work.
+
+## A participant's private search
+
+The participant opens **Search privately with** their secretary from the call controls, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)

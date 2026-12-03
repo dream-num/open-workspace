@@ -1,4 +1,5 @@
 import { CAPABILITY_ID, type JsonSchema } from "./capability.ts";
+import type { ExecutionContext } from "./context.ts";
 
 /*
  * Agent delegations (AX1; requirements-agent-host, AGH-001 to AGH-005; docs/design/agent-host.md, section 5): what
@@ -10,7 +11,11 @@ import { CAPABILITY_ID, type JsonSchema } from "./capability.ts";
  * them imports another.
  *
  * - Bound to one place: a delegation for one call says nothing about the next call of the same meeting.
- * - Limited in time: it has an end when it is made, and ends earlier when it is stopped or its place does.
+ * - Bound to the place's own run: it covers only a call made in the run the place's module started for it, which
+ *   marks its context with the delegation's id. Another run of the same agent, a mail run or a chat mention, is
+ *   outside it, so text injected anywhere else moves nothing in the place.
+ * - Limited in time: it ends when it is stopped or its place does, and at its end where it has one. Only a space's
+ *   appointment may last until revoked (AGH-003).
  * - It adds no access (AGH-001): it turns a rule's "ask first" into allowed for the capabilities on its free list,
  *   called on its place by its agent while it is in force, and refuses those on its never list. A rule that forbids
  *   still forbids (decision 0042), and the access of the identity the agent acts for is checked as for any call.
@@ -23,10 +28,12 @@ export type DelegationPlaceType = (typeof delegationPlaces)[number];
 export interface DelegationPlace { type: DelegationPlaceType; id: string }
 
 /**
- * What the agent is in its place. `host`: it runs a call as its appointer does. `spaceAgent`: it answers in a Chat
- * space. A later package adds its own role with its own lists.
+ * What the agent is in its place, which decides the acts it is offered. `host`: it runs a call as its appointer does.
+ * `attendee`: it attends a call for its absent person, hears and notes, and has no act of the host's (AGH-190 to
+ * AGH-192). `spaceAgent`: it acts in a Chat space. A place has one delegation in force per role and agent: a call has
+ * one hosting agent and may have several attending ones.
  */
-export const delegationRoles = ["host", "spaceAgent"] as const;
+export const delegationRoles = ["host", "attendee", "spaceAgent"] as const;
 export type DelegationRole = (typeof delegationRoles)[number];
 
 /** A person's own Workspace Agent, by its agent account, or an organization's agent, by its service account. */
@@ -44,32 +51,32 @@ export interface DelegatedAgent {
  * Why a delegation ended. `stopped`: someone who may stopped it. `expired`: its time ran out. `place_ended`: the call
  * ended or the space was deleted. `appointer_left`: whoever appointed it may no longer appoint there. `agent_paused`:
  * its person paused the agent, or its service account was disabled. `removed`: the agent was removed from the place.
- * `replaced`: a newer appointment of the same place took over.
+ * `replaced`: its appointer appointed anew for the same place and role.
  */
 export const delegationEnds = ["stopped", "expired", "place_ended", "appointer_left", "agent_paused", "removed", "replaced"] as const;
 export type DelegationEnd = (typeof delegationEnds)[number];
 export const delegationSources = ["consent", "administrator", "policy"] as const;
 
-export interface AgentDelegation {
+/** The three lists of capability ids, in rising strictness: done without asking, asked about first, never done. */
+export const delegationRulings = ["free", "ask", "never"] as const;
+export type ListedRuling = (typeof delegationRulings)[number];
+export interface DelegationLists { free: string[]; ask: string[]; never: string[] }
+
+export interface AgentDelegation extends DelegationLists {
   id: string;
   /** The organization. */
   workspace: string;
   place: DelegationPlace;
   role: DelegationRole;
   agent: DelegatedAgent;
-  /** Who appointed it, by user id. */
+  /** Who appointed it, by user id: always a person, also where a rule made the delegation for them, as a series' appointment makes one per call. */
   appointedBy: string;
-  /** Capability ids the agent may call on the place without asking. */
-  free: string[];
-  /** Capability ids the agent asks its appointer about before each call. */
-  ask: string[];
-  /** Capability ids the agent never calls on the place, whatever its other rules allow. */
-  never: string[];
-  /** Where it came from, as a grant says (AGP-020): the appointer's own act, an administrator, or a rule that made it, as a series' appointment makes one per call. */
+  /** Where it came from, as a grant says (AGP-020): the appointer's own act, an administrator, or a rule that made it. */
   source: (typeof delegationSources)[number];
   /** Milliseconds since 1970. */
   startsAt: number;
-  expiresAt: number;
+  /** Absent for a delegation that lasts until revoked, as a grant's end is. */
+  expiresAt?: number;
   /** Raised by every change, and named by whoever changes it. */
   revision: number;
   endedAt?: number;
@@ -78,18 +85,26 @@ export interface AgentDelegation {
   endedBy?: string;
 }
 
-/** Whether a delegation holds at `now`: started, not ended, not past its end. */
+/** Whether a delegation holds at `now`: started, not ended, not past its end where it has one. */
 export const delegationInForce = (delegation: Pick<AgentDelegation, "startsAt" | "expiresAt" | "endedAt">, now: number) =>
-  delegation.endedAt === undefined && delegation.startsAt <= now && now < delegation.expiresAt;
+  delegation.endedAt === undefined && delegation.startsAt <= now && (delegation.expiresAt === undefined || now < delegation.expiresAt);
 
 /**
  * What a delegation says about one call of a capability. `free`: it may run without asking. `ask`: the appointer is
- * asked first. `never`: it is refused. `outside`: the delegation says nothing, and the rules decide as if there were
- * none: another place, another agent, a capability on no list, or a delegation not in force.
+ * asked first. `never`: it is refused. `outside`: the delegation says nothing about this call: another place, another
+ * agent, another run than the one the place started for it, a capability on no list, or a delegation not in force.
  */
-export type DelegationRuling = "free" | "ask" | "never" | "outside";
-export function delegationRules(delegation: AgentDelegation, call: { capability: string; place: DelegationPlace; agent: string; now: number }): DelegationRuling {
-  if (!delegationInForce(delegation, call.now) || delegation.agent.id !== call.agent) return "outside";
+export type DelegationRuling = ListedRuling | "outside";
+export interface DelegatedCall {
+  capability: string;
+  place: DelegationPlace;
+  agent: string;
+  /** The delegation the call's context is marked with, by the run the place's module started; absent in any other run. */
+  marked?: string;
+  now: number;
+}
+export function delegationRules(delegation: AgentDelegation, call: DelegatedCall): DelegationRuling {
+  if (!delegationInForce(delegation, call.now) || delegation.agent.id !== call.agent || call.marked !== delegation.id) return "outside";
   if (delegation.place.type !== call.place.type || delegation.place.id !== call.place.id) return "outside";
   // The stricter list wins where a capability is on several: a list never widens another.
   if (delegation.never.includes(call.capability)) return "never";
@@ -97,26 +112,81 @@ export function delegationRules(delegation: AgentDelegation, call: { capability:
   return delegation.free.includes(call.capability) ? "free" : "outside";
 }
 
-/** The lists a role starts with, and the most an appointer may give: what an organization's policy holds (AGH-030). */
-export interface DelegationLists { free: string[]; ask: string[]; never: string[] }
-const strictness = { free: 0, ask: 1, never: 2 } as const;
-const listed = (lists: DelegationLists, id: string): keyof DelegationLists | undefined =>
-  lists.never.includes(id) ? "never" : lists.ask.includes(id) ? "ask" : lists.free.includes(id) ? "free" : undefined;
+/**
+ * Whether a call is made by or for an agent: its actor names a Workspace Agent, or is an agent or a service account.
+ * The capabilities that make, widen or resume an appointment, and those that turn hearing or managed mode on, refuse
+ * such a caller, so that no agent appoints itself, lifts its own hold or widens its own lists (AGH-013).
+ */
+export const namesAgent = (context: Pick<ExecutionContext, "actor">) =>
+  Boolean(context.actor.agent) || context.actor.kind === "agent" || context.actor.kind === "service";
+/** Whether a person calls for themselves: no agent on the actor and no app's delegation. Reading captions asks it (AGH-026). */
+export const personInPerson = (context: Pick<ExecutionContext, "actor" | "delegation">) =>
+  context.actor.kind === "person" && !context.actor.agent && !context.delegation;
+
+const strictness: Record<ListedRuling, number> = { free: 0, ask: 1, never: 2 };
+const stricter = (a: ListedRuling, b: ListedRuling): ListedRuling => strictness[a] >= strictness[b] ? a : b;
 
 /**
- * What is wrong with the lists an appointer chose, against the lists offered: an id that is no capability's, an id
- * on two lists, an id the offer does not have, and an id put on a list less strict than the offer's. Free, ask and
- * never are in rising strictness: an act may always be moved to a stricter list, or left out, never to a laxer one.
+ * One act a role is offered. `starts` is the list a new appointment puts it on; `most` is the laxest list it may be
+ * moved to, by the appointer within the organization's policy (AGH-030, AGH-171): removing a person starts as asked
+ * and may be made free, while changing who hosts starts as never and stays there.
  */
-export function delegationListProblems(chosen: DelegationLists, offered: DelegationLists): string[] {
+export interface DelegatedAct {
+  capability: string;
+  starts: ListedRuling;
+  most: ListedRuling;
+  /** What a guard checks of the call's input before the act is free, in words. An act with one never starts as free. */
+  guarded?: string;
+}
+
+/**
+ * What an agent's call of an act a role is offered comes to. Such an act is done only under a delegation: where none
+ * covers the call (`outside`), it is refused, never left to the agent's ordinary rules, so that an agent without an
+ * appointment in force does no host act in any call (AGH-103, HAT-28). A guard that saw the input may make the
+ * list's answer stricter, or laxer up to the act's `most`: a recording the appointment started is stopped without
+ * asking (AGH-171). A never on the list stays a never.
+ */
+export function roleActRuling(act: Pick<DelegatedAct, "most">, listed: DelegationRuling, guard?: ListedRuling): ListedRuling {
+  if (listed === "outside" || listed === "never") return "never";
+  return guard === undefined ? listed : stricter(guard, act.most);
+}
+
+/** The lists a new appointment starts with: every offered act on the list it starts on. */
+export function startingLists(offer: readonly DelegatedAct[]): DelegationLists {
+  const lists: DelegationLists = { free: [], ask: [], never: [] };
+  for (const act of offer) lists[act.starts].push(act.capability);
+  return lists;
+}
+
+/**
+ * What is wrong with the lists an appointer chose, against the acts the role is offered: an id that is no
+ * capability's, an id on two lists, an id the role is not offered, and an id put on a laxer list than the act's
+ * `most`. An act may always be moved to a stricter list. An offered act left off every list is not done.
+ */
+export function delegationListProblems(chosen: DelegationLists, offer: readonly DelegatedAct[]): string[] {
   const problems: string[] = [];
   const all = [...chosen.free, ...chosen.ask, ...chosen.never];
   for (const id of new Set(all)) {
-    const most = listed(offered, id), given = listed(chosen, id)!;
+    const act = offer.find((each) => each.capability === id);
+    const given: ListedRuling = chosen.never.includes(id) ? "never" : chosen.ask.includes(id) ? "ask" : "free";
     if (!CAPABILITY_ID.test(id)) problems.push(`"${id}" is not a capability's id`);
     else if (all.filter((each) => each === id).length > 1) problems.push(`${id} is on more than one list`);
-    else if (!most) problems.push(`${id} is not an act this role is offered`);
-    else if (strictness[given] < strictness[most]) problems.push(`${id} is offered as ${most} and cannot be made ${given}`);
+    else if (!act) problems.push(`${id} is not an act this role is offered`);
+    else if (strictness[given] < strictness[act.most]) problems.push(`${id} is at most ${act.most} and cannot be made ${given}`);
+  }
+  return problems;
+}
+
+/** What is wrong with an offer itself: an act twice, one that starts laxer than it may ever be, a guarded one that starts free. */
+export function offerProblems(offer: readonly DelegatedAct[]): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const act of offer) {
+    if (!CAPABILITY_ID.test(act.capability)) problems.push(`"${act.capability}" is not a capability's id`);
+    if (seen.has(act.capability)) problems.push(`${act.capability} is offered twice`);
+    seen.add(act.capability);
+    if (strictness[act.starts] < strictness[act.most]) problems.push(`${act.capability} starts as ${act.starts}, laxer than its most, ${act.most}`);
+    if (act.guarded !== undefined && act.starts === "free") problems.push(`${act.capability} is guarded and cannot start as free`);
   }
   return problems;
 }
@@ -138,6 +208,15 @@ export const delegatedAgentSchema = {
   },
 } as const satisfies JsonSchema;
 
+export const delegatedActSchema = {
+  type: "object", required: ["capability", "starts", "most"], additionalProperties: false,
+  properties: {
+    capability: { type: "string", pattern: CAPABILITY_ID.source }, starts: { enum: [...delegationRulings], description: "The list a new appointment puts it on." },
+    most: { enum: [...delegationRulings], description: "The laxest list it may be moved to." },
+    guarded: { type: "string", maxLength: 300, description: "What is checked of the call's input before the act is free." },
+  },
+} as const satisfies JsonSchema;
+
 export const delegationListsSchema = {
   type: "object", required: ["free", "ask", "never"], additionalProperties: false,
   properties: {
@@ -150,14 +229,14 @@ export const delegationListsSchema = {
 /** A delegation as capabilities answer it and events refer to it. */
 export const agentDelegationSchema = {
   type: "object", additionalProperties: false,
-  required: ["id", "workspace", "place", "role", "agent", "appointedBy", "free", "ask", "never", "source", "startsAt", "expiresAt", "revision"],
+  required: ["id", "workspace", "place", "role", "agent", "appointedBy", "free", "ask", "never", "source", "startsAt", "revision"],
   properties: {
     id, workspace: id, place: delegationPlaceSchema, role: { enum: [...delegationRoles] }, agent: delegatedAgentSchema,
     appointedBy: { ...id, description: "Who appointed the agent, by user id." },
     free: delegationListsSchema.properties.free, ask: delegationListsSchema.properties.ask, never: delegationListsSchema.properties.never,
     source: { enum: [...delegationSources], description: "Where it came from: the appointer's own act, an administrator, or a rule that made it." },
     startsAt: { ...time, description: "When it starts to hold, in milliseconds since 1970." },
-    expiresAt: { ...time, description: "When it ends at the latest, in milliseconds since 1970." },
+    expiresAt: { ...time, description: "When it ends at the latest, in milliseconds since 1970; absent for one that lasts until revoked." },
     revision: { type: "integer", minimum: 1, description: "Raised by every change; name it when changing the delegation." },
     endedAt: time, ended: { enum: [...delegationEnds], description: "Why it ended, once it has." },
     endedBy: { ...id, description: "Who ended it, by user id, when a person did." },

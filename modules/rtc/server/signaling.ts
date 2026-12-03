@@ -205,6 +205,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)) };
         clearTimeout(unopened);
         if (websocket!.open) enter(session);
+        else await options.dropped?.(session); // The transport closed while the grant and media snapshot were being checked.
         return version === 2 ? { ...snapshot, signalingVersion: version } : snapshot;
       }
       if (!session) throw new SignalingFailure("conflict", "Open the session first.", "out_of_order");

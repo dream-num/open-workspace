@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import type { CallSnapshot, JoinAnswer } from "@open-workspace/core/call";
@@ -69,12 +70,14 @@ async function network(t: TestContext, engine: "sqlite" | "postgres", variables:
     roster.set(room, new Set(members));
     return { room, call: await calls.start(context(members[0]), { mode: "meeting", origin: { type: "networkfixture.room", id: room }, operationId: randomUUID() }) };
   }
-  async function enter(headers: Headers, call: string, endpoint?: string, resume = false) {
-    const joined = await http<JoinAnswer>("rtc.call.join", { call, ...(endpoint ? { endpoint } : {}) }, headers);
+  async function connect(headers: Headers, joined: JoinAnswer, resume = false) {
     assert.equal(joined.media.state, "ready", JSON.stringify(joined.media));
-    const client = await signalingClient(t, port, headers, { callId: call, endpointId: joined.endpoint!, mediaEpoch: joined.call.mediaEpoch });
+    const client = await signalingClient(t, port, headers, { callId: joined.call.id, endpointId: joined.endpoint!, mediaEpoch: joined.call.mediaEpoch });
     await client.ok("session.open", { grant: joined.grant!, ...(resume ? { resume: true } : {}) });
     return { client, joined, endpoint: joined.endpoint! };
+  }
+  async function enter(headers: Headers, call: string, endpoint?: string, resume = false) {
+    return connect(headers, await http<JoinAnswer>("rtc.call.join", { call, ...(endpoint ? { endpoint } : {}) }, headers), resume);
   }
   async function eventually<T>(read: () => Promise<T> | T, holds: (value: T) => boolean, what: string, ms = 15_000): Promise<T> {
     const end = Date.now() + ms;
@@ -86,7 +89,7 @@ async function network(t: TestContext, engine: "sqlite" | "postgres", variables:
     }
   }
   const events = async (type: string) => (await app.database.work.outbox.list({ workspace: "default", type, limit: 100 })) as unknown as { data: Record<string, unknown> }[];
-  return { app, media, port, owner, who, http, tool, start, enter, eventually, roster, events, rtc: app.database.rtc };
+  return { app, media, port, owner, who, http, tool, start, enter, connect, eventually, roster, events, rtc: app.database.rtc };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -195,7 +198,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`${engine}: a dropped connection is shown as reconnecting, a return keeps the participant, and a lost room is placed again (RAT-17)`, async (t) => {
-    const { app, media, who, http, start, enter, eventually, events, rtc } = await network(t, engine, { WORKSPACE_RTC_RECONNECT_GRACE_SECONDS: "2" });
+    const { app, media, who, http, start, enter, connect, eventually, events, rtc } = await network(t, engine, { WORKSPACE_RTC_RECONNECT_GRACE_SECONDS: "4" });
     const { call } = await start(["ada", "bob"]);
     const ada = await enter(who.ada, call.id), bob = await enter(who.bob, call.id);
     const transports = await bob.client.transports(device(opus, vp8));
@@ -210,13 +213,34 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(media.objects(call.id).filter((entry) => entry.endpointId === bob.endpoint).length, 3, "a dropped connection does not mean the media stopped");
     assert.ok((await events("rtc.endpoint.changed")).some((event) => event.data.endpoint === bob.endpoint && event.data.state === "reconnecting"));
 
-    // He comes back within the grace: the same endpoint and participant, connected, with what he kept.
-    const back = await enter(who.bob, call.id, bob.endpoint, true);
+    // A fresh HTTP grant keeps the grace deadline and the visible interruption until signaling actually resumes.
+    const lostAt = (await rtc.endpoint("default", bob.endpoint))!.seenAt;
+    const rejoin = await http<JoinAnswer>("rtc.call.join", { call: call.id, endpoint: bob.endpoint }, who.bob);
+    const pending = await rtc.endpoint("default", bob.endpoint);
+    assert.deepEqual([pending?.state, pending?.seenAt], ["reconnecting", lostAt]);
+    assert.ok(!(await events("rtc.endpoint.changed")).some(event => event.data.endpoint === bob.endpoint && event.data.reason === "returned"));
+    const returningWire = new Promise<Duplex>(resolve => app.server.app.server.once("upgrade", (_request, socket) => resolve(socket)));
+    const back = await connect(who.bob, rejoin, true);
     assert.deepEqual([back.endpoint, back.joined.participant], [bob.endpoint, bob.joined.participant]);
     const again = await http<CallSnapshot>("rtc.call.get", { call: call.id }, who.ada);
     assert.equal(again.participants.find((p) => p.id === bob.joined.participant)?.endpoints[0]?.state, "connected");
     assert.equal(again.participants.length, 2, "no second participant");
     assert.ok((await events("rtc.endpoint.changed")).some((event) => event.data.endpoint === bob.endpoint && event.data.state === "connected"));
+
+    // Deliver the old socket's close to the server only after its replacement has opened for the same endpoint.
+    const previous = await returningWire;
+    const oldClosed = new Promise<void>(resolve => previous.once("close", resolve));
+    previous.pause();
+    let replacement: typeof back;
+    try {
+      back.client.socket.close();
+      replacement = await enter(who.bob, call.id, bob.endpoint, true);
+      assert.equal(previous.destroyed, false);
+    } finally { previous.resume(); }
+    await oldClosed;
+    await replacement.client.ok("session.sync", {});
+    assert.equal((await rtc.endpoint("default", bob.endpoint))?.state, "connected");
+    assert.equal((await events("rtc.endpoint.changed")).filter(event => event.data.endpoint === bob.endpoint && event.data.reason === "connection_lost").length, 1);
 
     // The media service starts again and holds nothing: the renewal finds the room missing and the call moves to a new epoch.
     media.restart();
@@ -227,8 +251,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok((await events("rtc.call.media")).some((event) => event.data.mediaEpoch === 2 && ["room_lost", "node_restarted"].includes(String(event.data.reason))));
 
     // He drops again and stays away past the grace: his device leaves, and so does he, once.
-    back.client.socket.close();
+    replacement.client.socket.close();
+    await eventually(() => rtc.endpoint("default", bob.endpoint), endpoint => endpoint?.state === "reconnecting", "the replacement disconnected");
+    const abandoned = await http<JoinAnswer>("rtc.call.join", { call: call.id, endpoint: bob.endpoint }, who.bob);
     await eventually(() => rtc.participant("default", bob.joined.participant), (p) => p?.admission === "left", "Bob left after the grace", 20_000);
+    const expired = await signalingClient(t, (app.server.app.server.address() as AddressInfo).port, who.bob, { callId: call.id, endpointId: bob.endpoint, mediaEpoch: abandoned.call.mediaEpoch });
+    const refusal = await expired.request("session.open", { grant: abandoned.grant! });
+    assert.ok(refusal.error, "an unconsumed grant cannot restore an endpoint after its grace");
     const ended = await http<CallSnapshot>("rtc.call.get", { call: call.id }, who.ada);
     assert.equal(ended.call.state, "active", "the call goes on for the others");
     assert.equal((await events("rtc.participant.left")).filter((event) => event.data.participant === bob.joined.participant).length, 1);

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { CallSnapshot } from "../platform/core/src/call";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
-import { made, watchCapture, type Recorded } from "./support/meet-capture";
+import { made, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
 
 // Chromium's fake devices for the calls below: launch options apply to the whole file, never to one group.
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
@@ -18,6 +18,15 @@ test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-
  */
 
 const control = (page: Page, name: string) => page.locator(".mc-controls").getByRole("button", { name, exact: true });
+
+interface TestSignal { callSocket: WebSocket; resume(): void; openingHeld: boolean }
+async function completedOpens(page: Page) {
+  return page.evaluate(() => {
+    const { signaled } = window as unknown as { signaled: Signaled };
+    const opens = new Set(signaled.flatMap(entry => entry.sent?.method === "session.open" ? [entry.sent.requestId] : []));
+    return signaled.filter(entry => entry.got?.result && opens.has(entry.got.requestId!)).length;
+  });
+}
 
 test("without a media service the device menus are there and say why they are off (RTC-010)", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
@@ -148,24 +157,32 @@ test.describe("with the media service", () => {
       const room = await call<{ meeting: { call: { id: string } } }>(host, "meet.meeting.get", { code: meeting.code });
       const snapshot = () => call<CallSnapshot>(host, "rtc.call.get", { call: room.meeting.call.id });
       const peer = async () => (await snapshot()).participants.find(person => person.user.name === "Ada Lovelace");
+      await expect.poll(() => completedOpens(member), { timeout: 45_000 }).toBe(1);
       await expect.poll(async () => (await peer())?.endpoints.map(endpoint => endpoint.state)).toEqual(["connected"]);
       const participant = (await peer())!;
       const endpoint = participant.endpoints[0].id;
       const away = host.locator('[data-testid="tile"][data-participant="Ada Lovelace"]').getByRole("status").filter({ hasText: "Reconnecting…" });
 
-      // Close the admitted browser socket. Keep the automatic rejoin request pending until the host observes the loss.
-      let restore!: () => void;
-      const connectionRestored = new Promise<void>(resolve => { restore = resolve; });
-      await member.route("**/workspace-api/capabilities/meet.session.join", async route => { await connectionRestored; await route.continue(); });
+      // The reconnect may obtain a grant over HTTP even while the signaling path is interrupted.
+      await member.evaluate(() => {
+        const link = window as unknown as TestSignal;
+        const restored = new Promise<void>(resolve => { link.resume = resolve; });
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (new URL(this.url).pathname === "/workspace-api/rtc/signaling" && typeof data === "string" && JSON.parse(data).method === "session.open") {
+            link.openingHeld = true;
+            void restored.then(() => send.call(this, data));
+          } else send.call(this, data);
+        };
+        if (link.callSocket.readyState !== WebSocket.OPEN) throw new Error("The admitted browser signaling connection is not open.");
+        link.callSocket.close(4000, "Test connection interrupted");
+      });
       try {
-        await member.evaluate(() => {
-          const socket = (window as unknown as { callSocket: WebSocket }).callSocket;
-          if (socket.readyState !== WebSocket.OPEN) throw new Error("The admitted browser signaling connection is not open.");
-          socket.close(4000, "Test connection interrupted");
-        });
         await expect(away).toBeVisible({ timeout: 15_000 });
+        await expect.poll(() => member.evaluate(() => (window as unknown as TestSignal).openingHeld)).toBe(true);
         expect((await peer())?.endpoints).toMatchObject([{ id: endpoint, state: "reconnecting" }]);
-      } finally { restore(); }
+      } finally { await member.evaluate(() => (window as unknown as TestSignal).resume()); }
+      await expect.poll(() => completedOpens(member), { timeout: 45_000 }).toBe(2);
       await expect.poll(async () => {
         const current = await peer();
         return [current?.id, current?.endpoints.map(device => [device.id, device.state])];

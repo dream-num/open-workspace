@@ -11,9 +11,11 @@ import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
  *
  * ADT-01: an administrator shortens the web session; a session older than the new length ends at its next call, on a
  *         second device too, while a younger one and one working in another organization stay.
- * ADT-02: an administrator sets how often connected apps sign in again; a token minted before the change, and its
- *         refresh, are refused over HTTP and MCP; signing in again works with the same grant; a trusted app is exempt
- *         only where the organization says so; a service account is not affected.
+ * ADT-02: an app that holds administration signs in again after 16 hours, any other after the web session's length;
+ *         an administrator asks it of every app, and a token minted before the change, and its refresh, are refused
+ *         over HTTP and MCP; signing in again works with the same grant; a terminal its person trusts keeps its
+ *         trust's limit unless it administers; a trusted app is exempt only where the organization says so; a
+ *         service account is not affected.
  * ADT-03: an administrator signs a member out of one device, then of everything, the member's app included; others
  *         are refused; the audit and the event name who did it and to whom.
  */
@@ -50,18 +52,18 @@ async function on(context: TestContext, engine: Engine) {
     return { status: answer.status, refused: Boolean(result.isError), body: result.structuredContent ?? body };
   };
   /** Changes an organization setting against the version it stands at. */
-  async function set(key: string, value: number | boolean, admin: Headers) {
+  async function set(key: string, value: number | boolean | string, admin: Headers) {
     const listed = (await capability("admin.setting.list", { scope: "organization" }, admin)).body as { key: string; own?: { version: number } }[];
     const changed = await capability("admin.setting.change", { key, value, expectedVersion: listed.find((entry) => entry.key === key)?.own?.version ?? 0 }, admin);
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
   }
   /** Tokens of `grant` whose person signed in `hoursAgo`, as a refresh chain that old holds them. */
-  async function aged(grantId: string, hoursAgo: number) {
+  async function aged(grantId: string, hoursAgo: number, trust?: string) {
     const access = randomBytes(24).toString("base64url");
     const refresh = randomBytes(24).toString("base64url");
     const now = Date.now();
-    await database.apps.putToken(hash(access), grantId, "access", now, now + HOUR, undefined, undefined, now - hoursAgo * HOUR);
-    await database.apps.putToken(hash(refresh), grantId, "refresh", now, now + 24 * HOUR, undefined, undefined, now - hoursAgo * HOUR);
+    await database.apps.putToken(hash(access), grantId, "access", now, now + HOUR, undefined, trust, now - hoursAgo * HOUR);
+    await database.apps.putToken(hash(refresh), grantId, "refresh", now, now + 24 * HOUR, undefined, trust, now - hoursAgo * HOUR);
     return { access, refresh, headers: bearer(access) };
   }
   const refreshed = (client: string, refresh: string) =>
@@ -115,6 +117,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ada = await person("ada", "member");
     const notes = await app("Notes", ada, "read write");
     const grant = (await database.apps.grantOf("default", "ada", notes.client))!;
+    const reaches = async (headers: Headers) => [(await capability("drive.file.list", {}, headers)).status, (await mcp("tools/list", {}, headers)).status];
 
     // A sign-in carries its time through a refresh: refreshing never makes it younger.
     const first = (await database.apps.token(hash(notes.tokens.access_token)))!.signedInAt!;
@@ -124,21 +127,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await database.apps.token(hash(again.body.access_token)))!.signedInAt, first);
     assert.equal((await database.apps.token(hash(again.body.refresh_token)))!.signedInAt, first);
 
-    // 16 hours by default: a sign-in of 10 hours works, one of 20 is refused on every channel, and so is its refresh.
-    const ten = await aged(grant.id, 10);
-    const twenty = await aged(grant.id, 20);
-    assert.equal((await capability("drive.file.list", {}, ten.headers)).status, 200);
-    assert.equal((await mcp("tools/list", {}, ten.headers)).status, 200);
-    assert.equal((await capability("drive.file.list", {}, twenty.headers)).status, 401);
-    assert.equal((await mcp("tools/list", {}, twenty.headers)).status, 401);
-    assert.equal((await tool("drive.file.list", {}, twenty.headers)).status, 401);
-    const stale = await refreshed(notes.client, twenty.refresh);
+    // An app that does not administer follows the web session's length: 14 days by default, not 16 hours.
+    const day = await aged(grant.id, 20);
+    const weeks = await aged(grant.id, 15 * 24);
+    assert.deepEqual(await reaches(day.headers), [200, 200]);
+    assert.deepEqual(await reaches(weeks.headers), [401, 401]);
+    assert.equal((await tool("drive.file.list", {}, weeks.headers)).status, 401);
+    const stale = await refreshed(notes.client, weeks.refresh);
     assert.deepEqual([stale.status, stale.body.error], [400, "invalid_grant"]);
-    assert.match(stale.body.error_description, /every 16 hours/);
+    assert.match(stale.body.error_description, /every 336 hours/);
 
-    // The administrator asks for it every 8 hours: the token minted before the change is refused from the next call.
+    // An app that holds administration signs in again after 16 hours, as Google's cloud console and tools do.
+    const console = await app("Console", hedy, "read write administer");
+    const consoleGrant = (await database.apps.grantOf("default", "hedy", console.client))!;
+    assert.ok(consoleGrant.scopes.includes("administer"));
+    const working = await aged(consoleGrant.id, 10);
+    const lapsed = await aged(consoleGrant.id, 20);
+    assert.deepEqual(await reaches(working.headers), [200, 200]);
+    assert.deepEqual(await reaches(lapsed.headers), [401, 401]);
+    const refused = await refreshed(console.client, lapsed.refresh);
+    assert.deepEqual([refused.status, refused.body.error], [400, "invalid_grant"]);
+    assert.match(refused.body.error_description, /every 16 hours/);
+
+    // A shorter web session reaches the app that follows it, minted before the change, and not the one that administers.
+    await set("identity.sessionMaxHours", 12, hedy);
+    assert.deepEqual(await reaches(day.headers), [401, 401]);
+    assert.deepEqual(await reaches(working.headers), [200, 200]);
+    await set("identity.sessionMaxHours", 336, hedy);
+    assert.deepEqual(await reaches(day.headers), [200, 200]);
+
+    // The administrator asks every connected app for it every 8 hours: the token minted before is refused from the next call.
+    const ten = await aged(grant.id, 10);
+    assert.deepEqual(await reaches(ten.headers), [200, 200]);
     await set("identity.appSessionMaxHours", 8, hedy);
-    assert.equal((await capability("drive.file.list", {}, ten.headers)).status, 401);
+    assert.deepEqual(await reaches(ten.headers), [200, 200], "the length alone holds for administration only");
+    assert.deepEqual(await reaches(working.headers), [401, 401]);
+    await set("identity.appSessionScope", "all", hedy);
+    assert.deepEqual(await reaches(ten.headers), [401, 401]);
     assert.equal((await tool("drive.file.list", {}, ten.headers)).status, 401);
     const late = await refreshed(notes.client, ten.refresh);
     assert.deepEqual([late.status, late.body.error], [400, "invalid_grant"]);
@@ -148,6 +173,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const renewed = await app("Notes", ada, "read write", undefined, notes.client);
     assert.equal((await capability("drive.file.list", {}, renewed.headers)).status, 200);
     assert.equal((await database.apps.grantOf("default", "ada", notes.client))!.id, grant.id);
+
+    // A terminal its person trusts keeps its trust's own limit while the trust holds, and no longer.
+    const terminal = await app("Terminal", ada, "read write", undefined, undefined, { trust: "PT8H" });
+    const trust = (await database.apps.token(hash(terminal.tokens.access_token)))!.trust!;
+    const terminalGrant = (await database.apps.grantOf("default", "ada", terminal.client))!;
+    const trusted = await aged(terminalGrant.id, 10, trust.id);
+    const untrusted = await aged(terminalGrant.id, 10);
+    assert.deepEqual(await reaches(trusted.headers), [200, 200]);
+    assert.deepEqual(await reaches(untrusted.headers), [401, 401], "another token of the same grant does not carry the trust");
+    assert.equal((await capability("identity.app.trust.end", { grant: terminalGrant.id }, ada)).status, 200);
+    assert.deepEqual(await reaches(trusted.headers), [401, 401]);
+    // A trusted terminal that holds administration is held to the 8 hours all the same.
+    const root = await app("Root terminal", hedy, "read write administer", undefined, undefined, { trust: "PT8H" });
+    const rootTrust = (await database.apps.token(hash(root.tokens.access_token)))!.trust!;
+    const rootGrant = (await database.apps.grantOf("default", "hedy", root.client))!;
+    assert.deepEqual(await reaches((await aged(rootGrant.id, 10, rootTrust.id)).headers), [401, 401]);
+    assert.deepEqual(await reaches((await aged(rootGrant.id, 7, rootTrust.id)).headers), [200, 200]);
 
     // Trusted apps are exempt only where the organization says so, and only while it trusts them.
     assert.equal((await capability("identity.client.policy", { id: notes.client, policy: "trusted" }, hedy)).status, 200);
@@ -257,11 +299,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // The audit names the administrator and the member for each sign-out and each look, and the refusals too.
     const records = (await capability("admin.audit.list", { capability: sessionCapabilities.end.id }, hedy)).body as
-      { actor: { id: string }; outcome: string; channel: string; operation?: { resource?: { type: string; id: string } } }[];
+      { actor: { id: string }; outcome: string; channel: string; operation?: { ending?: string; resource?: { type: string; id: string } } }[];
     const done = records.filter((record) => record.outcome === "done");
     assert.equal(done.length, 4);
     assert.ok(done.every((record) => record.actor.id === "hedy" && record.operation?.resource?.type === "identity.account" && record.operation.resource.id === "ada"));
     assert.deepEqual([...new Set(done.map((record) => record.channel))].sort(), ["http", "mcp"]);
+    // It says whether one session ended or everything of hers, wherever it worked.
+    assert.deepEqual(done.map((record) => record.operation?.ending).sort(), ["everywhere", "session", "session", "session"]);
     assert.ok(records.some((record) => record.actor.id === "grace" && record.outcome === "forbidden"));
     const looks = (await capability("admin.audit.list", { capability: sessionCapabilities.list.id, resource: "ada" }, hedy)).body as { actor: { id: string } }[];
     assert.ok(looks.length >= 2 && looks.every((record) => record.actor.id === "hedy"));

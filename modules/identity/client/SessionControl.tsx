@@ -4,7 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
-import { appSessionChoices, sessionCapabilities as ops, sessionSettingKeys as keys, webSessionChoices, type MemberSession } from "@open-workspace/core/session-control";
+import { appSessionChoices, appSessionScopes, sessionCapabilities as ops, sessionSettingKeys as keys, webSessionChoices, type MemberSession } from "@open-workspace/core/session-control";
 import "./apps.css";
 
 /*
@@ -49,7 +49,7 @@ export default function SessionControl() {
     callCapability<Member[]>("organization.member.list").then((listed) => setMembers(listed.filter((entry) => entry.state === undefined || entry.state === "active")), () => setMembers([]));
   }, [loadSettings]);
 
-  async function change(key: string, value: number | boolean) {
+  async function change(key: string, value: number | boolean | string) {
     setFailure("");
     setSaved("");
     const expectedVersion = settings?.[key]?.own?.version ?? 0;
@@ -106,6 +106,7 @@ export default function SessionControl() {
     </select>;
   };
   const exempt = settings?.[keys.trustedExempt];
+  const scope = settings?.[keys.appScope];
 
   return <>
     <h1>{t("identity.sessions.title")}</h1>
@@ -123,6 +124,12 @@ export default function SessionControl() {
       <h2 id={`${id}-apps`}>{t("identity.sessions.apps.title")}</h2>
       <p className="ad-lead">{t("identity.sessions.apps.lead")}</p>
       <div className="id-form">
+        <label htmlFor={`${id}-${keys.appScope}`}>{t("identity.sessions.apps.scope")}</label>
+        <select id={`${id}-${keys.appScope}`} className="ad-input" disabled={!scope || Boolean(scope.effective.locked)}
+          value={typeof scope?.effective.value === "string" ? scope.effective.value : "administration"} onChange={(event) => void change(keys.appScope, event.target.value)}>
+          {appSessionScopes.map((option) => <option key={option} value={option}>{t(`identity.sessions.apps.scope.${option}`)}</option>)}
+        </select>
+        <p className="id-note">{t("identity.sessions.apps.scopeNote")}</p>
         <label htmlFor={`${id}-${keys.apps}`}>{t("identity.sessions.apps.label")}</label>
         {lengthField(keys.apps, appSessionChoices, t("identity.sessions.apps.label"))}
         <label className="id-check">

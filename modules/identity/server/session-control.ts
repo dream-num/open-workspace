@@ -3,7 +3,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import { deviceLabel, deviceParts, sessionCapabilities, sessionEvents, sessionSettingKeys, type MemberSession } from "@open-workspace/core/session-control";
+import { appSessionScopes, deviceLabel, deviceParts, sessionCapabilities, sessionEvents, sessionSettingKeys, type AppSessionScope, type MemberSession } from "@open-workspace/core/session-control";
 import { ACCOUNT_RESOURCE } from "@open-workspace/core/accounts";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -18,7 +18,9 @@ import type { AccountsRepository, StoredSession } from "./repository.ts";
  *
  *  - A web session lasts as long as the organization it works in allows, counted from when its person signed in.
  *  - An app's sign-in lasts as long as the organization its grant is in allows, counted from when its person approved
- *    that sign-in and carried through every refresh of its tokens.
+ *    that sign-in and carried through every refresh of its tokens: the app length for an app that holds administration,
+ *    or for every app where the organization says so, and the web session's length for any other. A terminal its
+ *    person trusts keeps its trust's own limit, unless it holds administration.
  *  - An organization's administrator lists a member's sessions and ends one or all.
  *
  * Each of the two lifetimes fails closed: where the setting cannot be read, or a token does not say when it was
@@ -28,7 +30,10 @@ import type { AccountsRepository, StoredSession } from "./repository.ts";
 const HOUR = 60 * 60 * 1000;
 /** Google Workspace's web session lasts 14 days by default. */
 export const WEB_SESSION_HOURS = 336;
-/** Google Cloud session control asks for a new sign-in after 16 hours by default (Workspace Updates, 2023-03). */
+/**
+ * Google Cloud session control asks for a new sign-in after 16 hours by default (Workspace Updates, 2023-03). It holds
+ * for Google's cloud console and tools, which administer; so here, by default, for the apps that hold administration.
+ */
 export const APP_SESSION_HOURS = 16;
 /** A session's last use is written at most this often, so that a call does not cost a write. */
 export const SEEN_EVERY = 5 * 60 * 1000;
@@ -37,6 +42,9 @@ export const SEEN_EVERY = 5 * 60 * 1000;
  * How long a session may last in an organization (ENT-011, ADP-001), and how long an app a person connected may go on
  * before that person signs it in again (ADP-002). Both count from the sign-in, and both hold at the next call after an
  * administrator changes them. The longest is 30 days, the life of a session's cookie and of a refresh token.
+ *
+ * Which apps the app length holds for is the lead's reading until the owner changes it (../DESIGN.md, Open): this
+ * product is built for agents, so an assistant or the command line that does not administer is not asked daily.
  */
 export const sessionSettings: ConfigDefinition[] = [{
   key: sessionSettingKeys.web, version: 1, type: "integer", label: "Longest a session lasts",
@@ -44,20 +52,27 @@ export const sessionSettings: ConfigDefinition[] = [{
   default: WEB_SESSION_HOURS, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
 }, {
   key: sessionSettingKeys.apps, version: 1, type: "integer", label: "Longest a connected app goes on without a new sign-in",
-  description: "Hours after a person signed an app or program in that they must sign it in again, in this organization: its tokens are refused and its refresh fails until they do. What they allowed the app stands. Google Cloud session control's default is 16 hours. Service accounts sign in with their own credential and are not affected.",
+  description: "Hours after a person signed an app or program in that they must sign it in again, in this organization, for the apps identity.appSessionScope names: its tokens are refused and its refresh fails until they do. What they allowed the app stands. Google Cloud session control's default is 16 hours. Service accounts sign in with their own credential and are not affected.",
   default: APP_SESSION_HOURS, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
+}, {
+  key: sessionSettingKeys.appScope, version: 1, type: "enum", options: [...appSessionScopes], label: "Which connected apps sign in again that often",
+  description: "administration: only the apps a person let administer, as Google Cloud session control holds for the cloud console and its tools; every other connected app follows the web session's length. all: every connected app. A terminal its person trusts keeps its trust's own limit unless it holds administration.",
+  default: "administration", scopes: ["organization"], effect: "live",
 }, {
   key: sessionSettingKeys.trustedExempt, version: 1, type: "boolean", label: "Trusted apps need no new sign-in",
   description: "When on, the apps this organization's administrators marked as trusted in App access control go on until their grant ends, as Google Cloud session control exempts trusted apps. Off by default.",
   default: false, scopes: ["organization"], effect: "live",
 }];
 
+/** What of a token says how old its person's sign-in is and which length holds for it. */
+export type AppSignIn = Pick<TokenHolder, "signedInAt" | "service" | "signIn" | "grant">;
+
 /** `true`: it has outlived its organization's longest. `"unknown"`: the setting could not be read, so nobody is let in on it. */
 export type Outlived = boolean | "unknown";
 
 /** Reads the two lifetimes. Without a configuration service the defaults hold; a service that fails answers nothing. */
 export function sessionLifetimes(configuration: ConfigurationService | undefined) {
-  const read = async <T extends number | boolean>(key: string, organization: string | undefined, fallback: T): Promise<T | undefined> => {
+  const read = async <T extends number | boolean | string>(key: string, organization: string | undefined, fallback: T): Promise<T | undefined> => {
     if (!configuration) return fallback;
     try {
       const value = await configuration.value<T>(key, organization ? { organization } : undefined);
@@ -66,6 +81,17 @@ export function sessionLifetimes(configuration: ConfigurationService | undefined
       return undefined;
     }
   };
+  const administers = (held: AppSignIn) => held.grant.scopes.includes("administer");
+  /**
+   * The length that holds for an app's sign-in: the app length where the app holds administration or the organization
+   * asks it of every app, and otherwise the web session's. Nothing where a setting cannot be read.
+   */
+  async function appHours(held: AppSignIn): Promise<number | undefined> {
+    const organization = held.grant.workspace;
+    const scope = administers(held) ? "all" : await read<AppSessionScope>(sessionSettingKeys.appScope, organization, "administration");
+    if (scope === undefined) return undefined;
+    return scope === "all" ? read<number>(sessionSettingKeys.apps, organization, APP_SESSION_HOURS) : read<number>(sessionSettingKeys.web, organization, WEB_SESSION_HOURS);
+  }
   return {
     /** Whether a web session that began at `signedInAt` has outlived the organization it works in. */
     async web(signedInAt: number, organization: string | undefined, now: number): Promise<Outlived> {
@@ -80,24 +106,31 @@ export function sessionLifetimes(configuration: ConfigurationService | undefined
     },
     /**
      * Whether the sign-in a person's app token descends from has outlived the organization of its grant. A service
-     * account's token and a sign-in app's are no person's session of the workspace and are not asked about. `trusted`
-     * says whether the organization's administrators trust the app, read only where trusted apps are exempt.
+     * account's token and a sign-in app's are no person's session of the workspace and are not asked about. `app` says
+     * what is read only when it matters: whether the organization's administrators trust the app, for the exemption,
+     * and whether the token is a terminal's whose trust holds now.
      */
-    async app(held: Pick<TokenHolder, "signedInAt" | "service" | "signIn" | "grant">, trusted: () => Promise<boolean>, now: number): Promise<Outlived> {
+    async app(held: AppSignIn, app: { trusted(): Promise<boolean>; trustedTerminal(): Promise<boolean> }, now: number): Promise<Outlived> {
       if (held.service || held.signIn) return false;
       // A person's token that does not say when it was signed in cannot be shown to be young.
       if (held.signedInAt === undefined) return true;
       if (now - held.signedInAt <= HOUR) return false;
-      const hours = await read<number>(sessionSettingKeys.apps, held.grant.workspace, APP_SESSION_HOURS);
-      if (hours === undefined) return "unknown";
-      if (now - held.signedInAt <= hours * HOUR) return false;
-      const exempt = await read<boolean>(sessionSettingKeys.trustedExempt, held.grant.workspace, false);
-      if (exempt === undefined) return "unknown";
-      return !(exempt && await trusted());
+      try {
+        // A terminal its person trusts keeps its trust's own limit, which is shorter than any here, unless it administers.
+        if (!administers(held) && await app.trustedTerminal()) return false;
+        const hours = await appHours(held);
+        if (hours === undefined) return "unknown";
+        if (now - held.signedInAt <= hours * HOUR) return false;
+        const exempt = await read<boolean>(sessionSettingKeys.trustedExempt, held.grant.workspace, false);
+        if (exempt === undefined) return "unknown";
+        return !(exempt && await app.trusted());
+      } catch {
+        return "unknown";
+      }
     },
-    /** The hours an organization allows an app's sign-in, for the words of a refusal. */
-    async appHours(organization: string): Promise<number> {
-      return await read<number>(sessionSettingKeys.apps, organization, APP_SESSION_HOURS) ?? APP_SESSION_HOURS;
+    /** The hours an organization allows this app's sign-in, for the words of a refusal. */
+    async appHours(held: AppSignIn): Promise<number> {
+      return await appHours(held) ?? APP_SESSION_HOURS;
     },
   };
 }
@@ -193,6 +226,9 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
           sessions = 1;
         }
       }
+      // `everywhere`: every session of the member, in whichever of their organizations it worked, since a session may
+      // switch among them; `session`: the one named.
+      noteAudit(context, { ending: input.all ? "everywhere" : "session" });
       const result = { sessions, apps: ended };
       await events?.publish(context, sessionEvents.ended.type, { user: input.user, ...result, all: input.all === true }, { subject: input.user });
       return result;

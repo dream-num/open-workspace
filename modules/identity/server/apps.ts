@@ -314,8 +314,12 @@ export function appsServer(options: AppsOptions) {
 
   const lifetimes = sessionLifetimes(configuration);
   /** Whether the sign-in a person's token descends from has outlived its organization's longest, or cannot be told (ADP-002). */
-  const signInOutlived = (held: TokenHolder, now: number) =>
-    lifetimes.app(held, async () => await repository.policy(held.grant.workspace, held.client.id) === "trusted", now);
+  const signInOutlived = (held: TokenHolder, now: number) => lifetimes.app(held, {
+    trusted: async () => await repository.policy(held.grant.workspace, held.client.id) === "trusted",
+    // The trust of the device sign-in this very token descends from, cut to the organization's longest as it is now.
+    trustedTerminal: async () => Boolean(held.trust && held.trust.grant === held.grant.id && mayBeTrusted(held.client)
+      && heldUntil(held.trust, await trustLongest(configuration, held.grant.workspace), now)),
+  }, now);
 
   /**
    * Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). `trust`
@@ -507,7 +511,7 @@ export function appsServer(options: AppsOptions) {
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const outlived = await signInOutlived(held, now);
     if (outlived === "unknown") throw new OAuthError("invalid_grant", "The organization's sign-in policy could not be read now. Try again, or sign in again.");
-    if (outlived) throw new OAuthError("invalid_grant", `The organization asks connected apps to be signed in again every ${await lifetimes.appHours(held.grant.workspace)} hours. Sign in again.`);
+    if (outlived) throw new OAuthError("invalid_grant", `The organization asks this app to be signed in again every ${await lifetimes.appHours(held)} hours. Sign in again.`);
     await repository.revokeToken(hash(body.refresh_token!), now);
     return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }

@@ -30,7 +30,7 @@ async function secondDevice(browser: Browser, person: string) {
 }
 const age = async (page: Page, hours: number) => expect((await page.request.post(api("testing/session-age"), { data: { hours } })).status()).toBe(204);
 /** Puts an organization setting back, whatever version it stands at, so that the other tests on this server find it as it was. */
-async function restore(hedy: Page, key: string, value: number | boolean) {
+async function restore(hedy: Page, key: string, value: number | boolean | string) {
   const listed = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
   await call(hedy, "admin.setting.change", { key, value, expectedVersion: listed.find((entry) => entry.key === key)?.own?.version ?? 0 });
 }
@@ -86,15 +86,22 @@ test("an administrator makes connected apps sign in again, and an app signed in 
   const [hedy, grace] = pages;
   try {
     const app = await connect(grace, `Terminal ${Date.now()}`);
-    // Grace signed the app in ten hours ago: within the 16 hours an organization asks for by default.
+    // Grace signed the app in ten hours ago. It does not administer, so it follows the web session: 14 days.
     const old = await (await grace.request.post(api("testing/app-sign-in-age"), { data: { hours: 10, token: app.access_token } })).json() as { access_token: string; refresh_token: string };
     const program = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${old.access_token}` } })).request;
     expect((await program.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(200);
 
     await openSessionControl(hedy);
+    // The 16 hours hold for apps that administer until the organization asks them of every app.
+    const scope = hedy.getByLabel("Applies to", { exact: true });
     const every = hedy.getByLabel("Sign in again every", { exact: true });
+    await expect(scope.locator("option:checked")).toHaveText("Apps that hold administration");
     await expect(every.locator("option:checked")).toHaveText("16 hours");
     await every.selectOption({ label: "8 hours" });
+    await expect(hedy.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    expect((await program.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(200);
+    await scope.selectOption({ label: "All connected apps" });
+    await expect(scope).toHaveValue("all");
     await expect(hedy.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
 
     // The token minted before the change is refused, over the API and over MCP, and so is its refresh.
@@ -116,6 +123,7 @@ test("an administrator makes connected apps sign in again, and an app signed in 
     await expect(hedy.getByLabel("Sign in again every", { exact: true })).toHaveValue("8");
   } finally {
     await restore(hedy, "identity.appSessionMaxHours", 16).catch(() => undefined);
+    await restore(hedy, "identity.appSessionScope", "administration").catch(() => undefined);
     await restore(hedy, "identity.appSessionTrustedExempt", false).catch(() => undefined);
     await closeAccounts(pages);
   }
@@ -163,6 +171,7 @@ test("an administrator signs a member out of one device and then everywhere", as
     // Everywhere: the laptop is asked to sign in, and the app is refused.
     await hedy.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
     const dialog = hedy.getByRole("dialog", { name: "Sign Katherine Johnson out everywhere?" });
+    await expect(dialog).toContainText("in every organization they belong to");
     await expect(dialog).toContainText("What they allowed those apps stands.");
     await dialog.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
     await expect(dialog).toBeHidden();

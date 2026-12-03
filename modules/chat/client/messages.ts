@@ -99,6 +99,7 @@ export default {
   "chat.spaceQuestion.messagesPrivate": "Only you see this answer. It can cite shared files and messages visible to all current space members.",
   "chat.spaceQuestion.messagesEmpty": "I couldn’t find an answer in this space’s shared files or messages.",
   "chat.spaceQuestion.message": "Open original message",
+  "chat.spaceQuestion.extractTopics": "Include messages from this space in knowledge topic extraction",
   "chat.spaceQuestion.allowMessages": "Allow the organization agent to cite messages that all current space members can read",
   "chat.appLabel": "App",
   "chat.task.details": "Task details",

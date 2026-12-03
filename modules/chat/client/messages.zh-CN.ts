@@ -99,6 +99,7 @@ export default {
   "chat.spaceQuestion.messagesPrivate": "只有你能看到回答。回答可引用共享文件和所有当前空间成员都能看到的消息。",
   "chat.spaceQuestion.messagesEmpty": "我在本空间的共享文件和消息里没有找到答案。",
   "chat.spaceQuestion.message": "打开原消息",
+  "chat.spaceQuestion.extractTopics": "允许从本空间的消息中提取有原文引用的知识主题",
   "chat.spaceQuestion.allowMessages": "允许组织智能体引用所有当前空间成员都能看到的消息",
   "chat.appLabel": "应用",
   "chat.task.details": "任务详情",

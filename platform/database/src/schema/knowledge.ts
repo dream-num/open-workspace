@@ -82,7 +82,14 @@ const observations = `ALTER TABLE knowledge_provenance ADD COLUMN evidence TEXT;
 export const knowledgeEvidenceMigration: Migration = {
   id: 315, name: "revision-bound provenance for model observations", sqlite: observations, postgres: observations,
 };
-export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance"] as const;
+const corrections = `CREATE TABLE knowledge_expertise_exclusions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id), person TEXT NOT NULL, relation_id TEXT NOT NULL,
+  PRIMARY KEY(workspace_id,relation_id,person)
+);`;
+export const knowledgeExpertiseMigration: Migration = {
+  id: 318, name: "personal exclusions from evidence-backed expertise suggestions", sqlite: corrections, postgres: corrections,
+};
+export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance", "knowledge_expertise_exclusions"] as const;
 
 const ontologyVersions = `CREATE TABLE knowledge_ontology_versions (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id), revision INTEGER NOT NULL, published INTEGER NOT NULL,

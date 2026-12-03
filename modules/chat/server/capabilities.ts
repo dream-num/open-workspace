@@ -55,7 +55,7 @@ const conversation: JsonSchema = {
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
-    allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" } } },
+    allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
@@ -300,7 +300,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       description: "Changes a space's name, description or settings (who may add people, who may mention everyone), whether it can be found, or turns guests off once none remain; or makes a group conversation a space with a name. Managers only, never guests.",
       input: object({
         conversation: conversationId, name: { type: "string" }, description: { type: "string" },
-        settings: { type: "object", additionalProperties: false, properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string", enum: ["members", "managers"] }, agentMessageAnswers: { type: "boolean" } } },
+        settings: { type: "object", additionalProperties: false, properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string", enum: ["members", "managers"] }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
         discoverable: { type: "boolean" }, allowsGuests: { type: "boolean", description: "Only false: a space's guests are chosen when it is made." },
         space: { type: "boolean", description: "Makes a group conversation a space named `name`." },
       }, ["conversation"]),

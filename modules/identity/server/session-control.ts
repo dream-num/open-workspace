@@ -3,7 +3,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import { deviceLabel, sessionCapabilities, sessionEvents, sessionSettingKeys, type MemberSession } from "@open-workspace/core/session-control";
+import { deviceLabel, deviceParts, sessionCapabilities, sessionEvents, sessionSettingKeys, type MemberSession } from "@open-workspace/core/session-control";
 import { ACCOUNT_RESOURCE } from "@open-workspace/core/accounts";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -152,7 +152,7 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
     if (await lifetimes.web(session.createdAt, works?.id, now) === true) return undefined;
     const device = deviceLabel(session.userAgent);
     return {
-      id: sessionName(session.id), ...(device ? { device } : {}), signedInAt: session.createdAt,
+      id: sessionName(session.id), ...(device ? { device, ...deviceParts(session.userAgent) } : {}), signedInAt: session.createdAt,
       ...(session.seenAt !== undefined ? { lastUsedAt: session.seenAt } : {}),
       endsAt: Math.min(session.expiresAt, session.createdAt + await lifetimes.webLongest(works?.id)), here: works?.id === context.workspace,
     };

@@ -9,7 +9,7 @@ import { join as pathJoin } from "node:path";
 import { availableParallelism, cpus, freemem, loadavg, networkInterfaces, tmpdir, totalmem } from "node:os";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
 import { permittedProtocol } from "./meet-network-path.ts";
@@ -55,11 +55,16 @@ function microphoneWav() {
   return file;
 }
 
-test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
+test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: process.env.MEET_RECORDS ? 3 * 60_000 : 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8");
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
   const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
   assert.ok(["audio", "camera", "two-cameras"].includes(selection), "Select an audio, camera or two-camera capacity profile");
+  const records = process.env.MEET_RECORDS;
+  if (records) {
+    assert.ok(["configured", "absent"].includes(records), "Select configured or absent recording");
+    assert.ok(people === 4 && selection === "audio", "The recording qualification uses four people and one microphone");
+  }
   const camera = selection !== "audio";
   const senders = selection === "two-cameras" ? 2 : 1;
   const { workerCount, singleRouterReceivers, directConsumers } = roomCapacity(people, selection);
@@ -100,8 +105,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const service = serveMedia({ service: media, secret });
   const mediaPort = await service.listen(0, "127.0.0.1");
   t.after(() => service.close());
+  const artifacts = records ? await (await import("./meet-room-recording.mts")).recordingProfile(t, directory, records) : undefined;
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,rtc,meet",
-    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}` });
+    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}`,
+    ...artifacts?.settings }).finally(() => artifacts?.releaseDatabaseAfterServer());
   const address = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const members = [];
   for (let i = 0; i <= people; i++) members.push(await app.person(`bench-${i}`, i === 0 ? "owner" : "member", "default", 40 * 60_000));
@@ -120,10 +127,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const compiled = await build({ configFile: false, logLevel: "error", build: { write: false, lib: { entry: "tests/perf/meet-room-device.ts", name: "meetingFixture", formats: ["iife"] } } });
   const script = compiled[0].output.find(item => item.type === "chunk").code;
   const flags = ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
-  sourceBrowser = await chromium.launch({ channel: "chrome", args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
+  const chrome = { channel: "chrome", executablePath: process.env.MEET_CHROME };
+  sourceBrowser = await chromium.launch({ ...chrome, args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
   if (controls.length) {
     for (const port of controls) receiverBrowsers.push(await chromium.connectOverCDP("http://127.0.0.1:" + port));
-  } else receiverBrowsers.push(await chromium.launch({ channel: "chrome", args: flags }));
+  } else receiverBrowsers.push(await chromium.launch({ ...chrome, args: flags }));
   const endpoints = new Set(), entered = [];
   const groupOf = person => layout.pageByPerson[person];
   const hostOf = person => layout.browserByPage[groupOf(person)];
@@ -194,6 +202,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
   assert.match(full.body.message, /meeting is full/i);
+  const finishRecording = artifacts && await artifacts.begin(app, request, capability, callId, meeting.id,
+    path => fetch(new URL(path, address), { headers: members[0] }));
   progress.phase = "measuring";
   const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
   const pathsAt = async boundary => (await Promise.all(pages.map(page => page.evaluate(
@@ -238,6 +248,12 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
       ...(video && { camera: video }), ...(secondCamera && { secondCamera }) };
   });
+  const recording = finishRecording && await finishRecording();
+  if (recording) {
+    await expect.poll(async () => (await sample()).filter(receiver => receiver.connection === "connected" &&
+      receiver.packets > after.find(row => row.person === receiver.person).packets).length,
+    { timeout: 5000, message: "Every receiver continues to receive RTP after the recording operation" }).toBe(after.length);
+  }
   progress.phase = "leaving";
   const stopped = performance.now();
   for (let person = people - 1; person >= 0; person--) {
@@ -255,7 +271,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     : camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ";
   const receiverCounts = receiverBrowsers.map((_, host) => receipts.filter(receipt => hostOf(receipt.person) === host).length);
   const report = { people, extraJoinStatus: full.status, senders, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
-    publisher: publishers[0], ...(senders > 1 && { publishers }), routeProfile: route,
+    publisher: publishers[0], ...(senders > 1 && { publishers }), routeProfile: route, ...(recording && { recording }),
     profile: profile + (controls.length ? "private LAN" : "loopback") + (route === "service" ? " service offer (UDP preferred, TCP fallback)" : " UDP"),
     ...(camera && { cameraReceivers: receipts.filter(row => [row.camera, row.secondCamera].filter(Boolean).every(tile => tile.continuous && tile.framesDecoded > 0 && tile.playing)).length,
       cameraTiles: tiles.length, cameraRtpBitsPerSecond: tiles.every(tile => tile.bytes !== null)

@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { ResourceRef } from "@open-workspace/core/resource";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 import type { UsedSkill } from "@open-workspace/core/skills";
 import type { ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
 import type { AgentPersona } from "./agent.ts";
@@ -143,6 +144,8 @@ export interface RunView {
   ask?: RunAsk;
   /** The person's skills the run was given (WA6): named with @ or given, then those whose line fitted. */
   skills?: UsedSkill[];
+  sourceSelection?: RunSourceSelection[];
+  sourceCitations?: RunSourceCitation[];
   /**
    * The time the run reads its prompt in, fixed when it started, and the expressions of time it found, worked out (G8).
    * A run that resumes later keeps reading under it; what it may do is asked again at every call.
@@ -286,7 +289,19 @@ export function matchesPassage(expected: DocumentPassage, input: Record<string, 
     range.revision === expected.range.revision && range.segment === expected.range.segment;
 }
 
+/** Personal secretary sources chosen for one question. Connection IDs bind the precise remote account. */
+export type RunSourceSelection =
+  | { kind: "connection"; connector: string; connection: string }
+  | { kind: "workspace"; type: string };
+
+/** A source the server read and can still verify for the person viewing this turn. */
+export type RunSourceCitation =
+  | ({ kind: "connection"; connector: string; connection: string; operation: string } & ExternalRecordReference)
+  | { kind: "workspace"; passage: KnowledgePassage };
+
 export interface StartRun {
+  /** If present, only the chosen accounts and workspace source types may be read during this turn. */
+  sourceSelection?: RunSourceSelection[];
   slideAction?: SlideAction;
   sheetAction?: SheetAction;
   docAction?: DocAction;

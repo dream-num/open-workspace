@@ -193,6 +193,7 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
   const [secret, setSecret] = useState("");
   const [operations, setOperations] = useState(operationLines(connection?.operations ?? []));
   const [questionReads, setQuestionReads] = useState((connection?.operations ?? []).filter(op => op.secretaryRead).map(op => op.name));
+  const [queryFields, setQueryFields] = useState<Record<string, string>>(() => Object.fromEntries((connection?.operations ?? []).map(op => [op.name, op.queryParameters?.join(", ") ?? ""])));
   const declaredOperations = readOperations(operations).map(op => {
     const previous = connection?.operations.find(saved => saved.name === op.name && saved.method === op.method && saved.path === op.path);
     return { ...(previous && { description: previous.description, writes: previous.writes }), ...op };
@@ -223,7 +224,7 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
       proof: proof === "key" ? { kind: proof, ...(header.trim() ? { header: header.trim() } : {}) }
         : proof === "oauth" ? { kind: proof, tokenUrl: tokenUrl.trim(), clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind: proof },
       ...(secret.trim() && proof !== "signed" ? { secret: secret.trim() } : {}),
-      operations: declaredOperations.map(op => ({ ...op, ...(op.method === "GET" && !op.writes && questionReads.includes(op.name) ? { secretaryRead: true } : {}) })),
+      operations: declaredOperations.map(op => ({ ...op, ...(op.method === "GET" && !op.writes && questionReads.includes(op.name) ? { secretaryRead: true, queryParameters: words(queryFields[op.name] ?? "") } : {}) })),
       users: { everyone, people, groups },
       data: { kinds: words(kinds), private: own, region: region.trim() },
       approval: { firstUse, kinds: words(approvalKinds) },
@@ -266,9 +267,11 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
     {availableReads.length > 0 && <fieldset className="fl-conn-group">
       <legend>{t("flows.connections.questionReads")}</legend>
       <p className="fl-conn-hint">{t("flows.connections.questionReadsHint")}</p>
-      {availableReads.map(op => <label key={op.name} className="fl-conn-check">
-        <input type="checkbox" checked={questionReads.includes(op.name)} onChange={() => setQuestionReads(toggle(questionReads, op.name))}/>{op.name}
-      </label>)}
+      {availableReads.map(op => <div key={op.name}>
+        <label className="fl-conn-check"><input type="checkbox" checked={questionReads.includes(op.name)} onChange={() => setQuestionReads(toggle(questionReads, op.name))}/>{op.name}</label>
+        {questionReads.includes(op.name) && <label className="fl-conn-field">{t("flows.connections.queryFields", { name: op.name })}
+          <input value={queryFields[op.name] ?? ""} onChange={event => setQueryFields({ ...queryFields, [op.name]: event.target.value })}/></label>}
+      </div>)}
     </fieldset>}
 
     <fieldset className="fl-conn-group">

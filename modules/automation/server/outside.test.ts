@@ -96,22 +96,17 @@ test("an answer that is not a success stops the step with what to do, or waits t
 });
 
 test("a changed source grant stops a private query before dispatch after OAuth", async () => {
-  const acquiring = Promise.withResolvers<void>();
-  const grant = Promise.withResolvers<void>();
+  let allowed = true;
   const urls: string[] = [];
   const outside = createOutside({ rules, transport: async request => {
     urls.push(request.url);
-    acquiring.resolve();
-    await grant.promise;
+    await Promise.resolve();
+    allowed = false;
     return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ access_token: "fixture" }) };
   } });
-  let allowed = true;
   const config = connection({ proof: { kind: "oauth", clientId: "test", tokenUrl: "https://erp.example.com/token" } });
   const answer = outside.call(config, list, { signing, secret: "fixture" }, { id: "selected-question", body: { id: 7 },
     authorize: async () => { assert.ok(allowed, "Source grant changed"); } });
-  await acquiring.promise;
-  allowed = false;
-  grant.resolve();
   await assert.rejects(answer, /Source grant changed/);
   assert.deepEqual(urls, ["https://erp.example.com/token"]);
 });

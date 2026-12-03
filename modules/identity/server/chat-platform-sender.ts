@@ -87,6 +87,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     let response;
     let result: T | PlatformFailure;
     // The bearer goes only to the origins the connector names, whatever a request was built from.
+    if (profile === "privateChannel" && request.method !== "GET") throw new WorkspaceError("forbidden", "The private event credential is read-only here.");
     const origins = profile ? platform.privateOrigins ?? platform.origins : platform.origins;
     if (origins && !origins.includes(URL.parse(request.url)?.origin ?? "")) {
       throw new WorkspaceError("invalid_input", "The chat platform's request goes to an address the connector does not send to.");

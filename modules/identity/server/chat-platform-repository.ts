@@ -30,6 +30,11 @@ export const installationPlaceholder = (id: string) => "pending:" + id;
 export const knownInstallation = (row: Pick<StoredInstallation, "id" | "installation">) =>
   row.installation === installationPlaceholder(row.id) ? undefined : row.installation;
 
+/** Public connector settings passed to provider response readers. Secret values never enter a parser. */
+export function publicPlatformSettings(row: StoredInstallation) {
+  return Object.fromEntries(Object.entries(row.credentials).flatMap(([key, entry]) => "value" in entry ? [[key, entry.value]] : [])) as Record<string, string>;
+}
+
 /** A bot installed in multiple company servers uses its administrator's public allowlist. */
 export function inAppWorkspace(connector: ChatConversations, app: StoredInstallation, workspace?: string) {
   if (connector.privateEvents?.workspaceSetting) {

@@ -241,6 +241,13 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<TargetSent>();
+  const [source, setSource] = useState<{ ready: boolean; why?: "connection_off" | "not_allowed" | "missing_permission" | "unreachable" | "rate_limited" }>();
+  async function checkSource() {
+    setBusy(true); setError(""); setSource(undefined);
+    try { setSource(await callCapability(ops.sourceCheck.id, { id: target.id })); }
+    catch (cause) { setError(refusalText(cause, "identity.platformTarget.error.test")); }
+    finally { setBusy(false); }
+  }
   const [removing, setRemoving] = useState(false);
   const name = targetName(target.display);
   const webhook = webhooks.find(entry => entry.platform === target.platform);
@@ -285,6 +292,11 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   }
   return <>
     <h1>{name}</h1>
+    {target.sourceScopes && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.sourceTitle")}</h2>
+      <button className="ad-button" disabled={busy} onClick={() => void checkSource()}>{t("identity.platformTarget.sourceCheck")}</button></div>
+      <p>{t("identity.platformTarget.sourceScopes")}</p><ul>{target.sourceScopes.map(scope => <li key={scope}><code>{scope}</code></li>)}</ul>
+      {source && <p role="status">{source.ready ? t("identity.platformTarget.sourceReady") : t(`identity.platformTarget.why.${source.why!}`)}</p>}
+    </section>}
     {target.can.post && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
       <button className="ad-button primary" onClick={() => void test()} disabled={busy}><Send size={16}/>{t("identity.platformTarget.sendTest")}</button></div>
       <p>{t("identity.platformTarget.testNote")}</p>

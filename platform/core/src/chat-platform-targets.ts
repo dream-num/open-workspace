@@ -153,8 +153,13 @@ export interface PrivateConversationEvents {
   current?: PrivateConversationRevision;
   scopes: readonly string[];
   list(conversation: string, start: number, end: number, cursor?: string): PlatformRequest;
-  read(response: PlatformResponse, conversation: string, installation: string, settings: PlatformCredentials):
+  read(response: PlatformResponse, conversation: string, installation: string, settings: PlatformCredentials, page?: { start: number; end: number; cursor?: string }):
     { events: { id: string; at: number; message: PlatformPrivateMessage; threadName?: string }[]; next?: string } | PlatformFailure;
+  /** Get the current visible text as that provider speaker, before projecting an outside post. */
+  currentText?: {
+    get(conversation: string, message: string): PlatformRequest;
+    read(response: PlatformResponse, conversation: string, message: string, speaker: string, settings: PlatformCredentials): { text?: string } | PlatformFailure;
+  };
   /** Resolve a reply to the actual first message of that thread, where the provider has separate IDs. */
   root?(conversation: string, thread: string): PlatformRequest;
   rootOf?(response: PlatformResponse, conversation: string, thread: string): { message?: string } | PlatformFailure;
@@ -190,6 +195,8 @@ export interface ChatConversations {
   /** Private channel member pages contain both stable user IDs and authoritative display names. */
   privateRosterNames?: boolean;
   members?: {
+    /** A provider that accepts the ordinary app grant for its roster can keep the event grant restricted to its own endpoints. */
+    usesAppBearer?: true;
     list(conversation: string, cursor?: string): PlatformRequest;
     read(response: PlatformResponse, settings?: PlatformCredentials): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
   };
@@ -233,6 +240,7 @@ export interface TargetTest { at: number; sent: boolean; why?: TargetFailure; re
 
 /** A target as an administrator sees it. A webhook's address and secrets are said to be set, never shown. */
 export interface AdministeredTarget extends ChatTarget {
+  sourceScopes?: string[];
   /** For a target reached through an app: the installation, by the workspace's id. */
   installation?: string;
   audience: TargetAudience;
@@ -270,6 +278,7 @@ export const administeredTargetSchema: JsonSchema = {
     ...(chatTargetSchema.properties as Record<string, JsonSchema>),
     installation: { ...id, description: "For a target reached through an app: the installation, as identity.platform.installation.list gives it." },
     audience: targetAudienceSchema,
+    sourceScopes: { type: "array", items: id },
     secrets: { type: "array", items: object({ id, set: { type: "boolean" } }), description: "For a webhook: its address and its platform's secrets, whether each is set. Never their values." },
     tested: targetTestSchema,
     createdAt: time, updatedAt: time, createdBy: id,
@@ -343,6 +352,12 @@ export const chatTargetCapabilities = {
     acts: [{ act: "delete", resource: "identity.app", target: "id" }],
     description: "Removes a chat target. A webhook's address and secrets are forgotten; nobody can send to it any more.",
     input: object({ id: { ...id, description: "The target's id." } }), output: object({ removed: { type: "boolean" } }),
+  },
+  sourceCheck: {
+    ...query, id: `${prefix}.source.check`, openWorld: true,
+    acts: [{ act: "read", resource: "identity.app", target: "id" }],
+    description: "Check current administrator consent, private space ownership, membership visibility and permission to read ordinary chat events at this installed target. Reads provider metadata without returning its content.",
+    input: object({ id }), output: object({ ready: { type: "boolean" }, why: { enum: ["connection_off", "not_allowed", "missing_permission", "unreachable", "rate_limited"] } }, ["ready"]),
   },
   test: {
     ...command, effect: "external", openWorld: true, id: `${prefix}.test`,

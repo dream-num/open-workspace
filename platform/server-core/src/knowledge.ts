@@ -10,7 +10,11 @@ export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; as
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
-  read(resource: ResourceRef): Promise<(PassageSnapshot & {
+  read(resource: ResourceRef, previousCheckpoint?: string): Promise<(PassageSnapshot & {
+    /** An opaque source-owned checkpoint, including the protection and placement of the resource. */
+    checkpoint?: string;
+    /** When a checkpoint was supplied, only these source keys changed or disappeared. Absence means a full snapshot. */
+    changedKeys?: readonly string[];
     /** Speech quoted by a passage and attributed by a person in the source transcript. */
     confirmedSpeech?: { passageKey: string; segmentId: string; speaker: string; text: string; anchor: PassageAnchor }[];
     extraction?: {
@@ -45,6 +49,8 @@ export interface CanonicalPassages {
   revisions(workspace: string, ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Read exactly the requested provider revision. A change under the read fails the attempt. */
   read(resource: ResourceRef, revision: string): Promise<SourcePassage[]>;
+  /** A complete, contiguous main-document change. An unknown mutation, missing revision or import requires a full read. */
+  changes?(resource: ResourceRef, fromExclusive: string, toInclusive: string): Promise<{ keys: string[]; passages: SourcePassage[] } | undefined>;
 }
 
 export type PassageProjection = (kind: string, snapshot: unknown) => SourcePassage[];

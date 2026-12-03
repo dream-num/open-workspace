@@ -218,12 +218,34 @@ export async function qualifyMigration(t: TestContext, options: {
   const kept = JSON.stringify(await ok("mail.import.list", {}));
   for (const privateValue of [options.password, options.serverSecret, token, sealed, "private-marker"]) assert.equal(kept.includes(privateValue), false);
   await options.checkTarget();
+  const namedServers = { gmail: "imap.gmail.com", microsoft: "outlook.office365.com" } as const;
+  const gmail = { ...pair, id: randomUUID(), imapProvider: "gmail", sourceServer: { host: namedServers.gmail, port: 993, security: "tls" } };
+  assert.equal((await capability("mail.import.create", gmail, admin)).status, 403, "a preset still needs its host in the organization allowlist");
+  for (const endpoint of [{ ...gmail.sourceServer, host: "imap.gmail.com.example.test" }, { ...gmail.sourceServer, port: 143 }, { ...gmail.sourceServer, security: "starttls" }]) {
+    assert.equal((await capability("mail.import.create", { ...gmail, sourceServer: endpoint }, admin)).status, 400);
+  }
+  await ok("admin.setting.change", { key: "mail.imap.servers", value: ["127.0.0.1", ...Object.values(namedServers)], expectedVersion: 1 });
+  for (const [imapProvider, host] of Object.entries(namedServers)) {
+    const request = { ...pair, id: randomUUID(), imapProvider, sourceServer: { host, port: 993, security: "tls" } };
+    const prepared = await ok<MailImportView>("mail.import.create", request);
+    assert.equal(prepared.state, "awaiting_source");
+    assert.equal(prepared.imapProvider, imapProvider);
+    const saved = await tool("mail_import_get", { id: prepared.id });
+    assert.ok(!saved.isError);
+    assert.equal(JSON.parse(saved.content[0].text).imapProvider, imapProvider);
+    // The invalid method is refused before opening a connection to the provider.
+    assert.equal((await call("POST", mailImportPrivateSourceRoute, { id: prepared.id, revision: prepared.revision,
+      login: source, authentication: "password", credential: "test-only" }, admin)).status, 400);
+    assert.equal((await capability("mail.import.create", { ...request, imapProvider: undefined }, admin)).status, 409);
+    await ok("mail.import.end", { id: prepared.id, revision: prepared.revision });
+  }
   // A direct administrator can use an import-only login without creating a personal Mail connection.
   const one = randomUUID();
   const serverInput = { host: "127.0.0.1", port: options.port, security: "none" as const };
   const requested = await ok<MailImportView>("mail.import.create", { ...pair, id: one, sourceServer: serverInput });
   assert.equal(requested.state, "awaiting_source");
   assert.equal(requested.privateSource, true);
+  assert.equal(requested.imapProvider, undefined, "existing custom endpoints keep their original authentication choices");
   assert.equal((await capability("mail.import.run", { id: one, revision: 0 }, admin)).status, 409);
   const login = { id: one, revision: 0, login: source, authentication: "password", credential: options.password };
   assert.equal((await call("POST", mailImportPrivateSourceRoute, login, member)).status, 403);

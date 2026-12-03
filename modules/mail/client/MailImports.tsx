@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { MailImportView } from "@open-workspace/core/mail-import";
+import { importImapProviders, type ImportImapProvider, type MailImportView } from "@open-workspace/core/mail-import";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -18,6 +18,9 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
   const [loaded, setLoaded] = useState(false), [refresh, setRefresh] = useState(0);
   const [owner, setOwner] = useState(""), [privateAddress, setPrivateAddress] = useState(""), [host, setHost] = useState("");
   const [security, setSecurity] = useState("tls"), [port, setPort] = useState("993");
+  const [imapProvider, setImapProvider] = useState<ImportImapProvider | "">("");
+  const preset = imapProvider ? importImapProviders[imapProvider] : undefined;
+  const sourceServer = preset ? { host: preset.host, security: "tls", port: 993 } : { host: host.trim(), security, port: Number(port) };
   const personal = mailbox !== undefined, separate = personal || source === "private";
   const target = mailbox ?? adminTarget;
   const [canStart, setCanStart] = useState(!personal);
@@ -81,7 +84,7 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
     {(!personal || canStart) && <form className="ad-form" onSubmit={event => {
       event.preventDefault();
       if (!loaded || !canStart || (!separate && !selected) || !target.trim()) return;
-      const input = separate ? { ...(personal ? {} : { sourceOwner: owner }), source: privateAddress.trim(), sourceServer: { host: host.trim(), security, port: Number(port) } }
+      const input = separate ? { ...(personal ? {} : { sourceOwner: owner }), source: privateAddress.trim(), sourceServer, ...(imapProvider && { imapProvider }) }
         : { sourceOwner: selected!.user, source: selected!.address };
       const pair = JSON.stringify([input, target.trim()]);
       if (creation.current?.pair !== pair) creation.current = { pair, id: crypto.randomUUID() };
@@ -97,15 +100,18 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
           <option value="">{t("mail.import.choose")}</option>{members.map(person => <option value={person.userId} key={person.userId}>{person.name}</option>)}
         </select></label>}
         <label className="ad-field">{t("mail.import.oldAddress")}<input required type="email" value={privateAddress} onChange={event => setPrivateAddress(event.target.value)}/></label>
-        <label className="ad-field">{t("mail.import.host")}<input required value={host} onChange={event => setHost(event.target.value)}/></label>
-        <label className="ad-field">{t("mail.import.transport")}<select value={security} onChange={event => {
+        <label className="ad-field">{t("mail.import.imapProvider")}<select value={imapProvider} onChange={event => setImapProvider(event.target.value as ImportImapProvider | "")}>
+          <option value="">{t("mail.import.customImap")}</option><option value="gmail">{t("mail.add.gmail")}</option><option value="microsoft">{t("mail.add.microsoft")}</option>
+        </select></label>
+        <label className="ad-field">{t("mail.import.host")}<input required readOnly={Boolean(preset)} value={preset?.host ?? host} onChange={event => setHost(event.target.value)}/></label>
+        <label className="ad-field">{t("mail.import.transport")}<select disabled={Boolean(preset)} value={sourceServer.security} onChange={event => {
           setSecurity(event.target.value); setPort(event.target.value === "tls" ? "993" : "143");
         }}><option value="tls">TLS</option><option value="starttls">STARTTLS</option><option value="none">{t("mail.import.loopback")}</option></select></label>
-        <label className="ad-field">{t("mail.import.port")}<input required type="number" min="1" max="65535" value={port} onChange={event => setPort(event.target.value)}/></label>
+        <label className="ad-field">{t("mail.import.port")}<input required type="number" min="1" max="65535" readOnly={Boolean(preset)} value={preset ? 993 : port} onChange={event => setPort(event.target.value)}/></label>
       </>}
       {!personal && <><label className="ad-field">{t("mail.import.target")}<input required type="email" value={target} list="mail-import-targets" onChange={event => setTarget(event.target.value)}/></label>
       <datalist id="mail-import-targets">{targets.map(address => <option key={address} value={address}/>)}</datalist></>}
-      <button className="ad-button" disabled={!loaded || busy || !(separate ? (personal || owner) && privateAddress.trim() && host.trim() : selected) || !target.trim()}>{t(separate ? "mail.import.prepare" : "mail.import.test")}</button>
+      <button className="ad-button" disabled={!loaded || busy || !(separate ? (personal || owner) && privateAddress.trim() && sourceServer.host : selected) || !target.trim()}>{t(separate ? "mail.import.prepare" : "mail.import.test")}</button>
     </form>}
     {!separate && !sources.length && <p className="ad-hint">{t("mail.import.noSource")}</p>}
     {error && <p role="alert" className="ad-error">{error}</p>}

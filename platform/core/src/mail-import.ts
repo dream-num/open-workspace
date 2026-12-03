@@ -7,6 +7,15 @@ export type MailImportState = (typeof mailImportStates)[number];
 export type MailImportReason = (typeof mailImportReasons)[number];
 
 export interface ImportSourceServer { host: string; port: number; security: "tls" | "starttls" | "none" }
+export const importImapProviders = {
+  gmail: { host: "imap.gmail.com", scope: "https://mail.google.com/", guide: "https://developers.google.com/workspace/gmail/imap/xoauth2-protocol" },
+  microsoft: { host: "outlook.office365.com", scope: "https://outlook.office.com/IMAP.AccessAsUser.All", guide: "https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth" },
+} as const;
+export type ImportImapProvider = keyof typeof importImapProviders;
+export function importImapProvider(server: ImportSourceServer): ImportImapProvider | undefined {
+  if (server.security !== "tls" || server.port !== 993) return;
+  return (Object.keys(importImapProviders) as ImportImapProvider[]).find(id => importImapProviders[id].host === server.host.toLowerCase());
+}
 export interface PrivateImportLogin { id: string; revision: number; login: string; authentication: "password" | "oauth"; credential: string }
 
 export interface ImportFolder {
@@ -23,6 +32,8 @@ export interface MailImportView {
   target: string;
   state: MailImportState;
   privateSource?: true;
+  /** The explicitly selected public IMAP service, bound to its standard TLS endpoint. */
+  imapProvider?: ImportImapProvider;
   revision: number;
   /** A queued stop or erasure can still be waiting for the native process to drain. */
   pending?: "run" | "retry" | "stop" | "end";
@@ -40,6 +51,7 @@ export const importAddressPattern = "^[A-Za-z0-9_%+'~-]+(?:\\.[A-Za-z0-9_%+'~-]+
 export const importOwnerPattern = "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$";
 const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: importAddressPattern };
 const count: JsonSchema = { type: "integer", minimum: 0 };
+const imapProvider: JsonSchema = { type: "string", enum: Object.keys(importImapProviders) };
 const sourceServer: JsonSchema = { type: "object", additionalProperties: false, required: ["host", "port", "security"], properties: {
   host: { type: "string", minLength: 1, maxLength: 253, pattern: "^(?:[a-zA-Z0-9.-]+|[a-fA-F0-9:]+|\\[[a-fA-F0-9:]+\\])$" },
   port: { type: "integer", minimum: 1, maximum: 65535 }, security: { type: "string", enum: ["tls", "starttls", "none"] },
@@ -48,7 +60,8 @@ const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
 export const mailImportViewSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "source", "target", "state", "revision", "folders", "failures"],
   properties: {
-    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, privateSource: { type: "boolean", enum: [true] }, pending: { type: "string", enum: ["run", "retry", "stop", "end"] }, task: text, reason,
+    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, privateSource: { type: "boolean", enum: [true] },
+    imapProvider, pending: { type: "string", enum: ["run", "retry", "stop", "end"] }, task: text, reason,
     folders: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "source", "target", "copied", "skipped", "failed"],
       properties: { folder: text, source: count, target: count, copied: count, skipped: count, failed: count } } },
     failures: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "uid", "size", "reason"],
@@ -59,7 +72,7 @@ export const mailImportViewSchema: JsonSchema = {
 /** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
 export const mailImportCreateInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
-    id, sourceOwner: { ...text, pattern: importOwnerPattern, maxLength: 128 }, source: address, target: address, sourceServer,
+    id, sourceOwner: { ...text, pattern: importOwnerPattern, maxLength: 128 }, source: address, target: address, sourceServer, imapProvider,
   },
 };
 export const mailImportIdInput: JsonSchema & { type: "object" } = {
@@ -83,10 +96,10 @@ export const mailImportPrivateSourceSchema = {
 } as const;
 
 /** A member supplies only the addresses and IMAP endpoint. The server derives identity and verifies the target binding. */
-export interface PersonalMailImport { id: string; source: string; target: string; sourceServer: ImportSourceServer }
+export interface PersonalMailImport { id: string; source: string; target: string; sourceServer: ImportSourceServer; imapProvider?: ImportImapProvider }
 export const personalImportCreateInput = {
   type: "object", additionalProperties: false, required: ["id", "source", "target", "sourceServer"],
-  properties: { id, source: address, target: address, sourceServer },
+  properties: { id, source: address, target: address, sourceServer, imapProvider },
 } satisfies JsonSchema & { type: "object" };
 
 /** The destination is explicit on every request so delegated programs may be limited to this mailbox alone. */

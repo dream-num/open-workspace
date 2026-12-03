@@ -92,6 +92,8 @@ node --experimental-strip-types --test service.test.ts mediasoup.test.ts
 
 `service.test.ts` runs the registry and the signed endpoint with an engine that forwards nothing, and needs no install beyond `@open-workspace/core`. `mediasoup.test.ts` runs the same registry on a real mediasoup worker and is skipped where the worker binary was not fetched. Neither connects a browser: no DTLS handshake happens and no packet is forwarded in them. The workspace's own test of a whole call against this service is [`apps/api/src/rtc-media-service.test.ts`](../../apps/api/src/rtc-media-service.test.ts).
 
+The [single-host Compose profiles](../../docs/guides/installation.md#meet-media-and-recording) start one media worker and optionally a recorder. The [capacity measurements](../../tests/perf/meet-media-room.md) identify the hardware, the sources each listener subscribed to and the measured transport. The [recording qualification](../../tests/perf/meet-media-room.md#recording-and-concurrent-model-requests) also measures each listener while a real recording and a controlled speech request are active.
+
 ## Not here yet
 
-- Simulcast and bandwidth adaptation, active speakers, capacity measured on the target hardware (RTC-032, R9).
+- Simulcast and bandwidth adaptation, active-speaker selection and qualification on the operator's target network and hardware (RTC-032, R9).

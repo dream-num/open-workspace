@@ -25,7 +25,7 @@ Set `WORKSPACE_RECORDING_SECRET` to the secret configured in the workspace befor
 ## What it needs
 
 - Node.js 22 or later, and nothing from npm but the workspace's own `@open-workspace/core`, linked.
-- `ffmpeg` and `ffprobe` on the path, or named by `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE`, with libopus and libvpx, and an RTP input with SRTP. The image ships an **LGPL** build: configured without `--enable-gpl` and `--enable-nonfree` (RTC-054, [decision 0019](../../docs/decisions/0019-licenses.md)). The Dockerfile takes the build's address and SHA-256 as build arguments and refuses to build without them, or with a GPL build; the build chosen is recorded in [licenses.md](../../docs/licenses.md).
+- `ffmpeg` and `ffprobe` on the path, or named by `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE`, with libopus and libvpx, and an RTP input with SRTP. The image ships an **LGPL** build: configured without `--enable-gpl` and `--enable-nonfree` (RTC-054, [decision 0019](../../docs/decisions/0019-licenses.md)). The Dockerfile takes the build's address and SHA-256 as build arguments and checks that both tools report their version and build configuration, and refuses missing tools and GPL or nonfree builds; the build chosen is recorded in [licenses.md](../../docs/licenses.md).
 - UDP ports the media service can reach: two a track, from `WORKSPACE_RECORDING_PORTS`.
 - Disk for the segments of the sessions it records at once, until the workspace has copied and discarded them.
 
@@ -56,7 +56,7 @@ WORKSPACE_RECORDING_URL=http://127.0.0.1:3040 WORKSPACE_RECORDING_SECRET=… WOR
 | `WORKSPACE_RECORDING_SESSIONS`, `WORKSPACE_RECORDING_TRACKS` | The most sessions and tracks at once | `16`, `256` |
 | `WORKSPACE_FFMPEG`, `WORKSPACE_FFPROBE` | The programs | `ffmpeg`, `ffprobe` |
 
-In a container, from the repository root: `docker build -f services/recorder/Dockerfile --build-arg FFMPEG_URL=… --build-arg FFMPEG_SHA256=… -t open-workspace-recorder .`, then run it with the secret, the control port on the private network and the RTP ports reachable from the media service only.
+In a container, from the repository root: `docker build -f services/recorder/Dockerfile --build-arg FFMPEG_URL=… --build-arg FFMPEG_SHA256=… -t open-workspace-recorder .`, then run it with the secret, the control port on the private network and the RTP ports reachable from the media service only. The [single-host Compose recorder profile](../../docs/guides/installation.md#meet-media-and-recording) uses this Dockerfile, a dedicated volume and the media service's loopback for RTP.
 
 ## Protocol
 
@@ -75,10 +75,12 @@ The contract is [`platform/core/src/recorder-service.ts`](../../platform/core/sr
 ## Tests
 
 ```sh
-node --experimental-strip-types --test recorder.test.ts
+node --experimental-strip-types --test recorder.test.ts check-ffmpeg.test.mjs
 ```
 
 It sends three seconds of Opus over RTP, lets the sender go quiet, then stops the recording. Both one-second segments and the default ten-minute segment must preserve all three seconds in the signed file. Repeated start and stop requests share one capture, and its ports become available after FFmpeg finishes writing. The test requires FFmpeg with libopus. The workspace's API tests use [a recorder fixture](../../tests/support/recorder.ts).
+
+The image check runs with `node check-ffmpeg.mjs` and the candidate archive's binaries on `PATH`. Its Linux test exercises a permitted configuration, a missing ffprobe, a failed tool query and independently disallowed flags on either executable.
 
 ## Interrupted capture and private network recording
 

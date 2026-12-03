@@ -80,7 +80,7 @@ export default function PublicHttps() {
     provider !== (state.provider ?? "cloudflare") || provider === "alidns" && account !== (state.account ?? "") || credential));
   const busy = pending || Boolean(state?.busy);
   return <section className="ad-section ad-https" aria-labelledby="https-title">
-    <h2 id="https-title">{t("admin.https.title")}</h2>
+    <h2 id="https-title">{t("admin.admin.console.https.name")}</h2>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {!state && !error && <p role="status">{t("admin.loading")}</p>}
     {state && !state.supported && <p>{t("admin.https.unsupported")}</p>}
@@ -91,7 +91,7 @@ export default function PublicHttps() {
         <label className="ad-field">{t("admin.https.domain")}<input className="ad-input" required maxLength={253} value={domain} onChange={e => setDomain(e.target.value)}/></label>
         <label className="ad-field">{t("admin.https.email")}<input className="ad-input" required type="email" value={email} onChange={e => setEmail(e.target.value)}/></label>
         <label className="ad-field">{t("admin.https.provider")}<select className="ad-input" value={provider} onChange={e => { setProvider(e.target.value as Provider); setCredential(""); }}>
-          <option value="cloudflare">Cloudflare</option><option value="alidns">AliDNS</option></select></label>
+          <option value="cloudflare">{t("admin.https.cloudflare")}</option><option value="alidns">{t("admin.https.alidns")}</option></select></label>
         {provider === "alidns" && <label className="ad-field">{t("admin.https.account")}<input className="ad-input" required value={account} onChange={e => setAccount(e.target.value)}/></label>}
         <label className="ad-field">{t(provider === "alidns" ? "admin.https.secret" : "admin.https.token")}
           <input className="ad-input" type="password" autoComplete="new-password" value={credential} onChange={e => setCredential(e.target.value)}/></label>
@@ -109,7 +109,7 @@ export default function PublicHttps() {
           <button className="ad-button" disabled={busy || changed} onClick={() => void (confirm === "disable" ? change("disable", {}) : change("issue", { action: "production" }))}>{t("admin.https.confirm")}</button>{" "}
           <button className="ad-button" onClick={() => setConfirm(undefined)}>{t("admin.https.cancel")}</button></div>}
         {state.busy && <p role="status">{t("admin.https.working")}</p>}
-        {state.report && <p role="status">{t(state.report.operation === "staging" ? "admin.https.staging" : "admin.https.production")} · {new Date(state.report.at).toLocaleString()} · {t("admin.https.result." + state.report.result)}</p>}
+        {state.report && <p role="status">{t(state.report.operation === "staging" ? "admin.https.staging" : "admin.https.production")} · {new Date(state.report.at).toLocaleString()} · {t(`admin.https.result.${state.report.result}`)}</p>}
       </section>}
       {state.configured && <p><a href="#/admin/p/rtc.settings">{t("admin.https.mediaPorts")}</a></p>}
       {state.serving && <section><h3>{t("admin.https.live")}</h3>

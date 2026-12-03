@@ -115,7 +115,10 @@
     "./tasks/testing": "./src/tasks/testing.ts",
     "./websocket": "./src/websocket.ts",
     "./work/testing": "./src/work.testing.ts",
-    "./worker": "./src/worker.ts"
+    "./worker": "./src/worker.ts",
+    "./agent-delegations": "./src/agent-delegations.ts",
+    "./audiences": "./src/audiences.ts",
+    "./call-agents": "./src/call-agents.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

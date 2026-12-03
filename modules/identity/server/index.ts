@@ -62,7 +62,7 @@ import { grantStore } from "./grant-store.ts";
 import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
-import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
+import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder, type SignInWay } from "./repository.ts";
 import { serviceAccountSettings } from "./service-accounts.ts";
 import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
 import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
@@ -81,6 +81,7 @@ import { browserSettings, browsersServer } from "./browsers.ts";
 import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from "./session-control.ts";
 import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
+import { requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -143,7 +144,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...browserSettings],
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents)],
     },
@@ -422,8 +423,33 @@ export function accounts(config: Config, repository: AccountsRepository, members
     return lifetimes.web(holder.signedInAt, chosen(await memberships.of(holder.user.id), holder.workspace)?.id, now);
   }
 
-  /** The person a request's session is, with the organization it works in. */
+  const requirements = signInRequirements(extra.configuration);
+  /**
+   * What a session still owes before it counts (ADP-010, ADP-011): the second step or the security key the
+   * organization it works in requires of this person, where the session did not present one. Only an account of the
+   * workspace's own is asked; the set-up link's session makes the administrator first.
+   */
+  async function owedBy(holder: SessionHolder, now: number): Promise<OwedAnswer> {
+    if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
+    const accountSince = await repository.ownAccountSince(holder.user.id);
+    if (accountSince === undefined) return undefined;
+    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace);
+    return workspace ? requirements.owed(holder, { organization: workspace.id, user: holder.user.id, accountSince }, now) : undefined;
+  }
+  /** The person a request's session is, with the organization it works in, once the session owes nothing. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
+    const found = await sessionOf(request);
+    return found && !found.owed ? found.holder : undefined;
+  }
+  /** A request's session, with what it still owes: for the steps that enroll what is owed, and for telling the page. */
+  async function sessionOf(request: IncomingMessage | undefined): Promise<{ holder: SessionHolder & { token: string }; owed?: OwedAnswer } | undefined> {
+    const holder = await liveSession(request);
+    if (!holder) return undefined;
+    const owed = await owedBy(holder, Date.now());
+    return owed ? { holder, owed } : { holder };
+  }
+  /** The session a request's cookie names, unless it ended or outlived its organization's longest. */
+  async function liveSession(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
     const now = Date.now();
@@ -495,15 +521,15 @@ export function accounts(config: Config, repository: AccountsRepository, members
     return typeof agent === "string" && agent.trim() ? agent.trim().slice(0, 300) : undefined;
   };
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
-  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE, store = repository, request?: IncomingMessage) {
+  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE, store = repository, request?: IncomingMessage, method?: SignInWay) {
     const token = randomBytes(32).toString("base64url");
-    await store.putSession(sessionId(token), userId, now, now + lifetime, browserOf(request));
+    await store.putSession(sessionId(token), userId, now, now + lifetime, browserOf(request), method);
     return { cookie: cookie(sessionCookie, token, { seconds: lifetime / 1000, secure }), id: sessionId(token) };
   }
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
   const selfKept = own ? ownAccounts({
     page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
-    providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only" && config.roles.includes("api"), holderOf, principalOf, startSession, sessionId,
+    providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only" && config.roles.includes("api"), holderOf, sessionOf, principalOf, startSession, sessionId,
     setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
   }) : undefined;
 
@@ -535,7 +561,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
     },
     methods,
     async session(request): Promise<Session> {
-      const holder = await holderOf(request);
+      const found = await sessionOf(request);
+      // Signed in, and the organization requires more: the page is told what, and nothing else of the person's.
+      if (found?.owed) {
+        const owed = found.owed === "unknown" ? undefined : await selfKept?.owedView(found.holder, found.owed);
+        return { principal: null, methods: methods(), ...(owed ? { owed } : {}) };
+      }
+      const holder = found?.holder;
       if (!holder) return { principal: null, methods: methods() };
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
@@ -593,7 +625,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           if (answer.searchParams.get("error") === "access_denied") throw new Refused("denied");
           const user = await admit(await way.complete(answer, state, attempt.memo), now);
           const token = randomBytes(32).toString("base64url");
-          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE, browserOf(request.raw));
+          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE, browserOf(request.raw), "provider");
           return reply.header("Set-Cookie", [forget, cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure })])
             .redirect(pageAt(attempt.returnTo));
         } catch (error) {

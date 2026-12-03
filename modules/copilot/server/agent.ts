@@ -57,6 +57,8 @@ export interface AgentTask {
   prompt: string;
   /** The use of a model the run asks for. */
   use: string;
+  /** Reopen the sources of earlier tool results before the model receives them again. */
+  authorizeSources?(): Promise<void>;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;

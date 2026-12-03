@@ -5,7 +5,8 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { usedSkillSchema } from "@open-workspace/core/skills";
-import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
+import { knowledgePassageSchema } from "@open-workspace/core/knowledge";
+import { CONTEXT_MAX_RESOURCES, contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
 import { INSTRUCTIONS_MAX, chatActions, docActions, mailActions, sheetActions, slideActions, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput, type StartRun } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { WeekDay } from "@open-workspace/core/localization";
@@ -32,6 +33,27 @@ const whileRunning = "A run's questions are answered, and a run is steered, by i
 
 const id = { type: "string", minLength: 1, maxLength: 100, description: "The run's id, as copilot.run.start answers it." };
 const ref: JsonSchema = { type: "object", required: ["workspace", "type", "id"], properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } } };
+const sourceId = { type: "string", minLength: 1, maxLength: 200 };
+const sourceSelection: JsonSchema = {
+  type: "array", minItems: 1, maxItems: CONTEXT_MAX_RESOURCES, uniqueItems: true,
+  description: "Read only these outside accounts and workspace source types for this private question. Use the exact IDs from automation.connection.operations and knowledge.source.list.",
+  items: { oneOf: [
+    { type: "object", additionalProperties: false, required: ["kind", "connector", "connection"], properties: { kind: { const: "connection" }, connector: sourceId, connection: sourceId,
+      authorization: { ...sourceId, description: "The opaque authorization generation shown when this account was selected. Refuse if it has changed." } } },
+    { type: "object", additionalProperties: false, required: ["kind", "type"], properties: { kind: { const: "workspace" }, type: sourceId } },
+  ] },
+};
+const sourceCitations: JsonSchema = {
+  type: "array", description: "The source records and passages that still support this answer.",
+  items: { oneOf: [
+    { type: "object", additionalProperties: false, required: ["kind", "connector", "connection", "operation", "label"], properties: {
+      kind: { const: "connection" }, connector: sourceId, connection: sourceId, operation: sourceId,
+      label: { type: "string" }, recordId: { type: "string" }, href: { type: "string", pattern: "^https://" },
+    } },
+    { type: "object", additionalProperties: false, required: ["kind", "passage"], properties: { kind: { const: "workspace" }, passage: knowledgePassageSchema } },
+  ] },
+};
+
 const target: JsonSchema = {
   type: "object", required: ["resource"], description: "What the run works on, and the revision of it the run read last.",
   properties: { resource: ref, name: { type: "string" }, revision: { type: "number" } },
@@ -102,6 +124,7 @@ const run: JsonSchema = {
   type: "object", required: ["id", "session", "state", "prompt", "answer", "profileVersion", "provider", "use", "startedAt", "steps"],
   properties: {
     id: { type: "string" }, session: { type: "string", description: "The conversation it belongs to." }, state: { type: "string", enum: [...runStates] },
+    sourceSelection, sourceCitations,
     voiceMessage: { type: "boolean", description: "True when the person can replay the original audio." },
     prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
     answer: { type: "string", description: "The answer as far as it is written." }, target,
@@ -263,6 +286,7 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
         type: "object", required: ["prompt"], additionalProperties: false,
         properties: {
           prompt: { type: "string", minLength: 1, maxLength: 8000 },
+          sourceSelection,
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
@@ -342,12 +366,15 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       output: { type: "array", items: sessionSummary },
     }, ({ limit }, call) => runs.sessions(call, limit ?? 30)),
 
-    define<{ id: string }>({
+    define<{ id: string; deferSourceAnswers?: boolean }>({
       ...query, id: "copilot.session.read", acts: [{ act: "read", resource: "copilot.session" }],
       description: "Reads one of the caller's conversations with Copilot: its title and each turn in order, with the prompt, the answer, what Copilot saw, the calls it made and how the turn ended.",
-      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", description: "The conversation's id." } } },
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: {
+        id: { type: "string", description: "The conversation's id." },
+        deferSourceAnswers: { type: "boolean", description: "Return just the prompt and status for turns with selected sources. Read a visible turn with copilot.run.read for its current answer and citations." },
+      } },
       output: { ...sessionSummary, required: [...(sessionSummary.required as string[]), "turns"], properties: { ...(sessionSummary.properties as object), turns: { type: "array", items: run } } },
-    }, ({ id: session }, call) => runs.session(session, call)),
+    }, ({ id: session, deferSourceAnswers }, call) => runs.session(session, call, deferSourceAnswers)),
 
     define<{ id: string }>({
       ...command, id: "copilot.session.remove", idempotent: true, effect: "destructive",
@@ -367,6 +394,7 @@ export function recordedMessageCapabilities(files: ReturnType<typeof voiceFiles>
       acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Send an original voice message to your personal agent. The configured speech model transcribes it and the words start an ordinary agent turn. Reuse the same message id on retries. The original recording and transcript belong to the conversation and are removed with it.",
       input: { type: "object", required: ["id", "session", "mediaType", "audio"], additionalProperties: false, properties: {
+        sourceSelection,
         generation: { type: "integer", minimum: 0, description: "The generation from copilot.agent.conversation.get when this note was recorded." },
         id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" }, session: { type: "string" }, mediaType: { type: "string", enum: ["audio/wav"] },
         audio: { type: "string", description: "Base64 of the original mono 16 kHz 16-bit PCM WAV with a 44-byte header." },

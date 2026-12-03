@@ -37,6 +37,7 @@ A second Discover template receives a goal when an employee selects the organiza
 - The task for a connector mentioned in Chat, its authorization snapshot, A2A progress, cancellation and audience-checked answer ([DESIGN.md](DESIGN.md#tasks-from-chat-mentions))
 - The flows that start on their owner's Workspace Agent's judgment: what each watches, what changed since the agent last looked and what it decided ([DESIGN.md](DESIGN.md#the-workspace-agent))
 - Connectors to outside MCP servers and the connections through them, a person's own and the organization's, with the tools read from each server and whether they are allowed; Settings › Connections and Admin › Connections › Outside services and agents ([DESIGN.md](DESIGN.md#connections-for-people-and-agents))
+- In Settings or a private secretary chat, a member can authorize, check, reconnect and disconnect an allowed personal MCP account. A new server can use OAuth with PKCE, a key or anonymous access. Its first catalog enables tools explicitly marked read-only. Current credentials, operation review, audience and restrictions on outside data still govern every question.
 - Outside connections for flows: the services administrators authorize, the steps that call through them and wait for their callbacks, and the approvals before calling out ([DESIGN.md](DESIGN.md#outside-connections))
 - The Flows app: the launcher entry and the panel beside Copilot's in every app, Discover, My flows and Activity, the flowchart editor and the checks before turning on ([decision 0034](../../docs/decisions/0034-flows.md))
 

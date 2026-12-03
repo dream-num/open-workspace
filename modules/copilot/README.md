@@ -39,6 +39,8 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 
 ## Offers to others
 
+- Private text and voice questions accept a selection of exact outside accounts and workspace source types. Answers cite the evidence the employee can still read. [Sources and account setup](../../docs/guides/mcp.md#external-sources-in-private-secretary-chat)
+
 - Built (C1): `copilot.context.resolve`, `copilot.profile.read`, `.update`, `copilot.run.start`, `.read`, `.answer`, `.steer`, `.cancel`, `copilot.session.list`, `.read`, `.remove`; `input` on `copilot.run.start` and `.steer`, which says a prompt was spoken (V2), and on the run and its events; the events `copilot.run.started`, `copilot.run.ended`, `copilot.session.removed`, `copilot.profile.changed`; the runs port `COPILOT_RUNS` for interaction adapters; the uses `copilot.chat` and `copilot.voice`; the panel in every app's header
 - Built (V5): `copilot.run.speak`, an answer read by the organization's speech model, as audio in base64; `copilot.speech.get` and `.set`, a person's choice of having each new answer read aloud; the use `copilot.speech`; the setting `copilot.readAloud`
 - The context provider contribution, through client-core's `EditorSession.surface` and `provideSurface`

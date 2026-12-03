@@ -1,6 +1,6 @@
-import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useState, type KeyboardEvent, type RefObject } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { SkillView } from "@open-workspace/core/skills";
+import { sourceKey, sourceName, type SourceOption } from "./turn-sources";
 import type { RunView } from "@open-workspace/copilot-contracts";
 import { loadSkills, useSkills } from "./skill-store";
 
@@ -13,14 +13,21 @@ import { loadSkills, useSkills } from "./skill-store";
 /** The @ and the letters typed after it, just before the caret, when the caret is in one. */
 function mentionAt(text: string, caret: number) {
   const before = text.slice(0, caret);
-  const at = before.lastIndexOf("@");
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return undefined;
+  let at = before.lastIndexOf("@");
+  while (at > 0 && !/\s/.test(before[at - 1])) at = before.lastIndexOf("@", at - 1);
+  if (at < 0) return undefined;
   const typed = before.slice(at + 1);
   if (typed.length > 40 || /\n/.test(typed)) return undefined;
   return { at, typed };
 }
 
-export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElement | null>) {
+type MentionOption = { id: string; name: string; detail: string; source?: SourceOption };
+
+export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElement | null>, sources?: {
+  options: SourceOption[]; add(option: SourceOption): void;
+}) {
+  const t = useT();
+  const id = useId();
   const { skills } = useSkills();
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -29,15 +36,30 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
   useEffect(() => { setCaret(field.current?.selectionStart ?? draft.length); }, [draft, field]);
   const found = mentionAt(draft, caret);
   const typed = found?.typed.toLocaleLowerCase() ?? "";
-  const options: SkillView[] = found && closed !== draft
-    ? (skills ?? []).filter((skill) => skill.active && (skill.name.toLocaleLowerCase().startsWith(typed) || skill.slug.startsWith(typed) || skill.name.toLocaleLowerCase().includes(` ${typed}`))).slice(0, 8)
-    : [];
+  const options: MentionOption[] = [];
+  if (found && closed !== draft) {
+    const matching = (skills ?? []).filter(skill => skill.active && (skill.name.toLocaleLowerCase().startsWith(typed) || skill.slug.startsWith(typed) || skill.name.toLocaleLowerCase().includes(` ${typed}`)));
+    for (const skill of matching.slice(0, 8)) options.push({ id: skill.id, name: skill.name, detail: skill.description ?? "" });
+    for (const source of (sources?.options ?? []).filter(item => sourceName(item).toLocaleLowerCase().includes(typed)).slice(0, 8)) {
+      options.push({ id: sourceKey(source.selection), name: source.name, detail: source.detail || t("copilot.source.workspace"), source });
+    }
+  }
+  const index = Math.min(active, Math.max(0, options.length - 1));
   useEffect(() => setActive(0), [typed]);
-  const pick = (skill: SkillView) => {
+  useEffect(() => {
+    if (options.length) document.getElementById(`${id}-${index}`)?.scrollIntoView({ block: "nearest" });
+  }, [id, index, options.length]);
+  const pick = (option: MentionOption) => {
     if (!found) return draft;
-    const next = `${draft.slice(0, found.at)}@${skill.name} ${draft.slice(caret)}`;
-    const place = found.at + skill.name.length + 2;
-    requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(place, place); setCaret(place); });
+    if (option.source) sources?.add(option.source);
+    const replacement = option.source ? "" : `@${option.name} `;
+    const next = draft.slice(0, found.at) + replacement + draft.slice(caret);
+    const place = found.at + replacement.length;
+    setClosed(next);
+    requestAnimationFrame(() => {
+      if (!field.current || field.current.value !== next) return;
+      field.current.focus(); field.current.setSelectionRange(place, place); setCaret(place);
+    });
     return next;
   };
   /** Moves through the offer and takes from it; answers the new text when a skill was taken. */
@@ -45,23 +67,23 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
     if (!options.length) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setActive((active + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+      setActive((index + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
       return undefined;
     }
-    if ((event.key === "Enter" || event.key === "Tab") && !event.nativeEvent.isComposing) { event.preventDefault(); return pick(options[active]); }
+    if ((event.key === "Enter" || event.key === "Tab") && !event.nativeEvent.isComposing) { event.preventDefault(); return pick(options[index]); }
     if (event.key === "Escape") { event.preventDefault(); setClosed(draft); return undefined; }
     return false;
   };
-  return { options, active, pick, keys, follow: () => setCaret(field.current?.selectionStart ?? draft.length) };
+  return { options, active: index, id, withSources: !!sources, pick, keys, follow: () => setCaret(field.current?.selectionStart ?? draft.length) };
 }
 
 export function SkillMenu({ mention, onPick }: { mention: ReturnType<typeof useSkillMention>; onPick(text: string): void }) {
   const t = useT();
   if (!mention.options.length) return null;
-  return <ul className="cp-mention" role="listbox" aria-label={t("copilot.skills.mention")}>
-    {mention.options.map((skill, index) => <li key={skill.id} role="option" aria-selected={index === mention.active}
-      onMouseDown={(event) => { event.preventDefault(); onPick(mention.pick(skill)); }}>
-      <strong>{skill.name}</strong><span>{skill.description}</span>
+  return <ul id={mention.id} className="cp-mention" role="listbox" aria-label={t(mention.withSources ? "copilot.source.mentions" : "copilot.skills.mention")}>
+    {mention.options.map((option, index) => <li key={option.id} id={`${mention.id}-${index}`} role="option" aria-selected={index === mention.active}
+      onMouseDown={event => event.preventDefault()} onClick={() => onPick(mention.pick(option))}>
+      <strong>{option.name}</strong><span>{option.detail}</span>
     </li>)}
   </ul>;
 }

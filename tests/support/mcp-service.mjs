@@ -112,8 +112,13 @@ export function createMcpService() {
     try { body = raw ? JSON.parse(raw) : undefined; } catch { return json(response, 400, { error: "not JSON" }); }
     const user = userOf(request);
     const messages = Array.isArray(body) ? body : [body];
-    // Listing is open to anyone, as a catalog; calling a tool needs a person's token.
-    if (!user && messages.some((message) => message?.method === "tools/call")) {
+    const gate = state.catalogGate;
+    if (gate && user === gate.user && messages.some(message => message?.method === gate.method)) {
+      if (gate.skip > 0) gate.skip--;
+      else await new Promise(resolve => { state.resumeCatalog = resolve; });
+    }
+    // Some services also protect the very first catalog read.
+    if (!user && messages.some((message) => message?.method === "tools/call" || state.privateCatalog && message?.method === "tools/list")) {
       return json(response, 401, { error: "invalid_token" }, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` });
     }
     if (request.headers.authorization && !user) {
@@ -129,6 +134,14 @@ export function createMcpService() {
   async function handle(request, response) {
     const url = new URL(request.url ?? "/", base);
     const path = url.pathname;
+    if (path === "/api/opportunities" && request.method === "GET") {
+      const user = userOf(request);
+      if (!user) return json(response, 401, { error: "sign in" });
+      const id = url.searchParams.get("id");
+      const results = OPPORTUNITIES.filter(row => row.owner === user && (!id || row.id === id))
+        .map(row => ({ ...row, url: "https://sales.example/opportunities/" + row.id }));
+      return json(response, 200, { results });
+    }
     if (path === "/mcp" && request.method === "GET") return json(response, 405, { error: "no stream" });
     if (path === "/mcp" && request.method === "DELETE") return json(response, 405, { error: "stateless" });
     if (path === "/mcp") return mcp(request, response);
@@ -193,6 +206,19 @@ export function createMcpService() {
       for (const map of [state.access, state.refresh]) for (const [key, value] of map) if (key === given || value.user === user) map.delete(key);
       response.writeHead(200).end();
       return;
+    }
+    if (path === "/stub/private-catalog" && request.method === "POST") {
+      state.privateCatalog = Boolean(JSON.parse(await readText(request)).required);
+      return json(response, 200, { required: state.privateCatalog });
+    }
+    if (path === "/stub/catalog-gate") {
+      if (request.method === "POST") {
+        const { user, method = "tools/list", skip = 0 } = JSON.parse(await readText(request));
+        state.catalogGate = user ? { user, method, skip } : undefined;
+        state.resumeCatalog?.();
+        delete state.resumeCatalog;
+      }
+      return json(response, 200, { waiting: Boolean(state.resumeCatalog) });
     }
     if (path === "/stub/tool" && request.method === "POST") {
       const given = JSON.parse(await readText(request));

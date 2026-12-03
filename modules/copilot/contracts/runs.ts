@@ -291,7 +291,7 @@ export function matchesPassage(expected: DocumentPassage, input: Record<string, 
 
 /** Personal secretary sources chosen for one question. Connection IDs bind the precise remote account. */
 export type RunSourceSelection =
-  | { kind: "connection"; connector: string; connection: string }
+  | { kind: "connection"; connector: string; connection: string; authorization?: string }
   | { kind: "workspace"; type: string };
 
 /** A source the server read and can still verify for the person viewing this turn. */

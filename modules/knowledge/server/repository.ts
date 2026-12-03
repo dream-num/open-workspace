@@ -1,4 +1,4 @@
-import type { KnowledgePassage, OntologyMapping, OntologyMappingState } from "@open-workspace/core/knowledge";
+import type { KnowledgeFilters, KnowledgePassage, OntologyMapping, OntologyMappingState } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "@open-workspace/server-core/module";
 
@@ -21,6 +21,11 @@ export interface ResourceIndex {
   resource: ResourceRef;
   places: ResourceRef[];
   passages: IndexedPassage[];
+  revision?: string;
+  updatedAt?: number;
+  checkpoint?: string;
+  /** Replace these exact passage IDs under the previous source checkpoint. Everything else carries forward. */
+  delta?: { previous: string; ids: string[] };
   /** Only sources that support model observations reserve a revision for extraction. */
   extractionRevision?: string;
   /** Facts taken from this resource, added to the ones kept: a fact stays until its source leaves the index. */
@@ -31,7 +36,7 @@ export interface ResourceIndex {
 
 export interface CandidateCursor { score: number; id: string }
 export interface IndexCandidate { passage: KnowledgePassage; cursor: CandidateCursor }
-export interface IndexQuery {
+export interface IndexQuery extends Pick<KnowledgeFilters, "field" | "person" | "from" | "to"> {
   workspace: string;
   words: string[];
   vector?: PassageVector;
@@ -64,7 +69,7 @@ export interface KnowledgeRepository {
   searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
   saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
-  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
+  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about" | "field" | "person" | "from" | "to">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
   setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;
@@ -75,6 +80,7 @@ export interface KnowledgeRepository {
   workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */
   begin(resource: ResourceRef): Promise<number>;
+  checkpoint(resource: ResourceRef): Promise<string | undefined>;
   /** Atomically replace text, index tokens and vectors when the reservation still owns the resource, and add the
    * facts the index brings to the ones this resource is already the source of.
    * Omitting the index removes all its content, and every fact it is the source of with the relations and entities
@@ -89,6 +95,8 @@ export interface KnowledgeRepository {
   passage(workspace: string, id: string): Promise<KnowledgePassage | undefined>;
   /** Candidate scores descend, with passage ID ascending as a stable tie-break. No unfiltered count is returned. */
   search(query: IndexQuery): Promise<IndexCandidate[]>;
+  /** Return only source identities for a permission prefilter after a fully denied lexical page. */
+  lexicalResources?(query: IndexQuery): Promise<{ resource: ResourceRef; revision?: string }[]>;
   /** Disabling a scope removes its indexed passages atomically, including their vectors, and the facts taken from its resources. */
   scopeState(scope: IndexScope): Promise<{ enabled: boolean; version: number }>;
   setEnabled(scope: IndexScope, enabled: boolean, options?: {

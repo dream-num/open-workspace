@@ -4,7 +4,7 @@ import { toolName } from "@open-workspace/core/capability";
 import type { EntityNeighbourhood, KnowledgeEntity } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { configureMinutes } from "./minutes.testing.ts";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, turnOnWithDefaults } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited meeting decisions and actions follow the current minutes and the reader's grants (KAT-07)", async t => {
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
@@ -14,10 +14,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   t.after(() => stub.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,models,files,drive,rtc,meet,recording,transcription,minutes,todos,calendar,knowledge",
+    WORKSPACE_MODULES: "organization,authorization,admin,models,files,drive,office,copilot,rtc,meet,recording,transcription,minutes,todos,calendar,knowledge",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const ada = await app.person("ada", "owner"), bob = await app.person("bob", "member"), grace = await app.person("grace", "member");
+  const ada = await app.person("ada", "owner", "default", 180_000), bob = await app.person("bob", "member", "default", 180_000), grace = await app.person("grace", "member", "default", 180_000);
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
   const ok = async (name: string, input: object, who = ada) => {
@@ -46,9 +46,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   assert.ok(attendance.attendees.some((attendee: { user: string }) => attendee.user === "grace"));
 
   const decision = "The budget review moved to noon.";
+  const reportDecision = "Bob will deliver the weekly report by Friday.";
   const { recording, script, notes: fixtureNotes } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port,
     [{ kind: "decision", text: decision, segments: ["mic-1:2"], due: null, owner: null },
-      { kind: "disagreement", text: "A proposal to close the office is still disputed.", segments: ["mic-1:2"], due: null, owner: null }], occurrence);
+      { kind: "disagreement", text: "A proposal to close the office is still disputed.", segments: ["mic-1:2"], due: null, owner: null },
+      { kind: "decision", text: reportDecision, segments: ["mic-1:0"], due: null, owner: null }], occurrence);
   const { transcript } = await ok("transcription.transcript.create", { recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript })).state, "ready"), { timeout: 15000 });
   const unreviewed = await ok("transcription.transcript.get", { transcript });
@@ -63,6 +65,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   const phrases = [notes.structuredResult[0].text, notes.structuredResult[1].text, decision] as string[];
   const respond = async () => script(model, { text: JSON.stringify({ observations: [
     ...phrases.map((quote, i) => ({ point: i + 1, kind: i === 2 ? "Decision" : "ActionItem", quote, confidence: 0.91 })),
+    { point: 4, kind: "Decision", quote: reportDecision, confidence: 0.93 },
     { point: 3, kind: "ActionItem", quote: "Send payroll to the whole organization", confidence: 1 },
     { point: 15, kind: "Decision", quote: decision, confidence: 0.8 },
     { point: 3, kind: "ActionItem", quote: decision, confidence: 1 },
@@ -166,6 +169,61 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   await ok("minutes.summary.propose", { summary, expectedRevision: notes.revision });
   assert.deepEqual((await pending(bob)).map((item: { title: string }) => item.title), [phrases[0]]);
   assert.deepEqual((await pending(ada)).map((item: { title: string }) => item.title), [phrases[1]]);
+  await ok("minutes.summary.share", { ...share, shared: true });
+  const [commitment] = await search("Decision", "weekly", bob);
+  const path = async (id: string, who = bob) => (await ok("knowledge.entity.get", { id }, who) as KnowledgeEntity).sources[0].followThrough;
+  assert.equal(await path(commitment.id), undefined, "a proposal has no confirmed owner yet");
+  const [proposal] = await pending(bob);
+  await ok("todos.item.confirm", { item: proposal.id, title: "Friday renewal report" }, bob);
+  await ok("todos.item.assign", { item: proposal.id, to: "grace" }, bob);
+  assert.equal(await path(commitment.id), undefined, "a transfer needs the new owner's confirmation");
+  await ok("todos.item.confirm", { item: proposal.id }, grace);
+  assert.equal((await path(commitment.id, ada))![0].owner.id, "grace", "a confirmed transfer takes precedence over the suggested owner in the minutes");
+  await ok("todos.item.assign", { item: proposal.id, to: "bob" }, grace);
+  const open = await ok("todos.item.confirm", { item: proposal.id }, bob);
+  const [action] = (await path(commitment.id))!;
+  assert.deepEqual([action.basis, action.speech.segmentId, action.owner.id, action.todo.resource.id, action.todo.title, action.todo.state],
+    ["sharedSpeech", "mic-1:0", "bob", open.id, "Friday renewal report", "open"]);
+  assert.equal((await path(report.id))![0].basis, "action");
+  assert.equal(await path(decided.id), undefined, "sharing the meeting or an unconfirmed speaker does not link a task");
+  assert.equal((await path(commitment.id, ada))![0].delivered, undefined);
+  await ok("models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1" } });
+  await turnOnWithDefaults((name, input) => app.capability(name, input, ada), ["copilot.assistant", "copilot.agentWork"]);
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", toolCalls: [{ name: "give_answer", arguments: { text: "Three renewals were reviewed." } }] });
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "Done." });
+  await ok("todos.item.delegate", { item: open.id, expectedVersion: open.version, instruction: "Prepare a private renewal report." }, bob);
+  const task = () => ok("todos.item.get", { item: open.id }, bob);
+  await t.waitFor(async () => assert.equal((await task()).agentWork.state, "in_review"), { timeout: 20000 });
+  assert.equal((await path(commitment.id))![0].delivered, undefined, "the employee has not accepted the draft");
+  const reviewed = await ok("todos.item.review", { item: open.id, expectedVersion: (await task()).version, decision: "accept" }, bob);
+  const file = reviewed.agentWork.file;
+  const digest = reviewed.agentWork.acceptedDigest;
+  await ok("todos.item.complete", { item: open.id }, bob);
+  const delivered = (await path(commitment.id))![0];
+  assert.deepEqual([delivered.todo.state, delivered.delivered], ["done", { resource: { workspace: "default", type: "drive.file", id: file }, digest, href: "/d/" + file + "?review=" + digest }]);
+  assert.match(await ok("office.doc.read", { id: file, expectedDigest: digest }, bob), /Three renewals/);
+  const toggle = async (target: object, enabled: boolean) => ok("admin.indexing.change", { ...target, enabled,
+    expectedVersion: (await ok("admin.indexing.get", target)).version, expectedWorkspace: "default" });
+  await toggle({ module: "todos" }, false);
+  assert.equal(await path(commitment.id), undefined);
+  await toggle({ module: "todos" }, true);
+  const folder = await ok("drive.folder.create", { name: "Reviewed renewals" }, bob);
+  const child = await ok("drive.folder.create", { name: "This week", folder: folder.id }, bob);
+  await ok("drive.file.update", { id: file, folder: child.id }, bob);
+  const archive = { module: "drive", place: { workspace: "default", type: "drive.file", id: folder.id } };
+  await toggle(archive, false);
+  assert.equal((await path(commitment.id))![0].delivered, undefined, "a parent folder's exclusion also withdraws the graph link");
+  await toggle(archive, true);
+  assert.equal((await path(commitment.id))![0].delivered?.digest, digest);
+  assert.equal((await path(commitment.id, ada))![0].delivered, undefined, "reading the task does not share its private deliverable");
+  const fromMcp = await app.mcp("tools/call", { name: toolName("knowledge.entity.get"), arguments: { id: commitment.id } }, client.headers);
+  const programPath = (JSON.parse(fromMcp.body.result.content[0].text) as KnowledgeEntity).sources[0].followThrough!;
+  assert.equal(programPath[0].todo.resource.id, open.id);
+  assert.equal(programPath[0].delivered, undefined, "Tasks reserves links to personal agent work for the employee");
+  await ok("office.doc.write", { id: file, text: "A different report after acceptance." }, bob);
+  assert.equal((await path(commitment.id))![0].delivered, undefined, "an edited file is no longer the version the employee accepted");
+  await ok("minutes.summary.share", { ...share, shared: false });
+  assert.equal((await app.capability("knowledge.entity.get", { id: commitment.id }, bob)).status, 404);
   await respond();
   const edited = await ok("minutes.summary.edit", { summary, expectedRevision: notes.revision, item: 0, text: phrases[0], assigneeId: "grace" });
   await t.waitFor(async () => {

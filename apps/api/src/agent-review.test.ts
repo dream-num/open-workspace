@@ -9,12 +9,13 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
-import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 import type { KnowledgePassage, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { PASSAGE_SOURCES, PDF_PASSAGES, type PassageSources } from "@open-workspace/server-core/knowledge";
 import type { DocumentReviewSetting, DocumentWorktree, WorktreePreview } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
+import { COLLABORATION_STORAGE, type CollaborationStorage } from "@open-workspace/office-server/storage";
 import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import type { ServerModule, Token } from "@open-workspace/server-core/module";
@@ -51,10 +52,10 @@ function scenario(kind: "sqlite" | "postgres", title: string, exercise: (context
 
 /** Hands the test the main documents' port, as the collaboration service gives it to the other modules. */
 function probe() {
-  const held: { main?: Collaboration; passages?: PassageSources; pdf?: typeof PDF_PASSAGES extends Token<infer T> ? T : never } = {};
+  const held: { main?: Collaboration; storage?: CollaborationStorage; passages?: PassageSources; pdf?: typeof PDF_PASSAGES extends Token<infer T> ? T : never } = {};
   const module: ServerModule = {
-    manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION], optional: [PASSAGE_SOURCES, PDF_PASSAGES] },
-    start(_context, services) { held.main = services.get(COLLABORATION); held.passages = services.find(PASSAGE_SOURCES); held.pdf = services.find(PDF_PASSAGES); return {}; },
+    manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION], optional: [PASSAGE_SOURCES, PDF_PASSAGES, COLLABORATION_STORAGE] },
+    start(_context, services) { held.main = services.get(COLLABORATION); held.storage = services.find(COLLABORATION_STORAGE); held.passages = services.find(PASSAGE_SOURCES); held.pdf = services.find(PDF_PASSAGES); return {}; },
   };
   return { module, held };
 }
@@ -151,6 +152,37 @@ const kinds: Record<string, { write(id: string, text: string): [string, object];
 };
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  scenario(kind, "Office reads only the edited native block of an eight-thousand-cell workbook", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "off" }, [...installed, module]);
+    const ada = await server.person("ada", "admin");
+    const file = (await server.call("POST", "/workspace-api/files", { kind: "sheet", name: "Item catalogue", parentId: null }, json(ada))).body.id;
+    const sheet = "items";
+    const db = held.storage!.database, provider = held.passages!.canonical!("sheet")!, main = held.main!;
+    const actor: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "large-native-book" };
+    const caller = { workspace: actor.workspace, user: actor.actor.id, context: actor }, resource = { workspace: actor.workspace, type: "drive.file", id: file };
+    const sheetOrder = [sheet, "south", "east", "west"];
+    const opened = await main.open(caller, file, { id: file, name: "Item catalogue", appVersion: "", locale: "enUS", sheetOrder, styles: {},
+      sheets: Object.fromEntries(sheetOrder.map(id => [id, { id, name: id, rowCount: 2048, columnCount: 1,
+        cellData: Object.fromEntries(Array.from({ length: 2048 }, (_, i) => [i, { 0: { v: i + 1, t: 2 } }])) }])) });
+    const before = String(opened.revision);
+    const complete = await provider.read(resource, before);
+    assert.equal(complete.length, 8192);
+    const snapshot = await db.getSnapshot({ userID: "workspace", request: {}, customData: {} }, file, { revision: opened.revision });
+    const all = Object.values(snapshot?.workbook?.blockMeta ?? {}).flatMap(meta => meta.blocks);
+    assert.ok(all.length >= 4, "The native fixture must span at least four stored blocks");
+    const row = 1333, column = 0;
+    const revision = await main.submit(caller, file, [{ id: "sheet.mutation.set-range-values", params: { unitId: file, subUnitId: sheet, cellValue: { [row]: { [column]: { v: 99321, t: 2 } } } } }], opened.revision);
+    const read = context.mock.method(db, "getSheetBlock");
+    const delta = await provider.changes!(resource, before, String(revision));
+    assert.deepEqual(delta?.passages.map(p => [p.text, p.anchor]), [["99321", { kind: "cell", sheetId: sheet, row, column }]]);
+    assert.equal(delta?.keys.length, 2);
+    const loaded = read.mock.calls.map(c => c.arguments[2]);
+    assert.equal(loaded.length, 1, "Only one native block should be read for this cell");
+    assert.ok(all.includes(loaded[0]));
+    context.diagnostic("Updated 1/8192 cells and read 1/" + all.length + " native blocks.");
+  });
+
   scenario(kind, "Office indexes only anchored SDK comment threads and invalidates edits and withdrawals", async (context, variables) => {
     const { module, held } = probe();
     const server = await accountsServer(context, variables, [...installed, module]);
@@ -254,6 +286,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await events(changed)).filter((e) => e.data.revision === unchanged).length, 0);
 
     // A duplicate submission and a sparse paste must yield one event with the two exact regions.
+    const beforePatch = await canonical.read(resource, String(unchanged));
+    assert.ok(beforePatch.some(p => p.text === "5"));
     const cells = [cell(1, 1, 12), cell(3, 2, 25)];
     const sparse = await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" });
     assert.equal(await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" }), sparse);
@@ -344,7 +378,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual([read.refused, read.output.limit?.code], [false, "kind"]);
     assert.deepEqual((await tools(assistant.headers)).filter((name) => name.startsWith("office_worktree")).sort(), [
       "office_worktree_discard", "office_worktree_get", "office_worktree_list", "office_worktree_merge", "office_worktree_open", "office_worktree_preview",
-      "office_worktree_review", "office_worktree_submit",
+      "office_worktree_review", "office_worktree_search", "office_worktree_submit",
     ]);
     assert.deepEqual(await ok("office.worktree.list", { id: sheet }, ada), []);
     // With the setting off, an agent that may edit edits the main document, as before (AGP-051).
@@ -786,6 +820,13 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.doesNotMatch(await content(), /Lamp/);
       await ok(...write(file, "Chair 70"), ada);
       const [mine] = await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[];
+      if (fileKind === "base" || fileKind === "board") {
+        const branch = await tool("office.worktree.search", { id: file, worktree: mine.id, query: "Lamp" }, assistant.headers);
+        assert.equal(branch.refused, false, JSON.stringify(branch.output));
+        assert.deepEqual(branch.output.passages.map((p: KnowledgePassage) => p.anchor.kind), [fileKind === "base" ? "baseRecord" : "boardElement"]);
+        const main = await ok("knowledge.search", { query: "Lamp" }, ada) as KnowledgeSearchPage;
+        assert.ok(!main.passages.some(p => p.resource.id === file));
+      }
       assert.deepEqual([mine.state, mine.written.by.app?.name], ["written", "Ada's assistant"]);
       assert.equal((await tool("office.worktree.submit", { id: file, worktree: mine.id }, assistant.headers)).output.state, "submitted");
       assert.equal((await tool("office.worktree.merge", { id: file, worktree: mine.id }, assistant.headers)).refused, true, "an agent does not merge its own");
@@ -808,6 +849,16 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id, expectedRevision: looked.revision }, ada) as DocumentWorktree).state, "merged");
       const after = await content();
       for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(after, new RegExp(text), `${text} after the merge`);
+      if (fileKind === "base" || fileKind === "board") {
+        const end = Date.now() + 15_000;
+        for (;;) {
+          const { passages } = (await ok("knowledge.search", { query: "Lamp" }, ada)) as KnowledgeSearchPage;
+          const hits = passages.filter(p => p.resource.id === file);
+          if (hits.length) { assert.deepEqual(hits.map(p => p.anchor.kind), [fileKind === "base" ? "baseRecord" : "boardElement"]); break; }
+          assert.ok(Date.now() < end, "Merged text should be searchable in the main " + fileKind);
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+      }
 
       // A service account over HTTP, merged by a person over MCP.
       await ok(...write(file, "Rug 80"), pricing.headers);

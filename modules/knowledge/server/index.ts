@@ -160,6 +160,7 @@ export const knowledge: ServerModule = {
       return answers.answer({ ...options, question }, service, signal, sharedAccess(service, shared), persona);
     } });
     const tasks = services.get(TASKS);
+    const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
@@ -181,8 +182,8 @@ export const knowledge: ServerModule = {
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
     tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited observations from the current source revision.",
       run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
-    async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts?: GraphFact[]) {
-      const job = await index.index(resource, context, signal, facts);
+    async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts: GraphFact[], incremental: boolean) {
+      const job = await index.index(resource, context, signal, facts, incremental);
       await scheduleSearch(resource.workspace);
       if (!job || !models || !await extractionEnabled(resource.workspace, resource.type)) return;
       const generation = await store.extractionGeneration(resource, job.revision);
@@ -192,15 +193,20 @@ export const knowledge: ServerModule = {
     }
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
       // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
-      async run({ facts = [], ...resource }: ResourceRef & { facts?: GraphFact[] }, { context, signal }) {
+      async run({ facts = [], rebuild, ...resource }: ResourceRef & { facts?: GraphFact[]; rebuild?: boolean }, { context, signal, task }) {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
+        const start = performance.now();
+        timings.index_jobs++;
+        if (task.attempts === 1 && task.startedAt !== undefined) timings.index_queue_ms += Math.max(0, task.startedAt - task.createdAt);
         try {
-          await indexResource(resource, context, signal, facts);
+          await indexResource(resource, context, signal, facts, !rebuild);
         } catch (error) {
           // A source that changed under the indexing ends this attempt for good where only text is at stake, since the
           // newer change brings its own task. That task does not carry these facts, so they are handed over again.
           if (facts.length && isWorkspaceError(error) && error.code === "precondition_failed") throw new RetryLater(error.message, 250);
           throw error;
+        } finally {
+          timings.index_run_ms += Math.round(performance.now() - start);
         }
       },
     });
@@ -219,7 +225,9 @@ export const knowledge: ServerModule = {
         for (const resource of page.resources) {
           signal.throwIfAborted();
           if (resource.workspace !== context.workspace || resource.type !== type) throw new Error("The source listed a resource outside its workspace.");
-          await indexResource(resource, context, signal);
+          const idempotencyKey = JSON.stringify(["knowledge.backfill.resource", version, resource]);
+          const task = await tasks.enqueue("knowledge.resource.index", { ...resource, rebuild: true }, context, { idempotencyKey, priority: "batch" });
+          if (task.state === "failed") await tasks.retry(task.id);
         }
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
@@ -329,7 +337,7 @@ export const knowledge: ServerModule = {
         const withFacts = new Set<string>();
         for (const { resource, facts } of stated) {
           withFacts.add(JSON.stringify(resource));
-          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]) });
+          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]), priority: "interactive" });
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
@@ -337,7 +345,7 @@ export const knowledge: ServerModule = {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
             if (withFacts.has(JSON.stringify(ref))) continue;
-            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]) });
+            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]), priority: "interactive" });
           }
         }
       },
@@ -377,6 +385,6 @@ export const knowledge: ServerModule = {
         return result;
       } },
     ];
-    return { capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
+    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
   },
 };

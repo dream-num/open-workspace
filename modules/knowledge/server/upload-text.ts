@@ -98,7 +98,11 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       if (!readPdf && (!binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
       const bytes = await input.bytes();
       if (bytes.byteLength !== input.size || !await current()) return [];
-      const native = readPdf ? await readPdf(bytes) : undefined;
+      let native: Awaited<ReturnType<Pdf>> | undefined;
+      if (readPdf) {
+        try { native = await readPdf(bytes); }
+        catch { return []; } // An unreadable PDF keeps its filename; only parsed pages are eligible for recognition.
+      }
       const passages = native?.passages ?? [];
       if (!binding.enabled || !binding.address || !binding.credential || native && (native.redacted || !native.ocrPages.length)) return passages;
       try {

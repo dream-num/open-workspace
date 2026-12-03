@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileRef, type WorkspaceFile } from "@open-workspace/core/files";
+import type { SourcePassage } from "@open-workspace/core/knowledge";
+import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
 import { filesAccess } from "./access.ts";
 import { drivePassages } from "./knowledge.ts";
 import { memoryFiles } from "./memory.ts";
@@ -29,4 +31,44 @@ test("Drive rechecks live ownership, source namespace, ancestors, trash and curr
   await store.put("studio", "ada", { ...folder, trashedAt: 10 });
   assert.equal(await source.read(ref), undefined);
   assert.deepEqual(await source.readableRevisions(context("ada"), [ref]), [undefined]);
+});
+
+test("Drive requests only the main-revision delta and never opens a mirrored blob for native content", async t => {
+  const store = memoryFiles();
+  const ref = fileRef("studio", "sheet");
+  const file: WorkspaceFile = { id: ref.id, kind: "sheet", name: "Budget", parentId: null, createdAt: 1, modifiedAt: 2 };
+  await store.put("studio", "ada", file);
+  const content = t.mock.method(store, "content");
+  let version = "1";
+  const cell = (key: string): SourcePassage => ({ key, text: key, language: "en", anchor: { kind: "cell", sheetId: "s", row: 0, column: 0 } });
+  const native = {
+    events: ["office.revision.committed"],
+    async revisions() { return new Map([[ref.id, version]]); },
+    async read(_ref, at) { assert.equal(at, version); return [cell("a"), cell("b")]; },
+    async changes(_ref, from, to) { return from === "1" && to === "2" ? { keys: ["a", "b"], passages: [cell("b")] } : undefined; },
+  } satisfies CanonicalPassages;
+  const full = t.mock.method(native, "read"), delta = t.mock.method(native, "changes");
+  const source = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {},
+    canonical: () => native, projectionEvents: () => native.events, project() { assert.fail("native content went through the Drive mirror"); } });
+  const first = await source.read(ref);
+  assert.ok(first?.checkpoint);
+  assert.deepEqual(first.passages.map(p => p.key), ["name", "a", "b"]);
+  version = "2";
+  const second = await source.read(ref, first.checkpoint);
+  assert.deepEqual(second?.changedKeys, ["a", "b"]);
+  assert.deepEqual(second?.passages.map(p => p.key), ["b"]);
+  assert.ok(second?.checkpoint && second.checkpoint !== first.checkpoint);
+  assert.deepEqual((await source.read(ref, second.checkpoint))?.changedKeys, []);
+  assert.deepEqual(await source.readableRevisions(context("ada"), [ref]), [second.revision]);
+  assert.deepEqual(await source.readableRevisions(context("bob"), [ref]), [undefined]);
+  assert.equal(full.mock.callCount(), 1);
+  assert.equal(delta.mock.callCount(), 1);
+  version = "4";
+  assert.equal((await source.read(ref, second.checkpoint))?.changedKeys, undefined);
+  await store.put("studio", "ada", { ...file, name: "Forecast" });
+  assert.deepEqual((await source.read(ref, second.checkpoint))?.passages.map(p => p.text), ["Forecast", "a", "b"]);
+  assert.equal((await source.read(ref, "old-format"))?.changedKeys, undefined);
+  assert.equal(full.mock.callCount(), 4);
+  assert.equal(delta.mock.callCount(), 2);
+  assert.equal(content.mock.callCount(), 0);
 });

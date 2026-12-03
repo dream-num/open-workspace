@@ -1,6 +1,7 @@
 // The editors' messages in English whose source is not kept beside them in code.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.sourceLocationUnavailable": "This source location is unavailable. Search again to find its current location.",
   "office.phoneFeatures.title": "Feature availability on phones",
   "office.phoneFeatures.reason": "The current phone editor does not provide controls for these features.",
   "office.phoneFeatures.notes": "Cell notes",

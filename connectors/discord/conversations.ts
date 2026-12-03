@@ -1,7 +1,7 @@
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import { contentLimit, permissions } from "./api.ts";
 import { discordPrivateRevision, guildsOf } from "./receive.ts";
-import { get, json, quiet, refusal, request } from "./requests.ts";
+import { get, json, quiet, refusal, request, within } from "./requests.ts";
 
 const snowflake = (value: unknown): value is string => typeof value === "string" && /^\d{1,20}$/.test(value);
 
@@ -21,6 +21,10 @@ export const discordConversations: ChatConversations = {
     },
   },
   pairedText: {
+    shorten(text, source) {
+      const link = "\n<" + source + ">";
+      return link.length < contentLimit ? within(text, contentLimit - link.length) + link : undefined;
+    },
     acceptsMessage: snowflake,
     // Discord enforces an author's nonce for the past few minutes. The worker leaves a further 30-second margin.
     deduplicationMs: 90_000,

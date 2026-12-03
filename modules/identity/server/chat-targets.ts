@@ -869,6 +869,9 @@ export function chatTargets(chat: ChatTargetServices) {
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
       return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
     },
+    shortenPaired(target, text, source) {
+      if (target.connection === "app") return platforms.get(target.platform)?.conversations?.pairedText?.shorten?.(text, source);
+    },
     async ruleRefusal(context, id, use) {
       if (use.purpose !== "rule" || !mayQueue(context, use)) return "policy";
       const row = await targets.get(context.workspace, id);

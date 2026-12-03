@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as installs } from "@open-workspace/core/chat-platform-installations";
@@ -110,6 +111,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   fixture.modes.wrongAuthor = true;
   await ok("chat.message.edit", { conversation: room.id, message: root.id, text: "Must not replace an unrelated app's text" }, member); await flush();
   assert.ok(!fixture.writes.some(x => x.method === "PUT" && x.id === remoteRoot)); fixture.modes.wrongAuthor = false;
+  const bytes = Buffer.from("a private attachment"), beforeAttachment = confirmedCount();
+  const upload = await server.call("POST", "/workspace-api/uploads", { name: "Internal-Figures.txt", mediaType: "text/plain", size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex") }, member);
+  assert.equal(upload.status, 201);
+  const written = await server.server.app.inject({ method: "PATCH", url: upload.body.url, payload: bytes, headers: { ...member,
+    host: "workspace.example.test", "content-type": "application/offset+octet-stream", "upload-offset": "0" } });
+  assert.equal(written.statusCode, 200);
+  const files = [upload.body.fileId];
+  await ok("chat.message.send", { conversation: room.id, text: "", files }, member); await flush();
+  assert.equal(confirmedCount(), beforeAttachment);
+  await ok("chat.message.send", { conversation: room.id, text: "Only this sentence is paired", files }, member); await flush();
+  assert.equal(confirmedCount(), beforeAttachment + 1);
+  assert.match(fixture.writes.at(-1)!.text!, /^Only this sentence is paired\n\n\[OWS receipt [\da-f-]+\]$/);
   const count = confirmedCount();
   fixture.modes.throttleNext = true;
   await send("Retry once after a definite rate limit"); await flush();
@@ -143,5 +157,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   await ok(targets.pairedWrite.id, { id: target.id, action: "disable" });
   await send("The withdrawn channel must receive nothing"); clock += 60_000; await flush();
   assert.equal(fixture.writes.length, before);
+  const withdrawn = (await list()).rules[0];
+  assert.equal((await server.capability("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: withdrawn.version }, owner)).status, 412);
   assert.equal((await ok(targets.get.id, { id: target.id })).can.post, false);
 });

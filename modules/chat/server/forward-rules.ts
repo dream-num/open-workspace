@@ -148,6 +148,12 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       const asAuthor = { ...context, role, actor: { kind: "person" as const, id: author, name: author } };
       await manager(repo, asAuthor, source);
       resumed = await place(asAuthor, source, recipient, Boolean(room.encrypted));
+      if (before.incoming?.writeGrant) {
+        const route = resumed.routingVersion && await forward.targets()?.privateChannel?.(asAuthor, recipient.id, resumed.routingVersion, async () => {
+          await manager(repo, context, source); await manager(repo, asAuthor, source);
+        });
+        if (!route || route.writeGrant !== before.incoming.writeGrant) throw new WorkspaceError("precondition_failed", "This paired Bot route changed. Create a new rule after verifying its destination.");
+      }
     }
     const row = await repo.atomically(context.workspace, async store => {
       const current = await store.forwardingRule(context.workspace, id);

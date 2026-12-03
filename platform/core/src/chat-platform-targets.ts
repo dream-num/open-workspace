@@ -195,6 +195,8 @@ export interface ChatConversations {
   pairedText?: {
     /** Providers needing a separately verified Bot write route keep all reads on the private-channel credential. */
     binding?: ChannelWriteBinding;
+    /** Shorten an oversized paired text with the authorized workspace message's URL, within native limits. */
+    shorten?(text: string, source: string): string | undefined;
     acceptsMessage(id: string, conversation?: string): boolean;
     post(conversation: string, text: string, marker: string, thread?: string, route?: string): PlatformRequest;
     revise(conversation: string, message: string, text?: string, route?: string): PlatformRequest;

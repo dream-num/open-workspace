@@ -84,7 +84,12 @@ export interface KnowledgeSearchInput extends KnowledgeFilters {
   limit?: number;
 }
 
-export interface KnowledgeSearchPage { passages: KnowledgePassage[]; nextCursor?: string }
+export interface KnowledgeSearchPage {
+  passages: KnowledgePassage[];
+  nextCursor?: string;
+  /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
+  unavailableModules?: string[];
+}
 export interface PassageGetInput { id: string }
 
 const nonempty = { type: "string", minLength: 1 } as const;
@@ -138,7 +143,8 @@ export const knowledgeCapabilities = {
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
-    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
+    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
+      unavailableModules: { type: "array", items: nonempty } }, ["passages"]),
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,

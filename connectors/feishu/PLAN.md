@@ -15,5 +15,6 @@ The [work package](https://github.com/dream-num/open-workspace/issues/469) bring
 - [x] Make the app the installation: its id is the App ID of the developer console, which every event's header carries, and the tenant stays the speaker's team.
 - [x] Enter the App ID once: the connector says the installation's id is its `appId` credential (`installationFrom`), so creating takes no id and the address appears once the App ID is entered.
 - [ ] Run against a real Feishu tenant and a real Lark tenant, and settle each point under [Open](DESIGN.md#open).
+- [x] Pair signed ordinary messages and replies in one opted-in private group with an unencrypted workspace space. A named Flow can start from this pair. A worker rechecks previously accepted human posts for edits. Both database backends cover duplicate and interrupted deliveries with simulated Feishu and Lark endpoints.
 - [ ] Send files in an answer.
 - [ ] Serve an app from Feishu's app directory, which is installed in many tenants and obtains its bearer differently.

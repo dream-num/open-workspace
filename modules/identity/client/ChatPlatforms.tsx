@@ -13,7 +13,7 @@ import { NewAppTarget, NewWebhook, TargetDetail, TargetsSection, type Webhook } 
 import "./apps.css";
 import "./chat-platforms.css";
 
-interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string; keptConnection?: boolean }
+interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string; keptConnection?: boolean; privatePairing?: boolean }
 interface Created { installation: ChatInstallation }
 const home = "#/admin/p/identity.platforms";
 const credentialInput = "credential.";
@@ -247,8 +247,8 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
     <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {platformName(t, row.platform)}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
       <p>{t("identity.platformSetup.copyInstructions")}</p>
-      {row.platform === "slack" && <label><input type="checkbox" checked={Boolean(row.privateChannelMessages)} disabled={busy}
-        onChange={event => void update({ privateChannelMessages: event.currentTarget.checked })}/> {t("identity.platformSetup.privateChannelMessages")}</label>}
+      {platform?.privatePairing && <label><input type="checkbox" checked={Boolean(row.privateChannelMessages)} disabled={busy}
+        onChange={event => void update({ privateChannelMessages: event.currentTarget.checked })}/> {t("identity.platformSetup.privateChannelMessages", { platform: platformName(t, row.platform) })}</label>}
       <CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(row.manifest, null, 2)}/>
       {platform?.keptConnection ? <p role="note">{t("identity.platformSetup.keptConnection", { platform: platformName(t, row.platform) })}</p> :
         row.requestUrl !== undefined ? <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/> :

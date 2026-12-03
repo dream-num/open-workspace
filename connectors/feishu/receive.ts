@@ -1,4 +1,4 @@
-import type { PlatformDelivery, PlatformEvent } from "@open-workspace/core/chat-platform";
+import type { PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
 import { parsed } from "./encryption.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -71,6 +71,60 @@ function messageText(message: Record<string, unknown>): string | undefined | fal
   if (!content) return undefined;
   if (message.message_type === "post") return postText(content);
   return typeof content.text === "string" ? content.text : undefined;
+}
+
+export function feishuTenant(delivery: PlatformDelivery): string | undefined {
+  const tenant = header(envelope(delivery))?.tenant_key;
+  return id(tenant) ? tenant : undefined;
+}
+
+const messageId = (value: unknown): value is string => typeof value === "string" && /^om_[A-Za-z0-9]+$/.test(value);
+const millis = (value: unknown) => typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : undefined;
+
+/** GET message returns a different resource from the callback. Accept only the original human, tenant, group and ID. */
+export function feishuPrivateRevision(data: unknown, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } {
+  if (original.change || !record(data) || !Array.isArray(data.items) || data.items.length !== 1) return {};
+  const item = data.items[0];
+  if (!record(item) || item.message_id !== original.message || item.chat_id !== original.conversation ||
+      !record(item.sender) || item.sender.sender_type !== "user" || item.sender.id_type !== "open_id" ||
+      item.sender.id !== original.speaker.user || item.sender.tenant_key !== original.speaker.workspace) return {};
+  const at = millis(item.update_time);
+  if (at === undefined || at <= original.sentAt) return {};
+  const common = { installation: original.installation, conversation: original.conversation, message: original.message, sentAt: at, sequence: at };
+  if (item.deleted === true) return { change: { ...common, change: "remove", text: "" } };
+  if (item.updated !== true || item.deleted !== false || item.msg_type !== "text" || !record(item.body) || typeof item.body.content !== "string") return {};
+  const content = parsed(item.body.content), mentions = mentioned(item.mentions);
+  if (!content || typeof content.text !== "string" || !content.text.trim() || !mentions) return {};
+  let text = content.text;
+  for (const mention of mentions) text = text.replaceAll(mention.key, "@…");
+  return { change: { ...common, change: "edit", text, speaker: original.speaker } };
+}
+
+/** Receives signed plain-text group messages only after the installation and the named workspace space opt in. */
+export function feishuPrivateMessage(delivery: PlatformDelivery, platform: string, bot?: string): PlatformPrivateMessage | undefined {
+  const value = envelope(delivery), head = header(value);
+  if (!bot || !head || !id(head.app_id) || !id(head.tenant_key) || !record(value?.event)) return;
+  const event = value.event, group = (key: unknown): key is string => typeof key === "string" && /^oc_[A-Za-z0-9]+$/.test(key);
+  if (head.event_type === "im.message.recalled_v1") {
+    const at = millis(event.recall_time);
+    if (!messageId(event.message_id) || !group(event.chat_id) || at === undefined) return;
+    return { installation: head.app_id, conversation: event.chat_id, message: event.message_id, sentAt: at, sequence: at, text: "", change: "remove" };
+  }
+  const sender = event.sender, message = event.message;
+  if (head.event_type !== messageEvent || !record(message) || message.chat_type !== "group" || !group(message.chat_id) ||
+      message.message_type !== "text" || !record(sender) || sender.sender_type !== "user" || sender.tenant_key !== head.tenant_key ||
+      !record(sender.sender_id) || !id(sender.sender_id.open_id) || !/^ou_[A-Za-z0-9]+$/.test(sender.sender_id.open_id) || sender.sender_id.open_id === bot ||
+      !messageId(message.message_id)) return;
+  const mentions = mentioned(message.mentions);
+  if (!mentions || mentions.some(mention => mention.openId === bot)) return;
+  const at = millis(message.create_time), body = messageText(message);
+  if (at === undefined || typeof body !== "string" || !body.trim()) return;
+  const root = message.root_id || message.parent_id;
+  if (root && !messageId(root)) return;
+  let text = body;
+  for (const mention of mentions) text = text.replaceAll(mention.key, "@…");
+  return { installation: head.app_id, conversation: message.chat_id, message: message.message_id, text, sentAt: at,
+    ...(typeof root === "string" && root && root !== message.message_id ? { thread: root } : {}), speaker: { platform, workspace: head.tenant_key, user: sender.sender_id.open_id } };
 }
 
 /** Feishu writes a mention into the text as a key, `@_user_1`, and names who it stands for beside the message. */

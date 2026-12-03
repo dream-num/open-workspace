@@ -44,8 +44,8 @@ for (const platform of ["feishu", "lark"] as const) {
     assert.equal(url.searchParams.get("page_token"), "page+2");
     const read = (data: object) => roster.read({ status: 200, body: JSON.stringify({ code: 0, data }) });
     assert.deepEqual(read({ items: [{ member_id_type: "open_id", member_id: "ou_02", name: "Grace" }], has_more: true, page_token: "second" }),
-      { members: ["Grace (ou_02)"], next: "second" });
-    assert.deepEqual(read({ items: [{ member_id_type: "open_id", member_id: "ou_03" }], has_more: false }), { members: ["ou_03"] });
+      { members: ["Grace (ou_02)"], people: [{ id: "ou_02", name: "Grace" }], next: "second" });
+    assert.deepEqual(read({ items: [{ member_id_type: "open_id", member_id: "ou_03" }], has_more: false }), { members: ["ou_03"], people: [] });
     assert.deepEqual(read({ items: [], has_more: true }), { failed: "unknown" });
     assert.deepEqual(read({ items: [{ member_id_type: "user_id", member_id: "private" }], has_more: false }), { failed: "unknown" });
   });

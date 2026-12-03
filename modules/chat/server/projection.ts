@@ -53,7 +53,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   if (event.type === "message") {
     if (event.message.id.startsWith("daily-report-") && !isAgentFace(event.message.app?.personalFace)) return;
     if (event.message.id.startsWith("announcement-") && event.message.app?.organizationAgent !== true) return;
-    if (event.message.id.startsWith("bridge-") && !(event.message.app?.platform === "slack" && event.message.app.connector.startsWith("rule:"))) return;
+    if (event.message.id.startsWith("bridge-") && !(event.message.app?.platform && /^rule:[a-f0-9]{64}$/.test(event.message.app.connector))) return;
     if (await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
@@ -79,7 +79,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const mentions = mentioned.filter((user) => memberIds.has(user));
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
-      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform === "slack" && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
+      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.

@@ -57,6 +57,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     remote.setVisibility("DISCOVERABLE"); assert.deepEqual(await ready(), { ready: false, why: "not_allowed" }); remote.setVisibility("PRIVATE");
     remote.setExternal(true); assert.equal((await ws.capability("chat.forwardrule.create", pair, owner)).status, 403); remote.setExternal(false);
     assert.deepEqual(await ready(), { ready: true });
+    remote.approve(false); assert.deepEqual(await ready(), { ready: false, why: "missing_permission" }); remote.approve(true);
     assert.equal((await ws.capability(targets.sourceCheck.id, { id: target.id }, reader)).status, 403);
     remote.add("before-pair", "Private prehistory", Date.now() - 100);
     assert.equal((await ws.capability("chat.forwardrule.create", pair, reader)).status, 403);

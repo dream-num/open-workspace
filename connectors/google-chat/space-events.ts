@@ -100,7 +100,7 @@ export const googleSpaceEvents: PrivateConversationEvents = {
     },
   },
   root(space, thread) {
-    return within(space, "threads", thread) ? get(space + "/messages", { filter: `thread.name="${thread}"`, orderBy: "createTime ASC", pageSize: "1", showDeleted: "true" })
+    return within(space, "threads", thread) ? get(space + "/messages", { filter: `thread.name = ${thread}`, orderBy: "createTime ASC", pageSize: "1", showDeleted: "true" })
       : { kind: "unsupported", feature: "threads" };
   },
   rootOf(response, space, thread) {

@@ -34,7 +34,10 @@ export function googleSpaceStand() {
       const claim = JSON.parse(Buffer.from(body!, "base64url").toString());
       assert.equal(claim.iss, serviceAccountEmail); assert.equal(claim.aud, endpoint);
       const event = claim.scope !== scope + "chat.bot";
-      if (event) assert.deepEqual(claim.scope.split(" ").sort(), [...sourceScopes].sort());
+      if (event) {
+        assert.deepEqual(claim.scope.split(" ").sort(), [...sourceScopes].sort());
+        if (!approved) return response(400, { error: "invalid_scope" });
+      }
       return response(200, { access_token: event ? "fixture-event-reader" : "fixture-normal-bot", expires_in: 3500 });
     }
     assert.equal(url.origin, "https://chat.googleapis.com");
@@ -60,7 +63,7 @@ export function googleSpaceStand() {
     }
     if (req.method === "GET" && path === space + "/messages") {
       if (failRoot) { failRoot = false; return response(503, {}); }
-      assert.ok(source); assert.equal(url.searchParams.get("filter"), 'thread.name="' + thread + '"'); assert.equal(url.searchParams.get("orderBy"), "createTime ASC");
+      assert.ok(source); assert.equal(url.searchParams.get("filter"), "thread.name = " + thread); assert.equal(url.searchParams.get("orderBy"), "createTime ASC");
       const root = [...current.values()].find(m => (m.thread as { name?: string })?.name === thread && m.threadReply !== true && !m.privateMessageViewer);
       return response(200, { messages: root ? [root] : [] });
     }

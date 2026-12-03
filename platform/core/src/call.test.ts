@@ -119,6 +119,16 @@ test("a participant may be an agent, marked as one, and a call says when an agen
   assert.equal(participant({ ...agent, agent: { hosting: true } }), false, "an agent names its person");
   assert.deepEqual([...participantKinds], ["person", "agent"]);
   const listening = ajv.compile(listeningStateSchema);
-  assert.ok(listening({ agent: "p2", by: "ada", since: 1 }));
-  assert.equal(listening({ agent: "p2", since: 1 }), false, "who turned listening on is always said");
+  assert.ok(listening({ participant: "p2", by: "ada", since: 1, notes: true }));
+  assert.equal(listening({ participant: "p2", since: 1, notes: false }), false, "who turned hearing on is always said");
+  assert.equal(listening({ participant: "p2", by: "ada", since: 1 }), false, "whether notes are taken is always said (AGH-114)");
+  // The kind `agent` of an endpoint is shown and never taken: joining offers the devices' kinds alone (AGH-100).
+  const { callInvitationCapabilities } = await import("./call-invitations.ts");
+  const { callViewSchema, endpointViewSchema } = await import("./call.ts");
+  assert.ok(ajv.validate(endpointViewSchema, { id: "e1", clientKind: "agent", mode: "publish", state: "connected" }));
+  assert.equal(ajv.validate(callInvitationCapabilities.join.input, { call: "c", clientKind: "agent" }), false);
+  assert.ok(ajv.validate(callInvitationCapabilities.join.input, { call: "c", clientKind: "page" }));
+  assert.ok(ajv.compile(callViewSchema)({ id: "c", workspace: "w", origin: { type: "meet.meeting", id: "m" }, mode: "meeting", state: "active", createdBy: "ada", createdAt: 1,
+    policy: { locked: false, publish: { audio: "everyone", video: "everyone", screen: "everyone" }, endsWithStarter: false }, policyRevision: 1, revision: 1, mediaEpoch: 1,
+    listening: [{ participant: "p2", by: "ada", since: 1, notes: false }] }), "a call's view says who hears the room, before joining too (AGH-111)");
 });

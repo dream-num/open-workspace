@@ -95,6 +95,13 @@ export const endpointTransitions: Transitions<EndpointState> = {
 export const clientKinds = ["page", "phone-page", "ios", "android"] as const;
 export type ClientKind = (typeof clientKinds)[number];
 /**
+ * The kinds of an endpoint as a call shows it: a device's, or `agent`, the endpoint the server holds for a Workspace
+ * Agent that joined as a participant (AGH-100, AGH-104). `agent` is output only: joining takes `clientKinds`, so no
+ * device and no program may claim it.
+ */
+export const endpointClientKinds = [...clientKinds, "agent"] as const;
+export type EndpointClientKind = (typeof endpointClientKinds)[number];
+/**
  * `publish` holds the account's publishing seat; `listen` only receives, as a second device does (RTC-013). Taking the
  * seat from another device of the same account is a hand-over, which the join asks for explicitly.
  */
@@ -230,11 +237,13 @@ export interface CallView {
   revision: number;
   /** The media's generation: raised whenever the media is placed again (RTC-019). */
   mediaEpoch: number;
+  /** The agents that hear the room now, which whoever may see the call is shown, before joining too (AGH-111). Absent when none does. */
+  listening?: ListeningState[];
 }
 
 export interface EndpointView {
   id: string;
-  clientKind: ClientKind;
+  clientKind: EndpointClientKind;
   mode: EndpointMode;
   state: EndpointState;
 }
@@ -253,8 +262,12 @@ export interface AgentParticipant {
   hosting: boolean;
   face?: AgentFace;
 }
-/** That an agent listens to the whole room, which everyone in the call is shown: the agent's participant, who turned it on and when. */
-export interface ListeningState { agent: string; by: string; since: number }
+/**
+ * That an agent hears the whole room, which everyone in the call is shown, before joining too (AGH-111): the agent's
+ * participant, who turned it on and when, and whether notes are taken, which is when the live transcript is kept as
+ * the host's (AGH-114). An attending agent hears without the host's act: `by` is then its own person (AGH-191).
+ */
+export interface ListeningState { participant: string; by: string; since: number; notes: boolean }
 
 /** A participant as the others in the call see them. */
 export interface ParticipantView {
@@ -305,8 +318,6 @@ export interface CallSnapshot {
   invitations: InvitationView[];
   producers: ProducerView[];
   you: { participant: string; endpoint?: string; role: ParticipantRole; actions: CallAction[] };
-  /** Present while an agent listens to the whole room. */
-  listening?: ListeningState;
 }
 
 /** What joining answers: either the way in, or why one waits or may not. */
@@ -396,6 +407,15 @@ const policySchema = {
     endsWithStarter: { type: "boolean", description: "A group call ends when the one who started it leaves." },
   },
 } as const;
+export const listeningStateSchema = {
+  type: "object", required: ["participant", "by", "since", "notes"], description: "An agent that hears the whole room now.",
+  properties: {
+    participant: { type: "string", minLength: 1, description: "The listening agent's participant id in the call." },
+    by: { type: "string", minLength: 1, description: "Who turned hearing on, by user id; an attending agent's own person." },
+    since: { type: "integer", minimum: 0, description: "When it was turned on, in milliseconds since 1970." },
+    notes: { type: "boolean", description: "Whether notes are taken: the live transcript is then kept as the host's." },
+  },
+} as const;
 export const callViewSchema = {
   type: "object", required: ["id", "workspace", "origin", "mode", "state", "createdBy", "createdAt", "policy", "policyRevision", "revision", "mediaEpoch"],
   properties: {
@@ -403,25 +423,18 @@ export const callViewSchema = {
     origin: { type: "object", required: ["type", "id"], description: "What the call was started from: a meeting, a conversation, a direct call.", properties: { type: text, id: text } },
     mode: { enum: [...callModes] }, state: { enum: [...callStates] }, title: text, createdBy: text, createdAt: integer, startedAt: integer, endedAt: integer,
     policy: policySchema, policyRevision: integer, revision: integer, mediaEpoch: integer,
+    listening: { type: "array", items: listeningStateSchema, description: "The agents that hear the room now; absent when none does." },
   },
 } as const;
 export const endpointViewSchema = {
   type: "object", required: ["id", "clientKind", "mode", "state"],
-  properties: { id: text, clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } },
+  properties: { id: text, clientKind: { enum: [...endpointClientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } },
 } as const;
 export const agentParticipantSchema = {
   type: "object", required: ["of", "hosting"], description: "The agent a participant is, when its kind is agent.",
   properties: {
     of: { type: "string", minLength: 1, description: "The person the agent acts for, by user id." },
     hosting: { type: "boolean", description: "Whether a hosting appointment of this call is in force for it." }, face: agentFaceSchema,
-  },
-} as const;
-export const listeningStateSchema = {
-  type: "object", required: ["agent", "by", "since"], description: "Present while an agent listens to the whole room.",
-  properties: {
-    agent: { type: "string", minLength: 1, description: "The listening agent's participant id in the call." },
-    by: { type: "string", minLength: 1, description: "Who turned listening on, by user id." },
-    since: { type: "integer", minimum: 0, description: "When it was turned on, in milliseconds since 1970." },
   },
 } as const;
 export const participantViewSchema = {

@@ -139,7 +139,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   authorization?.register({
     type: FILE,
     async resolve(workspace, ids, context) {
-      const all = await placements({ workspace, user: context.actor.id, context }, await repository.catalog(workspace));
+      const all = await placements({ workspace, user: context.actor.id, context }, await repository.catalog(workspace, ids));
       return new Map(ids.filter((id) => all.has(id)).map((id) => [id, all.get(id)!]));
     },
   });

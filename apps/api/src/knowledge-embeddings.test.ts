@@ -68,6 +68,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private k
   const page = await http("knowledge.search", { query: "unrelated", limit: 1 }) as KnowledgeSearchPage;
   assert.ok(page.nextCursor);
   const callsBeforeInvalidCursor = await privateStub.calls("unrelated");
+  assert.deepEqual(await http("knowledge.search", { query: "unrelated", ranking: "keyword" }), { passages: [] });
+  assert.equal((await capability("knowledge.search", { query: "unrelated", ranking: "keyword", cursor: page.nextCursor }, owner)).status, 400);
+  assert.equal(await privateStub.calls("unrelated"), callsBeforeInvalidCursor);
   for (const [query, actor] of [["unrelated", viewer], ["unrelated ", owner]] as const) {
     assert.equal((await capability("knowledge.search", { query, cursor: page.nextCursor }, actor)).status, 400);
   }

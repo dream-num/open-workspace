@@ -30,6 +30,18 @@ A fact stays while its source is indexed, through edits. It leaves when the sour
 
 Three tables on both databases (migration 167): `knowledge_entities`, `knowledge_relations` and `knowledge_provenance`, which holds for each relation the resources it was taken from, the module that declared the fact and its origin. The origin is `module` for every fact so far. An entity is a resource or a principal as a type; its id is a hash of that, so two sources that name the same thing meet in one entity. The SQL is in `platform/database/src/knowledge-graph.ts`, shared by both databases.
 
+## Indexed search and publication
+
+The default `hybrid` search can use the organization's embedding model. Explicit `keyword` searches skip the query embedding. Both databases apply the module, resource type, place, entity, field, person and half-open modification-time interval before a page limit. Formula text requires the formula field. Resolving an existing passage ID for a filtered question applies the same predicates.
+
+On PostgreSQL, migration 322 groups identical normalized word sequences within each workspace. Each group holds its native text search vector and a lower bound on its smallest passage ID. The query scores matching groups with PostgreSQL's existing `ts_rank_cd` expression. It uses an index ordered by passage ID to select members and stops only when the remaining groups cannot improve the page. Publishing, replacing or withdrawing passages updates the groups in the same transaction. Unique word sequences each have their own group. Deployment measurements include the size of the additional indexes.
+
+After a whole lexical page is denied, PostgreSQL can seek to the next distinct matching resource, skipping repeated passages in the same file. The service batches those resource identities through the source module's current access and revision check, restricts subsequent ranking to its allowed candidates and checks each returned passage again. A shared answer retains its own explicit sharing boundary. The bounded warm ranking cache stores passage IDs and scores under the workspace publication version.
+
+Drive can publish a source checkpoint for a canonical Office revision. A provider that proves the full list of changed keys supplies replacements and deletions. A transaction checks the previous checkpoint and the indexing reservation before replacing those keys, updating the resource revision and retaining all other text and vectors. Every read, including pinned citations and exports, uses the current resource revision. A new placement or protection state, unrecognized checkpoint, structural edit, import or missing history takes the full snapshot path. An embedding configuration change also queues a full rebuild.
+
+The index queue reserves one of its two concurrent slots per organization. Live events enqueue interactive work. Backfill enumerates bounded source pages and queues one batch task per resource, so the next live update can run after the current resource. Prometheus and cluster heartbeats expose process totals for search calls, search time, calls finished within one second, index attempts, initial queue wait and execution time. These measures contain counts and milliseconds.
+
 ## What a caller sees
 
 Nothing in the store decides access. `graph.ts` cuts every answer at the time of the query, by asking the module that owns each source the question the passages are checked with (`readableRevisions`):

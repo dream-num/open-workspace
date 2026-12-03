@@ -1,8 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
 import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
+import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
+export { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 
 export type Argument = string | number | null;
 export type Row = Record<string, unknown>;
@@ -15,6 +16,14 @@ export type SearchDialect = (query: IndexQuery, sql: IndexSql) => Promise<IndexC
 
 /** The source-qualified resource is the identity. Component order and escaping are independent of JS object order. */
 export const resourceKey = (ref: ResourceRef) => JSON.stringify([ref.type, ref.id, ref.source?.connection ?? null, ref.source?.id ?? null]);
+export function resourceRevision(workspace: string, row: Row) {
+  const [type, id, connection, source] = JSON.parse(String(row.resource_key)) as [string, string, string | null, string | null];
+  const resource: ResourceRef = { workspace, type, id };
+  if (connection !== null && source !== null) resource.source = { connection, id: source };
+  return { resource, revision: typeof row.passage_revision === "string" ? row.passage_revision : undefined };
+}
+export const sqliteMatch = (words: string[]) => words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
+export const personKey = (person: string) => person.includes("@") ? person.toLowerCase() : person;
 
 export function usableVector(vector: PassageVector | undefined): vector is PassageVector {
   return !!vector && vector.values.length > 0 && vector.values.every(Number.isFinite) && vector.values.some(value => value !== 0);
@@ -58,9 +67,9 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         .map(row => ({ key: String(row.resource_key), version: Number(row.search_version) }));
     },
     async searchExport(workspace, key, after, limit) {
-      return (await sql.rows(`SELECT id,module,resource_type,passage,words FROM knowledge_passages
-        WHERE workspace_id=$1 AND resource_key=$2 AND id>$3 ORDER BY id LIMIT $4`, [workspace, key, after, limit])).map(row => ({
-        id: String(row.id), module: String(row.module), type: String(row.resource_type), words: String(row.words), revision: (JSON.parse(String(row.passage)) as KnowledgePassage).revision,
+      return (await sql.rows(`SELECT p.id,p.module,p.resource_type,p.passage,p.words,m.passage_revision FROM knowledge_passages p ${resourceJoin}
+        WHERE p.workspace_id=$1 AND p.resource_key=$2 AND p.id>$3 ORDER BY p.id LIMIT $4`, [workspace, key, after, limit])).map(row => ({
+        id: String(row.id), module: String(row.module), type: String(row.resource_type), words: String(row.words), revision: currentPassage(row).revision,
       }));
     },
     saveSearchCheckpoint: (workspace, target, previous, next) => sql.atomically(async tx => {
@@ -84,11 +93,14 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       return (await sql.rows(`UPDATE knowledge_ocr_operations SET operation=$5 WHERE workspace_id=$1 AND resource_id=$2 AND version=$3 AND owner=$4
         RETURNING owner`, [workspace, id, version, owner, operation])).length === 1;
     },
-    async searchPassages(workspace, ids) {
-      if (!ids.length) return [];
+    async searchPassages(workspace, ids, scope) {
+      if (!ids.length || scope?.place && scope.place.workspace !== workspace) return [];
       const marks = ids.map((_, i) => "$" + (i + 2)).join(",");
-      return (await sql.rows(`SELECT passage,words,module FROM knowledge_passages WHERE workspace_id=$1 AND id IN (${marks})`, [workspace, ...ids]))
-        .map(row => ({ passage: JSON.parse(String(row.passage)) as KnowledgePassage, words: String(row.words), module: String(row.module) }));
+      const args: Argument[] = [workspace, ...ids];
+      const filters = scope ? passageFilters({ ...scope, workspace, words: [], limit: ids.length }, value => "$" + args.push(value), "$1", engine) : ["p.workspace_id=$1"];
+      return (await sql.rows(`SELECT p.passage,p.words,p.module,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin}
+        WHERE p.id IN (${marks}) AND ${filters.join(" AND ")}`, args))
+        .map(row => ({ passage: currentPassage(row), words: String(row.words), module: String(row.module) }));
     },
     async hiddenContributions(workspace, relations) {
       if (!relations.length) return [];
@@ -136,15 +148,28 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         ON CONFLICT(workspace_id,resource_key) DO UPDATE SET generation=excluded.generation`, [resource.workspace, resourceKey(resource), version]);
       return version;
     }),
+    async checkpoint(resource) {
+      const [row] = await sql.rows("SELECT source_checkpoint FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", [resource.workspace, resourceKey(resource)]);
+      return typeof row?.source_checkpoint === "string" ? row.source_checkpoint : undefined;
+    },
     replace: (resource, generation, index) => sql.atomically(async tx => {
       const coordinates = [resource.workspace, resourceKey(resource)];
       if (index && (index.resource.workspace !== resource.workspace || resourceKey(index.resource) !== coordinates[1])) throw new Error("Mismatched index resource.");
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       const published = await tick(tx, resource.workspace);
-      const [owner] = await tx.rows("SELECT generation,extraction_revision,extraction_generation,extracted_revision FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      const [owner] = await tx.rows("SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
-      for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
+      if (index?.delta) {
+        if (owner.source_checkpoint !== index.delta.previous) return false;
+        for (let i = 0; i < index.delta.ids.length; i += 200) {
+          const ids = index.delta.ids.slice(i, i + 200);
+          await tx.write(`DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 AND id IN (${ids.map((_, j) => "$" + (j + 3)).join(",")})`, [...coordinates, ...ids]);
+        }
+      } else {
+        await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+        await tx.write("DELETE FROM knowledge_places WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      }
       // A resource that left the index takes the facts it was the source of with it; one indexed again keeps them.
       if (!index) await dropFactsOf(tx, resource);
       const revision = index?.extractionRevision ?? null;
@@ -153,19 +178,32 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model");
       if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule");
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
-        extracted_revision=$6, search_version=$7 WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision,
-        revision === null ? null : reservation, sameRevision && owner.extracted_revision != null ? revision : null, published]);
+        extracted_revision=$6, search_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10
+        WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision, revision === null ? null : reservation,
+        sameRevision && owner.extracted_revision != null ? revision : null, published, index?.revision ?? index?.passages[0]?.passage.revision ?? null,
+        index?.updatedAt ?? index?.passages[0]?.passage.updatedAt ?? null, index?.checkpoint ?? null]);
       if (!index) return true;
-      for (const place of new Set(index.places.map(place => validPlace(resource.workspace, place)))) {
+      for (const place of new Set((index.delta ? [] : index.places).map(place => validPlace(resource.workspace, place)))) {
         await tx.write("INSERT INTO knowledge_places(workspace_id,resource_key,place) VALUES($1,$2,$3)", [...coordinates, place]);
       }
-      for (const { passage, words, vector } of index.passages) {
-        if (passage.resource.workspace !== resource.workspace || resourceKey(passage.resource) !== coordinates[1]) throw new Error("Mismatched passage resource.");
-        const embedding = usableVector(vector) ? vector : undefined;
-        await tx.write(`INSERT INTO knowledge_passages
-          (workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage),
-          words.join(" "), embedding?.connection ?? null, embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null]);
+      for (let offset = 0; offset < index.passages.length; offset += 64) {
+        const args: Argument[] = [];
+        const people: Argument[][] = [];
+        const rows = index.passages.slice(offset, offset + 64).map(({ passage, words, vector }) => {
+          if (passage.resource.workspace !== resource.workspace || resourceKey(passage.resource) !== coordinates[1]) throw new Error("Mismatched passage resource.");
+          const embedding = usableVector(vector) ? vector : undefined;
+          for (const person of new Set(passage.people?.map(personKey))) people.push([resource.workspace, person, passage.id]);
+          const row = [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage), words.join(" "), embedding?.connection ?? null,
+            embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null, passage.field ?? "body"];
+          return "(" + row.map(value => "$" + args.push(value)).join(",") + ")";
+        });
+        await tx.write(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding,field)
+          VALUES ${rows.join(",")}`, args);
+        for (let i = 0; i < people.length; i += 200) {
+          const values: Argument[] = [];
+          const marks = people.slice(i, i + 200).map(row => "(" + row.map(value => "$" + values.push(value)).join(",") + ")");
+          await tx.write("INSERT INTO knowledge_passage_people(workspace_id,person,passage_id) VALUES " + marks.join(","), values);
+        }
       }
       if (index.facts?.length) await addFacts(tx, resource, index.facts);
       if (index.citedFacts?.length) await addFacts(tx, resource, index.citedFacts);
@@ -191,8 +229,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       await addFacts(tx, resource, facts);
     }),
     async passage(workspace, id) {
-      const [row] = await sql.rows("SELECT passage FROM knowledge_passages WHERE workspace_id=$1 AND id=$2", [workspace, id]);
-      return row && JSON.parse(String(row.passage)) as KnowledgePassage;
+      const [row] = await sql.rows(`SELECT p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin} WHERE p.workspace_id=$1 AND p.id=$2`, [workspace, id]);
+      return row && currentPassage(row);
     },
     search: query => query.place && query.place.workspace !== query.workspace ? Promise.resolve([]) : search(query, sql),
     enabled: (workspace, module, places) => allowed(sql, workspace, module, places),
@@ -216,11 +254,36 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place);
         const scopeArgs = place ? args : args.slice(0, 2);
-        await tx.write(`UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
+        await tx.write(`UPDATE knowledge_resources SET source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }
       await options?.onChanged(generation);
     }),
   };
+}
+
+export function passageFilters(query: IndexQuery, bind: (value: Argument) => string, workspace: string, engine: Engine) {
+  const filters = [`p.workspace_id=${workspace}`];
+  if (query.module) filters.push(`p.module=${bind(query.module)}`);
+  if (query.type) filters.push(`p.resource_type=${bind(query.type)}`);
+  if (query.resources) {
+    const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
+    const rows = engine === "sqlite" ? `SELECT value FROM json_each(${keys})` : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
+    const shared = `p.resource_key IN (${rows})`;
+    const additional = query.includePlace;
+    if (additional && additional.place.workspace === query.workspace) {
+      filters.push(`(${shared} OR (p.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l
+        WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(additional.place))})))`);
+    } else filters.push(shared);
+  }
+  if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
+  filters.push(...entityFilters(query, bind));
+  filters.push(query.field ? `p.field=${bind(query.field)}` : "p.field<>'formula'");
+  if (query.person) filters.push(`EXISTS (SELECT 1 FROM knowledge_passage_people person WHERE person.workspace_id=p.workspace_id AND person.passage_id=p.id AND person.person=${bind(personKey(query.person))})`);
+  if (query.from !== undefined || query.to !== undefined) {
+    const dates = [query.from !== undefined ? `m.passage_updated_at>=${bind(query.from)}` : "", query.to !== undefined ? `m.passage_updated_at<${bind(query.to)}` : ""].filter(Boolean);
+    filters.push(`p.resource_key IN (SELECT m.resource_key FROM knowledge_resources m WHERE m.workspace_id=${workspace} AND ${dates.join(" AND ")})`);
+  }
+  return filters;
 }
 
 /** Both indexes score only workspace candidates. Each index supplies its own word rank or cosine distance. */
@@ -233,7 +296,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   // One lexical match per passage needs no score aggregation. Filter and rank its IDs before fetching any passage JSON.
   const lexicalOnly = engine === "postgres" && !usableVector(query.vector);
   if (words.length && engine === "sqlite") {
-    const expression = words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
+    const expression = sqliteMatch(words);
     candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
       JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
       WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);
@@ -241,7 +304,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     // Construct the OR from individually parsed lexemes; punctuation from a caller is never tsquery syntax.
     const tsquery = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
        FROM jsonb_array_elements_text(${bind(JSON.stringify(words))}::jsonb) AS terms(word))`;
-    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key," : "";
+    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field," : "";
     candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
       WHERE p.workspace_id=${workspace} AND to_tsvector('simple',p.words) @@ q.words`);
@@ -260,21 +323,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     candidates.push(`SELECT p.id, CASE WHEN ${sameModel} THEN ${similarity} END AS score FROM knowledge_passages p WHERE ${sameModel}`);
   }
   if (!candidates.length || query.limit <= 0) return [];
-  const filters = [`p.workspace_id=${workspace}`];
-  if (query.module) filters.push(`p.module=${bind(query.module)}`);
-  if (query.type) filters.push(`p.resource_type=${bind(query.type)}`);
-  if (query.resources) {
-    const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
-    const rows = engine === "sqlite" ? `SELECT value FROM json_each(${keys})` : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
-    const shared = `p.resource_key IN (${rows})`;
-    const additional = query.includePlace;
-    if (additional && additional.place.workspace === query.workspace) {
-      filters.push(`(${shared} OR (p.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l
-        WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(additional.place))})))`);
-    } else filters.push(shared);
-  }
-  if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
-  filters.push(...entityFilters(query, bind));
+  const filters = passageFilters(query, bind, workspace, engine);
   if (query.after) {
     const score = bind(query.after.score);
     const rankedScore = lexicalOnly ? "p.score" : "r.score";
@@ -286,11 +335,11 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
       SELECT p.id,p.score FROM candidates p WHERE ${filters.join(" AND ")}
       ORDER BY p.score DESC,p.id ASC LIMIT ${limit}
     )
-    SELECT p.id,p.passage,r.score FROM first_hits r JOIN knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id
+    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM first_hits r JOIN knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id ${resourceJoin}
     ORDER BY r.score DESC,p.id ASC` : `WITH candidates AS (${candidates.join(" UNION ALL ")}),
     ranked AS (SELECT id,SUM(score) AS score FROM candidates WHERE score>0 GROUP BY id)
-    SELECT p.id,p.passage,r.score FROM ranked r JOIN knowledge_passages p ON p.id=r.id
+    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM ranked r JOIN knowledge_passages p ON p.id=r.id ${resourceJoin}
     WHERE ${filters.join(" AND ")} ORDER BY r.score DESC,p.id ASC LIMIT ${limit}`;
   const rows = await sql.rows(statement, values);
-  return rows.map(row => ({ passage: JSON.parse(String(row.passage)) as KnowledgePassage, cursor: { score: Number(row.score), id: String(row.id) } }));
+  return rows.map(row => ({ passage: currentPassage(row), cursor: { score: Number(row.score), id: String(row.id) } }));
 }

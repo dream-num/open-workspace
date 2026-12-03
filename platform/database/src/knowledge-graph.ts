@@ -1,4 +1,4 @@
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, GraphRelation, KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
 import type { Argument, IndexSql } from "./knowledge.ts";
@@ -151,9 +151,9 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       const keys = [...new Set(resources.filter(ref => ref.workspace === workspace).map(keyOf))];
       if (!keys.length) return [];
       const values: Argument[] = [workspace];
-      const rows = await sql.rows(`SELECT passage FROM knowledge_passages WHERE workspace_id=$1 AND resource_key IN (${marks(values, keys)})
-        AND ${anchorKind} IN ('file','message') ORDER BY id`, values);
-      return rows.map(row => JSON.parse(String(row.passage)) as KnowledgePassage);
+      const rows = await sql.rows(`SELECT p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin}
+        WHERE p.workspace_id=$1 AND p.resource_key IN (${marks(values, keys)}) AND ${anchorKind} IN ('file','message') ORDER BY p.id`, values);
+      return rows.map(currentPassage);
     },
   };
 }

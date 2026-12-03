@@ -11,7 +11,7 @@ const context = (id: string, workspace = "studio"): ExecutionContext => ({
 });
 test("Drive rechecks live ownership, source namespace, ancestors, trash and current revision", async () => {
   const store = memoryFiles();
-  const source = drivePassages(store, filesAccess(store, undefined), { register() {}, registerProjection() {}, project() { return []; } });
+  const source = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {}, project() { return []; } });
   const folder: WorkspaceFile = { id: "root", name: "Offers", parentId: null, kind: "folder", createdAt: 1, modifiedAt: 1 };
   const file: WorkspaceFile = { ...folder, id: "doc", name: "Acme", parentId: "root", kind: "doc" };
   await store.put("studio", "ada", folder);

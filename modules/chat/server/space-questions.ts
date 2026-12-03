@@ -2,11 +2,11 @@ import { CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { knowledgeCapabilities, knowledgeGraphCapabilities, type KnowledgeAnswerInput } from "@open-workspace/core/knowledge";
-import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { OrganizationGoals } from "@open-workspace/server-core/chat-posts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import { sharedSpaceReader } from "@open-workspace/server-core/knowledge-query";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
@@ -67,8 +67,8 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repos
         return { ...space, service };
       }
       const { service } = await access();
-      const reader: ExecutionContext = { workspace: context.workspace, actor: { id: service.id, name: service.name, kind: "service" },
-        scopes: ["read"], channel: context.channel, requestId: context.requestId, localization: context.localization };
+      const reader = sharedSpaceReader({ workspace: context.workspace, actor: { id: service.id, name: service.name, kind: "service" },
+        scopes: ["read"], channel: context.channel, requestId: context.requestId, localization: context.localization });
       const shared: Parameters<SharedFileAnswers["answer"]>[2] = async candidates => {
         const current = await access();
         if (current.service.id !== service.id) throw new WorkspaceError("forbidden", "The space agent changed.");

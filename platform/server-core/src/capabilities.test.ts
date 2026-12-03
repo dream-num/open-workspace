@@ -777,6 +777,57 @@ test("a module asks its person first whatever the rules say, with why, and the a
   assert.deepEqual(await registry.execute("notes.note.send", { to: ["li@example.com"] }, own()), { id: "sent-2" });
 });
 
+test("a source query claims its approved read once, including concurrent rechecks; discovery never asks for another resource", async () => {
+  const source = "notes.note.read";
+  const { registry, requests, signedIn } = confirming({ async decide(_ctx, definition) {
+    return { decision: definition.id === source ? "ask" : "allowed", rule: { key: "read", level: "person" }, because: "Ask before reading a note." };
+  } });
+  const query = (id: string) => definition({ id, kind: "query", effect: "none", acts: [{ act: "read", resource: "office.input" }] });
+  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent-1", name: "Mochi" } } };
+  registry.register([note({ definition: query(source) }), note({ definition: query("notes.index.read"), async run(input, context) {
+    const candidate = await registry.admitRead(source, input, context, "candidate");
+    const checked = await Promise.all([registry.admitRead(source, input, context), registry.admitRead(source, input, context)]);
+    return [candidate, ...checked, await registry.admitRead(source, { text: "another" }, context)];
+  } })]);
+  const input = { text: "assigned" };
+  assert.deepEqual(await registry.execute("notes.index.read", input, own), [false, false, false, false]);
+  assert.equal((await requests.list(signedIn(), {})).length, 0);
+  const asked = await registry.ask(source, input, own);
+  assert.ok(asked);
+  await requests.decide(signedIn(), asked.id, "approve");
+  assert.deepEqual(await registry.execute("notes.index.read", input, own), [true, true, true, false]);
+  assert.equal((await registry.check(source, input, own)).refusal, undefined);
+  assert.deepEqual(await registry.execute("notes.index.read", input, own), [false, false, false, false]);
+  assert.equal((await requests.list(signedIn(), {})).length, 1);
+});
+
+test("source read receipts stay with the actor, workspace and grant that received them, and recheck withdrawals", async () => {
+  const registry = createRegistry();
+  const consumed: string[] = [];
+  let enabled = true;
+  const principal = (context: ExecutionContext) => JSON.stringify([context.actor.id, context.workspace, context.delegation!.grant]);
+  registry.registerGrantStore({ items: async context => enabled ? [{ id: principal(context), grant: context.delegation!.grant, acts: ["read"],
+    resource: { kind: "test.fixture" }, confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 }] : [],
+    consume: async context => { consumed.push(principal(context)); }, bindTask: async () => {} });
+  const source = "notes.note.read", page = "notes.index.read";
+  registry.register([note({ definition: definition({ id: source, kind: "query", effect: "none", acts: [{ act: "read", resource: "test.fixture", target: "text" }] }) }),
+    note({ definition: definition({ id: page, kind: "query", effect: "none", acts: [{ act: "read", resource: "office.input" }] }), async run(input, parent) {
+      const results = [];
+      for (const [user, workspace, grant] of [["ada", "north", "first"], ["bob", "north", "first"], ["ada", "south", "first"], ["ada", "north", "second"]]) {
+        const caller = { ...parent, workspace, actor: { ...parent.actor, id: user }, delegation: { client: "index", grant, name: "Index" } };
+        results.push(await registry.admitRead(source, input, caller), await registry.admitRead(source, input, caller));
+        if (grant === "second") {
+          enabled = false;
+          results.push(await registry.admitRead(source, input, caller));
+        }
+      }
+      return results;
+    } })]);
+  assert.deepEqual(await registry.execute(page, { text: "same-file" }, person()), [...Array(8).fill(true), false]);
+  assert.equal(consumed.length, 4);
+  assert.equal(new Set(consumed).size, 4);
+});
+
 test("a step its module runs itself makes the request, and claims the approved confirmation once before its act (AGP-031, #485)", async () => {
   const { registry, requests, sent, app, signedIn, refused } = confirming();
   const quote = { to: ["chen@example.com"] };

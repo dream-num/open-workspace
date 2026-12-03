@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import type { FlowDecision, FlowDiscover, FlowDocument, FlowRunView } from "@open-workspace/automation-server/flows";
+import type { FlowDecision, FlowDiscover, FlowDocument, FlowFunction, FlowRunView } from "@open-workspace/automation-server/flows";
 import { CHAT_REPOSITORY, type ChatRepository } from "@open-workspace/chat-server/repository";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import { fileRef } from "@open-workspace/core/files";
-import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
+import type { KnowledgeAnswer, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { KNOWLEDGE_REPOSITORY, type KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
+import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
+import { accountsServer, bearer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employee addresses one signed message to the organization agent for review", async t => {
   const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
@@ -34,7 +35,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, observer]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
-  const ok = async (id: string, input: object, who = admin) => {
+  const ok = async (id: string, input: object, who: Headers = admin) => {
     const out = await site.capability(id, input, who);
     assert.equal(out.status, 200, id + ": " + JSON.stringify(out.body));
     return out.body;
@@ -361,6 +362,44 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     } while (Date.now() < until);
     assert.fail("The addressed goal did not finish.");
   }
+  await t.test("a service account's search and organization Flow respect source permissions", async t => {
+    const query = { query: "Canopyprobe", module: "drive", ranking: "keyword" };
+    const team = await ok("drive.drive.create", { name: "Program research" });
+    await ok("drive.drive.member.add", { id: team.id, userId: account.id, role: "viewer" });
+    const shared = await ok("office.document.create", { kind: "doc", folder: team.id, name: "Shared report", text: "Canopyprobe shared observations." });
+    const privateFile = await ok("office.document.create", { kind: "doc", name: "Private report", text: "Canopyprobe private observations." });
+    const employeeSearch = async (): Promise<KnowledgeSearchPage> => ok("knowledge.search", query);
+    await t.waitFor(async () => assert.equal((await employeeSearch()).passages.length, 2), { timeout: 15_000 });
+    const { passages } = await employeeSearch();
+    const sharedHit = passages.find(p => p.resource.id === shared.id)!, privateHit = passages.find(p => p.resource.id === privateFile.id)!;
+    const functions: FlowFunction[] = await ok("automation.function.list", {});
+    const open = functions.find(f => f.id === "knowledge.passage.get");
+    assert.ok(open);
+    const flow = await create({ document: { dsl: template!.document.dsl, namespace: "test", name: "read-indexed-source", version: "1.0.0" },
+      input: { schema: { format: "json", document: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } } },
+      do: [{ open: { call: open.name, with: { id: "${ $workflow.input.id }" } } }] });
+    await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    async function run(id: string) {
+      const started = await ok("automation.flow.run", { id: flow.id, mode: "live", input: { id } });
+      await ended(started.run);
+      const view: FlowRunView = await ok("automation.run.get", { id: started.run }, service);
+      assert.equal(view.actor?.id, account.id);
+      return view;
+    }
+    const opened = await run(sharedHit.id);
+    assert.deepEqual([opened.state, opened.answer], ["done", sharedHit]);
+    const reads: AuditRecord[] = await ok("admin.audit.list", { actor: account.id, capability: "drive.file.read" });
+    assert.equal(reads.filter(read => read.channel === "automation" && read.outcome === "done" && read.operation?.resource?.id === shared.id).length, 1);
+    assert.deepEqual((await ok("knowledge.search", query, service)).passages, [sharedHit]);
+    const outside = await run(privateHit.id);
+    assert.equal(outside.steps[0].state, "failed");
+    await ok("drive.drive.update", { id: team.id, settings: { allowViewerCopies: false }, expectedVersion: 0 });
+    assert.equal((await site.capability("drive.file.read", { id: shared.id }, service)).status, 403);
+    const withdrawn = await run(sharedHit.id);
+    assert.equal(withdrawn.steps[0].state, "failed");
+    assert.deepEqual((await ok("knowledge.search", query, service)).passages, []);
+    assert.deepEqual(await ok("knowledge.passage.get", { id: sharedHit.id }), sharedHit);
+  });
   const original = selected("employee-goal-1");
   const posted = await ok("chat.message.send", original, colleague);
   assert.deepEqual([posted.sender.kind, posted.sender.id], ["person", "carol"]);

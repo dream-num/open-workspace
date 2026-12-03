@@ -51,9 +51,9 @@ export interface PassageSource {
   /** Reads the current indexable revision of a resource; absent, trashed or deleted resources return undefined. */
   read(resource: ResourceRef): Promise<PassageSnapshot | undefined>;
   /** Rechecks these resources for the real caller. Each position contains its current readable revision or undefined.
-   * A caller may receive stored text only when its revision still matches.
+   * Candidate checks do not spend grants. A caller may receive stored text only after a full check of its revision.
    */
-  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<readonly (string | undefined)[]>;
+  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[], mode?: "candidate"): Promise<readonly (string | undefined)[]>;
 }
 
 export interface KnowledgePassage extends Omit<SourcePassage, "key"> {

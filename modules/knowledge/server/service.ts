@@ -8,6 +8,7 @@ import type { openSearch } from "./opensearch.ts";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
 
@@ -112,7 +113,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
   }
 
-  async function visible(context: ExecutionContext, candidates: KnowledgePassage[], additional?: SharedAnswerScope["passages"]) {
+  async function visible(context: ExecutionContext, candidates: KnowledgePassage[], additional?: SharedAnswerScope["passages"], mode?: "candidate") {
     const groups = new Map<string, KnowledgePassage[]>();
     for (const p of candidates) {
       if (p.resource.workspace !== context.workspace) continue;
@@ -127,7 +128,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       const reader = additional?.type === type ? additional.reader : context;
       const unique = new Map(entries.map(p => [JSON.stringify(identityOf(p.resource)), p.resource]));
       const refs = [...unique.values()];
-      const revisions = await source.readableRevisions(reader, refs);
+      const revisions = await source.readableRevisions(reader, refs, mode);
       if (revisions.length !== refs.length) throw new Error("A knowledge source returned an incomplete access check.");
       const byRef = new Map([...unique.keys()].map((key, i) => [key, revisions[i]]));
       for (const p of entries) if (p.revision === byRef.get(JSON.stringify(identityOf(p.resource)))) allowed.add(p.id);
@@ -171,6 +172,16 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The semantic search model has changed since this page.");
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
+    const mode = needsProductGrant(context) ? "candidate" : undefined;
+    async function page(nextCursor?: string) {
+      let passages = kept.map(hit => hit.passage);
+      if (mode) {
+        // Lookahead and denied-fanout scans must not spend a one-time grant on a resource outside this page.
+        const admitted = await visible(context, passages, shared?.passages);
+        passages = passages.filter(hit => admitted.has(hit.id));
+      }
+      return { passages, ...(nextCursor && { nextCursor }) };
+    }
     let narrowed: ResourceRef[] | undefined;
     const batchSize = shared ? 100 : Math.min(100, 2 * (limit + 1));
     for (;;) {
@@ -184,19 +195,19 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           return search(input, context, shared, true);
         }
       } else batch = await store.search(rankedQuery);
-      const allowed = await visible(context, batch.map(c => c.passage), shared?.passages);
+      const allowed = await visible(context, batch.map(c => c.passage), shared?.passages, mode);
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
         if (shared && !await shared.readable(hit.passage.resource)) continue;
         if (kept.length === limit) {
           const payload = Buffer.from(JSON.stringify({ ...kept[kept.length - 1].cursor, model })).toString("base64url");
-          return { passages: kept.map(c => c.passage), nextCursor: payload + "." + signature(queryKey, payload).toString("base64url") };
+          return page(payload + "." + signature(queryKey, payload).toString("base64url"));
         }
         kept.push(hit);
         // A shared answer consumes the top readable passages and never requests a continuation cursor.
-        if (shared && kept.length === limit) return { passages: kept.map(c => c.passage) };
+        if (shared && kept.length === limit) return page();
       }
-      if (batch.length < batchSize) return { passages: kept.map(c => c.passage) };
+      if (batch.length < batchSize) return page();
       after = batch[batch.length - 1].cursor;
       if (!ranked && !vector && !shared && !narrowed && allowed.size === 0 && store.lexicalResources) {
         narrowed = [];
@@ -206,14 +217,14 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           const matching = resources.filter(entry => entry.resource.type === type);
           for (let offset = 0; offset < matching.length; offset += 512) {
             const page = matching.slice(offset, offset + 512);
-            const revisions = await source.readableRevisions(context, page.map(entry => entry.resource));
+            const revisions = await source.readableRevisions(context, page.map(entry => entry.resource), mode);
             if (revisions.length !== page.length) throw new Error("A knowledge source returned an incomplete access check.");
             for (const [i, entry] of page.entries()) {
               if (revisions[i] !== undefined && (entry.revision === undefined || entry.revision === revisions[i])) narrowed.push(entry.resource);
             }
           }
         }
-        if (!narrowed.length) return { passages: kept.map(c => c.passage) };
+        if (!narrowed.length) return page();
       }
     }
   }

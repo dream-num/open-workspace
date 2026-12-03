@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { ancestry, contentRevision, FILE_RESOURCE_TYPE, fileRef, isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf } from "@open-workspace/server-core/documents";
 import type { CanonicalPassages, IndexedSource, PassageSources } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import { uploadPassages, uploadType, type UploadReader } from "./upload-knowledge.ts";
 import type { FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
@@ -21,7 +23,7 @@ function previousRevision(checkpoint: string, scope: string) {
   } catch { /* A checkpoint from another source version requires a full read. */ }
 }
 
-export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources, uploads?: UploadReader): IndexedSource {
+export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources, uploads?: UploadReader, registry?: CapabilityRegistry): IndexedSource {
   async function metadata(resource: ResourceRef) {
     if (!current(resource, resource.workspace)) return undefined;
     const saved = await store.atomically(async transaction => {
@@ -113,7 +115,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
       return { resource, places, revision, updatedAt: file.modifiedAt, passages, checkpoint };
     },
-    async readableRevisions(context, resources) {
+    async readableRevisions(context, resources, mode) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors
       // are included so that inherited rights, hidden trashed folders and the indexed revision are checked.
       const ids = resources.filter(ref => current(ref, context.workspace)).map(ref => ref.id);
@@ -124,7 +126,17 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const batches = new Map<CanonicalPassages, string[]>();
       for (const id of new Set(ids)) {
         const file = entries.get(id);
-        if (!file || !visible.has(id) || shielded.has(id) || isTrashed(catalog, file)) continue;
+        const reach = visible.get(id);
+        if (!file || !reach || isTrashed(catalog, file)) continue;
+        // The ordinary content route requires download permission in a shared Drive. Protected projections contain only the name.
+        if (needsProductGrant(context)) {
+          const copyBlocked = !shielded.has(id) && !reach.capabilities.canDownload && ancestry(catalog, file).some(parent => parent.kind === "project");
+          if (copyBlocked || !await registry?.admitRead("drive.file.read", { id }, context, mode)) {
+            visible.delete(id);
+            continue;
+          }
+        }
+        if (shielded.has(id)) continue;
         const provider = sources.canonical?.(file.kind);
         if (provider) {
           const batch = batches.get(provider);

@@ -1,5 +1,5 @@
 import type { TrackSource } from "./call.ts";
-import type { MediaEndpointRef, MediaExitTarget, MediaRtpParameters, MediaSrtpParameters } from "./media-service.ts";
+import { loopbackAddress, type MediaEndpointRef, type MediaExitTarget, type MediaRtpParameters, type MediaSrtpParameters } from "./media-service.ts";
 
 /*
  * The call voice service's protocol (MA2, MA3; docs/design/agent-host.md, sections 2 to 4): what the workspace's RTC
@@ -18,10 +18,21 @@ import type { MediaEndpointRef, MediaExitTarget, MediaRtpParameters, MediaSrtpPa
  *   workspace asks the media service for an entry that accepts packets from that address alone, and tells the
  *   service where the entry listens.
  * - Audio travels between the service and the workspace on one stream per session: `GET <url>/sessions/<id>/stream`,
- *   upgraded to a WebSocket and signed as the method `session.stream`. The workspace's holder opens it with the
- *   fencing token of its lease; the service keeps the stream with the highest fence and closes any other, so a
- *   holder that was replaced is cut off here whatever it believes. Binary messages are audio frames
+ *   upgraded to a WebSocket. Its opening is signed like a request, as the method `session.stream`, over the canonical
+ *   text of the session's id and the fence (`voiceStreamSigned`), so that neither can be changed in the address; the
+ *   service refuses an address whose values differ from what was signed. Binary messages are audio frames
  *   (`encodeVoiceFrame`), text messages control (`VoiceStreamMessage`).
+ * - The stream carries everyone's audio and the agent's speech, so it is protected as the RTP beside it is: the
+ *   service's address is `https` unless it is a loopback address (`callVoiceAddressProblem`), as an exit off its host
+ *   carries SRTP. The RPC's signatures prove who asks; they do not hide what is sent.
+ * - One holder at a time: the workspace's holder opens the stream with the fencing token of its lease. The service
+ *   keeps the stream with the highest fence; an opening with a lower one is `stale_fence`, and one with the same
+ *   fence replaces the stream it equals, since only that holder has it and its earlier connection is the dead one
+ *   (`streamOpening`). A holder that was replaced is cut off here whatever it believes.
+ * - A stream that ends, or on which nothing arrived for `streamIdleSeconds`, ends what the voice was playing: the
+ *   service drops its queue at once and plays nothing until a stream gives it more. Each side sends `ping` every
+ *   `streamPingSeconds` while it has nothing else to send. So a hold or a stop that reached no worker still silences
+ *   the agent once its holder is gone, and a holder that lives reads the delegation again at every renewal.
  * - A track's audio comes as it is in the call, Opus packets, or decoded to 16-bit PCM at 16 kHz mono where the
  *   workspace asked for it; the voice takes Opus packets or 16-bit PCM, which the service encodes. Nothing else is
  *   transcoded anywhere. The service keeps no audio once it is sent on.
@@ -36,6 +47,9 @@ export const CALL_VOICE_RPC = {
   frameBytes: 32 * 1024,
   /** The reordering buffer of a track, in milliseconds: two packets of 20 ms. */
   jitterMs: 40,
+  /** How often each side of a stream sends at least a `ping`, and after how long of nothing the stream counts as ended, in seconds. */
+  streamPingSeconds: 1,
+  streamIdleSeconds: 3,
   headers: { timestamp: "x-workspace-call-voice-timestamp", nonce: "x-workspace-call-voice-nonce", signature: "x-workspace-call-voice-signature" },
 } as const;
 
@@ -48,6 +62,31 @@ export const callVoiceRoutes = {
   /** A session's stream, opened with the holder's fence. */
   stream: (sessionId: string, fence: number) => `sessions/${encodeURIComponent(sessionId)}/stream?fence=${fence}`,
 } as const;
+
+/**
+ * What the opening of a session's stream is signed over, as the request's body would be: the session's id and the
+ * fence, keys in this order. The address repeats both, and the service compares.
+ */
+export const voiceStreamSigned = (sessionId: string, fence: number) => JSON.stringify({ sessionId, fence });
+
+/**
+ * What an opening of a session's stream does, given the highest fence a stream of the session was opened with (0
+ * before any): a lower fence is refused, an equal one replaces the stream it equals, a higher one takes over.
+ */
+export const streamOpening = (highest: number, fence: number): "refuse" | "replace" | "take" => fence < highest ? "refuse" : fence === highest && highest > 0 ? "replace" : "take";
+
+/**
+ * What is wrong with a call voice service's address, or `undefined`: it is `https`, or `http` to a loopback address
+ * given as an address, since a name can be pointed elsewhere. It carries no credentials.
+ */
+export function callVoiceAddressProblem(address: string): string | undefined {
+  const url = URL.parse(address);
+  if (!url || url.username || url.password) return "The call voice service's address is a URL without credentials.";
+  if (url.protocol === "https:") return undefined;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.protocol === "http:" && loopbackAddress(host)) return undefined;
+  return "The call voice service is reached over https, or over http on a loopback address: its stream carries what people say.";
+}
 
 /** The text both sides sign: the media service's shape, with a prefix of its own so that neither is replayed to the other. */
 export const callVoiceSigningText = (part: { direction: "request" | "response"; method: string; timestamp: string; nonce: string; bodySha256: string }) =>
@@ -124,7 +163,9 @@ export const callVoiceRpcMethods = [
  */
 export interface MediaEntry {
   entryHandle: string;
-  kind: "audio" | "video";
+  /** The producer made on the entry, which the workspace keeps as it keeps a device's: the call's devices consume it. */
+  producerHandle: string;
+  kind: "audio";
   /** Where the entry listens: what the sender is told to send to. */
   target: MediaExitTarget;
   /** The media node's own SRTP parameters, for what it sends back (RTCP), when the entry carries SRTP. */
@@ -132,7 +173,7 @@ export interface MediaEntry {
 }
 export interface MediaEntryRpc {
   "entry.create": {
-    request: MediaEndpointRef & { operationId: string; source: MediaExitTarget; kind: "audio" | "video"; trackSource: TrackSource; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters };
+    request: MediaEndpointRef & { operationId: string; source: MediaExitTarget; kind: "audio"; trackSource: Extract<TrackSource, "microphone">; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters };
     response: MediaEntry;
   };
   /** Closes the entry and its producer. An entry that is already gone is answered `closed: false`. */
@@ -200,7 +241,8 @@ export function decodeVoiceFrame(bytes: Uint8Array): { frame: VoiceFrame } | { p
 
 /*
  * The stream's text messages. The service tells when voice starts and ends on a track, so that the workspace decides
- * turns and barge-in without decoding, how much of an utterance was played, and when a track ended on its own. The
+ * turns and barge-in without decoding (a service that passes Opus through reads the level a sender's packets carry,
+ * and says of a track that carries none that it cannot tell voice, as `track.closed` with the reason `no_level`), how much of an utterance was played, and when a track ended on its own. The
  * workspace begins and ends an utterance, and clears what is queued: after `clear` the service plays nothing more of
  * any utterance begun before it.
  */
@@ -210,7 +252,9 @@ export type VoiceStreamMessage =
   | { type: "track.closed"; track: number; reason: string }
   | { type: "utterance"; utterance: number; format: VoiceFormat; sampleRate?: number }
   | { type: "end"; utterance: number }
-  | { type: "clear" };
+  | { type: "clear" }
+  /** Either side, when it has nothing else to send: the stream lives. */
+  | { type: "ping" };
 
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -235,9 +279,10 @@ export function readVoiceStreamMessage(text: string): { message: VoiceStreamMess
     case "end":
       return whole(utterance) ? { message: { type, utterance } } : { problem: "`end` names an utterance." };
     case "clear":
+    case "ping":
       return { message: { type } };
     default:
-      return { problem: "`type` is voice, played, track.closed, utterance, end or clear." };
+      return { problem: "`type` is voice, played, track.closed, utterance, end, clear or ping." };
   }
 }
 

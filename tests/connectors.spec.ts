@@ -24,6 +24,52 @@ test.describe("Connections for people and agents", () => {
     for (const connector of await capability<{ id: string }[]>(request, "automation.admin.connector.list")) await capability(request, "automation.admin.connector.remove", { id: connector.id });
   });
 
+  test("X9: add a personal OAuth server, check its account and read tools, reconnect, disconnect and remove it", async ({ page, request }, info) => {
+    const service = await startMcpService();
+    const personal = async () => (await capability<{ key: string; own?: { version: number }; effective: { value: unknown } }[]>(request, "admin.setting.list", { scope: "organization" }))
+      .find(row => row.key === "automation.peopleAddServers")!;
+    const previous = await personal();
+    try {
+      if (!previous.effective.value) await capability(request, "admin.setting.change", { key: previous.key, value: true, expectedVersion: previous.own?.version ?? 0 });
+      await fetch(`${service.url}/stub/private-catalog`, { method: "POST", body: JSON.stringify({ required: true }) });
+      await page.goto("/#/connections");
+      await page.getByRole("button", { name: "Add an MCP server" }).click();
+      const adding = page.getByRole("dialog", { name: "Add an MCP server" });
+      const provider = adding.getByRole("combobox", { name: /^Provider/ });
+      await provider.selectOption("Salesforce");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
+      await provider.selectOption("HubSpot");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com");
+      await info.attach("personal-oauth-setup", { body: await adding.screenshot(), contentType: "image/png" });
+      await provider.selectOption("");
+      await adding.getByLabel("Name", { exact: true }).fill("Private sales");
+      await adding.getByLabel("MCP server address").fill(service.mcp);
+      await expect(adding.getByLabel("Redirect URL to register with the provider")).toHaveValue(new URL("/workspace-api/automation/connectors/signed-in", page.url()).href);
+      await adding.getByLabel("Client ID").fill(CLIENT_ID);
+      await adding.getByLabel("Client secret (if required)").fill(CLIENT_SECRET);
+      await adding.getByRole("button", { name: "Add", exact: true }).click();
+      await page.getByRole("link", { name: "Sign in as ada" }).click();
+      const card = page.getByRole("region", { name: "Private sales" });
+      await expect(card).toContainText("Connected · ada@sales.example");
+      await expect(card.getByRole("listitem")).toHaveCount(2);
+      await expect(card).not.toContainText("create_task");
+      await card.getByRole("button", { name: "Test connection" }).click();
+      await expect(card.getByRole("status")).toContainText("Read-only tools available: 2");
+      await info.attach("checked-personal-account", { body: await card.screenshot(), contentType: "image/png" });
+      await card.getByRole("button", { name: "Sign in to Private sales again" }).click();
+      await page.getByRole("link", { name: "Sign in as bob" }).click();
+      await expect(card).toContainText("Connected · bob@sales.example");
+      await card.getByRole("button", { name: "Disconnect Private sales" }).click();
+      await expect(card).toContainText("Not connected");
+      await expect(card.getByRole("button", { name: "Test connection" })).toHaveCount(0);
+      await card.getByRole("button", { name: "Remove Private sales" }).click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      if (!previous.effective.value) await capability(request, "admin.setting.change", { key: previous.key, value: false, expectedVersion: (await personal()).own!.version });
+      await service.close();
+    }
+  });
+
   test("AGT-17, AGT-20, AGT-21: an administrator adds and allows a server; a person connects with their own account; a new tool waits in Admin; people may add their own", async ({ page, request }) => {
     const service = await startMcpService();
     try {

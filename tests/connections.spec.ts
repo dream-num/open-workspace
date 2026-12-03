@@ -39,6 +39,10 @@ test.describe("Connections for flows in Admin", () => {
       await dialog.getByLabel("Proof").selectOption({ label: "Signed requests" });
       await expect(dialog.getByText("Every call is signed with the connection's signing secret")).toBeVisible();
       await dialog.getByLabel("Operations").fill("orders.create POST /orders\norders.list GET /orders");
+      const privateReads = dialog.getByRole("group", { name: "Reads available in private secretary chat" });
+      await expect(privateReads.getByRole("checkbox")).toHaveCount(1);
+      await privateReads.getByLabel("orders.list").check();
+      await privateReads.getByLabel("Required query fields for orders.list (comma-separated)").fill("id");
       await dialog.getByLabel("Everyone in the organization").check();
       await dialog.getByLabel("Kinds of data", { exact: true }).fill("input");
       await expect(dialog.getByLabel("A flow's first use waits for an administrator's approval")).toBeChecked();
@@ -108,6 +112,9 @@ test.describe("Connections for flows in Admin", () => {
       await page.goto("/#/admin/p/automation.connections");
       await row.getByRole("button", { name: "Edit ERP" }).click();
       const edit = page.getByRole("dialog", { name: "Edit ERP" });
+      await expect(edit.getByLabel("Required query fields for orders.list (comma-separated)")).toHaveValue("id");
+      const offered = await capability<{ connectorName: string }[]>(request, "automation.connection.operations", { forQuestion: true });
+      expect(offered.find(source => source.connectorName === "ERP")).toBeUndefined();
       await edit.getByLabel("On: flows may call through it").uncheck();
       await edit.getByRole("button", { name: "Save" }).click();
       await expect(row).toContainText("Off");

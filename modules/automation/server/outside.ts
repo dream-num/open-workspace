@@ -119,7 +119,7 @@ export interface ProofSecrets {
 
 export interface Outside {
   /** Calls a connection's operation with its proof, and answers what the service said. */
-  call(connection: Connection, operation: ConnectionOperation, secrets: ProofSecrets, request: { id: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal }): Promise<OutsideAnswer>;
+  call(connection: Connection, operation: ConnectionOperation, secrets: ProofSecrets, request: { id: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; authorize?(): Promise<void> }): Promise<OutsideAnswer>;
   /** Forgets what is kept for a connection: its token and its pace. */
   forget(connection: string): void;
 }
@@ -189,11 +189,14 @@ export function createOutside(options: { rules(): Promise<AddressRules>; transpo
         headers[webhookHeaders.timestamp] = String(timestamp);
         headers[webhookHeaders.signature] = sign(secrets.signing, request.id, timestamp, body ?? "");
       }
+      // Obtaining an OAuth token can queue or wait. Recheck the selected grant directly before sending its query.
+      const rules = await options.rules();
+      await request.authorize?.();
       let answer: OutsideAnswer;
       try {
         answer = await transport({
           method: operation.method, url: operationUrl(connection, operation, bodyless ? request.body : undefined), headers, ...(body !== undefined ? { body } : {}),
-          timeoutMs: connection.limits.timeoutMs, rules: await options.rules(), ...(request.signal ? { signal: request.signal } : {}),
+          timeoutMs: connection.limits.timeoutMs, rules, ...(request.signal ? { signal: request.signal } : {}),
         });
       } catch (error) {
         throw new RetryLater(`${connection.name} did not answer: ${error instanceof Error ? error.message : String(error)}`, 30_000, { unavailable: true });

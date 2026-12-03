@@ -5,6 +5,7 @@ import type {
 } from "@open-workspace/copilot-contracts";
 import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
+import type { SelectedRunSources } from "./selected-sources.ts";
 
 /*
  * Where Copilot keeps its conversations and their runs (COP-12): a session per conversation, a run per turn with its
@@ -28,7 +29,7 @@ export interface StoredRun {
   answer: string;
   target?: RunTarget;
   /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
-  context?: RunView["context"] | { mentionRead: ResourceRef[] };
+  context?: RunView["context"] | { mentionRead: ResourceRef[] } | SelectedRunSources;
   profileVersion: string;
   provider: string;
   use: string;

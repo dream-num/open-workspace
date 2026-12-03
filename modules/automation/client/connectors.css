@@ -4,6 +4,7 @@
  */
 .cn-page { box-sizing: border-box; max-width: 45rem; margin: 0 auto; padding: 2rem 1rem 3rem; color: var(--ow-color-on-surface, #1f1f1f); }
 .cn-page h1 { margin: 0 0 .5rem; font: 400 1.75rem/2.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-align: center; }
+.file-dialog.cn-manager { box-sizing: border-box; width: min(42rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .cn-lead { margin: 0 auto 1.5rem; max-width: 36rem; color: var(--ow-color-on-surface-variant, #444746); font-size: 1rem; line-height: 1.5rem; text-align: center; }
 .cn-note { margin: 0 0 1rem; font-size: .875rem; line-height: 1.25rem; }
 .cn-error { margin: 0 0 1rem; color: var(--ow-color-error, #b3261e); font-size: .875rem; line-height: 1.25rem; }

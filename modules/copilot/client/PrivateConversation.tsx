@@ -5,7 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
-import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, meetingPreviewSourceChanges, secretarySourceChanges, type AgentConversation } from "@open-workspace/copilot-contracts";
+import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, meetingPreviewSourceChanges, secretarySourceChanges, type AgentConversation, type RunSourceSelection } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
 import { HighlightSettings } from "./ChatHighlights";
@@ -13,10 +13,11 @@ import { Conversation } from "./Conversation";
 import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { usePrivateThread } from "./private-thread";
+import { sourceChanges } from "./turn-sources";
 
 const sourceEvents = [...meetingPreviewSourceChanges, "minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
 
-function Recorder({ session, generation, sent }: { session: string; generation?: number; sent(): Promise<void> }) {
+function Recorder({ session, generation, selection, sent }: { session: string; generation?: number; selection: RunSourceSelection[]; sent(): Promise<void> }) {
   const t = useT();
   const Capture = appById("chat")?.voiceRecorder;
   const [voice, setVoice] = useState<VoiceState>();
@@ -34,7 +35,7 @@ function Recorder({ session, generation, sent }: { session: string; generation?:
     return <button type="button" className="cp-round" disabled aria-label={t("copilot.private.record")} title={error || voice?.reason || t("copilot.loading")}><Mic size={18}/></button>;
   }
   return <Suspense fallback={null}><Capture maxSeconds={voice.maxSeconds} onSend={async (clip, id) => {
-    await callCapability("copilot.agent.voice.send", { id, session, generation, audio: clip.audio, mediaType: clip.mediaType, ...(voice.language ? { language: voice.language } : {}) });
+    await callCapability("copilot.agent.voice.send", { id, session, generation, ...(selection.length ? { sourceSelection: selection } : {}), audio: clip.audio, mediaType: clip.mediaType, ...(voice.language ? { language: voice.language } : {}) });
     await sent();
   }}/></Suspense>;
 }
@@ -84,20 +85,23 @@ export default function PrivateConversation() {
     void load();
   }, () => void load());
   const showsSource = conversation?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight) ?? false;
-  useLiveEvents(showsSource ? sourceEvents : [], () => void load());
+  const refreshSources = useCallback((invalidate: boolean) => {
+    if (showsSource && !document.hidden) void load();
+    if (thread.hasSources) void thread.store.checkedAnswers.refresh(document.hidden ? "hidden" : invalidate ? "invalidate" : "check");
+  }, [showsSource, load, thread.hasSources, thread.store]);
+  useLiveEvents(thread.hasSources ? [...new Set([...sourceEvents, ...sourceChanges])] : showsSource ? sourceEvents : [], () => refreshSources(true), () => refreshSources(true));
   useEffect(() => {
-    if (!showsSource) return;
-    const refresh = () => { if (!document.hidden) void load(); };
-    // Revocation can also remove the right to receive the source's change event.
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    if (!showsSource && !thread.hasSources) return;
+    const focus = () => refreshSources(true);
+    const timer = window.setInterval(() => { if (!document.hidden) refreshSources(false); }, 30_000);
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", focus);
     };
-  }, [showsSource, load]);
+  }, [showsSource, thread.hasSources, refreshSources]);
   const failure = error || (!thread.ready && thread.error);
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>
@@ -107,8 +111,10 @@ export default function PrivateConversation() {
         await load();
       }}/>}</>}
     </header>
-    {conversation && thread.ready ? <Conversation key={conversation.session} wide privateThread={{
-      store: thread.store, notices: conversation.notices, refresh: load, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
+    {conversation && thread.ready ? <Conversation key={JSON.stringify([thread.scope, conversation.session, conversation.generation ?? 0])} wide privateThread={{
+      session: conversation.session, generation: conversation.generation, store: thread.store, notices: conversation.notices, refresh: load,
+      recorder: (selection, sent) => <Recorder session={conversation.session} generation={conversation.generation} selection={selection}
+        sent={async () => { sent(); await thread.store.open(conversation.session); }}/>,
     }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
       : <p role="status">{t("copilot.loading")}</p>}
   </section>;

@@ -12,6 +12,10 @@ function transcripts(database: PostgresDatabase, reads: string[]) {
     return row && JSON.parse(row.body) as TranscriptRecord;
   };
   return repositoryOf<TranscriptStore>(database, {
+    async ownedIds(on, workspace, owner) {
+      const { rows } = await on.query<{ id: string }>("SELECT id FROM transcription_transcripts WHERE workspace_id=$1 AND owner_id=$2 ORDER BY id", [workspace, owner]);
+      return rows.map(row => row.id);
+    },
     get(on, workspace, id) { return read(on, "SELECT body FROM transcription_transcripts WHERE workspace_id=$1 AND id=$2", [workspace, id]); },
     forSource(on, workspace, owner, recording, revision) {
       return read(on, "SELECT body FROM transcription_transcripts WHERE workspace_id=$1 AND owner_id=$2 AND recording_id=$3 AND source_revision=$4", [workspace, owner, recording, revision]);

@@ -19,6 +19,7 @@ export interface PreviousPassage {
   edited?: Transcript["edited"];
 }
 export interface TranscriptStore {
+  ownedIds(workspace: string, owner: string): Promise<string[]>;
   get(workspace: string, id: string): Promise<TranscriptRecord | undefined>;
   forSource(workspace: string, owner: string, recording: string, sourceRevision: number): Promise<TranscriptRecord | undefined>;
   add(record: TranscriptRecord): Promise<boolean>;

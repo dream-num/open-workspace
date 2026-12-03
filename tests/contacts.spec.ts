@@ -3,7 +3,7 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 
 test("a person creates, finds, reviews and merges their own contacts in the address book", async ({ page }, info) => {
   test.setTimeout(150_000);
-  const server = await freshServer(CORE + ",contacts");
+  const server = await freshServer(CORE + ",contacts,knowledge");
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -45,8 +45,18 @@ test("a person creates, finds, reviews and merges their own contacts in the addr
     await page.getByRole("searchbox", { name: "Search your contacts" }).fill("やまだ");
     await page.getByRole("button", { name: /山田 太郎/ }).click();
     await expect(page.getByText("Personal address book · Imported vCard", { exact: true })).toBeVisible();
+    const response = await page.request.post(server.origin + "/workspace-api/capabilities/knowledge.search", {
+      headers: { origin: server.origin }, data: { query: "太郎", module: "contacts", ranking: "keyword" },
+    });
+    expect(response.ok()).toBe(true);
+    const [citation] = (await response.json()).passages;
+    await page.goto(server.origin + "/" + citation.anchor.href);
+    await expect(page.getByRole("heading", { name: "山田 太郎" })).toBeVisible();
     await page.getByRole("button", { name: "Delete contact" }).click();
     await dialog.getByRole("button", { name: "Delete contact" }).click();
     await expect(page.getByRole("heading", { name: "No matching contacts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "山田 太郎" })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("alert")).toBeVisible();
   } finally { await server.stop(); }
 });

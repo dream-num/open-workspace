@@ -19,7 +19,7 @@ function birthdayText({ year, month, day }: ContactBirthday, locale: string) {
   return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", ...(year && { year: "numeric" }), timeZone: "UTC" }).format(date);
 }
 
-export default function Contacts({ app }: AppPageProps) {
+export default function Contacts({ app, route }: AppPageProps) {
   const t = useT(), locale = useLocale();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<ContactPage>({ contacts: [] });
@@ -42,6 +42,14 @@ export default function Contacts({ app }: AppPageProps) {
       if (request === nextDetail.current) setSelected(record);
     } catch (cause) { if (request === nextDetail.current) setError(errorText(cause)); }
   }
+  useEffect(() => {
+    const id = route.split("/")[2];
+    leaveDetail();
+    if (id) {
+      try { void showContact(decodeURIComponent(id)); } catch { setError(t("contacts.noSearch")); }
+    }
+    return () => { nextDetail.current++; };
+  }, [route]);
   useEffect(() => {
     const request = ++nextPage.current;
     setLoading(true);

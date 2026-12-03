@@ -26,6 +26,7 @@ import "./meet.css";
  */
 
 const Room = lazy(() => import("./Room"));
+const TranscriptSource = lazy(() => import("./RecordingFile").then(module => ({ default: module.TranscriptSource })));
 const MinutesSource = lazy(() => import("./RecordingFile").then(module => ({ default: module.MinutesSource })));
 
 /** The parts of the address after `#/meet`. */
@@ -41,6 +42,10 @@ export default function Meet(props: AppPageProps & { phone?: boolean }) {
   const code = first ? meetingCodeOf(first) : undefined;
   let page;
   if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={[second, third, revision, evidence].join("/")} summary={second} item={Number(third)} revision={revision === undefined ? undefined : Number(revision)} evidence={evidence === undefined ? undefined : Number(evidence)}/>;
+  else if (first === "transcript" && second && third && /^\d+$/.test(third)) {
+    const segment = new URLSearchParams(props.route.split("?")[1]).get("segment");
+    page = <TranscriptSource key={props.route} transcript={second} revision={Number(third)} segment={segment}/>;
+  }
   else if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
   else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;

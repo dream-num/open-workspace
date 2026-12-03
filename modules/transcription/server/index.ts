@@ -1,5 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { processingStates, searchTranscript, transcriptSchema, type TranscriptPassageSearch } from "@open-workspace/core/call-artifacts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -9,6 +11,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { transcriptKnowledge } from "./knowledge.ts";
 import { matchingPassages } from "./passage-search.ts";
 import { editPassage } from "./revisions.ts";
 import { subtitles } from "./subtitles.ts";
@@ -23,7 +26,7 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY, MEMBERSHIPS], provides: [MEETING_TRANSCRIPT_SOURCE],
+    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS], provides: [MEETING_TRANSCRIPT_SOURCE],
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] }],
     aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the chosen speech model on request or automatically when the organization enables transcription after recording.",
@@ -36,6 +39,7 @@ export const transcription: ServerModule = {
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
+    services.find(PASSAGE_SOURCES)?.registerQuery("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), services.find(AUTHORIZATION)));
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
     services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read, automatic: service.automatic });

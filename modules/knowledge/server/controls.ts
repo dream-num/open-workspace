@@ -6,7 +6,7 @@ import type { IndexedSource, IndexingControls } from "@open-workspace/server-cor
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { KnowledgeRepository } from "./repository.ts";
 
-export function indexingControls(store: KnowledgeRepository, sources: ReadonlyMap<string, IndexedSource>, memberships: Memberships | undefined,
+export function indexingControls(store: KnowledgeRepository, sources: () => readonly Pick<IndexedSource, "module" | "indexingPlace">[], memberships: Memberships | undefined,
   changed: (context: ExecutionContext, target: IndexingTarget, enabled: boolean, version: number) => Promise<void>): IndexingControls {
   function admin(context: ExecutionContext) {
     if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators manage indexing.");
@@ -14,7 +14,7 @@ export function indexingControls(store: KnowledgeRepository, sources: ReadonlyMa
   async function target(input: IndexingTarget, context: ExecutionContext) {
     admin(context);
     const { module, place } = input;
-    const group = [...sources.values()].filter(source => source.module === module);
+    const group = sources().filter(source => source.module === module);
     if (!group.length) throw new WorkspaceError("not_found", "This indexing source is unavailable.");
     if (!place) return { scope: { workspace: context.workspace, module }, places: [] };
     if (place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The indexing place must belong to the active organization.");
@@ -31,7 +31,7 @@ export function indexingControls(store: KnowledgeRepository, sources: ReadonlyMa
     modules(context) {
       admin(context);
       const modules = new Map<string, Set<string>>();
-      for (const source of sources.values()) {
+      for (const source of sources()) {
         const places = modules.get(source.module) ?? new Set<string>();
         if (source.indexingPlace) places.add(source.indexingPlace.type);
         modules.set(source.module, places);

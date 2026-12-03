@@ -57,11 +57,14 @@ export interface SearchCheckpoint { version: number; key: string }
 export interface SearchExport { id: string; revision: string; words: string; module: string; type: string }
 
 export interface KnowledgeRepository {
+  /** Durable OCR polling receipt. Neither uploaded bytes nor extracted text is stored in it. */
+  claimOcr(workspace: string, id: string, version: string, owner: string, now: number): Promise<{ claimed: boolean; operation?: string }>;
+  recordOcr(workspace: string, id: string, version: string, owner: string, operation: string): Promise<boolean>;
   searchCheckpoint(workspace: string, target: string): Promise<SearchCheckpoint>;
   searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
   saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
-  searchPassages(workspace: string, ids: string[]): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
+  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
   setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;

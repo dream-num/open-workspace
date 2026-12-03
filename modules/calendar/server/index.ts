@@ -15,6 +15,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource, type BusyTime } from "@open-workspace/server-core/busy";
 import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/calls";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MODELS } from "@open-workspace/server-core/models";
 import { schedulingUse } from "./scheduling.ts";
@@ -26,6 +27,7 @@ import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
 import { calendarAccess } from "./access.ts";
 import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
@@ -356,7 +358,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
     aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
@@ -368,6 +370,8 @@ export const calendar: ServerModule = {
     services.find(SERVER_SKILLS)?.add("calendar", new URL("../skills/", import.meta.url));
     const time = services.find(TIME) ?? createTimeService();
     const repository = services.get(CALENDAR_REPOSITORY);
+    const registry = services.find(CAPABILITIES);
+    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("calendar.event", calendarKnowledge(registry, repository, time));
     const memberships = services.find(MEMBERSHIPS);
     // Without the organization module there is one person, who is who they say.
     const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;

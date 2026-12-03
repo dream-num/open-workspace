@@ -32,12 +32,16 @@ export interface IndexedSource extends PassageSource {
 
 /** Native search keeps the source's own credentials, query semantics and authorization. */
 export interface NativeKnowledgeHit extends SourcePassage {
+  /** Current source-owned containers, used to enforce organization settings and scoped queries. */
+  places?: readonly ResourceRef[];
   resource: ResourceRef;
   revision: string;
   updatedAt: number;
 }
 export interface NativeKnowledgeSource {
   module: string;
+  /** Only providers that support the requested container receive a scoped query. */
+  placeTypes?: readonly string[];
   search(context: ExecutionContext, input: KnowledgeSearchInput): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
   get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
 }
@@ -67,6 +71,14 @@ export interface PassageSources {
 export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
+
+/** Drive supplies bytes only after rechecking the committed revision and its protection. */
+export interface UploadPassages {
+  version(workspace: string): Promise<string>;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
+    bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
+}
+export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");
 
 /** Visible file cards limit the search. The current audience must also be able to read each selected file. */
 export interface SharedFileAccess {

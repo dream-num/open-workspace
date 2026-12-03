@@ -106,3 +106,12 @@ const ontologyVersions = `CREATE TABLE knowledge_ontology_versions (
 export const knowledgeOntologyMigration: Migration = {
   id: 310, name: "organization ontology drafts and preserved published mappings", sqlite: ontologyVersions, postgres: ontologyVersions,
 };
+
+const ocrOperations = `CREATE TABLE knowledge_ocr_operations (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id), resource_id TEXT NOT NULL, version TEXT NOT NULL,
+  owner TEXT NOT NULL, claimed_until BIGINT NOT NULL, operation TEXT, PRIMARY KEY(workspace_id, resource_id, version)
+);
+CREATE INDEX knowledge_ocr_expiry ON knowledge_ocr_operations(claimed_until);`;
+export const knowledgeOcrMigration: Migration = {
+  id: 325, name: "resume the configured OCR operation for an immutable upload revision", sqlite: ocrOperations, postgres: ocrOperations,
+};

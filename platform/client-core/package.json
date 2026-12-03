@@ -30,6 +30,7 @@
     "./home/preferences": "./src/home/preferences.ts",
     "./i18n": "./src/i18n/index.ts",
     "./interface": "./src/interface.ts",
+    "./knowledge": "./src/knowledge.tsx",
     "./live": "./src/live.ts",
     "./live/channel": "./src/live/channel.ts",
     "./localization": "./src/localization.ts",

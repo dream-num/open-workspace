@@ -64,6 +64,8 @@ export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
 }
 
 export interface KnowledgeFilters {
+  /** Keyword search can display sources without waiting for a model connection. */
+  ranking?: "keyword" | "hybrid";
   module?: string;
   type?: string;
   place?: ResourceRef;
@@ -82,7 +84,12 @@ export interface KnowledgeSearchInput extends KnowledgeFilters {
   limit?: number;
 }
 
-export interface KnowledgeSearchPage { passages: KnowledgePassage[]; nextCursor?: string }
+export interface KnowledgeSearchPage {
+  passages: KnowledgePassage[];
+  nextCursor?: string;
+  /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
+  unavailableModules?: string[];
+}
 export interface PassageGetInput { id: string }
 
 const nonempty = { type: "string", minLength: 1 } as const;
@@ -120,13 +127,18 @@ const query = {
 } as const;
 
 const filters = {
-  module: nonempty, type: nonempty, place: resource, field: { enum: passageFields },
+  module: nonempty, type: nonempty, place: resource, field: { enum: passageFields }, ranking: { enum: ["keyword", "hybrid"] },
   person: { ...nonempty, description: "Source-confirmed user ID or email address." }, from: offset, to: offset,
   entity: { ...nonempty, description: "An entity ID from knowledge.entity.get. Limits results to its resource and supporting sources." },
 };
 const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
 export const knowledgeCapabilities = {
+  sources: {
+    ...query, id: "knowledge.source.list", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "List the installed source types enabled for search in the caller's workspace. Exposes no resources, content, counts or credentials.",
+    input: object({}), output: object({ sources: { type: "array", items: object({ module: nonempty, type: nonempty }) } }),
+  },
   search: {
     ...query, id: "knowledge.search", openWorld: true,
     acts: [
@@ -136,7 +148,8 @@ export const knowledgeCapabilities = {
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
-    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
+    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
+      unavailableModules: { type: "array", items: nonempty } }, ["passages"]),
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,
@@ -398,6 +411,13 @@ export const knowledgeExpertiseCapabilities = {
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const knowledgeOcrSettings = { enabled: "knowledge.ocrEnabled", address: "knowledge.ocrUrl", region: "knowledge.ocrRegion",
+  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB" };
+export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "query", openWorld: true, administrative: true,
+  channels: ["http", "cli"], leftOut: administrationLeftOut, acts: [{ act: "read", resource: "knowledge.source", reaches: ["outside"] }],
+  description: "Test the deployment-configured Document Intelligence Read model for this organization without sending a workspace file.",
+  input: object({}), output: object({ state: { enum: ["ready", "not_configured", "unavailable"] } }),
+} satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
   user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
 export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }

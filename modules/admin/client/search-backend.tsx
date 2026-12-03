@@ -8,10 +8,11 @@ export default function SearchBackend({ deployment, revision }: { deployment: bo
   const t = useT();
   const [state, setState] = useState<KnowledgeSearchBackend>();
   const [result, setResult] = useState("");
+  const [ocr, setOcr] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const load = () => callCapability<KnowledgeSearchBackend>("knowledge.searchbackend.status").then(setState, reason => setError(errorText(reason)));
-  useEffect(() => { setResult(""); void load(); }, [revision]);
+  useEffect(() => { setResult(""); setOcr(""); void load(); }, [revision]);
   async function test() {
     setBusy(true); setError(""); setResult("");
     try {
@@ -21,11 +22,19 @@ export default function SearchBackend({ deployment, revision }: { deployment: bo
     } catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
-  return <section className="ad-setting" aria-label={t("admin.searchBackend.title")}><div className="ad-setting-head"><h3>{t("admin.searchBackend.title")}</h3>
+  async function testOcr() {
+    setBusy(true); setError(""); setOcr("");
+    try { setOcr((await callCapability<{ state: string }>("knowledge.ocr.test")).state); }
+    catch (reason) { setError(errorText(reason)); }
+    finally { setBusy(false); }
+  }
+  return <><section className="ad-setting" aria-label={t("admin.searchBackend.title")}><div className="ad-setting-head"><h3>{t("admin.searchBackend.title")}</h3>
     {state && <p>{t(!state.enabled ? "admin.searchBackend.local" : !state.configured ? "admin.searchBackend.missing" : state.current ? "admin.searchBackend.current" : "admin.searchBackend.sync")}</p>}</div>
     <div className="ad-setting-body"><div className="ad-actions"><button type="button" className="ad-button" disabled={busy} onClick={() => { setResult(""); void load(); }}>{t("admin.searchBackend.refresh")}</button>
     {deployment && <button type="button" className="ad-button" disabled={busy} onClick={() => void test()}>{t("admin.searchBackend.test")}</button>}</div>
     {result && <p role="status">{t(`admin.searchBackend.result.${result}`)}</p>}
     {error && <p role="alert">{error}</p>}</div>
-  </section>;
+  </section>{deployment && <section className="ad-setting" aria-label={t("admin.ocr.title")}><div className="ad-setting-head"><h3>{t("admin.ocr.title")}</h3></div>
+    <div className="ad-setting-body"><button type="button" className="ad-button" disabled={busy} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button>
+      {ocr && <p role="status">{t(ocr === "ready" ? "admin.ocr.ready" : ocr === "not_configured" ? "admin.ocr.missing" : "admin.ocr.failed")}</p>}</div></section>}</>;
 }

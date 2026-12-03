@@ -1,0 +1,153 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { knowledgeOcrSettings as keys, type SourcePassage } from "@open-workspace/core/knowledge";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { UploadPassages } from "@open-workspace/server-core/knowledge";
+import { RetryLater } from "@open-workspace/server-core/tasks";
+import type { KnowledgeRepository } from "./repository.ts";
+import type { RegionPolicyService } from "@open-workspace/server-core/region";
+
+const base = { version: 1, retainResetVersion: true, scopes: ["organization"], effect: "live" } as const;
+export const ocrSettings: ConfigDefinition[] = [
+  { ...base, scopes: ["organization"], key: keys.enabled, type: "boolean", default: false, label: "Index scanned pages and images with OCR",
+    description: "Send eligible unprotected uploads to the deployment's configured Read service. The original file permissions apply to every result." },
+  { ...base, scopes: ["organization"], key: keys.address, type: "url", label: "Document Intelligence endpoint", description: "The deployment-approved HTTPS origin for the prebuilt-read model." },
+  { ...base, scopes: ["organization"], key: keys.region, type: "string", label: "OCR processing region", description: "The provider region used for data residency checks." },
+  { ...base, scopes: ["organization"], key: keys.credential, type: "secret", label: "OCR subscription key", description: "A sealed credential for this service origin. Clear it before changing the endpoint." },
+  { ...base, scopes: ["organization"], key: keys.maxMiB, type: "integer", default: 16, minimum: 1, maximum: 128,
+    label: "Upload text extraction limit (MiB)", description: "Maximum upload size processed by local PDF extraction or OCR. Larger uploads remain searchable by name." },
+];
+const api = "/documentintelligence/documentModels/prebuilt-read";
+const versionQuery = "api-version=2024-11-30";
+export function ocrOrigin(value: unknown) {
+  const url = typeof value === "string" && URL.parse(value);
+  if (!url || url.username || url.password || url.search || url.hash || url.pathname !== "/" ||
+    !(url.protocol === "https:" || url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
+    throw new WorkspaceError("invalid_input", "Enter an HTTPS service origin or a loopback test origin.");
+  return url.origin;
+}
+const unavailable = () => new WorkspaceError("unavailable", "The configured OCR service could not complete this request.", { retryable: true });
+type Pdf = (bytes: Uint8Array) => Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }>;
+interface OcrPage { pageNumber: number; lines?: { content: string }[] }
+
+async function json(response: Response) {
+  if (!response.ok || !response.body) throw unavailable();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      length += part.value.byteLength;
+      if (length > 8 * 1024 * 1024) { await reader.cancel(); throw unavailable(); }
+      chunks.push(part.value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally { reader.releaseLock(); }
+}
+export function uploadText(configuration: ConfigurationService, policy: RegionPolicyService | undefined, pdf: () => Pdf | undefined,
+  receipts: Pick<KnowledgeRepository, "claimOcr" | "recordOcr">, indexing: (workspace: string, places: readonly ResourceRef[]) => Promise<boolean>,
+  retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>) {
+  async function settings(workspace: string) {
+    const at = { organization: workspace }, reader = await configuration.snapshot(at);
+    const versions: number[] = [];
+    for (const key of Object.values(keys)) versions.push((await reader.stored(key, "organization", at)).version);
+    const version = versions.join(".");
+    return { version, enabled: (await reader.resolve(keys.enabled, at)).value === true, address: (await reader.resolve(keys.address, at)).value,
+      region: (await reader.resolve(keys.region, at)).value as string | undefined, credential: (await reader.resolve(keys.credential, at)).set,
+      maxBytes: Number((await reader.resolve(keys.maxMiB, at)).value ?? 16) * 1024 * 1024 };
+  }
+  type Binding = Awaited<ReturnType<typeof settings>>;
+  async function request(binding: Binding, context: ExecutionContext, path: string, current: () => Promise<boolean>, init: RequestInit = {}) {
+    const origin = ocrOrigin(binding.address);
+    const target = { service: "knowledge.ocr", region: binding.region, destination: new URL(origin).hostname };
+    for (const action of ["send", "process", "store"] as const) {
+      if (action !== "send" && !binding.region && (await policy?.decide(context, action, target))?.limited) throw unavailable();
+      await policy?.check(context, action, target);
+    }
+    const credential = await configuration.secret(keys.credential, { organization: context.workspace });
+    const latest = await settings(context.workspace);
+    if (!credential || latest.address !== binding.address || latest.version !== binding.version || !await current())
+      throw new WorkspaceError("precondition_failed", "The OCR source, its permissions or its connection changed.");
+    try {
+      return await fetch(origin + path, { ...init, headers: { ...init.headers, "Ocp-Apim-Subscription-Key": credential },
+        redirect: "error", signal: AbortSignal.timeout(8000) });
+    } catch { throw unavailable(); }
+  }
+  async function test(context: ExecutionContext) {
+    const binding = await settings(context.workspace);
+    if (!binding.address || !binding.credential) return { state: "not_configured" };
+    try {
+      const model = await json(await request(binding, context, api + "?" + versionQuery, async () => true));
+      return { state: model.modelId === "prebuilt-read" ? "ready" : "unavailable" };
+    } catch { return { state: "unavailable" }; }
+  }
+  const port: UploadPassages = {
+    version: async workspace => (await settings(workspace)).version,
+    async read(input) {
+      const { resource, places, mediaType } = input;
+      const binding = await settings(resource.workspace);
+      const current = async () => await indexing(resource.workspace, places) && await input.current();
+      if (input.version !== binding.version || input.size <= 0 || input.size > binding.maxBytes || !await current()) return [];
+      const readPdf = mediaType === "application/pdf" ? pdf() : undefined;
+      if (!readPdf && (!binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
+      const bytes = await input.bytes();
+      if (bytes.byteLength !== input.size || !await current()) return [];
+      const native = readPdf ? await readPdf(bytes) : undefined;
+      const passages = native?.passages ?? [];
+      if (!binding.enabled || !binding.address || !binding.credential || native && (native.redacted || !native.ocrPages.length)) return passages;
+      try {
+        const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
+          requestId: "knowledge.ocr:" + resource.id };
+        const pages = native ? new Set(native.ocrPages) : undefined;
+        const query = new URLSearchParams(versionQuery);
+        if (pages) query.set("pages", [...pages].join(","));
+        const job = [resource.workspace, resource.id, input.revision + ":" + binding.version] as const;
+        const owner = randomUUID();
+        const receipt = await receipts.claimOcr(...job, owner, Date.now());
+        let operation = receipt.operation, retry: string | null = null;
+        if (!operation) {
+          if (!receipt.claimed) throw new RetryLater("Another worker is starting recognition for this upload.", 2000);
+          const start = await request(binding, context, api + ":analyze?" + query, current, {
+            method: "POST", headers: { "Content-Type": mediaType, "x-ms-client-request-id": owner }, body: Buffer.from(bytes),
+          });
+          const location = URL.parse(start.headers.get("operation-location") ?? "");
+          if (start.status !== 202 || !location || location.origin !== ocrOrigin(binding.address) ||
+            !location.pathname.startsWith(api + "/analyzeResults/") || !/^[\w-]+$/.test(location.pathname.slice((api + "/analyzeResults/").length))) throw unavailable();
+          operation = location.pathname;
+          if (!await receipts.recordOcr(...job, owner, operation)) throw new RetryLater("The OCR worker changed.", 1000);
+          retry = start.headers.get("retry-after");
+        }
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          await pause(Math.min(5000, Math.max(200, Number(retry ?? 1) * 1000 || 200)));
+          const response = await request(binding, context, operation + "?" + versionQuery, current);
+          retry = response.headers.get("retry-after");
+          const result = await json(response);
+          if (result.status === "running" || result.status === "notStarted") continue;
+          if (result.status !== "succeeded" || !Array.isArray(result.analyzeResult?.pages)) throw unavailable();
+          if (!await current() || (await settings(resource.workspace)).version !== binding.version) return [];
+          for (const page of result.analyzeResult.pages as OcrPage[]) {
+            if (!Number.isSafeInteger(page.pageNumber) || page.pageNumber < 1 || pages && !pages.has(page.pageNumber) || !Array.isArray(page.lines)) continue;
+            const text = page.lines.map(line => typeof line?.content === "string" ? line.content : "").join("\n").trim();
+            if (text) passages.push({ key: "ocr:" + page.pageNumber, text, language: "und", anchor: { kind: "page", page: page.pageNumber } });
+          }
+          return passages;
+        }
+        throw new RetryLater("Document recognition is still in progress.", 5000);
+      } catch (error) {
+        if (error instanceof RetryLater || isWorkspaceError(error) && error.code === "unavailable") {
+          if (await current()) await retry(resource, input.revision + ":" + input.version, error instanceof RetryLater);
+        } else if (!isWorkspaceError(error) || !["forbidden", "precondition_failed"].includes(error.code)) throw error;
+        // Local PDF paragraphs and the filename remain useful during a slow or unavailable OCR operation.
+        return passages;
+      }
+    },
+  };
+  return { port, test };
+}

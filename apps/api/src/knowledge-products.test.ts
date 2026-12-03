@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { setTimeout as wait } from "node:timers/promises";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search opens current product originals with the caller’s grants and combines contract, Chat and Mail (KAT-01)", async t => {
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const key = "product-search-test";
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat", serverName: "chat.test" });
+  const port = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "grace", STALWART_RECOVERY_ADMIN: "admin:" + key }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => { const closed = once(mail, "exit"); mail.kill(); await closed; });
+  const [line] = await once(createInterface({ input: mail.stdout! }), "line") as [string];
+  const endpoint = /http:\/\/\S+/.exec(line)![0];
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const api = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,calendar,todos,contacts,mail,sites,chat,knowledge",
+    WORKSPACE_SITES_ORIGIN: "http://sites.test", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+    WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+  }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const admin = await api.person("manager", "owner", "default", 180_000), ada = await api.person("ada", "member", "default", 180_000);
+  const bob = await api.person("bob", "member", "default", 180_000);
+  const ok = async (id: string, args: object, who: Headers = ada) => {
+    const out = await api.capability(id, args, who);
+    assert.equal(out.status, 200, id + " " + JSON.stringify(out.body)); return out.body;
+  };
+  const find = async (query: string, filters: Omit<KnowledgeSearchInput, "query"> = {}, who: Headers = ada) =>
+    (await ok("knowledge.search", { query, ranking: "keyword", ...filters }, who) as KnowledgeSearchPage).passages;
+  const href = (hit: KnowledgePassage) => {
+    assert.equal(hit.anchor.kind, "source");
+    return hit.anchor.href;
+  };
+  const denied = async (hit: KnowledgePassage, who: Headers) => {
+    const out = await api.capability("knowledge.passage.get", { id: hit.id }, who);
+    assert.equal(out.status, 404, JSON.stringify(out.body));
+  };
+  const mailbox = "alice@openworkspace.test", word = "Acmerenewal";
+  for (const [setting, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", endpoint], ["mail.stalwart.secret", key]]) {
+    await ok("admin.setting.change", { key: setting, value, expectedVersion: 0 }, admin);
+  }
+  await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: true }, admin);
+  await ok("mail.message.send", { mailbox, to: [mailbox], subject: "Current contract", text: "Details. ".repeat(50) + word + " pays on Friday." });
+  const contract = await ok("office.document.create", { kind: "doc", name: "Signed contract", text: word + " pays on Friday." });
+  await ok("drive.access.grant", { id: contract.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+  const space = await ok("chat.conversation.create", { kind: "space", name: "Renewals", people: ["bob"] });
+  const post = await ok("chat.message.send", { conversation: space.id, text: word + " renews on Friday." });
+  const end = Date.now() + 20_000;
+  let combined: KnowledgePassage[];
+  for (;;) {
+    combined = await find(word);
+    if (["drive.file", "chat.message", "mail.message"].every(type => combined.some(p => p.resource.type === type))) break;
+    assert.ok(Date.now() < end, JSON.stringify(combined)); await wait(50);
+  }
+  assert.ok(combined.some(p => p.resource.id === contract.id && p.anchor.kind === "paragraph"));
+  assert.ok(combined.some(p => p.resource.id === post.id && p.anchor.kind === "message"));
+  const letter = combined.find(p => p.resource.type === "mail.message")!;
+  assert.match(href(letter), /^#\/mail\/alice%40openworkspace.test\/all\//);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: letter.id }), letter);
+  assert.ok((await find(word, { person: mailbox, from: letter.updatedAt, to: letter.updatedAt + 1 })).some(p => p.id === letter.id));
+  assert.deepEqual(await find(word, { module: "mail", person: "unknown-person" }), []);
+  assert.ok((await find(word, {}, bob)).some(p => p.resource.id === contract.id), "an unavailable or forbidden mailbox leaves other products searchable");
+  await denied(letter, bob);
+  const pageInputs = { query: word, ranking: "keyword", limit: 1 };
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: KnowledgeSearchPage = await ok("knowledge.search", { ...pageInputs, cursor });
+    for (const hit of page.passages) { assert.ok(!seen.has(hit.id)); seen.add(hit.id); }
+    cursor = page.nextCursor;
+  } while (cursor);
+  assert.deepEqual([...seen].sort(), combined.map(p => p.id).sort());
+  // Measure a real signed-in HTTP request for this small mixed fixture, checking all returned IDs every time.
+  const address = await api.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const elapsed: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const start = performance.now();
+    const response = await fetch(address + "/workspace-api/capabilities/knowledge.search", { method: "POST",
+      headers: { ...ada, "content-type": "application/json" }, body: JSON.stringify({ query: word, ranking: "keyword" }) });
+    assert.equal(response.status, 200);
+    const result = await response.json() as KnowledgeSearchPage;
+    if (i > 0) elapsed.push(performance.now() - start);
+    assert.deepEqual(result.passages.map(p => p.id).sort(), [...seen].sort());
+  }
+  elapsed.sort((a, b) => a - b);
+  t.diagnostic("Contract, Chat and mailbox, 7 sequential warm HTTP reads. Median " + elapsed[3].toFixed(1) + " ms, maximum " + elapsed[6].toFixed(1) + " ms.");
+  const program = await api.app("Read my sources", ada, "read");
+  const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, program.headers);
+  assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
+  assert.ok((JSON.parse(tool.body.result.content[0].text) as KnowledgeSearchPage).passages.some(p => p.id === letter.id));
+  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read",
+    items: [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")] });
+  const narrow = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, restricted.headers);
+  assert.ok(!narrow.body.result?.isError, JSON.stringify(narrow.body));
+  assert.deepEqual(JSON.parse(narrow.body.result.content[0].text).passages, []);
+  await denied(letter, restricted.headers);
+  const bobBox = "bob@openworkspace.test", blind = "grace@openworkspace.test";
+  await ok("mail.admin.binding.set", { user: "bob", address: bobBox, bound: true }, admin);
+  await ok("mail.message.send", { mailbox, to: [bobBox], bcc: [blind], subject: "Alderhandoff", text: "Review the renewal on Thursday." });
+  assert.ok((await find("Alderhandoff", { module: "mail", person: blind })).length, "the Sent copy shows its own blind recipient");
+  const inbox = await ok("mail.message.search", { mailbox: bobBox, folder: "inbox", text: "Alderhandoff" }, bob);
+  const received = (await ok("mail.thread.get", { mailbox: bobBox, message: inbox.messages[0].id }, bob)).messages[0];
+  assert.deepEqual(received.bcc, []);
+  assert.ok((await find("Alderhandoff", { module: "mail" }, bob)).length);
+  assert.deepEqual(await find("Alderhandoff", { module: "mail", person: blind }, bob), [], "the recipient cannot find a blind copy through Knowledge");
+  const contact = await ok("contacts.contact.create", { contact: { name: { full: "Arbor contact" }, emails: ["bob@example.com"] } });
+  const [contactHit] = await find("Arbor", { module: "contacts", person: "bob" });
+  assert.equal(href(contactHit), "#/contacts/" + contact.id);
+  assert.equal(contactHit.resource.id, contact.id);
+  assert.equal((await find("Arbor", { from: contactHit.updatedAt, to: contactHit.updatedAt + 1 })).length, 1);
+  await denied(contactHit, bob); await denied(contactHit, restricted.headers);
+  assert.deepEqual(await find("Arbor", { module: "contacts" }, restricted.headers), []);
+  await ok("contacts.contact.delete", { id: contact.id, expectedVersion: contact.version });
+  await denied(contactHit, ada);
+  const todo = await ok("todos.item.create", { title: "Arbor deliverable" });
+  const [task] = await find("deliverable", { module: "todos", person: "ada" });
+  assert.equal(href(task), "#/calendar/tasks/item/" + todo.id);
+  await denied(task, bob); await denied(task, restricted.headers);
+  assert.deepEqual(await find("deliverable", { module: "todos" }, restricted.headers), []);
+  const when = { kind: "instant", start: "2031-05-01T09:00:00.000Z", end: "2031-05-01T09:30:00.000Z" };
+  const calendar = (await ok("calendar.calendar.list", {}))[0].id;
+  const act = await ok("calendar.event.create", { calendar, title: "Larch review", time: when, recurrence: "FREQ=WEEKLY;COUNT=3" });
+  const occurrence = "2031-05-15T09:00:00.000Z";
+  await ok("calendar.event.update", { event: act.id, expectedVersion: act.version, scope: "this", recurrenceId: occurrence, attendees: ["bob"] });
+  const [event] = await find("Larch", { module: "calendar", person: "bob" }, bob);
+  assert.equal(event.resource.id, act.id);
+  assert.equal(new URLSearchParams(href(event).split("?")[1]).get("start"), occurrence);
+  assert.equal((await find("Larch", { to: Date.parse(occurrence) }, bob)).length, 0);
+  await ok("calendar.event.create", { calendar, title: "Private cedar session", time: when, visibility: "private" });
+  await ok("calendar.access.share", { calendar, subject: { kind: "user", id: "bob" }, level: "freeBusy" });
+  assert.deepEqual(await find("cedar", { module: "calendar" }, bob), []);
+  await ok("calendar.access.share", { calendar, subject: { kind: "user", id: "bob" }, level: "read" });
+  assert.deepEqual(await find("cedar", { module: "calendar" }, bob), []);
+  const site = await ok("sites.project.create", { name: "Shared handbook" });
+  await ok("sites.draft.update", { site: site.id, baseVersion: 1, put: [{ path: "terms/renewal.html", content: "<h1>Sequoia terms</h1><script>noInlineSecret</script>" }] });
+  assert.deepEqual(await find("Sequoia", { module: "sites" }), []);
+  await ok("sites.release.publish", { site: site.id });
+  await ok("sites.access.grant", { site: site.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+  const [release] = await find("Sequoia", { module: "sites" }, bob);
+  assert.equal(href(release), "#/sites/view/" + site.id + "/terms/renewal.html");
+  assert.deepEqual(await find("noInlineSecret", { module: "sites" }), []);
+  await ok("sites.draft.update", { site: site.id, baseVersion: 2, put: [{ path: "terms/renewal.html", content: "<h1>Unreleased draft</h1>" }] });
+  assert.equal((await ok("knowledge.passage.get", { id: release.id }, bob)).text, "Sequoia terms");
+  await ok("sites.access.revoke", { site: site.id, subject: { kind: "user", id: "bob" } });
+  await denied(release, bob);
+  await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: false }, admin);
+  await denied(letter, ada);
+  assert.deepEqual(await find(word, { module: "mail" }), []);
+});

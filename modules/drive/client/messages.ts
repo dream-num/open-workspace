@@ -1,6 +1,7 @@
 // Drive's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.citationChanged": "This source changed or access ended. Search again for a current citation.",
   "drive.firstDaySample": "Sample",
   "drive.setup.samples": "Samples in My Drive",
   "drive.setup.samplesCreate": "Create sample files",

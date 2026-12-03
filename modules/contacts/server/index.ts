@@ -6,11 +6,13 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
-import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { contactKnowledge } from "./knowledge.ts";
 import { checkedDetails, invalid, matchingFields, searchContacts, unique } from "./model.ts";
 import { CONTACTS_REPOSITORY, type ContactsRepository } from "./repository.ts";
 import { readVCards } from "./vcard.ts";
@@ -168,9 +170,10 @@ function contactCapabilities(repository: ContactsRepository, events: Events): Ca
 }
 
 export const contacts: ServerModule = {
-  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS], optional: [IDENTITY], events: changes },
+  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS], optional: [ACCOUNT_ADDRESSES, CAPABILITIES, IDENTITY, PASSAGE_SOURCES], events: changes },
   start(_host, services) {
-    const memberships = services.get(MEMBERSHIPS);
+    const memberships = services.get(MEMBERSHIPS), registry = services.find(CAPABILITIES);
+    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("contacts.contact", contactKnowledge(registry, services.get(CONTACTS_REPOSITORY), services.find(ACCOUNT_ADDRESSES), memberships));
     services.get(AUTHORIZATION).register({
       type: BOOK,
       async resolve(workspace, ids, ctx) {

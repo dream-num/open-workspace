@@ -71,6 +71,8 @@ export interface ExecutionContext {
    * with the same input answers what the first call answered, without doing it again.
    */
   idempotencyKey?: string;
+  /** The exact account the employee selected for this private question. Supplied by the secretary runtime only. */
+  privateSource?: { connector: string; connection: string };
   /** Supplied by the flow runner only. A step may check its real file and the subject of the event which started it. */
   flowStep?: { file: string; /** A scheduler-admitted occurrence. Manual and test runs never carry this. */ scheduled?: { revision: number; at: string }; /** Trusted run of a service flow subject to organization task review. */ organizationReviewRun?: string; event?: { type: string; subject?: string; mentionTarget?: string; personalActivation?: string } };
   /** Set when the work belongs to a long-running task. */

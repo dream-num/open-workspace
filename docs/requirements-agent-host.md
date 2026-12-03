@@ -207,10 +207,10 @@ While it is on, every client shows "Mochi is listening" with the agent's face, o
 Each participant's audio track is transcribed apart, as a stream, through a use of the models module on V1's engines. A segment is labeled by its endpoint and track (RTC-044): several people on one microphone stay that room, and an unknown speaker stays unknown. A muted track is not heard. The stream gives partial text, then final text.
 
 **AGH-113 P0 Live captions**
-Captions are made from the same stream: a participant turns them on for themselves and reads who said what. Where the organization turned the feature on, captions work without any agent in the call (section 11, e).
+Captions are made from the same stream: a participant turns them on for themselves and reads who said what. Where the organization turned the feature on, captions work without any agent in the call, and nobody else is told that a participant reads them (owner, 2026-12-04).
 
 **AGH-114 P0 What is kept**
-Audio is streamed and not kept (VOI-011). The live transcript is kept as a transcript of the meeting (RTC-045), owned by the host and under the transcripts' retention and access, while the hosting agent takes notes, so that the minutes can cite it; otherwise it is dropped when the call ends (section 11, d).
+Audio is streamed and not kept (VOI-011). The live transcript is kept as a transcript of the meeting (RTC-045), owned by the host and under the transcripts' retention and access, while the hosting agent takes notes, so that the minutes can cite it; otherwise it is dropped when the call ends (owner, 2026-12-04). The listening notice says that notes are taken while it is kept.
 
 **AGH-115 P1 Summary so far**
 Whoever joins late may ask what was decided so far. The answer is theirs alone and comes from what was said in the meeting.
@@ -238,10 +238,10 @@ The host can set the agent to speak only when named, for a call or for part of o
 ### 5.4 Sharing and explaining a file (MA4)
 
 **AGH-130 P0 The agent presents a file**
-The agent opens a document, a presentation, a spreadsheet or a PDF from Drive and presents it to the call, beside the people. It opens the file under its person's access. How the file is drawn for everyone is the design's to settle (section 11, k).
+The agent opens a document, a presentation, a spreadsheet or a PDF from Drive and presents it to the call, beside the people. It opens the file under its person's access. The call carries which file is presented, and every client draws it itself: once a file is shared, each client opens it and follows the presenter through the editor's own operations (for the Office editors, Univer's operations, heard as collaboration hears them), so that the page, the selection and the pointer stay the same on every device (owner, 2026-12-04). A participant who may not open the file is given a view that holds for the presentation alone and ends with it (AGH-131). No screen is rendered on the server for the people in the call; a recording gets the presentation as a rendered track from an optional service.
 
 **AGH-131 P0 Which file it may present**
-A file every participant present may read is presented at once. A file someone present may not open is presented only when the host named it for this meeting, in the agenda or in the call, since showing it is then the host's act, as sharing a screen is; otherwise the agent asks the host first. Presenting grants nobody access to the file: its link in the call opens under each reader's own access.
+A file every participant present may read is presented at once. A file someone present may not open is presented only when the host named it for this meeting, in the agenda or in the call, since showing it is then the host's act, as sharing a screen is; otherwise the agent asks the host first. Presenting grants nobody lasting access to the file: a participant who may not open it reads it through the presentation alone, for as long as it is presented, and its link in the call opens under each reader's own access.
 
 **AGH-132 P0 Turning pages and pointing**
 The agent goes to the next and the previous page, to a named page, slide, sheet, range or heading, and shows a pointer and highlights that everyone sees. It follows the host's spoken requests, and participants' requests to move within what is presented where the host allows it.
@@ -324,7 +324,7 @@ A quiz is a poll with right answers and a score shown when it closes. The agent 
 Appointed, the agent does without asking (owner, 2026-12-04): muting a participant, admitting from the waiting room by the host's rule, speaking, presenting, posting in-call messages, lowering hands, running polls and the questions queue, and what else among the host's controls takes nothing from anyone that they cannot take back themselves at once. It never turns anyone's microphone or camera on (RTC-010, RTC-012).
 
 **AGH-171 P0 What asks the host first**
-Removing a person from the call, ending the call for everyone and starting a recording ask the host first by default (section 11, a): a confirmation in the call (AGP-031), answered by a tap or by the host's spoken yes from the host's own microphone. The host sets each to allowed or to never, within the organization's policy. The agent stops a recording it started when the meeting closes, and asks before stopping one a person started (section 11, j).
+Removing a person from the call, ending the call for everyone and starting a recording ask the host first by default (section 11, a): a confirmation in the call (AGP-031), answered by a tap or by the host's spoken yes from the host's own microphone. The host sets each to allowed or to never, within the organization's policy. The agent stops a recording it started when the meeting closes, and asks before stopping one a person started (owner, 2026-12-04).
 
 **AGH-172 P0 Admitting by rule**
 The host's rule names whom the agent admits: the invited, the organization's members, named guests. Anyone else stays in the waiting room and the host is told. The agent turns nobody away and admits nobody the meeting's policy refuses (RTC-022).
@@ -344,13 +344,15 @@ A host act by the agent is shown as its own, "Mochi · Ada's agent muted Bob", t
 ### 5.9 After the meeting (MA9)
 
 **AGH-180 P0 Posted back to the meeting's conversation**
-Where the meeting belongs to a Chat conversation, started from it or arranged in it (AGH-251), the agent posts the decisions, the action items and a link to the minutes into that thread, once, labeled as the agent's. The host chooses when appointing whether this is posted directly, which is the default, or shown to them first (section 11, g). The link opens under each reader's access; what is posted is cut by AGH-010 to what the conversation's members may read.
+Where the meeting belongs to a Chat conversation, started from it or arranged in it (AGH-251), the agent posts the decisions, the action items and a link to the minutes into that thread, once, labeled as the agent's. The host chooses when appointing whether this is posted directly, which is the default, or shown to them first (owner, 2026-12-04).
+
+The minutes, and any document the agent posts into a conversation, are sent as a card like a Drive file's card (CHAT-040). Posting one gives the conversation's members access to it by itself, as a grant to the conversation that follows its membership (CHAT-041): the card is sent as "can view", the default, or "can edit", chosen by the host when appointing or by whoever asked for the post, within the file's settings and the organization's policy. The card's cover is asked for again each time a reader enters the conversation, so that it shows the document as it is now. What the post says in words is cut by AGH-010 to what the conversation's members may read.
 
 **AGH-181 P0 A recap for each absent invitee, from their own agent**
 Each invited member who was absent gets a recap from their own agent, in private: what was decided that concerns them, action items proposed for them, questions put to them. It is made from the one set of minutes (WSA-056) and only where that member may read them. A member whose agent does no work on its own gets a notification with the link.
 
 **AGH-182 P0 Action items become to-dos by the rules that exist**
-Action items reach their owners as pending to-dos (CAL-010, CAL-011, WSA-023). One its owner accepted aloud from their own microphone is marked "accepted in the meeting"; it is still confirmed by its owner or by their rule (CAL-042; section 11, f).
+Action items reach their owners as pending to-dos (CAL-010, CAL-011, WSA-023). One its owner accepted aloud from their own microphone is marked "accepted in the meeting"; it is still confirmed by its owner or by their rule (CAL-042; owner, 2026-12-04).
 
 **AGH-183 P0 Followed until done**
 The host's agent follows each action item of a meeting it hosted: a reminder to its owner in private before it is due, its state at the next occurrence's opening, and a note to the host when it is overdue. Following ends when the item is done or dismissed, or when the follow-up time is over (section 8). An owner may tell the agent to stop reminding them (WSA-031).
@@ -358,10 +360,10 @@ The host's agent follows each action item of a meeting it hosted: a reminder to 
 ### 5.10 Attend for me (MA10)
 
 **AGH-190 P1 An invitee sends their agent**
-An invited member who cannot come has their own agent attend. The host sees it beforehand on the event and may refuse it for the meeting; the organization may turn it off (section 11, h). The agent is admitted as its person would be, and is shown with the "AI" mark as "Pico · attending for Carol". A guest sends no agent.
+An invited member who cannot come has their own agent attend. The host sees it beforehand on the event and may refuse it for the meeting; the organization may turn it off (owner, 2026-12-04). The agent is admitted as its person would be, and is shown with the "AI" mark as "Pico · attending for Carol". A guest sends no agent.
 
 **AGH-191 P1 It listens and takes notes for its person**
-It hears the call as a participant does, shown as listening, and notes for its person alone what concerned them, what was asked of them and what was proposed for them.
+It hears the call as a participant does, shown as listening, without the host having turned hearing on (owner, 2026-12-04), and notes for its person alone what concerned them, what was asked of them and what was proposed for them.
 
 **AGH-192 P1 It reads out what its person prepared, and nothing else**
 Its person writes an update beforehand. When the host or the hosting agent calls on it, the attending agent reads that update out as written. To a question it says that it will pass it on, and does. It does not otherwise speak, vote or accept anything for its person.
@@ -453,7 +455,7 @@ An act that affects others is a proposal to the managers, a request of the reque
 | Pin and unpin, append to the decision log | Propose |
 | Admit on a join request, create an event with guests | Propose |
 | Flag a violation, list inactive members | To the managers only |
-| Remove a member, remove another's message, change the space's settings, managers or guests, add an app, grant access to a file | Never by the agent (section 11, i) |
+| Remove a member, remove another's message, change the space's settings, managers or guests, add an app, grant access to a file | Never by the agent (owner, 2026-12-04) |
 
 ### 6.4 To-dos (CA4)
 
@@ -611,25 +613,22 @@ The [roadmap](roadmap.md#the-agent-as-host-and-manager) keeps their order, needs
 4. Without asking, the appointed agent may mute, admit people, speak, share and post in-call messages, "and so on" (AGH-170).
 5. In Chat the agent answers on its own only after managed mode is turned on for the space; otherwise only when mentioned (AGH-202).
 6. With outside guests present the agent works as usual (AGH-110, AGH-204).
+7. The live transcript is kept as the host's transcript of the meeting while the hosting agent takes notes, and dropped at the end of the call otherwise (AGH-114).
+8. Without an agent, each participant turns captions on for themselves and nobody else is told (AGH-113).
+9. An action item its owner accepted aloud is marked "accepted in the meeting" and still waits for that owner's confirmation (AGH-182).
+10. The minutes are posted back to the meeting's conversation without the host's review by default, with "show me first" as the host's choice. Posting a document into a conversation gives its members access by itself; the card is sent as "can view" or "can edit". A document shared into a conversation is always a card like a Drive file's, and its cover is asked for again each time the conversation is entered (AGH-180).
+11. A member who cannot come may send their agent unless the host refuses it for that meeting, and an attending agent hears the room without the host turning hearing on (AGH-190, AGH-191).
+12. A managing agent never does these by itself, whatever managed mode's rules say: removing a member, removing another's message, changing the space's settings, managers or guests, adding an app, granting access to a file other than by posting its card as item 10 says (AGH-227).
+13. The agent stops a recording it started when the meeting closes, and asks before stopping one a person started (AGH-171).
+14. A presented file is not a screen rendered on the server. Once it is shared, every client draws it and stays the same as the others by listening to the editor's operations, Univer's for the Office editors (AGH-130).
 
 ## 11. Open, for the owner to confirm
 
-The lead's readings of the owner's answers, which this document follows until the owner confirms or changes them:
+The lead's readings of the owner's answers. The owner has seen them and has not changed them; this document follows them:
 
 - **a. Three host acts ask first.** Removing a person from the call, ending the call for everyone and starting a recording were not named in answer 4. They ask the host first by default, and each is a setting the host can change (AGH-171).
 - **b. Whose agent manages a space.** By analogy with answer 1, a space's managing agent is the own agent of the manager who turns it on. The organization's agent (WSA-005) may be appointed in the spaces the organization gives it (AGH-002).
 - **c. Guests and the audience.** Whoever is present, a public answer uses only what everyone present may read (AGH-010), so answer 6 does not widen what guests see.
-
-Found while these requirements were written, each with the proposal the document follows until answered:
-
-- **d. Whether the live transcript is kept.** Proposed: kept as the meeting's transcript, owned by the host, while the hosting agent takes notes, because cited minutes need it; dropped at the end of the call otherwise. The listening notice then also says that notes are taken. The other way is that of Google's Ask Gemini in Meet, which keeps no caption data after the meeting; minutes would then cite nothing unless the meeting is recorded (AGH-114).
-- **e. Captions without an agent.** Proposed: each participant turns captions on for themselves and nobody else is told, to be compared with Google Meet's captions when the interface is measured. The other way treats captions like hearing: turned on by the host and shown to everyone (AGH-113).
-- **f. A spoken yes to an action item.** Proposed: an owner's yes from their own microphone marks the to-do "accepted in the meeting" and it still waits for their confirmation. The other way confirms it at once (AGH-182).
-- **g. Posting the minutes back.** Proposed: posted without the host's review by default, since the decisions were confirmed aloud, with "show me first" as the host's choice. WAT-06 has the summary wait as a proposal for an agent that was not appointed (AGH-180).
-- **h. Agents attending for absent people.** Proposed: allowed for the organization's members unless the host refuses it for the meeting; an attending agent hears the room, shown as listening, without the host turning hearing on (AGH-190, AGH-191).
-- **i. What a managing agent never does by itself.** Proposed: removing a member, removing another's message, changing the space's settings, managers or guests, adding an app, granting access to a file. These stay proposals whatever managed mode's rules say. "As strong as possible" would let a manager's rule allow them too (AGH-227).
-- **j. Stopping a recording.** Proposed: the agent stops one it started when the meeting closes, and asks before stopping one a person started (AGH-171).
-- **k. How a file is presented.** Proposed for the design: the call carries which file, page and pointer are presented and each client draws it, with a view that holds for the presentation alone; a recording gets it as a rendered track from an optional service. The other way renders the file in a browser on the server and publishes it as a screen track, which is heavy (decision 0016) (AGH-130).
 
 ## 12. Acceptance
 
@@ -674,7 +673,7 @@ Every scenario is proven by tests against stand-ins: a stand-in model, stand-in 
 | HAT-35 | MA3 | The agent has something to say while Carol is speaking | It waits for her pause; Ada's hold stops it at once |
 | HAT-36 | MA3 | The latency test of AGH-300 with stand-in engines of fixed delay | The workspace's share is within 300 ms at the 95th percentile, and the report is kept |
 | HAT-37 | MA3 | Ada chooses another voice; the meeting's language is Chinese | The agent speaks Chinese in that voice; no member's voice is offered |
-| HAT-38 | MA4 | "Mochi, present the Q3 deck", then "next", then "go to slide 4" | Everyone sees the deck at slide 1, 2 and 4, and the pointer where the agent points |
+| HAT-38 | MA4 | "Mochi, present the Q3 deck", then "next", then "go to slide 4" | Everyone, on a computer and on a phone, sees the deck at slide 1, 2 and 4 and the pointer where the agent points, drawn by their own client from the editor's operations; no screen track exists |
 | HAT-39 | MA4 | A deck where some slides have speaker notes and one has none; Bob asks a question between slides | Slides with notes are explained from them, the other from its own content; the agent stops for the question and goes on after it |
 | HAT-40 | MA4 | Ada names a file Gus may not open; in another run the agent wants to show such a file unasked | The first is presented and Gus sees it in the call, while its link still refuses him; the second asks Ada first |
 | HAT-41 | MA4 | Bob presents a deck with no agent in the call; Ada takes the controls from the agent | Bob has next, previous, the slide list and notes only he sees; Ada's taking over works at once |
@@ -697,7 +696,7 @@ Every scenario is proven by tests against stand-ins: a stand-in model, stand-in 
 | HAT-58 | MA8 | The agent wants to remove a participant | Ada is asked; yes removes once, also when approved twice; no does nothing; set to allowed, the next time does not ask; where the organization forbids it, it is refused |
 | HAT-59 | MA8 | The agenda says to record; the meeting closes | Starting asks Ada, and the recording is shown to everyone; the agent stops the recording it started; ending for everyone asks Ada |
 | HAT-60 | MA8 | Ada presses Take over while the agent speaks, then Resume, then Stop | Within 5 seconds it is silent and still notes; it hosts again; it leaves and the appointment has ended |
-| HAT-61 | MA9 | A meeting started from a thread of a space ends with minutes; the event is delivered again | The decisions, the action items and the link are posted once in that thread as the agent's; the link opens for each reader under their access |
+| HAT-61 | MA9 | A meeting started from a thread of a space ends with minutes; the event is delivered again; Mei then joins the space, Bob leaves it, and the minutes are edited | The decisions, the action items and the minutes' card are posted once in that thread as the agent's; every member of the space opens the minutes as a viewer, or as an editor where the host chose "can edit"; Mei can open them and Bob no longer can; entering the conversation again shows the card's cover as the minutes are now |
 | HAT-62 | MA9 | Dana was invited and absent; Erin was absent and may not read the minutes | Dana's own agent sends her a recap in private with what concerns her; Erin gets nothing of the content |
 | HAT-63 | MA9 | Bob accepted an action item aloud | It arrives as pending, marked "accepted in the meeting"; Bob confirms it; he is reminded before it is due; the next occurrence's opening reports its state |
 | HAT-64 | MA9 | Bob completes his item; Carol's becomes overdue | Following Bob's ends; Ada is told of Carol's; after the follow-up time nothing more is sent |

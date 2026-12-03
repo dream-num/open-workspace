@@ -12,7 +12,7 @@ export const sourceName = (option: SourceOption) => [option.name, option.detail]
 export const sourceChanges = ["authorization.access.changed", "knowledge.indexing.changed", "automation.connector.changed", "automation.connection.connected", "automation.connection.disconnected", "automation.connection.changed"];
 
 interface Offered { id: string; enabled: boolean; connection?: { id: string; account?: string; state: string }; organization: { id: string; name: string }[] }
-interface ReadOperation { connector: string; connectorName: string; connection: string; kind: "personal" | "organization"; reads: boolean }
+interface ReadOperation { connector: string; connectorName: string; connection: string; authorization?: string; kind: "personal" | "organization"; reads: boolean }
 const workspaceLabels: Record<string, Record<string, string>> = {
   minutes: { summary: "copilot.source.minutes" }, chat: { message: "copilot.source.chat" }, drive: { file: "copilot.source.files" },
   mail: { message: "copilot.source.mail" }, calendar: { event: "copilot.source.calendar" }, contacts: { contact: "copilot.source.contacts" },
@@ -32,8 +32,8 @@ async function options(t: ReturnType<typeof useT>) {
     const label = workspaceLabels[module]?.[type.slice(module.length + 1)];
     add({ selection: { kind: "workspace", type }, name: label ? t(label) : app ? appName(app) : type, detail: "" });
   }
-  if (operations.status === "fulfilled" && outside.status === "fulfilled") {
-    const connectors = new Map(outside.value.connectors.map(c => [c.id, c]));
+  if (operations.status === "fulfilled") {
+    const connectors = new Map(outside.status === "fulfilled" ? outside.value.connectors.map(c => [c.id, c] as const) : []);
     for (const op of operations.value) {
       if (!op.reads) continue;
       const offered = connectors.get(op.connector);
@@ -43,7 +43,7 @@ async function options(t: ReturnType<typeof useT>) {
       if (offered && (!offered.enabled || (own && own.state !== "connected") || (!own && !shared && op.connection !== op.connector))) continue;
       const detail = own?.account || shared?.name || (op.connection === op.connector ? t("copilot.source.noAccount")
         : t(op.kind === "personal" ? "copilot.source.personalAccount" : "copilot.source.organizationAccount"));
-      add({ selection: { kind: "connection", connector: op.connector, connection: op.connection }, name: op.connectorName, detail });
+      add({ selection: { kind: "connection", connector: op.connector, connection: op.connection, ...(op.authorization && { authorization: op.authorization }) }, name: op.connectorName, detail });
     }
   }
   const entries = [...found.values()];
@@ -58,7 +58,7 @@ async function options(t: ReturnType<typeof useT>) {
     option.detail = [option.detail, id].filter(Boolean).join(" · ");
   }
   const error = [outside, operations, workspace].some(result => result.status === "rejected" && result.reason?.code !== "not_found");
-  return { entries, error };
+  return { entries, error, manage: outside.status === "fulfilled" };
 }
 
 export function useTurnSources(scope?: string) {
@@ -67,31 +67,53 @@ export function useTurnSources(scope?: string) {
   translate.current = t;
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof options>>>();
   const [selected, setSelected] = useState<RunSourceSelection[]>([]);
-  const version = useRef(0);
+  const version = useRef(0), loading = useRef(false), mounted = useRef(false);
   const refresh = useCallback(() => {
-    if (!scope) return;
-    const current = ++version.current;
+    if (!scope || !mounted.current) return;
+    ++version.current;
     setCatalog(undefined);
-    void options(translate.current).then(result => { if (current === version.current) setCatalog(result); });
+    if (document.hidden || loading.current) return;
+    loading.current = true;
+    void (async () => {
+      try {
+        while (mounted.current && !document.hidden) {
+          const current = version.current;
+          const result = await options(translate.current);
+          if (current === version.current) { if (mounted.current) setCatalog(result); break; }
+        }
+      } finally { loading.current = false; }
+    })();
   }, [scope, locale]);
   useEffect(() => {
-    refresh();
     if (!scope) return;
+    mounted.current = true;
+    refresh();
     window.addEventListener("focus", refresh);
-    return () => { ++version.current; window.removeEventListener("focus", refresh); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => { mounted.current = false; ++version.current; window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, [refresh, scope]);
   useLiveEvents(scope ? sourceChanges : [], refresh, refresh);
   const available = new Map(catalog?.entries.map(option => [sourceKey(option.selection), option]));
-  const chosen = new Set(selected.map(sourceKey));
-  const ready = selected.every(item => available.has(sourceKey(item)));
+  function current(item: RunSourceSelection) {
+    const option = available.get(sourceKey(item));
+    if (item.kind === "connection" && option?.selection.kind === "connection" && option.selection.authorization !== item.authorization) return;
+    return option;
+  }
+  const chosen = new Set(selected.filter(current).map(sourceKey));
+  const ready = chosen.size === selected.length;
+  const canAdd = (option: SourceOption) => selected.length < CONTEXT_MAX_RESOURCES || selected.some(item => sourceKey(item) === sourceKey(option.selection));
   function add(option: SourceOption) {
     const key = sourceKey(option.selection);
-    setSelected(previous => previous.length >= CONTEXT_MAX_RESOURCES || previous.some(s => sourceKey(s) === key) ? previous : [...previous, option.selection]);
+    setSelected(previous => {
+      const same = previous.find(item => sourceKey(item) === key);
+      if (same) return previous.map(item => item === same ? option.selection : item);
+      return previous.length >= CONTEXT_MAX_RESOURCES ? previous : [...previous, option.selection];
+    });
   }
   function remove(item: RunSourceSelection) {
     setSelected(previous => previous.filter(s => sourceKey(s) !== sourceKey(item)));
   }
-  return { catalog, available, chosen, selected, ready, add, remove, setSelected, refresh };
+  return { catalog, available, current, chosen, selected, ready, canAdd, add, remove, setSelected, refresh };
 }
 
 const draftKey = "ows.privateSecretary.sourceAuthorization";
@@ -108,6 +130,6 @@ export function takeSourceDraft(scope: string): PendingDraft | undefined {
     if (draft.scope !== scope || typeof draft.text !== "string" || typeof draft.dictated !== "boolean" ||
         !Array.isArray(draft.selected) || draft.selected.length > CONTEXT_MAX_RESOURCES) return;
     if (draft.selected.every(s => s && ((s.kind === "workspace" && typeof s.type === "string") ||
-      (s.kind === "connection" && typeof s.connection === "string" && typeof s.connector === "string")))) return draft;
+      (s.kind === "connection" && typeof s.connection === "string" && typeof s.connector === "string" && (s.authorization === undefined || typeof s.authorization === "string"))))) return draft;
   } catch { /* The browser may have discarded its tab storage. */ }
 }

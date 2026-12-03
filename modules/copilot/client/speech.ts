@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { SPEECH_STATE, speechExcerpt, type SpeechState, type VoiceEngine } from "@open-workspace/core/voice";
-import { COPILOT_SPEECH_USE, spokenText, type ReadAloudChoice, type SpokenAnswer } from "@open-workspace/copilot-contracts";
+import { COPILOT_SPEECH_USE, spokenText, type ReadAloudChoice, type RunView, type SpokenAnswer } from "@open-workspace/copilot-contracts";
 
 /*
  * Copilot's answers read aloud (V5; VOI-022; docs/design/voice-input.md, section 7). One answer is read at a time,
@@ -52,6 +52,12 @@ let turn = 0;
 /** How many views show the conversation: nothing is read by itself to a person who is not looking at it. */
 const attending = new Map<symbol, number>();
 let speakingFor: symbol | undefined;
+let scopedReading: { id: string; answer: string } | undefined;
+type ReadableAnswer = Pick<RunView, "id" | "answer" | "sourceSelection">;
+
+export function recheckSpokenSource(owner: symbol, id: string, answer?: string) {
+  if (speakingFor === owner && scopedReading?.id === id && scopedReading.answer !== answer) stopReading();
+}
 /** A live call reads its own new answers without changing the person's read-aloud preference. */
 let callConversation: symbol | undefined;
 export function followCallAnswers(owner: symbol) {
@@ -108,11 +114,12 @@ export function stopReading() {
   speaking?.stop();
   speaking = undefined;
   speakingFor = undefined;
+  scopedReading = undefined;
   if (state.run) set({ available: state.available, choice: state.choice });
 }
 
 /** Reads one answer aloud: by the person's act, or by `answered` below for their saved choice. */
-export function read(run: { id: string; answer: string }, owner: symbol) {
+export function read(run: ReadableAnswer, owner: symbol) {
   return speak(run, owner, () => callCapability<SpokenAnswer>("copilot.run.speak", { id: run.id }));
 }
 
@@ -121,9 +128,10 @@ export function readCallOpening(id: string, deviceGreeting: string, owner: symbo
   return speak({ id, answer: deviceGreeting }, owner, () => callCapability<SpokenAnswer>("copilot.agent.call.speak", { id }));
 }
 
-async function speak(run: { id: string; answer: string }, owner: symbol, fromServer: () => Promise<SpokenAnswer>) {
+async function speak(run: ReadableAnswer, owner: symbol, fromServer: () => Promise<SpokenAnswer>) {
   stopReading();
   speakingFor = owner;
+  if (run.sourceSelection?.length) scopedReading = { id: run.id, answer: run.answer };
   const mine = ++turn;
   // What the workspace last said holds through a reading; only what is read changes.
   const kept = () => ({ available: state.available, choice: state.choice });
@@ -148,13 +156,17 @@ async function speak(run: { id: string; answer: string }, owner: symbol, fromSer
       if (mine === turn) set({ ...kept(), run: run.id, phase: "speaking", engine, ...(spoken.complete ? {} : { partial: true }) });
       return;
     }
-    // The device reads: the text stays in the page.
-    const excerpt = speechExcerpt(spokenText(run.answer), available.maxCharacters);
-    if (!excerpt.text) return fail("nothing");
     const speech = synthesis();
     const voice = voiceFor(await deviceVoices(), engine);
     if (mine !== turn) return;
     if (!speech || !voice) return fail("noVoice");
+    if (run.sourceSelection?.length) {
+      const checked = await callCapability<{ run: RunView }>("copilot.run.read", { id: run.id });
+      if (mine !== turn) return;
+      if (!checked.run.answer || checked.run.answer !== run.answer) return fail("nothing");
+    }
+    const excerpt = speechExcerpt(spokenText(run.answer), available.maxCharacters);
+    if (!excerpt.text) return fail("nothing");
     const utterance = new SpeechSynthesisUtterance(excerpt.text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
@@ -171,7 +183,7 @@ async function speak(run: { id: string; answer: string }, owner: symbol, fromSer
 }
 
 /** An answer arrived while its person follows the conversation: it is read if they chose to have answers read. */
-export function answered(run: { id: string; answer: string }, owner: symbol) {
+export function answered(run: ReadableAnswer, owner: symbol) {
   if (owner !== callConversation && attending.has(owner) && state.choice?.readAloud && run.answer.trim()) void read(run, owner);
 }
 

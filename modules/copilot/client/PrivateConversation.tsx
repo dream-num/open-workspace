@@ -85,22 +85,21 @@ export default function PrivateConversation() {
     void load();
   }, () => void load());
   const showsSource = conversation?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight) ?? false;
-  const refreshSources = useCallback(() => {
-    if (showsSource) void load();
-    if (thread.hasSources) void thread.store.refreshScopedTurns();
+  const refreshSources = useCallback((invalidate: boolean) => {
+    if (showsSource && !document.hidden) void load();
+    if (thread.hasSources) void thread.store.checkedAnswers.refresh(document.hidden ? "hidden" : invalidate ? "invalidate" : "check");
   }, [showsSource, load, thread.hasSources, thread.store]);
-  useLiveEvents(thread.hasSources ? [...new Set([...sourceEvents, ...sourceChanges])] : showsSource ? sourceEvents : [], refreshSources, refreshSources);
+  useLiveEvents(thread.hasSources ? [...new Set([...sourceEvents, ...sourceChanges])] : showsSource ? sourceEvents : [], () => refreshSources(true), () => refreshSources(true));
   useEffect(() => {
     if (!showsSource && !thread.hasSources) return;
-    const refresh = () => { if (!document.hidden) refreshSources(); };
-    // Revocation can also remove the right to receive the source's change event.
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    const focus = () => refreshSources(true);
+    const timer = window.setInterval(() => { if (!document.hidden) refreshSources(false); }, 30_000);
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", focus);
     };
   }, [showsSource, thread.hasSources, refreshSources]);
   const failure = error || (!thread.ready && thread.error);

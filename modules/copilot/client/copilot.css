@@ -124,22 +124,24 @@
 .cp-selected-source svg { flex-shrink: 0; }
 .cp-selected-source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-source-status { margin: 4px 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
-.cp-source-dialog { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: min(560px, calc(100dvh - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.cp-conversation .app-dialog.cp-source-dialog { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: min(640px, calc(100dvh - 32px)); overflow: hidden; display: flex; flex-direction: column; gap: 12px; }
 .cp-source-dialog header, .cp-source-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cp-source-dialog header h2, .cp-source-dialog p { margin: 0; }
+.cp-source-dialog footer .primary { color: var(--ow-color-on-primary); }
 .cp-source-dialog footer { justify-content: flex-end; }
 .cp-source-dialog footer button:first-of-type:not(:only-child) { margin-inline-end: auto; }
 .cp-source-query { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .cp-source-query:focus-within { outline: 2px solid var(--ow-color-primary); }
-.cp-source-query input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.app-dialog.cp-source-dialog .cp-source-query input[type="search"] { flex: 1; min-width: 0; width: auto; height: 24px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font: inherit; color: inherit; }
 .cp-source-options { display: grid; gap: 12px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .cp-source-options fieldset { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .cp-source-options legend { padding: 4px 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
 .cp-source-option { display: flex; align-items: center; gap: 12px; padding: 6px 8px; min-height: 32px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
-.cp-source-option input { flex-shrink: 0; accent-color: var(--ow-color-primary); }
+.cp-source-dialog .cp-source-option input { flex-shrink: 0; accent-color: var(--ow-color-primary); }
 .cp-source-option small { display: block; color: var(--ow-color-on-surface-variant); }
 .cp-source-citations h3 { margin: 8px 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-source-citations ul { margin: 0; padding-inline-start: 20px; }
+.cp-source-citations li small { display: block; color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 .cp-source-citations a { color: var(--ow-color-primary); }
 
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
@@ -186,7 +188,8 @@
 .cp-sources-body { flex: 1; min-height: 0; overflow: auto; }
 .cp-main { display: flex; flex-direction: column; flex: 1; min-width: 0; border-radius: 16px; background: var(--ow-color-surface); border: 1px solid #dde3ea; }
 .cp-page-title { margin: 0; padding: 16px 24px 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
-.cp-wide .cp-scroll, .cp-wide .cp-composer, .cp-wide .cp-notice, .cp-wide .cp-context, .cp-wide .cp-tidy { width: min(646px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
+.cp-wide .cp-scroll, .cp-wide .cp-composer, .cp-wide .cp-notice, .cp-wide .cp-context, .cp-wide .cp-tidy,
+.cp-wide .cp-selected-sources, .cp-wide .cp-source-status, .cp-wide .cp-mention { width: min(646px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
 .cp-wide .cp-context { align-self: auto; }
 .cp-wide .cp-scroll { padding-inline: 0; }
 .cp-wide .cp-greeting { text-align: center; } .cp-wide .cp-help { text-align: center; } .cp-wide .cp-suggestions { align-items: center; }

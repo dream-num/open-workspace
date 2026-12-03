@@ -6,7 +6,8 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
 import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunSourceSelection, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
-import { answered, stopReading } from "./speech";
+import { answered, recheckSpokenSource, stopReading } from "./speech";
+import { visibleAnswers } from "./visible-answers";
 
 /*
  * The conversation the panel and the page show, kept outside any component so that it lives on while the person moves
@@ -94,7 +95,6 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 export function createConversationStore(mode: "regular" | "setup" | "identity" | "private") {
   const voiceOwner = Symbol(mode);
   let generation = 0;
-  let sourceRevision = 0;
   let state: Conversation = { turns: [] };
   const listeners = new Set<() => void>();
   const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
@@ -107,31 +107,22 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
 
   const following = new Map<string, EventSource>();
 
-  // A scoped answer and its links come from the server's source-checked view, including after a permission change.
-  async function readScopedTurn(id: string, speak = false) {
-    const revision = sourceRevision;
-    try {
-      const { run } = await callCapability<{ run: RunView }>("copilot.run.read", { id });
-      if (revision === sourceRevision) {
-        update(id, () => keptTurn(run));
-        if (speak && run.state === "done") answered(run, voiceOwner);
-      }
-    } catch { /* A source that cannot be rechecked stays hidden. */ }
-  }
-
-  async function refreshScopedTurns() {
-    const id = state.session;
-    if (!id || !state.turns.some(turn => ended(turn.run) && turn.run.sourceSelection?.length)) return;
-    const revision = ++sourceRevision;
-    set({ ...state, turns: state.turns.map(turn => ended(turn.run) && turn.run.sourceSelection?.length
-      ? { ...turn, run: { ...turn.run, answer: "", sourceCitations: undefined }, parts: turn.parts.filter(part => part.kind !== "text") } : turn) });
-    try {
-      const kept = await callCapability<SessionView>("copilot.session.read", { id });
-      if (revision !== sourceRevision || id !== state.session) return;
-      const turns = new Map(kept.turns.filter(run => ended(run) && run.sourceSelection?.length).map(run => [run.id, run]));
-      set({ ...state, turns: state.turns.map(turn => turns.has(turn.run.id) ? keptTurn(turns.get(turn.run.id)!) : turn) });
-    } catch { /* A source that cannot be rechecked stays hidden. */ }
-  }
+  const checkedAnswers = visibleAnswers({
+    readable: id => !document.hidden && state.turns.some(turn => turn.run.id === id && ended(turn.run)),
+    read: id => callCapability<{ run: RunView }>("copilot.run.read", { id }).then(answer => answer.run),
+    show(id, run, speak) {
+      recheckSpokenSource(voiceOwner, id, run.answer);
+      update(id, () => keptTurn(run));
+      if (speak && run.state === "done") answered(run, voiceOwner);
+    },
+    hide(id) {
+      recheckSpokenSource(voiceOwner, id);
+      const turn = state.turns.find(turn => turn.run.id === id);
+      if (turn?.run.answer || turn?.run.sourceCitations?.length) update(id, current => ({
+        ...current, run: { ...current.run, answer: "", sourceCitations: undefined }, parts: current.parts.filter(part => part.kind !== "text"),
+      }));
+    },
+  });
 
   /** Follows a run's events from the last one the turn has, until it ends. */
   function follow(runId: string) {
@@ -147,20 +138,25 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       stop();
       // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
       const finished = state.turns.find((each) => each.run.id === runId)?.run;
-      if (finished?.sourceSelection?.length) void readScopedTurn(runId, true);
+      if (finished?.sourceSelection?.length) checkedAnswers.finished(runId);
       else if (finished && event.state === "done") answered(finished, voiceOwner);
     };
     source.onerror = () => {
       // The stream ended or broke: read the run as it is, and follow it again while it goes on.
       stop();
-      const revision = sourceRevision;
+      const current = state.turns.find(turn => turn.run.id === runId)?.run;
+      if (current?.sourceSelection?.length) {
+        void callCapability<SessionView>("copilot.session.read", { id: current.session, deferSourceAnswers: true }).then(view => {
+          const run = view.turns.find(turn => turn.id === runId);
+          if (!run) return;
+          if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
+          update(runId, () => keptTurn(run));
+          checkedAnswers.finished(runId);
+        }, () => undefined);
+        return;
+      }
       void callCapability<{ run: RunView }>("copilot.run.read", { id: runId }).then(({ run }) => {
         if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
-        if (run.sourceSelection?.length) {
-          if (revision === sourceRevision) update(runId, () => keptTurn(run));
-          else void readScopedTurn(runId);
-          return;
-        }
         update(runId, (current) => {
           const { ask: _ask, ...rest } = current;
           return { ...rest, run: { ...current.run, state: run.state, ...(run.context ? { context: run.context } : {}), ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
@@ -245,7 +241,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
   function startOver() {
     if (mode === "private") {
       generation++;
-      sourceRevision++;
+      checkedAnswers.refresh("hidden");
       for (const stream of following.values()) stream.close();
       following.clear();
     }
@@ -256,18 +252,15 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
   /** Opens a conversation from the history, and follows its turn still going. */
   async function open(session: string) {
     if (mode !== "private") stopReading();
-    const revision = generation, sourcesAtRead = sourceRevision;
+    const revision = generation;
     const before = state.turns;
     try {
-      const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
+      const kept = await callCapability<SessionView>("copilot.session.read", { id: session, ...(mode === "private" && { deferSourceAnswers: true }) });
       if (revision !== generation) return;
       // A turn still going is replayed from its first event, so that its text is not shown twice.
       const turns = kept.turns.map(turn => {
         const current = mode === "private" ? state.turns.find(each => each.run.id === turn.id) : undefined;
-        if (turn.sourceSelection?.length && ended(turn)) {
-          if (sourcesAtRead !== sourceRevision) return current ?? keptTurn({ ...turn, answer: "", sourceCitations: undefined });
-          return keptTurn(turn);
-        }
+        if (mode === "private" && turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
         if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
         return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
       });
@@ -293,7 +286,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, refreshScopedTurns, dismissError, dismissCorrections, discardSummary };
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, checkedAnswers, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

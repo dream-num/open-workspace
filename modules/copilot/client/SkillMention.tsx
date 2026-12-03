@@ -13,8 +13,9 @@ import { loadSkills, useSkills } from "./skill-store";
 /** The @ and the letters typed after it, just before the caret, when the caret is in one. */
 function mentionAt(text: string, caret: number) {
   const before = text.slice(0, caret);
-  const at = before.lastIndexOf("@");
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return undefined;
+  let at = before.lastIndexOf("@");
+  while (at > 0 && !/\s/.test(before[at - 1])) at = before.lastIndexOf("@", at - 1);
+  if (at < 0) return undefined;
   const typed = before.slice(at + 1);
   if (typed.length > 40 || /\n/.test(typed)) return undefined;
   return { at, typed };
@@ -55,7 +56,10 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
     const next = draft.slice(0, found.at) + replacement + draft.slice(caret);
     const place = found.at + replacement.length;
     setClosed(next);
-    requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(place, place); setCaret(place); });
+    requestAnimationFrame(() => {
+      if (!field.current || field.current.value !== next) return;
+      field.current.focus(); field.current.setSelectionRange(place, place); setCaret(place);
+    });
     return next;
   };
   /** Moves through the offer and takes from it; answers the new text when a skill was taken. */

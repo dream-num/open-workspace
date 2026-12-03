@@ -1,5 +1,4 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
-import { teamsChannels } from "./channel.ts";
 import { teamsSigningKeys } from "./keys.ts";
 import { teamsManifest } from "./manifest.ts";
 import { readTeams, teamsDeliveryId } from "./receive.ts";
@@ -30,7 +29,6 @@ export function teamsConnector(botUserId?: string): ChatPlatformConnector {
     speakerSigned: false,
     origins: teamsServiceHosts.map(host => "https://" + host),
     privateOrigins: [graphOrigin],
-    conversations: teamsChannels,
     exchangeOrigin: entraLogin,
     signingKeys: teamsSigningKeys,
     keyKnown: teamsKeyKnown,

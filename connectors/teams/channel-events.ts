@@ -69,7 +69,7 @@ function current(response: PlatformResponse, conversation: string, outside: stri
 
 export const teamsPrivateEvents: PrivateConversationEvents = {
   scopes: privateChannelScopes,
-  workspaceSetting: "tenantId",
+  workspace: { setting: "tenantId", of: conversation => graphChannel(conversation)?.tenant },
   verifyAllMembers: true,
   list(conversation, _start, _end, cursor) {
     const at = graphChannel(conversation), pages = pending(cursor);

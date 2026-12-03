@@ -38,7 +38,8 @@ const sourceSelection: JsonSchema = {
   type: "array", minItems: 1, maxItems: CONTEXT_MAX_RESOURCES, uniqueItems: true,
   description: "Read only these outside accounts and workspace source types for this private question. Use the exact IDs from automation.connection.operations and knowledge.source.list.",
   items: { oneOf: [
-    { type: "object", additionalProperties: false, required: ["kind", "connector", "connection"], properties: { kind: { const: "connection" }, connector: sourceId, connection: sourceId } },
+    { type: "object", additionalProperties: false, required: ["kind", "connector", "connection"], properties: { kind: { const: "connection" }, connector: sourceId, connection: sourceId,
+      authorization: { ...sourceId, description: "The opaque authorization generation shown when this account was selected. Refuse if it has changed." } } },
     { type: "object", additionalProperties: false, required: ["kind", "type"], properties: { kind: { const: "workspace" }, type: sourceId } },
   ] },
 };

@@ -275,7 +275,8 @@ for (const engine of engines) {
     const source = await verify(chatTargetCapabilities.create.id, { ...create, link: `https://discord.com/channels/${guildId}/${channelId}` });
     assert.equal(source.display.conversation, "#sales"); assert.equal(source.can.post, true);
     assert.deepEqual(await verify(ownMentionCapabilities.list.id, {}), []);
-    assert.equal((await verify(chatTargetCapabilities.test.id, { id: source.id })).sent, false);
+    assert.equal((await verify(chatTargetCapabilities.test.id, { id: source.id })).sent, true);
+    assert.deepEqual(rest.sent.at(-1)?.body.allowed_mentions, { parse: [], replied_user: false });
     const destination = await verify(chatTargetCapabilities.create.id, { platform: "teams", connection: "webhook", conversation: "Dispatch", address: webhookAddresses.teams });
     await ws.keeper().round();
     await until(async () => (await listed(ws, owner, id)).connection?.state === "connected", "Gateway connected");

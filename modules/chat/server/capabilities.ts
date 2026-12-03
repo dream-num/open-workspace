@@ -245,7 +245,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "read", resource: CONVERSATION }] },
       (input, context) => deps.rules.list(context, undefined, input.after as string | undefined, input.limit as number | undefined)),
     command({ ...forwardingRules.create, openWorld: true, idempotent: true,
-      description: "As a current space manager, enable standing one-way forwarding of future messages to a fixed recipient from chat.recipient.search. A fresh operation ID creates a new rule.",
+      description: "As a current space manager, enable standing forwarding or explicitly receive text from a read-only private channel selected through chat.recipient.search. A fresh operation ID creates a new rule.",
       acts: [{ act: "share", resource: CONVERSATION, target: "conversation", reaches: ["people", "outside"] }] },
       (input, context) => deps.rules.create(context, String(input.conversation), input.recipient as RuleRecipient, String(input.operation), input.receivePrivateText === true)),
     command({ ...forwardingRules.customize, effect: "external", openWorld: true, idempotent: true,

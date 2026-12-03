@@ -48,6 +48,23 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
         { installationRevision: grant.installationRevision, speaker: original.speaker.user, text: "", textLimit: MESSAGE_LIMIT });
       return place?.installation === address.installation && place.conversation === address.conversation && Boolean(place.name);
     },
+    async pollAuthority(workspace, address, checkProvider = false) {
+      const selected = await active(workspace, address, Infinity);
+      if (!selected) return;
+      const port = forward.targets();
+      const { row, route, context, target } = selected;
+      const grant = await port?.privateChannelGrant?.(context, target.id, route);
+      if (!grant || grant.installation !== address.installation || grant.conversation !== address.conversation) return;
+      if (checkProvider) {
+        const confirm = async () => {
+          const live = await active(workspace, address, Infinity);
+          if (live?.row.rule.id !== row.rule.id || live.row.version !== row.version || live.route !== route) throw new WorkspaceError("forbidden", "The source pairing changed.");
+        };
+        const verified = await port?.privateChannel?.(context, target.id, route, confirm);
+        if (verified?.installation !== address.installation || verified.conversation !== address.conversation) return;
+      }
+      return { rule: row.rule.id, version: row.version, since: Math.max(row.activeSince, grant.since) };
+    },
     async consentSince(row) {
       if (!row.incoming) return;
       const live = await active(row.workspace, row.incoming, Infinity);
@@ -98,7 +115,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       async function display() {
         if (message.change === "remove") throw new WorkspaceError("invalid_input", "A removal has no message text.");
         const found = await privateChannel!(context, target.id, route, authorize, {
-          speaker: message.speaker.user, installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
+          speaker: message.speaker.user, message: message.message, installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
         });
         if (!found?.name || found.text === undefined || found.installation !== address.installation || found.conversation !== address.conversation)
           throw new WorkspaceError("forbidden", "The incoming channel or its author is no longer authorized.");

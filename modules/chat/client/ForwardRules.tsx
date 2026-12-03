@@ -89,9 +89,9 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
     finally { setBusy(false); reload(); }
   }
   return <>{rows.length > 0 && <ul className="ch-members">{rows.map(entry => <li key={entry.rule.id}>
-    <div><strong>{t("chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
+    <div><strong>{t(entry.rule.direction === "incoming" ? "chat.rules.incomingDirection" : "chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
       <p>{t(`chat.rules.state.${entry.rule.state}`)}{entry.rule.stopped && ` · ${t(`chat.rules.why.${entry.rule.stopped.why}`)}`}</p>
-      {entry.destinations.map(dest => !admin && dest.recipient.kind === "target"
+      {entry.rule.direction !== "incoming" && entry.destinations.map(dest => !admin && dest.recipient.kind === "target"
         ? <PlatformMembers key={entry.version + ":" + dest.recipient.id} entry={entry} target={dest.recipient.id} name={dest.name}/>
         : <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
       {entry.receivePrivateText && <p>{t("chat.rules.receivingPrivateText")}</p>}
@@ -124,6 +124,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   const shown = review?.key === reviewKey ? review.value.destinations[0] : undefined;
   const running = useRef(false);
   const manager = room.role === "manager";
+  const incomingOnly = selection?.person.target?.can.post === false;
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -140,7 +141,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   }, [open, manager, room.id]);
   useEffect(() => {
     const person = selection?.person;
-    if (!open || !manager || !person?.id || person.kind === "me" || !example.trim() && !message) return;
+    if (!open || !manager || incomingOnly || !person?.id || person.kind === "me" || !example.trim() && !message) return;
     let active = true;
     setProblem("");
     void callCapability<ForwardPreview>(forwardingRules.preview.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id },
@@ -151,16 +152,18 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   }, [open, manager, reviewKey]);
   async function enable() {
     const person = selection?.person;
-    if (running.current || !selection || !shown || shown.refusal || !person?.id || person.kind === "me") return;
+    if (running.current || !selection || !person?.id || person.kind === "me" || (incomingOnly ? !incoming : !shown || shown.refusal)) return;
     running.current = true; setBusy(true); setProblem("");
     try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation, ...(incoming && { receivePrivateText: true }) }); choose(undefined); reload(); }
     catch (failure) { setProblem(errorText(failure)); }
     finally { running.current = false; setBusy(false); }
   }
-  const destinations = rows.filter(row => row.rule.state === "active").flatMap(row => row.destinations.map(dest => dest.name));
+  const sources = rows.filter(row => row.rule.state === "active" && row.rule.direction === "incoming").flatMap(row => row.destinations.map(dest => dest.name));
+  const destinations = rows.filter(row => row.rule.state === "active" && row.rule.direction !== "incoming").flatMap(row => row.destinations.map(dest => dest.name));
   const stopped = manager && rows.some(row => row.rule.state === "stopped");
   const summary = t("chat.rules.header", { targets: [...new Set(destinations)].join(", ") });
   return <>{destinations.length > 0 && <button type="button" className="ch-rule-status" title={summary} onClick={onOpen}>{summary}</button>}
+    {sources.length > 0 && <button type="button" className="ch-rule-status" onClick={onOpen}>{t("chat.rules.sourceHeader", { targets: sources.join(", ") })}</button>}
     {stopped && <button type="button" className="ch-rule-status" onClick={onOpen}>{t("chat.rules.stoppedNotice")}</button>}
     {open && <Dialog title={t("chat.rules.title")} className="ch-forward-rules" onClose={onClose}>
       <p>{t("chat.rules.sourceMembers", { source: room.name, people: people?.join(", ") || t("chat.rules.unknown") })}</p>
@@ -169,8 +172,8 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
         onPick={person => { setIncoming(false); choose({ person, operation: messageId() }); }} onRemove={() => { setIncoming(false); choose(undefined); }}/>
         {selection?.person.target?.privatePairing && selection.person.target.connection === "app" &&
           <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => setIncoming(event.currentTarget.checked)}/>
-            {t("chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
-        {selection && <section aria-label={t("chat.rules.preview")}>
+            {t(incomingOnly ? "chat.rules.receiveOnly" : "chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
+        {selection && !incomingOnly && <section aria-label={t("chat.rules.preview")}>
           <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>
             {examples.map(entry => <option key={entry.id} value={entry.id}>{entry.text || entry.files.map(file => file.name).join(", ")}</option>)}
@@ -180,7 +183,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
             {shown.refusal ? <p role="alert">{t(`chat.forward.refusal.${shown.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{shown.text}</p>}
             {shown.files.filter(file => !file.allCanOpen).map(file => <p key={file.id}>{file.name} · {t("chat.forward.restricted")}</p>)}</>}
         </section>}
-        <button type="button" className="text-button" disabled={!shown || !!shown.refusal || busy} onClick={() => void enable()}>{t("chat.rules.enable")}</button></>}
+        <button type="button" className="text-button" disabled={busy || (incomingOnly ? !incoming : !shown || !!shown.refusal)} onClick={() => void enable()}>{t(incomingOnly ? "chat.rules.startReceiving" : "chat.rules.enable")}</button></>}
       {(problem || error) && <p role="alert" className="ch-error">{problem || error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button></div>
     </Dialog>}

@@ -74,6 +74,7 @@
     "./setup": "./src/setup.ts",
     "./agent-delegation": "./src/agent-delegation.ts",
     "./call-voice-service": "./src/call-voice-service.ts",
+    "./ogg-opus": "./src/ogg-opus.ts",
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
     "./space-agent": "./src/space-agent.ts"

@@ -155,8 +155,8 @@ for (const platform of ["test-chat", "discord"] as const) {
         await page.goto(server.origin + "/#/admin/p/identity.platforms/targets/" + encodeURIComponent(source.id));
         const can = page.getByLabel("What it can do", { exact: true });
         await expect(can.locator("div").filter({ hasText: "Receive mentions" }).locator("dd")).toHaveText("Supported");
-        await expect(can.locator("div").filter({ hasText: "Send messages" }).locator("dd")).toHaveText("Not supported");
-        await expect(page.getByRole("button", { name: "Send test message" })).toHaveCount(0);
+        await expect(can.locator("div").filter({ hasText: "Send messages" }).locator("dd")).toHaveText("Supported");
+        await expect(page.getByRole("button", { name: "Send test message" })).toBeEnabled();
       }
     } finally { await server.stop(); }
   });

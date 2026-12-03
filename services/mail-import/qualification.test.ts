@@ -25,6 +25,7 @@ const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
 const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
 const measureRate = process.env.WORKSPACE_TEST_MAIL_IMPORT_RATE === "1";
 const restartWorker = process.env.WORKSPACE_TEST_MAIL_IMPORT_RESTART === "1";
+const webRoot = process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT;
 const measureSearch = process.env.WORKSPACE_TEST_MAIL_SEARCH_SCALE === "1";
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
@@ -54,7 +55,7 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
   skip: !dovecotFile && !measureRate && !measureSearch && !restartWorker && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false,
-  timeout: measureSearch ? 30 * 60_000 : 120_000,
+  timeout: measureSearch ? 30 * 60_000 : webRoot ? 5 * 60_000 : 120_000,
 }, async (t) => {
   if (measureRate) assert.ok(dovecotFile, "MAIL-095 requires the separate Dovecot fixture.");
   if (dovecotFile || measureSearch || restartWorker) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
@@ -481,7 +482,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const workerUrl = native?.url ?? await embeddedWorker();
         await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl, restartWorker: native, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
           serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine), teamProvider: dovecot ? "Dovecot" : "Stalwart",
-          ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
+          ...(webRoot && { webRoot, webPort: await unusedPort(),
             personalBrowser: async (options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }) =>
               (await import("../../tests/support/personal-mail-import-browser.ts")).personalMigrationPage({
                 ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
@@ -490,7 +491,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
               ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
           search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival, measureSearch,
-            ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && {
+            ...(webRoot && {
               browser: async (options: { origin: string; cookie: string; revoke(): Promise<void> }) =>
                 (await import("../../tests/support/imported-mail-search.ts")).importedMailSearch({ ...options, mailbox: bob, shared, sender,
                   privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker }),

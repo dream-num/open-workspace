@@ -7,9 +7,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
-import { RecordingMinutes } from "./RecordingMinutes";
-import { RecordingTranscript } from "./RecordingTranscript";
-import { RecordingPlayer } from "./RecordingPlayer";
+import { RecordingPlayback, type CitedMinutes } from "./RecordingPlayback";
 import "./meet.css";
 
 /*
@@ -36,10 +34,9 @@ export function MinutesSource({ summary, item, revision, evidence }: { summary: 
     targetMinutes={{ transcript: source.result, summary, item, revision, segment }}/>;
 }
 
-function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: { transcript: Transcript; summary: string; item: number; revision?: number; segment?: string } }) {
+function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: CitedMinutes }) {
   const t = useT();
   const locale = useLocale();
-  const [playAt, setPlayAt] = useState<{ file: string; object: string; seconds: number; sequence: number }>();
   const [found, setFound] = useState<{ recording?: RecordingView; problem?: string }>();
   useEffect(() => {
     let live = true;
@@ -48,11 +45,6 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
     return () => { live = false; };
   }, [file.id]);
   const recording = found?.recording?.id === file.id ? found.recording : undefined;
-  const target = playAt?.file === file.id ? playAt : undefined;
-  const playable = !!recording?.objects.length && (recording.state === "ready" || recording.state === "partial");
-  function play(object: string, seconds: number) {
-    if (recording?.objects.some(item => item.name === object)) setPlayAt(current => ({ file: file.id, object, seconds, sequence: (current?.sequence ?? 0) + 1 }));
-  }
   return <div className="ph mr-file">
     <ProductBar app={appById("meet")!}/>
     <main className="mr-file-body">
@@ -66,9 +58,7 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        <RecordingPlayer key={file.id + ":" + (target?.sequence ?? 0)} recording={recording} position={target} preload="metadata"/>
-        {targetMinutes ? <RecordingMinutes transcript={targetMinutes.transcript} recording={recording} play={play} target={targetMinutes}/>
-          : playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={play}/>}
+        <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} target={targetMinutes}/>
       </>}
     </main>
   </div>;

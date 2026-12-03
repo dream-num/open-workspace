@@ -11,7 +11,7 @@ registerMessages("office", { "en-US": () => import("./messages"), "zh-CN": () =>
  */
 export const officePages: AdminPage[] = [
   {
-    id: "exchange.settings", section: "apps", name: "Office import and export", messages: "office", order: 50, deployment: true,
+    id: "exchange.settings", section: "apps", name: "Office import and export", messages: "office", order: 50, deployment: true, managedSettings: ["exchange.clusterLicense"],
     Page: lazy(() => import("./AdminCollaboration")),
   },
 ];

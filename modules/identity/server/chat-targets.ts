@@ -115,7 +115,8 @@ export function chatTargets(chat: ChatTargetServices) {
     if (row.connection === "webhook") return platforms.webhook(row.platform) ? { ...webhookAbilities } : { ...none };
     return { ...(platforms.get(row.platform)?.conversations?.can ?? none) };
   }
-  const target = (row: StoredTarget): ChatTarget => ({ id: row.id, platform: row.platform, connection: row.connection, kind: row.kind, display: displayOf(row), can: abilities(row) });
+  const target = (row: StoredTarget): ChatTarget => ({ id: row.id, platform: row.platform, connection: row.connection, kind: row.kind, display: displayOf(row), can: abilities(row),
+    ...(row.connection === "app" && platforms.get(row.platform)?.conversations?.pairedText && { privatePairing: true }) });
   function view(row: StoredTarget): AdministeredTarget {
     const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
     const fields = webhook ? [WEBHOOK_ADDRESS, ...webhook.secrets.map(field => field.id)] : Object.keys(row.secrets);
@@ -310,7 +311,7 @@ export function chatTargets(chat: ChatTargetServices) {
         return result;
       }
       // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
-      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt; marker?: string } | undefined;
+      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt; marker?: string; firstAttempt?: number } | undefined;
       const interrupted = Boolean(delivery && prior?.delivery === delivery);
       if (interrupted && (prior?.result || !prior?.marker)) return finish(prior?.result ?? failure("unknown"), prior?.pair);
       const row = await targets.get(context.workspace, id);
@@ -332,7 +333,7 @@ export function chatTargets(chat: ChatTargetServices) {
           files = verified.files;
           pair = verified.pair;
           if (pair) {
-            if (!review.rule || row.connection !== "app" || row.platform !== "slack" || pair.installation !== row.installation ||
+            if (!review.rule || row.connection !== "app" || !platforms.get(row.platform)?.conversations?.pairedText || pair.installation !== row.installation ||
                 pair.conversation !== row.conversation) return finish(failure("not_allowed"));
             if (pair.root) {
               thread = await repository.pairByNative(pair.installation, pair.conversation, review.rule.id, pair.root);
@@ -346,7 +347,7 @@ export function chatTargets(chat: ChatTargetServices) {
         }
         if (pair && !files?.length) marker = interrupted ? prior?.marker : randomUUID();
         if (interrupted && !marker) return finish(failure("unknown"));
-        if (!interrupted) await saveCheckpoint({ delivery, ...(marker && { marker }) });
+        if (!interrupted) await saveCheckpoint({ delivery, ...(marker && { marker, firstAttempt: now() }) });
       }
       // A queued decision can change while credentials, upload slots or files are being prepared.
       const authorize = use.flow ? async () => {
@@ -377,8 +378,15 @@ export function chatTargets(chat: ChatTargetServices) {
           throw error;
         }
       } : authorize;
-      let result: TargetSent & { retryAfterMs?: number; remote?: string } = interrupted ? failure("unknown") : files?.length && confirm
-        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm, marker ? { marker, thread } : undefined);
+      const pairedApi = marker ? platforms.get(row.platform)?.conversations?.pairedText : undefined;
+      const retryUntil = prior?.firstAttempt && pairedApi?.deduplicationMs ? prior.firstAttempt + pairedApi.deduplicationMs - 30_000 : undefined;
+      const retryConfirmed = interrupted && retryUntil !== undefined && retryUntil > now();
+      const authorizeReplay = retryConfirmed && confirm ? async () => {
+        await confirm();
+        if (now() >= retryUntil!) throw new WorkspaceError("conflict", "The provider's duplicate protection has expired.");
+      } : confirm;
+      let result: TargetSent & { retryAfterMs?: number; remote?: string } = interrupted && !retryConfirmed ? failure("unknown") : files?.length && confirm
+        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, authorizeReplay, marker ? { marker, thread } : undefined);
       if (marker && pair && confirm && !result.sent && (result.why === "unknown" || result.why === "unreachable")) {
         const lookup = platforms.get(row.platform)?.conversations?.pairedText;
         const installed = await repository.installation(context.workspace, pair.installation);
@@ -386,9 +394,10 @@ export function chatTargets(chat: ChatTargetServices) {
         const bot = installed.botUserId;
         let cursor: string | undefined;
         try {
-          for (let page = 0; page < SEARCH_PAGES; page++) {
-            const answer = await sender.ask(installed, lookup.history(pair.conversation, thread, cursor),
-              response => lookup.receipt(response, bot, marker!, thread), confirm);
+          const { history, receipt } = lookup;
+          for (let page = 0; history && receipt && page < SEARCH_PAGES; page++) {
+            const answer = await sender.ask(installed, history(pair.conversation, thread, cursor),
+              response => receipt(response, bot, marker!, thread), confirm);
             if ("kind" in answer) break;
             if ("failed" in answer) {
               if (answer.failed === "unavailable" || answer.failed === "rate_limited") break;
@@ -407,17 +416,18 @@ export function chatTargets(chat: ChatTargetServices) {
           if (!(error instanceof RetryLater) && !(isWorkspaceError(error) && ["unavailable", "rate_limited"].includes(error.code))) throw error;
           if (error instanceof RetryLater && task.attempts < task.maxAttempts) throw error;
         }
-        // Slack may index the accepted post after the first read. Retries only look for its original marker.
-        if (!result.sent && task.attempts < task.maxAttempts) throw new RetryLater("Waiting for the paired post receipt.", 1000);
+        // A provider may index the original marker later, or accept the same key again inside its deduplication window.
+        const canRetry = lookup.history && lookup.receipt || lookup.deduplicationMs && (!interrupted || retryConfirmed);
+        if (!result.sent && canRetry && task.attempts < task.maxAttempts) throw new RetryLater("Waiting for the paired post receipt.", 1000);
       }
       if (!result.sent && result.why === "rate_limited") {
-        if (delivery) await saveCheckpoint({});
+        if (delivery && !interrupted) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
       }
       const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
       let accepted: PairReceipt | undefined;
       if (result.sent && pair && review?.rule) {
-        if (!result.remote || !/^\d{1,12}\.\d{6}$/.test(result.remote)) return finish(failure("unknown"));
+        if (!result.remote || !pairedApi?.acceptsMessage(result.remote)) return finish(failure("unknown"));
         accepted = { ids: { installation: pair.installation, conversation: pair.conversation, rule: review.rule.id,
           outside: result.remote, native: review.message } };
       }
@@ -597,7 +607,7 @@ export function chatTargets(chat: ChatTargetServices) {
     const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
     if (!role || role === "guest") return;
     const target = await targets.get(context.workspace, id);
-    if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
+    if (!target || !platforms.get(target.platform)?.conversations?.pairedText || target.connection !== "app" || !target.installation || !target.conversation ||
         routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
     const connection = await repository.installation(context.workspace, target.installation);
     if (!connection?.privateChannelMessages || expectedRevision !== undefined && connection.updatedAt !== expectedRevision || connection.state !== "active" || connection.platform !== target.platform) return;
@@ -618,9 +628,9 @@ export function chatTargets(chat: ChatTargetServices) {
     async revisePrivate(context, id, route, address, revision, authorizeSource) {
       const channel = address.conversation;
       const installation = await repository.installation(context.workspace, address.installation);
-      const api = platforms.get("slack")?.conversations?.pairedText;
+      const api = installation && platforms.get(installation.platform)?.conversations?.pairedText;
       if (!installation || !api || !installation.privateChannelMessages || !installation.privateChannelSince ||
-          revision.at <= installation.privateChannelSince || installation.platform !== "slack" || installation.state !== "active") return;
+          revision.at <= installation.privateChannelSince || installation.state !== "active") return;
       const remote = await repository.pairByNative(installation.id, channel, revision.rule, revision.native);
       if (!remote) return;
       const confirm = async () => {
@@ -647,8 +657,8 @@ export function chatTargets(chat: ChatTargetServices) {
     async privateChannel(context, id, route, authorizeSource, post) {
       const selection = () => privateSelection(context, id, route, post?.installationRevision);
       const chosen = await selection();
-      const connector = platforms.get("slack")?.conversations;
-      if (!chosen || !connector?.privateSpeaker) return;
+      const connector = chosen && platforms.get(chosen.connection.platform)?.conversations;
+      if (!chosen || !connector || !(connector.privateSpeaker || connector.privateRosterNames)) return;
       const { connection, conversation } = chosen;
       async function authorize() {
         await authorizeSource();
@@ -657,24 +667,33 @@ export function chatTargets(chat: ChatTargetServices) {
           throw new WorkspaceError("forbidden", "The private channel is no longer authorized.");
       }
       async function sameChannel() {
-        const info = await sender.ask(connection, connector!.describe(conversation), connector!.described, authorize);
-        return !("failed" in info || "kind" in info) && info.workspace === connection.installation && info.privateChannel === conversation;
+        const info = await sender.ask(connection, connector!.describe(conversation), response => connector!.described(response, conversation), authorize);
+        return !("failed" in info || "kind" in info) && info.privateChannel === conversation &&
+          (info.privateTenant ? info.privateTenant === connection.tenant : info.workspace !== undefined && inAppWorkspace(connector!, connection, info.workspace));
       }
       if (!await sameChannel()) return;
       const address = { installation: connection.id, conversation };
       if (post?.speaker === undefined) { await authorize(); return address; }
       const { speaker, text } = post;
-      const people = connector.privateSpeaker, roster = connector.members;
-      if (!roster) return;
-      const references = people.personReferences?.(text) ?? [];
+      const people = connector.privateSpeaker, roster = connector.members, access = connector.mentionAccess;
+      if (!roster && !access) return;
+      const references = people?.personReferences?.(text) ?? [];
       const requested = new Set([speaker, ...references.map(ref => ref.user)]);
       const visiblePeople = async () => {
-        const visible = new Set<string>(), visited = new Set<string>();
+        const visible = new Map<string, string>(), visited = new Set<string>();
+        if (!roster && access) {
+          for (const user of requested) {
+            const membership = await sender.ask(connection, access.member(conversation, user), access.checked, authorize);
+            if (!("failed" in membership || "kind" in membership) && membership.visible) visible.set(user, "");
+          }
+          return visible;
+        }
         let cursor: string | undefined;
         do {
-          const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+          const page = await sender.ask(connection, roster!.list(conversation, cursor), roster!.read, authorize);
           if ("kind" in page || "failed" in page) return;
-          for (const user of page.members) if (requested.has(user)) visible.add(user);
+          for (const user of page.members) if (requested.has(user)) visible.set(user, "");
+          for (const person of page.people ?? []) if (requested.has(person.id)) visible.set(person.id, person.name);
           if (!page.next || visible.size === requested.size) return visible;
           if (page.next.length > 2000 || visited.has(page.next)) return;
           visited.add(page.next);
@@ -683,8 +702,8 @@ export function chatTargets(chat: ChatTargetServices) {
       };
       const visible = await visiblePeople();
       if (!visible?.has(speaker)) return;
-      const names = new Map<string, string>();
-      for (const user of visible) {
+      const names = new Map(visible);
+      if (people) for (const user of visible.keys()) {
         const profile = await sender.ask(connection, people.get(user), response => people.read(response, user, connection.installation), authorize);
         if (!("failed" in profile) && !("kind" in profile)) names.set(user, profile.name);
       }
@@ -692,7 +711,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!name) return;
       // Membership may change during profile lookup. Recheck before putting a name in the message.
       const current = await visiblePeople();
-      if (!current?.has(speaker) || !await sameChannel()) return;
+      if (!current?.has(speaker) || connector.privateRosterNames && current.get(speaker) !== name || !await sameChannel()) return;
       await authorize();
       if (!references.length) return { ...address, name, text };
       const hidden = "@\u2026";

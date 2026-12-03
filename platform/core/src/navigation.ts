@@ -5,7 +5,12 @@
  */
 
 /** Stable workspace locations used by an app and by a person entering it from another organization. */
-export const conversationRoute = (id: string) => `/chat/c/${encodeURIComponent(id)}`;
+export function conversationRoute(id: string, thread?: string, message?: string) {
+  const path = ["/chat/c", encodeURIComponent(id)];
+  if (thread) path.push("t", encodeURIComponent(thread));
+  if (message) path.push("m", encodeURIComponent(message));
+  return path.join("/");
+}
 export const documentRoute = (id: string) => `/file/${encodeURIComponent(id)}`;
 
 /** The catalog uses the original opaque id. An old link may contain a literal percent sign. */

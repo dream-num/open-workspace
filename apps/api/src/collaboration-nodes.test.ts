@@ -173,6 +173,9 @@ test("CL-01: two collab machines share session tickets, three people edit one sh
   const data = mkdtempSync(join(tmpdir(), "workspace-collab-nodes-"));
   t.after(() => rmSync(data, { recursive: true, force: true }));
   const variables = { WORKSPACE_DATA: data, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(), WORKSPACE_MODULES: MODULES, ...WORKER };
+  // accountsServer reads its supplied environment. A licensed qualification must reach both real SDK endpoints.
+  const issued = process.env.UNIVER_LICENSE || process.env.UNIVER_LICENSE_KEY ? { UNIVER_LICENSE: process.env.UNIVER_LICENSE ?? "", UNIVER_LICENSE_KEY: process.env.UNIVER_LICENSE_KEY ?? "" } : {};
+  Object.assign(variables, issued);
   const network = createBusNetwork();
   const first = await accountsServer(t, variables, undefined, { bus: network.connect() });
   const second = await accountsServer(t, variables, undefined, { bus: network.connect() });
@@ -187,6 +190,7 @@ test("CL-01: two collab machines share session tickets, three people edit one sh
   assert.equal(state.status, 200, JSON.stringify(state.body));
   assert.equal((await second.capability("exchange.collaboration.get", {}, ada)).status, 403, "an organization's owner does not administer the deployment");
   const several = state.body.mode === "several";
+  if (issued.UNIVER_LICENSE || issued.UNIVER_LICENSE_KEY) assert.equal(several, true, "the supplied qualification license must enable SDK pub/sub on both machines");
   assert.ok(several || state.body.mode === "refused", JSON.stringify(state.body));
   const notes = await first.server.notes();
   assert.equal(notes.some((note) => note.includes("needs a Univer license for several nodes") && note.includes("open-workspace license set")), !several);

@@ -6,11 +6,14 @@ import { labelPassages, speakerChanges, speakerTurns } from "./diarization.ts";
 
 const rate = 16_000;
 export const model = "sherpa-whisper-tiny.en";
-export type WhisperVariant = "tiny" | "tiny.en";
+const variants = ["tiny.en", "tiny", "base"] as const;
+export type WhisperVariant = (typeof variants)[number];
 
 export async function installedWhisper(directory: string): Promise<WhisperVariant> {
   const files = await readdir(directory);
-  return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
+  const variant = variants.find(name => files.includes(name + "-encoder.int8.onnx"));
+  if (!variant) throw new Error("The model directory needs a supported Whisper encoder.");
+  return variant;
 }
 
 export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string; marks?: ("overlap" | "uncertainSpeaker")[] }
@@ -79,7 +82,7 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
       let begin = at, last = end;
       while (begin < last && Math.abs(samples[begin]) <= 1 / 32768) begin++;
       while (last > begin && Math.abs(samples[last - 1]) <= 1 / 32768) last--;
-      if (variant === "tiny" && !hint) {
+      if (variant !== "tiny.en" && !hint) {
         // Whisper detects one language per decode. At a sustained pause, detect the next turn independently.
         let quiet = 0;
         for (let i = begin; i < last; i++) {
@@ -90,7 +93,7 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
       at = end;
       if (begin >= last) continue;
       const stream = engine.createStream();
-      if (hint && variant === "tiny") stream.setOption("language", hint);
+      if (hint && variant !== "tiny.en") stream.setOption("language", hint);
       stream.acceptWaveform({ sampleRate: rate, samples: samples.subarray(begin, last) });
       const result = await engine.decodeAsync(stream);
       const text = result.text.trim();
@@ -101,7 +104,7 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
         const start = result.segment_timestamps[i];
         const stop = Math.min((last - begin) / rate, start + result.segment_durations[i]);
         if (label.trim() && Number.isFinite(start) && Number.isFinite(stop) && start >= 0 && stop > start) {
-          segments.push({ start: begin / rate + start, end: begin / rate + stop, text: label.trim(), ...(variant === "tiny" && { language }) });
+          segments.push({ start: begin / rate + start, end: begin / rate + stop, text: label.trim(), ...(variant !== "tiny.en" && { language }) });
         }
       }
     }

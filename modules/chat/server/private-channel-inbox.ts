@@ -31,6 +31,23 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
   }
 
   return {
+    async mayRefresh(workspace, address, grant, original, native) {
+      if (original.change || !native.startsWith("bridge-")) return false;
+      const select = () => active(workspace, address, original.sentAt);
+      const selected = await select();
+      if (!selected || selected.row.rule.id !== grant.rule || selected.row.version !== grant.version) return false;
+      const confirm = async () => {
+        const live = await select();
+        const copy = await chat.repository.message(workspace, native);
+        if (!live || live.row.rule.id !== grant.rule || live.row.version !== grant.version || live.route !== selected.route ||
+            !copy || copy.conversation !== live.room.id || copy.removedAt || copy.sender !== "rule:" + grant.rule || copy.app?.platform !== original.speaker.platform)
+          throw new WorkspaceError("forbidden", "The original private message can no longer be refreshed.");
+      };
+      await confirm();
+      const place = await forward.targets()?.privateChannel?.(selected.context, selected.target.id, selected.route, confirm,
+        { installationRevision: grant.installationRevision, speaker: original.speaker.user, text: "", textLimit: MESSAGE_LIMIT });
+      return place?.installation === address.installation && place.conversation === address.conversation && Boolean(place.name);
+    },
     async consentSince(row) {
       if (!row.incoming) return;
       const live = await active(row.workspace, row.incoming, Infinity);
@@ -49,20 +66,25 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       const selected = await active(workspace, address, message.sentAt);
       if (!selected || selected.row.rule.id !== binding.rule || selected.row.version !== binding.version) return;
       const { row, room, target, route } = selected;
+      const { platform, platformName } = binding;
       const privateChannel = forward.targets()?.privateChannel;
       if (!privateChannel) return;
       const messageId = (outside: string) => "bridge-" + createHash("sha256").update(JSON.stringify([workspace, address.installation, address.conversation, outside])).digest("hex");
       const id = messageId(message.message);
-      // Separate Slack posts start separate event chains. Retries of the same original keep their identity.
+      // Separate Outside posts start separate event chains. Retries of the same original keep their identity.
       const requestId = message.change ? id + ":" + message.change + ":" + message.sequence : id;
       const context = { ...selected.context, requestId, correlationId: requestId };
       async function parent() {
         if (!message.thread) return;
         const found = await chat.repository.message(workspace, nativeRoot ?? messageId(message.thread));
-        if (!found || found.conversation !== room.id || found.removedAt || found.thread || found.notice) return;
-        // An older incoming root may predate the pair table. Only this rule's genuine Slack projection can supply it.
-        if (!nativeRoot && (found.sender !== "rule:" + row.rule.id || found.app?.platform !== "slack")) return;
-        return found.eventId;
+        if (!found || found.conversation !== room.id || found.removedAt || found.notice) return;
+        // An older incoming root may predate the pair table. Only this rule's original bridge projection can supply it.
+        if (!nativeRoot && (found.sender !== "rule:" + row.rule.id || found.app?.platform !== platform)) return;
+        if (!found.thread) return found.eventId;
+        // A platform may reply to another reply. Only an exact mapped parent can select its native thread.
+        if (!nativeRoot) return;
+        const root = await chat.repository.message(workspace, found.thread);
+        if (root?.conversation === room.id && !root.removedAt && !root.notice && !root.thread) return root.eventId;
       }
       const root = message.change ? undefined : await parent();
       if (!message.change && message.thread && !root) return;
@@ -85,7 +107,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       try {
         const original = message.change && nativeRoot === id ? await chat.repository.message(workspace, id) : undefined;
         if (message.change && (!original || original.conversation !== room.id || original.sender !== connector ||
-            original.app?.platform !== "slack" || original.removedAt)) return;
+            original.app?.platform !== platform || original.removedAt)) return;
         if (message.change === "remove" && original) {
           const recheck = async () => {
             const found = await privateChannel(context, target.id, route, authorize, { installationRevision });
@@ -101,7 +123,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
         const shown = await display();
         if (shown.text.length > MESSAGE_LIMIT) return;
         const draft = { id, ...(root && { root }), text: shown.text, mentions: [], everyone: false, files: [],
-          app: { connector, requester: row.rule.createdBy, name: shown.name + " (Slack)", platform: "slack" as const,
+          app: { connector, requester: row.rule.createdBy, name: shown.name + " (" + platformName + ")", platform,
             ...(message.change === "edit" && { sequence: message.sequence }) } };
         const recheck = async () => {
           const current = await display();
@@ -113,14 +135,14 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
           const receipt = await provider.edit(workspace, room.room!, connector, original.eventId, draft, transaction, recheck);
           const edit = (await provider.read(workspace, room.room!, [receipt.eventId])).get(receipt.eventId);
           if (edit?.type !== "edit" || edit.target !== original.eventId || edit.message.app?.connector !== connector ||
-              edit.message.app.sequence !== message.sequence || edit.message.app.platform !== "slack")
+              edit.message.app.sequence !== message.sequence || edit.message.app.platform !== platform)
             throw new WorkspaceError("conflict", "The private channel edit does not match its receipt.");
           await chat.projectSent(context, room, edit);
           await trackAppEdit(chat.repository, workspace, id, transaction, false);
           return;
         }
         const sent = await provider.send(workspace, room.room!, connector, draft, id, recheck);
-        if (sent.message.id !== id || sent.message.root !== root || sent.message.app?.platform !== "slack" || sent.message.app.connector !== "rule:" + row.rule.id) {
+        if (sent.message.id !== id || sent.message.root !== root || sent.message.app?.platform !== platform || sent.message.app.connector !== "rule:" + row.rule.id) {
           throw new WorkspaceError("conflict", "The private channel delivery does not match its original receipt.");
         }
         await chat.projectSent(context, room, sent);

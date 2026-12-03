@@ -20,6 +20,16 @@ You can install and run the workspace without a model.
 
 Shared storage works on a single server. Several servers sharing one workspace still require collaboration across servers.
 
+## Public HTTPS and private device enrollment
+
+In **Admin › Account › HTTPS and device trust**, a deployment administrator can request a certificate for one public domain on a single-machine installation with an accounts-based API and collaboration service on `127.0.0.1`. Choose a separate public TCP port, the ACME account email and DNS provider. Cloudflare uses a zone-scoped token with DNS Edit and Zone Read. AliDNS uses an access key ID and secret authorized for the relevant zone. Saving seals the credential on this installation. A different domain, provider or account requires a new credential. After first production issuance, the panel indicates when to restart the workspace service so its sign-in origin, MCP address and live updates use the confirmed public URL. Register the new callback with any external identity provider first. A subsequent host-level override takes precedence. Point the domain and the external port mapping at this host, and allow that TCP port through the firewall. The Calls page reports the signed media node's actual UDP/TCP ports.
+
+**Test DNS challenge** uses Let's Encrypt staging. **Issue or renew certificate** confirms the domain and public port before using production and enabling the public listener. The page shows the result, served leaf fingerprint and expiry. While a production certificate is active, the host checks for renewal twice a day and within 30 days of expiry. A failed challenge, chain or replacement leaves the previous valid listener and bundle available. **Disable public HTTPS** closes the managed listener, stops renewal and forgets the saved DNS provider credential. A cluster gateway can continue to use its host-managed `WORKSPACE_GATEWAY_TLS_CERT` and `WORKSPACE_GATEWAY_TLS_KEY`.
+
+The optional [lego v4.32.0 client](https://github.com/go-acme/lego/releases/tag/v4.32.0) is MIT-licensed. On first use the host downloads the pinned release for Windows, Linux or macOS on x64 or ARM64, verifies its SHA-256 and extracts the executable and license using the host's tar utility. The Linux x64 compressed archive is 19,895,185 bytes. Staging and production accounts and keys are separate. The application retains sanitized outcomes and never displays the provider credential. [Cloudflare credential requirements](https://go-acme.github.io/lego/dns/cloudflare/) and [AliDNS credential requirements](https://go-acme.github.io/lego/dns/alidns/) describe provider setup.
+
+For a privately enrolled installation, select **Private device enrollment** on the same page. Choose the public certificate or Apple profile. **Create enrollment QR code** issues one download on the enrolled private IPv4 address for five minutes. Generating another code cancels the previous one. On the receiving device compare the displayed SHA-256 fingerprint with the downloaded public root, then complete its normal OS trust flow. The native installer prepares the private IP and its restricted issuer as described below.
+
 ## HTTPS on a private IPv4 address
 
 Use the address assigned to this machine on the local network. The following example uses a separate installation data directory. Choose the same directory for every command.
@@ -96,6 +106,13 @@ The default, `WORKSPACE_STORAGE=local`, keeps file bytes in the data directory. 
 | `WORKSPACE_S3_ACCESS_KEY_ID`, `WORKSPACE_S3_SECRET_ACCESS_KEY` | A pair, supplied together through the deployment's secrets. Omit both to use the AWS SDK's credential providers |
 
 Drive and SDK file bytes use the selected store with either database. SQLite keeps sheet blocks in `collaboration.sqlite`. A fresh PostgreSQL collaboration database on S3 stores sheet blocks in the bucket and records their keys in PostgreSQL. A PostgreSQL database already using the SDK's original document tables keeps its blocks there, and reports this at startup. Keep using the same bucket and prefix for a database that references objects.
+
+## Configure an Office multi-node license
+
+In **Admin › Apps › Office import and export**, a deployment administrator chooses the JSON file issued by Univer containing `license` and `licenseKey`, then selects **Verify and save license**. The installed SDK checks the pair and node entitlement. The deployment keeps the pair encrypted. A failed check leaves the current generation available. The same JSON is accepted by `open-workspace license set --file FILE` for a host-managed installation. Explicit host environment variables and the CLI file take precedence over the Admin setting.
+
+Restart the Office processes one machine at a time. Select **Refresh node reports** to read each reachable machine's current source and SDK mode. **Shared through the bus** requires a shared bus and multi-node entitlement. **Limited to one node** means the SDK refused pub/sub. A silent machine has unknown status. Run `node --test --test-concurrency=1 apps/api/src/office-license.test.ts apps/api/src/collaboration-nodes.test.ts` with `UNIVER_LICENSE` and `UNIVER_LICENSE_KEY` supplied privately in the test environment to qualify the paid upload, second machine, shared sessions and live changes. The bundled development license covers the single-node refusal and recovery path.
+
 
 ## Settings
 

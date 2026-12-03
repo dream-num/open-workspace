@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { importAddressPattern, importOwnerPattern, type MailImportView, type ImportSourceServer, type PersonalMailImport, type PrivateImportLogin } from "@open-workspace/core/mail-import";
+import { importAddressPattern, importImapProvider, importOwnerPattern, type MailImportView, type ImportImapProvider, type ImportSourceServer, type PersonalMailImport, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -23,8 +23,8 @@ function authorize(context: ExecutionContext, write: boolean) {
     throw new WorkspaceError("forbidden", "Only an authorized administrator of this organization may manage its imports.");
   }
 }
-function view({ id, source, target, sourceServer, revision, state, task, reason, pending, folders, failures }: MailImportRecord): MailImportView {
-  return { id, source, target, ...(sourceServer && { privateSource: true as const }), revision, state, ...(task && { task }), ...(pending && { pending }), ...(reason && { reason }), folders, failures };
+function view({ id, source, target, sourceServer, imapProvider, revision, state, task, reason, pending, folders, failures }: MailImportRecord): MailImportView {
+  return { id, source, target, ...(sourceServer && { privateSource: true as const }), ...(imapProvider && { imapProvider }), revision, state, ...(task && { task }), ...(pending && { pending }), ...(reason && { reason }), folders, failures };
 }
 
 export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications, memberships?: Memberships,
@@ -144,7 +144,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     },
   });
 
-  async function create(context: ExecutionContext, input: { id: string; sourceOwner: string; source: string; target: string; sourceServer?: ImportSourceServer }, personal = false) {
+  async function create(context: ExecutionContext, input: { id: string; sourceOwner: string; source: string; target: string; sourceServer?: ImportSourceServer; imapProvider?: ImportImapProvider }, personal = false) {
     if (personal) person(context, true); else authorize(context, true);
     if (!uuid.test(input.id)) throw new WorkspaceError("invalid_input", "Supply a UUID for the import.");
     const source = input.source.trim().toLowerCase(), target = input.target.trim().toLowerCase();
@@ -152,11 +152,14 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       throw new WorkspaceError("invalid_input", "Supply two complete mailbox addresses and a valid source owner.");
     }
     const sourceServer = input.sourceServer && { ...input.sourceServer, host: input.sourceServer.host.trim().toLowerCase() };
+    if (input.imapProvider && (!sourceServer || importImapProvider(sourceServer) !== input.imapProvider)) {
+      throw new WorkspaceError("invalid_input", "Select the documented TLS endpoint for this mail service.");
+    }
     if (sourceServer && !await isMember(context.workspace, input.sourceOwner)) {
       throw new WorkspaceError("not_found", "Select a current member whose source address is being migrated.");
     }
     const item: MailImportRecord = { id: input.id, workspace: context.workspace, sourceOwner: input.sourceOwner, source, target,
-      archive: randomUUID(), createdBy: context.actor.id, revision: 0, ...(personal && { personal: true }), ...(sourceServer && { sourceServer }), state: sourceServer ? "awaiting_source" : "ready", folders: [], failures: [] };
+      archive: randomUUID(), createdBy: context.actor.id, revision: 0, ...(personal && { personal: true }), ...(sourceServer && { sourceServer }), ...(input.imapProvider && { imapProvider: input.imapProvider }), state: sourceServer ? "awaiting_source" : "ready", folders: [], failures: [] };
     if (personal) await requireTarget(item);
     const previous = await repository.importRecord(context.workspace, input.id);
     if (!previous) {
@@ -170,7 +173,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       if (added) return view(item);
     }
     const existing = previous ?? await record(context.workspace, input.id);
-    if (Boolean(existing.personal) !== personal || existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target || existing.sourceServer?.host !== sourceServer?.host || existing.sourceServer?.port !== sourceServer?.port || existing.sourceServer?.security !== sourceServer?.security) throw conflict();
+    if (Boolean(existing.personal) !== personal || existing.imapProvider !== input.imapProvider || existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target || existing.sourceServer?.host !== sourceServer?.host || existing.sourceServer?.port !== sourceServer?.port || existing.sourceServer?.security !== sourceServer?.security) throw conflict();
     return view(existing);
   }
   async function privateLogin(context: ExecutionContext, input: PrivateImportLogin, personal = false) {
@@ -184,6 +187,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       await requireTarget(item);
     }
     if (!item.sourceServer || item.pending || !["awaiting_source", "failed", "ready"].includes(item.state)) throw conflict();
+    if (item.imapProvider && input.authentication !== "oauth") throw new WorkspaceError("invalid_input", "Provide a delegated IMAP access token for the selected mail service.");
     if (item.revision === input.revision + 1 && item.state === "ready") {
       if (!item.sourceVersion) throw conflict();
       await worker.privateLogin(item, context, input, item.sourceVersion, true);

@@ -567,7 +567,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
         </Popover>
         <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
-          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t("chat.spaceQuestion", { name: agent.name })}</button>)}
+          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
@@ -620,7 +620,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>
-      <SpaceQuestion key={agent.id} conversation={id} agent={agent} files={catalog} close={() => askRoute()}/>)}
+      <SpaceQuestion key={agent.id} conversation={id} agent={agent} includeMessages={view.settings.agentMessageAnswers === true} files={catalog} close={() => askRoute()}/>)}
     {ask && !view.mentionableOrganizationAgents?.some(agent => agent.id === ask) && <Dialog title={t("chat.spaceQuestion.unavailable")} onClose={() => askRoute()}>
       <div className="dialog-actions"><button type="button" className="text-button" onClick={() => askRoute()}>{t("chat.close")}</button></div>
     </Dialog>}

@@ -167,9 +167,9 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
       <RuleRows rows={rows} manager={manager} reload={reload}/>
       {manager && <><RecipientPicker label={t("chat.rules.target")} placeholder={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
         onPick={person => { setIncoming(false); choose({ person, operation: messageId() }); }} onRemove={() => { setIncoming(false); choose(undefined); }}/>
-        {selection?.person.target?.platform === "slack" && selection.person.target.connection === "app" &&
+        {selection?.person.target?.privatePairing && selection.person.target.connection === "app" &&
           <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => setIncoming(event.currentTarget.checked)}/>
-            {t("chat.rules.receivePrivateText")}</label>}
+            {t("chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
         {selection && <section aria-label={t("chat.rules.preview")}>
           <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>

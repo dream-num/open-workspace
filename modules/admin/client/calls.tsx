@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import { RelaySettings } from "./call-relays";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -29,6 +31,7 @@ function CheckName({ id }: { id: string }) {
 /** Apps › Calls. */
 export default function Calls() {
   const t = useT();
+  const deployment = useSession()?.principal?.scopes.includes("admin");
   const [report, setReport] = useState<Report>();
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,6 +48,7 @@ export default function Calls() {
     <p className="ad-lead">{t("admin.calls.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!report && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {deployment && <RelaySettings onSaved={() => void load()}/>}
     {report && <>
       <section className="ad-section" aria-labelledby="calls-provider">
         <h2 id="calls-provider">{t("admin.calls.provider")}</h2>

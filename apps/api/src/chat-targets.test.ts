@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { homeserver, MATRIX_KEY } from "./chat-matrix.testing.ts";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import * as lark from "@open-workspace/connector-feishu/testing";
 import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { routes } from "@open-workspace/core/api";
 import { chatPlatformCapabilities as installations, chatPlatformEvents, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
@@ -37,24 +37,10 @@ interface ForwardReceipt { deliveries: { state: string; task?: string; message?:
  * record or log line. What a person sees is in tests/chat-targets.spec.ts.
  */
 
-const MATRIX_KEY = "chat-targets-test-key";
 const SIGNING = "test-only-feishu-signing";
 const BOT_TOKEN = "test-only-slack-bot-token";
-const support = (file: string) => fileURLToPath(new URL(`../../../tests/support/${file}`, import.meta.url));
 /** What must never leave: the secret part of each webhook's address, and the secrets kept beside them. */
 const secretParts = ["testwebhooktoken0001", "test-signature", "token=test-token", "test-webhook-token", "00000000-0000-4000-8000-000000000001", SIGNING, BOT_TOKEN];
-
-async function homeserver(context: TestContext) {
-  const child = spawn(process.execPath, [support("matrix-homeserver.mjs")], {
-    env: { ...process.env, PORT: "0", MATRIX_JWT_KEY: MATRIX_KEY, MATRIX_JWT_ISSUER: "open-workspace", MATRIX_JWT_AUDIENCE: "open-workspace-chat", MATRIX_SERVER_NAME: "chat.test" },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  context.after(() => new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill(); }));
-  return new Promise<string>((resolve, reject) => {
-    child.stdout.on("data", (chunk: Buffer) => { const found = /(http:\/\/\S+)/.exec(chunk.toString()); if (found) resolve(found[1]); });
-    child.once("exit", (code) => reject(new Error(`The stand-in stopped with ${code}.`)));
-  });
-}
 
 /** Each platform as the tests need it: webhooks that accept, or answer that they were removed; Slack's Web API. */
 function platforms() {
@@ -240,6 +226,130 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  for (const platform of ["feishu", "lark"] as const) {
+    test(`${engine}: ${platform} private group posts, replies, recalls and selected Flow cross the signed bridge once (BAT-10)`,
+      { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+      const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+      const matrix = await homeserver(t);
+      const group = "oc_abcdef", user = "ou_abcdef";
+      const host = platform === "feishu" ? "open.feishu.cn" : "open.larksuite.com";
+      let external = false, visible = true, loseAnswer = true;
+      const writes: { path: string; method: string; body: { uuid?: string; reply_in_thread?: boolean; content: string } }[] = [];
+      const receipts = new Map<string, string>();
+      const reads: string[] = [];
+      const answer = (body: object) => ({ status: 200, body: JSON.stringify({ code: 0, ...body }) });
+      const transport: GuardedOutsideTransport = async req => {
+        const url = new URL(req.url), path = url.pathname;
+        assert.equal(url.hostname, host);
+        if (path.endsWith("/tenant_access_token/internal")) return answer({ tenant_access_token: lark.tenantToken, expire: 7200 });
+        assert.equal(req.headers.authorization, "Bearer " + lark.tenantToken);
+        if (path.endsWith("/bot/v3/info")) return answer({ bot: { activate_status: 2, app_name: "Board", open_id: lark.botUserId } });
+        if (path.endsWith("/chats/" + group)) return answer({ data: { name: "Interview board", external, chat_type: "private", chat_mode: "group", tenant_key: lark.tenant } });
+        if (path.endsWith("/members")) return answer({ data: { has_more: false, items: visible ? [{ member_id_type: "open_id", member_id: user, name: "Lin" }] : [] } });
+        if (req.method === "GET" && path.includes("/im/v1/messages/")) {
+          const mid = path.split("/").at(-1)!;
+          assert.ok(["om_original", "om_child"].includes(mid), "only accepted human messages may be read");
+          reads.push(mid);
+          assert.equal(url.searchParams.get("user_id_type"), "open_id");
+          return answer({ data: { items: [{ message_id: mid, chat_id: group, msg_type: "text", updated: mid === "om_original", deleted: false,
+            sender: { sender_type: "user", id_type: "open_id", id: user, tenant_key: lark.tenant }, update_time: String(Date.now()),
+            body: { content: JSON.stringify({ text: "Review request, edited in the original group" }) } }] } });
+        }
+        const body = req.body ? JSON.parse(req.body) : {};
+        writes.push({ path, method: req.method, body });
+        if (req.method !== "POST") return answer({});
+        assert.equal(body.msg_type, "post");
+        assert.match(body.uuid, /^[0-9a-f-]{36}$/);
+        let id = receipts.get(body.uuid);
+        if (!id) { id = "om_copy" + (receipts.size + 1); receipts.set(body.uuid, id); }
+        if (loseAnswer) { loseAnswer = false; throw new Error("The response was interrupted after acceptance."); }
+        return answer({ data: { message_id: id } });
+      };
+      let events!: Events, tasks!: Tasks;
+      const registry: ServerModule = { manifest: { id: "privategroupfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS] },
+        start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; } };
+      const ws = await accountsServer(t, { WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,automation,feishu,privategroupfixture",
+        WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
+        ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+      }, [...installed, registry], { outsideTransport: transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+      const manager = await ws.person("pair-manager", "owner"), reader = await ws.person("member-one", "member"), outsider = await ws.person("non-member", "member");
+      const call = async (op: string, args: object, as = manager) => {
+        const result = await ws.capability(op, args, as);
+        assert.equal(result.status, 200, op + " " + JSON.stringify(result.body)); return result.body;
+      };
+      const flush = async () => { for (let pass = 0; pass < 4; pass++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); } };
+      const installedApp = await call(installations.create.id, { platform, appName: "Board" }), id = installedApp.installation.id;
+      const config = await call(installations.update.id, { id, credentials: { appId: lark.appId, appSecret: lark.appSecret, encryptKey: lark.encryptKey, verificationToken: lark.verificationToken } });
+      const callback = new URL(config.requestUrl).pathname;
+      const post = async (delivery: { rawBody: string; headers: unknown }) =>
+        (await ws.call("POST", callback, delivery.rawBody, { "content-type": "application/json", ...delivery.headers as Headers })).status;
+      assert.equal(await post(lark.challenge("ready")), 200);
+      const notify = async (event: object, eventId: string, type = "im.message.receive_v1", tenant = lark.tenant) =>
+        post(lark.signed(JSON.stringify({ schema: "2.0", header: { ...lark.mention.header, event_type: type, event_id: eventId, tenant_key: tenant }, event }), String(Math.floor(Date.now() / 1000))));
+      assert.equal(await notify({}, "before", "application.bot.menu_v6"), 200);
+      const target = await call(ops.create.id, { platform, connection: "app", installation: id, conversationId: group });
+      assert.equal(target.privatePairing, true);
+      const room = await call("chat.conversation.create", { kind: "space", name: "Board", people: ["member-one"] });
+      const selection = { conversation: room.id, receivePrivateText: true, recipient: { kind: "target", id: target.id }, operation: "board-pair" };
+      assert.equal((await ws.capability("chat.forwardrule.create", selection, manager)).status, 403);
+      const opt = await call(installations.update.id, { id, privateChannelMessages: true });
+      assert.ok(opt.manifest.scopes.tenant.includes("im:message.group_msg"));
+      external = true;
+      assert.equal((await ws.capability("chat.forwardrule.create", selection, manager)).status, 403);
+      external = false;
+      assert.equal((await ws.capability("chat.forwardrule.create", selection, reader)).status, 403);
+      const rule = (await call("chat.forwardrule.create", selection)).rule;
+      const inbox = (await call("chat.conversation.self", {}, reader)).id;
+      const flow = await call("automation.flow.create", { definition: {
+        document: { dsl: "1.0.0", namespace: "default", name: "private-board", version: "1.0.0", metadata: { chatMessage: { contains: "Review" } } },
+        schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id, sender: "rule:" + rule.id } } } } },
+        do: [{ notice: { call: "chat.message.send:2@default", with: { conversation: inbox, text: "Review requested" } } }],
+      } }, reader);
+      await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, reader);
+      const ordinary = (mid: string, text: string, thread?: string, extra: object = {}) => ({
+        sender: { sender_id: { open_id: user }, sender_type: "user", tenant_key: lark.tenant },
+        message: { chat_id: group, chat_type: "group", message_type: "text", message_id: mid, content: JSON.stringify({ text }), create_time: String(Date.now()), ...(thread && { root_id: thread }), ...extra },
+      });
+      const read = async (thread?: string) => (await call("chat.message.list", { conversation: room.id, ...(thread && { thread }) }, reader)).messages;
+      const incoming = ordinary("om_original", "Review request");
+      assert.equal(await notify(incoming, "wrong-tenant", undefined, "unrelated"), 403);
+      assert.equal(await notify(ordinary("om_child", "Early reply", "om_original"), "child"), 200);
+      assert.equal(await notify(incoming, "root"), 200);
+      assert.equal(await notify(incoming, "redelivered-root"), 200);
+      await flush();
+      assert.ok(reads.includes("om_original"));
+      const originals = (await read()).filter((m: { text: string }) => m.text === "Review request, edited in the original group");
+      assert.equal(originals.length, 1);
+      const original = originals[0];
+      assert.deepEqual(original.sender, { id: "rule:" + rule.id, kind: "app", platform, name: "Lin (" + (platform === "feishu" ? "Feishu" : "Lark") + ")" });
+      assert.deepEqual((await read(original.id)).map((m: { text: string }) => m.text), ["Early reply"]);
+      assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, outsider)).status, 404);
+      assert.equal((await call("chat.message.list", { conversation: inbox }, reader)).messages.filter((m: { text: string }) => m.text === "Review requested").length, 1);
+      assert.equal(writes.length, 0);
+      const sent = await call("chat.message.send", { conversation: room.id, thread: original.id, text: '<at user_id="all"></at> Local reply' }, reader);
+      const timeout = Date.now() + 12_000;
+      do { await flush(); if (writes.length < 2) await new Promise(resolve => setTimeout(resolve, 100)); }
+      while (writes.length < 2 && Date.now() < timeout);
+      assert.equal(receipts.size, 1);
+      assert.equal(writes.length, 2);
+      assert.ok(writes.every(write => write.path.endsWith("/messages/om_original/reply") && write.body.reply_in_thread === true && JSON.parse(write.body.content).zh_cn.content[0].every((node: { tag: string; text: string }) => node.tag === "text" && node.text.includes('<at user_id="all"></at> Local reply'))));
+      await call("chat.message.edit", { conversation: room.id, message: sent.id, text: "Edited here" }, reader);
+      await flush();
+      assert.equal(writes.at(-1)?.method, "PUT");
+      assert.ok(writes.at(-1)?.path.endsWith("/messages/om_copy1"));
+      await call("chat.message.remove", { conversation: room.id, message: sent.id }, reader);
+      await flush();
+      assert.equal(writes.at(-1)?.method, "DELETE");
+      await notify({ message_id: "om_original", chat_id: group, recall_time: String(Date.now()) }, "recall", "im.message.recalled_v1");
+      await flush();
+      assert.ok(!(await read()).some((m: { text: string }) => m.text.startsWith("Review request")));
+      visible = false;
+      await notify(ordinary("om_revoked", "Hidden"), "revoked");
+      await flush();
+      assert.ok(!(await read()).some((m: { text: string }) => m.text === "Hidden"));
+    });
+  }
   test(`${engine}: a signed ordinary Slack post enters its opted-in private space once and retains its original platform on forward (BRG-014, BRG-052)`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;

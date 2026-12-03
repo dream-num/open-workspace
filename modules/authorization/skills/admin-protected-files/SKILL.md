@@ -39,6 +39,16 @@ Two things to say before anything else. Protected content is refused to every pr
 
 Beside protection, an organization sets the lowest role a file's managers may allow for each thing, which files set lower are held to: `setting:authorization.minimum.collaborators_view` (seeing who has access), `setting:authorization.minimum.collaborators_invite` (adding people), `setting:authorization.minimum.copy`, `setting:authorization.minimum.take_out` (downloading, printing, exporting, making copies) and `setting:authorization.minimum.comment`, each `viewer`, `commenter`, `editor` or `manager`. `setting:authorization.shareWithMembers` says whether a file may be shared with every member at once. Raising a floor takes that ability from people who have it today: ask first.
 
+### What an agent may use where others hear or read
+
+An agent that speaks in a call or posts in a space uses a source only when every person present may read it, guests included; each source is asked about for each of them when the answer is given. A protected file is never such a source: a room is no approved browser. Three settings bound that check, each the organization's:
+
+- `setting:authorization.audienceCandidates`: the most sources one answer is checked for, 40 unless changed. Sources beyond it are not used.
+- `setting:authorization.audienceSeconds`: how long what was found for the people present is used again while nobody joins or leaves, 5 seconds unless changed. Set it to 0 to ask again every time; raising it lets access that was just taken away be used for that much longer.
+- `setting:authorization.audiencePeople`: the largest call or space checked person by person, 500 at most. With more people present the agent uses no source there. It can only be lowered.
+
+Change one with `capability:admin.setting.change`. None of them shows who could not read a source: nothing does.
+
 ## Outside the workspace
 
 - **Each person, at their own device**: a security key or a device lock (fingerprint, face, PIN) that the browser offers for WebAuthn. Without one a browser cannot ask.

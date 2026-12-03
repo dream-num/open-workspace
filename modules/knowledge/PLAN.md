@@ -34,6 +34,8 @@ Run **Knowledge search reference load** before a release. Its reference profile 
 
 # Graph and ontology acceptance
 
+The mixed-source check in [knowledge-products.test.ts](../../apps/api/src/knowledge-products.test.ts) sends eight serial signed-in HTTP requests over loopback for the same selective keyword. It verifies the contract paragraph, Chat message and mailbox passage IDs on every response. With one warm-up and seven measured reads, SQLite returned a median of 20.7 ms and maximum of 22.7 ms. PostgreSQL 15 returned a median of 48.4 ms and maximum of 63.7 ms. These measurements use one small synthetic mailbox and space, a single worker and local JMAP and Chat services. The ten-million-passage load profile above covers indexed Drive data. Large live calendars, mailboxes and transcript collections need separate measurements.
+
 KG2 is done by its scenarios, on SQLite and PostgreSQL, over HTTP and MCP.
 
 | Scenario | Held by |

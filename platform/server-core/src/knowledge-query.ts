@@ -33,18 +33,21 @@ export function searchCursor(context: ExecutionContext, type: string, input: Kno
     from: input.from ?? "", to: input.to ?? "", field: input.field ?? "", place: JSON.stringify(input.place ?? null) });
 }
 
-export function productMatches(input: KnowledgeSearchInput, hit: NativeKnowledgeHit) {
+export function productMatcher(input: KnowledgeSearchInput) {
   const person = input.person?.trim().toLowerCase();
-  if (person && !hit.people?.some(p => p.toLowerCase() === person)) return false;
-  if ((input.from !== undefined || input.to !== undefined) && (!hit.updatedAt || hit.updatedAt < (input.from ?? -Infinity) || hit.updatedAt >= (input.to ?? Infinity))) return false;
-  if (input.field && (hit.field ?? "body") !== input.field) return false;
-  const phrase = searchQuery(input.query), rules = searchRules(hit.language);
-  return !phrase.empty && !!phrase.match([{ field: hit.field ?? "body", original: hit.text, language: hit.language, terms: rules.terms(hit.text) }]);
+  const phrase = searchQuery(input.query);
+  return (hit: NativeKnowledgeHit) => {
+    if (person && !hit.people?.some(p => p.toLowerCase() === person)) return false;
+    if ((input.from !== undefined || input.to !== undefined) && (!hit.updatedAt || hit.updatedAt < (input.from ?? -Infinity) || hit.updatedAt >= (input.to ?? Infinity))) return false;
+    if (input.field && (hit.field ?? "body") !== input.field) return false;
+    return !phrase.empty && !!phrase.match([{ field: hit.field ?? "body", original: hit.text, language: hit.language, terms: searchRules(hit.language).terms(hit.text) }]);
+  };
 }
 
 /** Pages a product's own already-authorized listing, using a stable coordinate when an earlier result disappears. */
 export function productPage(context: ExecutionContext, type: string, input: KnowledgeSearchInput) {
   const order = searchCursor(context, type, input), limit = input.limit ?? 20;
+  const matches = productMatcher(input);
   const coordinate = (hit: NativeKnowledgeHit) => JSON.stringify([hit.resource.id, hit.key]);
   let after = "";
   if (input.cursor) {
@@ -57,7 +60,7 @@ export function productPage(context: ExecutionContext, type: string, input: Know
   function add(hits: Iterable<NativeKnowledgeHit>) {
     for (const hit of hits) {
       const position = coordinate(hit);
-      if (position <= after || (selected.length > limit && position >= selected[limit].position) || !productMatches(input, hit)) continue;
+      if (position <= after || (selected.length > limit && position >= selected[limit].position) || !matches(hit)) continue;
       const i = selected.findIndex(entry => entry.position >= position);
       if (i >= 0 && selected[i].position === position) continue;
       selected.splice(i === -1 ? selected.length : i, 0, { position, hit });
@@ -68,7 +71,7 @@ export function productPage(context: ExecutionContext, type: string, input: Know
     const hits = selected.slice(0, limit).map(entry => entry.hit);
     return { hits, ...(selected.length > limit && { nextCursor: encodeCursor(order, [selected[limit - 1].position]) }) };
   }
-  return { add, finish };
+  return { add, matches, finish };
 }
 
 /** Reconstruct exactly the same source fragment when a citation is opened, without storing private product text. */

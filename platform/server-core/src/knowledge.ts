@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchInput, KnowledgeSearchPage, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
@@ -26,9 +26,22 @@ export interface IndexedSource extends PassageSource {
   existing(workspace: string, after: string | undefined, limit: number): Promise<{ resources: ResourceRef[]; nextCursor?: string }>;
 }
 
+/** Native search keeps the source's own credentials, query semantics and authorization. */
+export interface NativeKnowledgeHit extends SourcePassage {
+  resource: ResourceRef;
+  revision: string;
+  updatedAt: number;
+}
+export interface NativeKnowledgeSource {
+  module: string;
+  search(context: ExecutionContext, input: KnowledgeSearchInput): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
+  get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
+}
+
 export type PassageProjection = (kind: string, snapshot: unknown) => SourcePassage[];
 export interface PassageSources {
   register(type: string, source: IndexedSource): void;
+  registerQuery(type: string, source: NativeKnowledgeSource): void;
   registerProjection(kinds: readonly string[], project: PassageProjection): void;
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
@@ -45,7 +58,8 @@ export interface SharedFileAccess {
 
 /** Knowledge requests fresh access before sending passages to a model and before returning its answer. */
 export interface SharedFileAnswers {
-  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal, persona?: AgentPersona): Promise<KnowledgeAnswer>;
+  search?(input: KnowledgeSearchInput, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>): Promise<KnowledgeSearchPage>;
+  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal, persona?: AgentPersona, options?: Omit<KnowledgeAnswerInput, "question">): Promise<KnowledgeAnswer>;
 }
 export const SHARED_FILE_ANSWERS = token<SharedFileAnswers>("knowledge.shared-file-answers", "answer from currently shared, readable files", "on-use");
 

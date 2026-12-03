@@ -318,6 +318,28 @@ export const knowledgeGraphCapabilities = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
+export interface KnowledgeContribution {
+  relation: string; role: "authorOf" | "owns" | "assignedTo" | "memberOf"; person: { id: string; name: string }; subject: string; source: KnowledgeSource; hidden?: boolean;
+}
+export interface KnowledgeContributions { enabled: boolean; entries: KnowledgeContribution[]; nextCursor?: string }
+const contribution = object({
+  relation: nonempty, role: { enum: ["authorOf", "owns", "assignedTo", "memberOf"] }, person: object({ id: nonempty, name: nonempty }), subject: nonempty,
+  source: sourceSchema, hidden: { type: "boolean" },
+}, ["relation", "role", "person", "subject", "source"]);
+const contributions = object({ enabled: { type: "boolean" }, entries: { type: "array", items: contribution }, nextCursor: nonempty }, ["enabled", "entries"]);
+export const knowledgeExpertiseCapabilities = {
+  search: { ...query, id: "knowledge.expertise.search", openWorld: true, acts: [{ act: "search", resource: "knowledge.source", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+    description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on or were assigned. Returns the original source and excludes contributions withdrawn by their owner.",
+    input: object({ query: { ...nonempty, maxLength: 2000 } }), output: contributions },
+  mine: { ...query, id: "knowledge.expertise.mine", openWorld: false, acts: [{ act: "read", resource: "knowledge.profile" }],
+    description: "Review your own currently readable evidence for knowledge expertise suggestions, including entries you have hidden.",
+    input: object({ cursor: nonempty }, []), output: contributions },
+  correct: { ...query, id: "knowledge.expertise.correct", kind: "command", effect: "write", openWorld: false, requires: { scopes: ["write"] },
+    channels: ["http", "mcp", "cli"], leftOut: { automation: "Each employee controls the evidence used to suggest their expertise." },
+    acts: [{ act: "edit", resource: "knowledge.profile" }], description: "Hide or restore one of your own contributions in expertise suggestions. Authorship and access to the original source stay with the owning product.",
+    input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
+} satisfies Record<string, CapabilityDefinition>;
+
 export const knowledgeEmbeddingUse = "knowledge.embedding";
 
 /** An administration target always uses the authenticated organization. */

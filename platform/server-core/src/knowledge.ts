@@ -5,7 +5,7 @@ import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, Pa
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
-export interface ExtractionPoint { kind: "Decision" | "ActionItem"; assignee?: { id: string; anchor?: PassageAnchor } }
+export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; assignee?: { id: string; anchor?: PassageAnchor } }
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {

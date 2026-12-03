@@ -52,6 +52,8 @@ export interface IndexQuery {
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
 export interface KnowledgeRepository {
+  hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
+  setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;
   publishedMappings(workspace: string, version?: number): Promise<{ version: number; mappings: OntologyMapping[] } | undefined>;
   writeMappings(workspace: string, expectedRevision: number, mappings: OntologyMapping[], publish: boolean,

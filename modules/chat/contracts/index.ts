@@ -290,6 +290,8 @@ export interface SpaceSettings {
   everyone: "members" | "managers";
   /** Allow the configured organization agent to cite messages that every current member can read. */
   agentMessageAnswers?: boolean;
+  /** Let the configured knowledge worker extract cited topics from this internal space's messages. */
+  knowledgeTopics?: boolean;
 }
 export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyone: "members" };
 
@@ -358,10 +360,7 @@ export interface ChatLink { conversation: string; thread?: string; message?: str
 
 /** The page's address of a conversation, a thread, or a message in either. */
 export function chatRoute(link: ChatLink) {
-  const parts = [conversationRoute(link.conversation)];
-  if (link.thread) parts.push("t", encodeURIComponent(link.thread));
-  if (link.message) parts.push("m", encodeURIComponent(link.message));
-  const path = parts.join("/");
+  const path = conversationRoute(link.conversation, link.thread, link.message);
   return link.ask ? path + "?" + new URLSearchParams({ ask: link.ask }) : path;
 }
 

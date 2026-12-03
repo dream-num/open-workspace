@@ -17,6 +17,7 @@ Needs: W5, W7, W14.
 1. The document types and the capability and event schemas in `contracts/`. File revisions, the document runner, capability checks and the new tables on both databases are implemented. The verifier checks the pinned DSL 1.0.0 schema. Migration 71 preserves W7 flows and pending deliveries on SQLite and PostgreSQL.
 2. The editor draws the stored definition, inserts steps at a chosen position and builds each form from the function schema.
 3. My flows, Activity, the panel and Admin use the same server operations as HTTP and MCP. The browser acceptance scenarios are in `tests/flows.spec.ts`.
+4. The [knowledge search scenario](../../apps/api/src/knowledge-flow-search.test.ts) publishes a catalogued `knowledge.search:1@default` step and runs it as an organization service account on both databases. The source file's sharing controls the citation returned on each run.
 
 ## X6: Outside connections
 

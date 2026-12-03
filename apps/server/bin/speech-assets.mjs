@@ -9,6 +9,7 @@ const execute = promisify(execFile);
 const models = {
   "tiny.en": "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd",
   tiny: "c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1",
+  base: "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
 };
 
 /** Copy and authenticate each upstream archive before extracting it, so the installation also works offline. */

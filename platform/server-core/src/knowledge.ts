@@ -38,11 +38,22 @@ export interface NativeKnowledgeSource {
   get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
 }
 
+/** A product whose committed content may advance before its Drive snapshot arrives. Drafts never enter this reader. */
+export interface CanonicalPassages {
+  /** A content-free event naming the committed file in data.id. */
+  events: readonly string[];
+  revisions(workspace: string, ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /** Read exactly the requested provider revision. A change under the read fails the attempt. */
+  read(resource: ResourceRef, revision: string): Promise<SourcePassage[]>;
+}
+
 export type PassageProjection = (kind: string, snapshot: unknown) => SourcePassage[];
 export interface PassageSources {
   register(type: string, source: IndexedSource): void;
   registerQuery(type: string, source: NativeKnowledgeSource): void;
-  registerProjection(kinds: readonly string[], project: PassageProjection): void;
+  registerProjection(kinds: readonly string[], project: PassageProjection, canonical?: CanonicalPassages): void;
+  canonical?(kind: string): CanonicalPassages | undefined;
+  projectionEvents?(): readonly string[];
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
 

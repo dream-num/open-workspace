@@ -77,8 +77,8 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
     async addSignIn(on, signIn) {
       await on.query("INSERT INTO mail_sign_ins (id, workspace_id, user_id, provider, verifier, redirect_uri, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", signInValues(signIn));
     },
-    async takeSignIn(on, id) {
-      const row = (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE id = $1 RETURNING *", [id])).rows[0];
+    async takeSignIn(on, id, workspace, user) {
+      const row = (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE id = $1 AND ($2::text IS NULL OR (workspace_id = $2 AND user_id = $3)) RETURNING *", [id, workspace ?? null, user ?? null])).rows[0];
       return row && signInRow(row);
     },
     expiredSignIns: async (on, before) => (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE expires_at < $1 RETURNING *", [before])).rows.map(signInRow),

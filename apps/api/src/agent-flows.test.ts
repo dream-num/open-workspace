@@ -322,12 +322,13 @@ copilotScenario("WAT-16: Ada posts the same numbers to a space three Fridays run
   // What the agent saw on the two weeks before: the same post, on the same weekday as today, at the same time.
   const key = repeatKey("chat.message.created", numbers, text);
   const at = Date.now();
-  let repeats = noteRepeat([], { key, type: "chat.message.created", at: at - 14 * DAY, timeZone: "UTC" }).repeats;
-  repeats = noteRepeat(repeats, { key, type: "chat.message.created", at: at - 7 * DAY, timeZone: "UTC" }).repeats;
-  const current = await database.copilot.work("default", "ada");
-  const kept = current ? await database.copilot.putWork({ ...current, repeats, version: current.version + 1 }, current.version)
-    : await database.copilot.putWork({ workspace: "default", person: "ada", day: "", calls: 0, repeats, version: 1 }, 0);
-  assert.ok(kept);
+  await until(async () => {
+    // The embedded scheduler can record its next wake between reading this row and saving the fixture.
+    const current = await database.copilot.work("default", "ada") ?? { workspace: "default", person: "ada", day: "", calls: 0, version: 0 };
+    let repeats = noteRepeat(current.repeats ?? [], { key, type: "chat.message.created", at: at - 14 * DAY, timeZone: "UTC" }).repeats;
+    repeats = noteRepeat(repeats, { key, type: "chat.message.created", at: at - 7 * DAY, timeZone: "UTC" }).repeats;
+    return database.copilot.putWork({ ...current, repeats, version: current.version + 1 }, current.version);
+  }, Boolean, "the two earlier weekly posts were recorded");
 
   await ok("chat.message.send", { conversation: numbers, text }, ada);
   const proposals = () => ok<Asked[]>("workspace.request.list", { role: "decider" }, ada);

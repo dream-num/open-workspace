@@ -191,7 +191,12 @@ export const mappedKnowledgeFields = ["id", "type", "name", "principal", "resour
 export interface OntologyMapping {
   id: string; kind: "type" | "relation"; source: string; description: string;
   fields?: { name: string; source: typeof mappedKnowledgeFields[number] }[];
+  /** An optional exact source topic for a narrow organization type. */
+  topic?: string;
 }
+export const ontologySuggestionSetting = "knowledge.suggestOntologyTypes";
+export interface TopicSuggestion { label: string; count: number; evidence: KnowledgeSource[] }
+export interface TopicSuggestions { enabled: boolean; suggestions: TopicSuggestion[]; nextAfter?: string }
 export interface OntologyMappingState { revision: number; published: number; mappings: OntologyMapping[]; versions: number[] }
 export interface OntologyMappingInput {
   expectedWorkspace: string; expectedRevision: number; action: "draft" | "publish" | "restore";
@@ -243,7 +248,7 @@ const relationTypeSchema = object({
 const mappingField = object({ name: { ...nonempty, pattern: "^[a-z][a-zA-Z0-9]{0,47}$" }, source: { enum: mappedKnowledgeFields } });
 const mappingSchema = object({
   id: { ...nonempty, pattern: "^org\\.[A-Za-z][A-Za-z0-9]{0,47}$" }, kind: { enum: ["type", "relation"] }, source: { ...nonempty, maxLength: 120 },
-  description: { ...nonempty, maxLength: 400 }, fields: { type: "array", maxItems: 16, items: mappingField },
+  description: { ...nonempty, maxLength: 400 }, topic: { ...nonempty, maxLength: 120 }, fields: { type: "array", maxItems: 16, items: mappingField },
 }, ["id", "kind", "source", "description"]);
 const mappings = { type: "array", maxItems: 100, items: mappingSchema };
 const mappingState = object({ revision: offset, published: offset, mappings, versions: { type: "array", items: offset } });
@@ -253,7 +258,16 @@ const mappedSample = object({ entity: knowledgeEntitySchema, fields: { type: "ob
 const readOntology = [{ act: "read", resource: "knowledge.ontology" }] as const;
 const mappingAdmin = { ...query, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut } as const;
 
+const topicLabel = { ...nonempty, maxLength: 120 };
 export const knowledgeMappingCapabilities = {
+  suggestions: { ...query, id: "knowledge.ontology.suggestions", openWorld: false, acts: [...readOntology, { act: "read", resource: "knowledge.entity" }],
+    description: "Lists recurring unclassified topics for an organization administrator. Counts distinct current sources the caller may read and includes up to three citations per topic.",
+    input: object({ after: topicLabel }, []), output: object({ enabled: { type: "boolean" }, suggestions: { type: "array", items: object({ label: topicLabel, count: offset, evidence: { type: "array", items: sourceSchema } }) }, nextAfter: topicLabel }, ["enabled", "suggestions"]) },
+  propose: { ...query, id: "knowledge.ontology.propose", kind: "command", effect: "write", openWorld: false,
+    channels: ["http", "cli", "mcp"], leftOut: { automation: "An organization rule administrator selects a topic to prepare an editable draft." },
+    requires: { scopes: ["read", "write"] }, acts: [{ act: "set_policy", resource: "knowledge.ontology" }, { act: "read", resource: "knowledge.entity" }],
+    description: "As the organization administrator, prepare a draft type for a currently supported recurring topic. Rechecks readable evidence and the revision. Publication requires the ordinary separate decision.",
+    input: object({ label: topicLabel, expectedWorkspace: nonempty, expectedRevision: offset }), output: mappingState },
   settings: { ...mappingAdmin, id: "knowledge.ontology.settings", openWorld: false, acts: [...readOntology],
     description: "Reads the organization's mapping draft, revision, active version and published version history for an authorized editor.",
     input: object({}), output: mappingState },

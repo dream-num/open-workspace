@@ -76,8 +76,9 @@ export function memoryMail(): MailRepository {
     async updateSend(send) { if (state.sends.has(sendKey(send.workspace, send.id))) state.sends.set(sendKey(send.workspace, send.id), copy(send)); },
     async removeSend(workspace, id) { state.sends.delete(sendKey(workspace, id)); },
     async addSignIn(signIn) { state.signIns.set(signIn.id, copy(signIn)); },
-    async takeSignIn(id) {
+    async takeSignIn(id, workspace, user) {
       const found = state.signIns.get(id);
+      if (workspace !== undefined && (found?.workspace !== workspace || found.user !== user)) return;
       state.signIns.delete(id);
       return copy(found);
     },

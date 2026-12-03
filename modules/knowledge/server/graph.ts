@@ -2,7 +2,7 @@ import { speakerRelation } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  EntityNeighbourhood, EntityReference, EntityRelatedInput, EntitySearchInput, EntitySearchResult, KnowledgeEntity, KnowledgePassage, KnowledgeRelation, KnowledgeSource, OntologyDescription,
+  EntityNeighbourhood, EntityReference, EntityRelatedInput, EntitySearchInput, EntitySearchResult, KnowledgeEntity, KnowledgePassage, KnowledgeRelation, KnowledgeSource, OntologyDescription, TopicSuggestion,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
@@ -56,7 +56,7 @@ export interface GraphOptions {
 
 export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise }: GraphOptions) {
   /** One call's view: what the caller may read is asked once per resource and never kept beyond the call. */
-  async function viewOf(context: ExecutionContext) {
+  async function viewOf(context: ExecutionContext, entityStore: Pick<KnowledgeRepository, "entities"> = store) {
     const workspace = context.workspace;
     const [turnedOff, modelFacts, showSpeakers] = await Promise.all([off(workspace), extractionTypes(workspace), expertise?.(workspace)]);
     const readable = new Map<string, string | undefined>();
@@ -94,7 +94,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       const unknown = [...new Set(ids)].filter(id => !entities.has(id));
       for (const id of unknown) entities.set(id, undefined);
       for (let offset = 0; offset < unknown.length; offset += PAGE) {
-        for (const entity of await store.entities(workspace, unknown.slice(offset, offset + PAGE))) entities.set(entity.id, entity);
+        for (const entity of await entityStore.entities(workspace, unknown.slice(offset, offset + PAGE))) entities.set(entity.id, entity);
       }
     }
 
@@ -187,7 +187,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     return (await view.shown([await view.find(reference)])).entities[0];
   }
 
-  async function search(input: EntitySearchInput, context: ExecutionContext): Promise<EntitySearchResult> {
+  async function search(input: EntitySearchInput, context: ExecutionContext, topic?: string): Promise<EntitySearchResult> {
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
     if (!words.length) return { entities: [] };
     const view = await viewOf(context);
@@ -206,7 +206,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       }
       for (const hit of hits) {
         for (const entity of candidates.get(keyOf(hit.passage.resource)) ?? []) {
-          if (tried.has(entity.id) || entity.passage && entity.passage !== hit.passage.id) continue;
+          if (tried.has(entity.id) || entity.passage && entity.passage !== hit.passage.id || topic && entity.quote !== topic) continue;
           tried.add(entity.id);
           const stated = await view.witnesses(entity);
           if (!stated.length) continue;
@@ -288,5 +288,53 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     await (await viewOf(context)).find({ id });
   }
 
-  return { get, search, related, describe, require };
+  /** Aggregate by distinct current source. The unfiltered label and count never cross this boundary. */
+  async function recurring(context: ExecutionContext, { label: exact, after = "", excluded, transaction }: {
+    label?: string; after?: string; excluded?: ReadonlySet<string>; transaction?: Pick<KnowledgeRepository, "entities" | "topicObservations">;
+  } = {}) {
+    const minimum = 3, pageSize = 20, read = transaction ?? store;
+    const groups = new Map<string, Map<string, GraphRelation>>();
+    // An empty relation ID starts strictly after the entire label from the previous response.
+    let cursor = { label: after, id: "" }, previous: string | undefined;
+    let done = false;
+    while (!done) {
+      const batch = await read.topicObservations(context.workspace, exact, cursor, 100);
+      if (!batch.length) break;
+      const visible = await (await viewOf(context, read)).seen(batch.map(row => row.relation));
+      for (const { label, relation } of batch) {
+        const [source] = visible.get(relation.id) ?? [];
+        if (source?.origin !== "model" || excluded?.has(label)) continue;
+        if (!groups.has(label)) {
+          if (previous !== undefined && groups.get(previous)!.size < minimum) groups.delete(previous);
+          if (groups.size > pageSize) { done = true; break; }
+          groups.set(label, new Map());
+          previous = label;
+        }
+        const group = groups.get(label)!;
+        group.set(keyOf(source.resource), relation);
+        if (transaction && exact && group.size >= minimum) { done = true; break; }
+      }
+      const end = batch[batch.length - 1];
+      cursor = { label: end.label, id: end.relation.id };
+      if (batch.length < 100) break;
+    }
+    const suggestions: TopicSuggestion[] = [];
+    for (const [label, candidates] of groups) {
+      if (candidates.size < minimum) continue;
+      const rows = [...candidates.values()], evidence: KnowledgeSource[] = [];
+      let count = 0;
+      for (let at = 0; at < rows.length; at += 100) {
+        const current = await (await viewOf(context, read)).seen(rows.slice(at, at + 100));
+        for (const [source] of current.values()) {
+          if (source.origin !== "model") continue;
+          count++;
+          if (evidence.length < minimum) evidence.push({ resource: source.resource, origin: source.origin, ...source.evidence });
+        }
+      }
+      if (count >= minimum) suggestions.push({ label, count, evidence });
+    }
+    const page = suggestions.slice(0, pageSize);
+    return { suggestions: page, ...(!exact && page.length > 0 && (done || suggestions.length > page.length) && { nextAfter: page[page.length - 1].label }) };
+  }
+  return { get, search, related, describe, require, recurring };
 }

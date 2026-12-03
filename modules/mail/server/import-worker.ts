@@ -1,8 +1,8 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { mailImportReasons, type ImportSourceServer, type PrivateImportLogin, type MailImportReason, type MailImportState, type MailImportView } from "@open-workspace/core/mail-import";
+import { mailImportReasons, type ImportSourceServer, type PrivateImportGrant, type PrivateImportLogin, type MailImportReason, type MailImportState, type MailImportView } from "@open-workspace/core/mail-import";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { RetryLater } from "@open-workspace/server-core/tasks";
-import type { MailCredentials } from "./accounts.ts";
+import type { MailAccounts, MailCredentials } from "./accounts.ts";
 import type { MailImportRecord } from "./repository.ts";
 import { imapSession } from "./providers/imap-client.ts";
 import { stalwartClient } from "./providers/stalwart.ts";
@@ -10,7 +10,7 @@ import { hostAllowed, isLoopback, type MailSettings } from "./settings.ts";
 
 export interface RemoteImport { revision: number; state: Exclude<MailImportState, "ready"> | "ending"; reason?: MailImportReason; folders?: MailImportView["folders"]; failures?: MailImportView["failures"] }
 
-export function importWorker(settings: MailSettings, credentials: MailCredentials, allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>) {
+export function importWorker(settings: MailSettings, credentials: MailCredentials, allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>, oauth?: MailAccounts["importOAuth"], checkProviderLogin?: (server: ImportSourceServer, user: string, token: string) => Promise<void>) {
   async function verifyHost(record: MailImportRecord, context: ExecutionContext, server: ImportSourceServer) {
     await allowImap(context, "imap");
     if (!hostAllowed(server.host, await settings.imapServers(record.workspace)) || server.security === "none" && !isLoopback(server.host)) {
@@ -43,7 +43,7 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
     if (test) await (await imapSession(binding.server.imap, binding.server.user, secret)).logout();
     return { source: { server: binding.server.imap, user: binding.server.user, ...(typeof secret === "string" ? { password: secret } : { token: secret.token }) }, target };
   }
-  async function request(record: MailImportRecord, path: string, body?: object): Promise<RemoteImport | undefined> {
+  async function transport(record: MailImportRecord, path: string, body?: object): Promise<Response | undefined> {
     const configured = await settings.importWorker(record.workspace);
     if (!configured) throw new WorkspaceError("precondition_failed", "The deployment has not connected its private mail import worker.");
     let response: Response;
@@ -57,6 +57,11 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
     if (response.status === 409) throw new WorkspaceError("conflict", "The private import changed. Read its current status.");
     if (response.status === 429) throw new RetryLater("The mail import worker is busy.", 2_000);
     if (!response.ok) throw new WorkspaceError("unavailable", "The private mail import worker refused the request.");
+    return response;
+  }
+  async function request(record: MailImportRecord, path: string, body?: object): Promise<RemoteImport | undefined> {
+    const response = await transport(record, path, body);
+    if (!response) return;
     const result = await response.json() as Partial<RemoteImport>;
     if (!Number.isSafeInteger(result.revision) || !result.state || !["running", "complete", "stopped", "failed", "ending", "ended"].includes(result.state) || result.reason && !mailImportReasons.includes(result.reason)) {
       throw new WorkspaceError("unavailable", "The private mail import worker returned an invalid state.");
@@ -77,14 +82,40 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       if (!await settings.importWorker(record.workspace)) throw new WorkspaceError("precondition_failed", "Connect the deployment's private mail import worker first.");
       await pair(record, context, true);
     },
-    async privateLogin(record: MailImportRecord, context: ExecutionContext, input: PrivateImportLogin, version: string, replay = false) {
+    async renew(record: MailImportRecord, context: ExecutionContext, force = false) {
+      if (!record.renewableSource || !record.imapProvider || !record.sourceServer || !record.sourceVersion || !oauth) return Infinity;
+      await verifyHost(record, context, record.sourceServer);
+      const at = { revision: record.revision, sourceVersion: record.sourceVersion };
+      const response = await transport(record, "/grant", { ...at, force });
+      const selected = await response!.json() as { claim?: string; refresh?: string; application?: string; renewAt?: number; reconnect?: boolean };
+      if (selected.reconnect) throw new ImportGrantRefused();
+      if (typeof selected.renewAt === "number") return selected.renewAt;
+      if (!selected.claim || !selected.refresh || !selected.application) throw new WorkspaceError("unavailable", "The migration worker could not select an IMAP authorization.");
+      const version = { ...at, claim: selected.claim };
+      let renewed;
+      try {
+        renewed = await oauth.refresh(record.workspace, record.imapProvider, { refresh: selected.refresh, application: selected.application });
+      } catch (failure) {
+        const revoked = failure instanceof WorkspaceError && ["precondition_failed", "not_configured"].includes(failure.code);
+        await transport(record, "/refresh", { ...version, revoked });
+        if (revoked) throw new ImportGrantRefused();
+        throw new RetryLater("The source authorization service is unavailable.", 5_000, { unavailable: true });
+      }
+      const { access, ...grant } = renewed;
+      await transport(record, "/refresh", { ...version, access, grant });
+      return grant.renewAt;
+    },
+    async privateLogin(record: MailImportRecord, context: ExecutionContext, input: PrivateImportLogin, version: string, replay = false, grant?: PrivateImportGrant) {
       if (!record.sourceServer) throw new WorkspaceError("conflict", "This import uses an existing personal connection.");
       await verifyHost(record, context, record.sourceServer);
       const secret = input.authentication === "oauth" ? { token: input.credential } : input.credential;
-      try { await (await imapSession(record.sourceServer, input.login, secret)).logout(); }
+      try {
+        if (record.imapProvider && checkProviderLogin && typeof secret !== "string") await checkProviderLogin(record.sourceServer, input.login, secret.token);
+        else await (await imapSession(record.sourceServer, input.login, secret)).logout();
+      }
       catch { throw new WorkspaceError("invalid_input", "The source did not accept the private sign-in."); }
       await targetOf(record);
-      await request(record, replay ? "/match" : "/source", { revision: input.revision + 1, sourceVersion: version, source: { server: record.sourceServer, user: input.login,
+      await request(record, replay ? "/match" : "/source", { revision: input.revision + 1, sourceVersion: version, source: { server: record.sourceServer, user: input.login, ...(grant && { grant }),
         ...(typeof secret === "string" ? { password: secret } : { token: secret.token }) } });
     },
     async discardSource(record: MailImportRecord, version: string) {
@@ -92,11 +123,11 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
     },
     async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
     status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),
-    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext, recheck?: () => Promise<void>) {
+    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext, recheck?: () => Promise<void>, renewed = false) {
       const existing = await request(record, "");
       // Its private retention period can end while the workspace is offline. A new action must never recreate that archive.
       if (existing?.state === "ended") return { ...existing, revision: record.revision };
-      const recovering = (action === "run" || action === "retry") && existing?.revision === record.revision && existing.state === "stopped" && existing.reason === "interrupted";
+      const recovering = (action === "run" || action === "retry") && existing?.revision === record.revision && ((existing.state === "stopped" && existing.reason === "interrupted") || (renewed && existing.state === "failed" && existing.reason === "reconnect"));
       // Enrollment and an overlapping End can reach the private worker in either order at one revision.
       // Only a genuinely ended result satisfies erasure.
       if (action !== "end" && !recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
@@ -109,4 +140,5 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
   };
 }
 
+export class ImportGrantRefused extends Error {}
 export type MailImportWorker = ReturnType<typeof importWorker>;

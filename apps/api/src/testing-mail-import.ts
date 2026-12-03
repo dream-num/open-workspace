@@ -6,9 +6,12 @@ import { once } from "node:events";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
+import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { mail as mailModule } from "@open-workspace/mail-server";
+import { withImportIdentities } from "@open-workspace/mail-server/import-identities";
+import { launchMailProviders, providerFixtureSecret } from "./testing-mail-providers.ts";
 import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
 import { installed } from "./modules.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
@@ -38,6 +41,7 @@ export async function qualifyMigration(t: TestContext, options: {
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
   const { engine, source, target } = options;
+  const provider = await launchMailProviders(t);
   const { directory, token } = options;
   const key = randomBytes(32), pg = engine === "postgres" ? await startTestPostgres() : undefined;
   // Relay the real worker response so source staging can pause before the public database commits its choice.
@@ -76,6 +80,8 @@ export async function qualifyMigration(t: TestContext, options: {
     WORKSPACE_MODULES: "organization,authorization,admin,mail,notifications",
     ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
+    WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: provider.http + "/google/authorize", WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: provider.http + "/google/token",
+    WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: provider.http + "/microsoft",
     WORKSPACE_MAIL_IMPORT_URL: "http://127.0.0.1:" + socket.port, WORKSPACE_MAIL_IMPORT_SECRET: token,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }, installed.map(module => module.manifest.id !== "mail" ? module : { ...module, start(context, services) {
@@ -90,7 +96,10 @@ export async function qualifyMigration(t: TestContext, options: {
       }
       return atomically(work);
     });
-    return module.start(context, services);
+    return mailModule.start(context, services, async (server, user, access) => {
+      assert.ok(["imap.gmail.com", "outlook.office365.com"].includes(server.host) && server.port === 993 && server.security === "tls");
+      await withImportIdentities({ host: "127.0.0.1", port: provider.imap, security: "none" }, user, { token: access }, async () => {});
+    });
   } })).finally(() => { if (pg) t.after(() => pg.stop()); });
   const origin = options.webRoot && await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
   const admin = await person("hedy", "owner", "default", 180_000), member = await person("ada", "member");
@@ -225,8 +234,10 @@ export async function qualifyMigration(t: TestContext, options: {
     assert.equal((await capability("mail.import.create", { ...gmail, sourceServer: endpoint }, admin)).status, 400);
   }
   await ok("admin.setting.change", { key: "mail.imap.servers", value: ["127.0.0.1", ...Object.values(namedServers)], expectedVersion: 1 });
+  const fixtureControl = (path: string, body: object) => fetch(provider.http + "/control/" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  await fixtureControl("import-lifetime", { seconds: 3 });
   for (const [imapProvider, host] of Object.entries(namedServers)) {
-    const request = { ...pair, id: randomUUID(), imapProvider, sourceServer: { host, port: 993, security: "tls" } };
+    const request = { ...pair, id: randomUUID(), source: imapProvider + "@renewal.example.test", imapProvider, sourceServer: { host, port: 993, security: "tls" } };
     const prepared = await ok<MailImportView>("mail.import.create", request);
     assert.equal(prepared.state, "awaiting_source");
     assert.equal(prepared.imapProvider, imapProvider);
@@ -237,8 +248,48 @@ export async function qualifyMigration(t: TestContext, options: {
     assert.equal((await call("POST", mailImportPrivateSourceRoute, { id: prepared.id, revision: prepared.revision,
       login: source, authentication: "password", credential: "test-only" }, admin)).status, 400);
     assert.equal((await capability("mail.import.create", { ...request, imapProvider: undefined }, admin)).status, 409);
-    await ok("mail.import.end", { id: prepared.id, revision: prepared.revision });
+    const intent = { id: prepared.id, revision: prepared.revision, personal: false };
+    assert.equal((await call("POST", mailImportOAuthStart, intent, member)).status, 403);
+    assert.equal((await call("POST", mailImportOAuthStart, intent, admin)).status, 412, "Admin must configure the provider application first");
+    const prefix = imapProvider === "gmail" ? "mail.google" : "mail.microsoft";
+    await ok("admin.setting.change", { key: prefix + ".clientId", value: "org-app", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: prefix + ".clientSecret", value: providerFixtureSecret, expectedVersion: 0 });
+    const enter = await call("POST", mailImportOAuthStart, intent, admin);
+    assert.equal(enter.status, 200);
+    const consent = new URL(enter.body.authorizationUrl);
+    assert.equal(consent.origin, provider.http);
+    assert.equal(consent.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(consent.searchParams.get("scope"), imapProvider === "gmail" ? "https://mail.google.com/" : "offline_access https://outlook.office.com/IMAP.AccessAsUser.All");
+    const callback = new URL((await fetch(consent, { redirect: "manual" })).headers.get("location")!);
+    const url = callback.pathname + callback.search;
+    assert.equal((await call("GET", url, undefined, member)).headers.location, "/#/mail?connect=unknown");
+    assert.ok((await tool("mail_account_finish", { state: callback.searchParams.get("state"), code: callback.searchParams.get("code") })).isError);
+    assert.equal((await call("GET", url, undefined, admin)).headers.location, "/#/admin/p/mail.settings");
+    const ready = await ok<MailImportView>("mail.import.get", { id: prepared.id });
+    assert.equal(ready.state, "ready");
+    assert.equal(ready.revision, 1);
+    assert.equal((await call("GET", url, undefined, admin)).headers.location, "/#/mail?connect=unknown", "the callback was consumed once");
+    assert.ok(!(await database.mail.bindings("default", "hedy")).some(entry => entry.address === source && entry.provider === imapProvider));
+    let last = ready;
+    if (!options.restartWorker) {
+      await ok("mail.import.run", { id: ready.id, revision: ready.revision });
+      last = await terminal(ready.id);
+      assert.equal(last.state, "complete", "the running task renewed the grant and reopened its existing native checkpoint");
+      await fixtureControl("revoke", { provider: imapProvider, address: request.source });
+      await wait(3_100);
+      await ok("mail.import.run", { id: ready.id, revision: last.revision });
+      last = await terminal(ready.id);
+      assert.equal(last.reason, "reconnect");
+      const again = await call("POST", mailImportOAuthStart, { ...intent, revision: last.revision }, admin);
+      assert.equal(again.status, 200);
+      const newCallback = new URL((await fetch(again.body.authorizationUrl, { redirect: "manual" })).headers.get("location")!);
+      assert.equal((await call("GET", newCallback.pathname + newCallback.search, undefined, admin)).headers.location, "/#/admin/p/mail.settings");
+      last = await ok<MailImportView>("mail.import.get", { id: ready.id });
+      assert.equal(last.state, "ready", "fresh consent repairs this same import");
+    }
+    await ok("mail.import.end", { id: prepared.id, revision: last.revision });
   }
+  await fixtureControl("import-lifetime", { seconds: 3600 });
   // A direct administrator can use an import-only login without creating a personal Mail connection.
   const one = randomUUID();
   const serverInput = { host: "127.0.0.1", port: options.port, security: "none" as const };

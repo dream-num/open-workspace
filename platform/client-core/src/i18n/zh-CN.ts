@@ -228,6 +228,7 @@ export default {
   "workspace.grantAct.undo": "{form, select, other {撤销{resource}}}",
   "workspace.grantAct.change_guests": "{form, select, other {更改{resource}的来宾名单}}",
   "workspace.grantAct.spend": "{form, select, other {为{resource}使用模型预算}}",
+  "workspace.grantAct.speak": "{form, select, other {在{resource}中发言}}",
   "workspace.grantAct.change": "{form, select, other {更改{resource}}}",
   "workspace.grantAct.turn": "{form, select, other {启用或停用{resource}}}",
   "workspace.grantAct.other": "{form, select, other {对{resource}执行请求的操作}}",

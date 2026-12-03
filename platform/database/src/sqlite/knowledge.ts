@@ -1,6 +1,6 @@
 import { load } from "sqlite-vec";
 import { knowledgeRepository, rankedPassages, usableVector, type Argument, type IndexSql, type Row } from "../knowledge.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteKnowledge(database: SqliteDatabase) {
   // SQLite binds positional placeholders in appearance order; the shared queries can reuse a numbered PostgreSQL parameter.
@@ -23,5 +23,5 @@ export function sqliteKnowledge(database: SqliteDatabase) {
   return knowledgeRepository(sql, (query, store) => {
     if (usableVector(query.vector) && !vectorsLoaded) { load(database); vectorsLoaded = true; }
     return rankedPassages(store, query, "sqlite");
-  }, "sqlite");
+  }, "sqlite", (_workspace, write) => sql.atomically(tx => withTransactionReads(database, () => write(tx))));
 }

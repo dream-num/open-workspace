@@ -30,7 +30,7 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const updateSend = sql("UPDATE mail_sends SET state = ?, outcome = ?, updated_at = ? WHERE workspace_id = ? AND id = ?");
   const removeSend = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND id = ?");
   const addSignIn = sql("INSERT INTO mail_sign_ins (id, workspace_id, user_id, provider, verifier, redirect_uri, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-  const takeSignIn = sql("DELETE FROM mail_sign_ins WHERE id = ? RETURNING *");
+  const takeSignIn = sql("DELETE FROM mail_sign_ins WHERE id = ? AND (? IS NULL OR (workspace_id = ? AND user_id = ?)) RETURNING *");
   const expiredSignIns = sql("DELETE FROM mail_sign_ins WHERE expires_at < ? RETURNING *");
   const sendByMessageId = sql("SELECT * FROM mail_sends WHERE workspace_id = ? AND mailbox = ? AND message_id = ? ORDER BY created_at DESC LIMIT 1");
   const deliveries = sql("SELECT * FROM mail_delivery WHERE workspace_id = ? AND send_id = ? ORDER BY recipient");
@@ -81,7 +81,7 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     updateSend: (entry) => void updateSend.run(entry.state, entry.outcome ? JSON.stringify(entry.outcome) : null, entry.updatedAt, entry.workspace, entry.id),
     removeSend: (workspace, id) => void removeSend.run(workspace, id),
     addSignIn: (signIn) => void addSignIn.run(...signInValues(signIn)),
-    takeSignIn: (id) => { const row = takeSignIn.get(id) as MailSignInRow | undefined; return row && signInRow(row); },
+    takeSignIn: (id, workspace, user) => { const row = takeSignIn.get(id, workspace ?? null, workspace ?? null, user ?? null) as MailSignInRow | undefined; return row && signInRow(row); },
     expiredSignIns: (before) => (expiredSignIns.all(before) as MailSignInRow[]).map(signInRow),
     sendByMessageId: (workspace, mailbox, messageId) => { const row = sendByMessageId.get(workspace, mailbox, messageId) as MailSendRow | undefined; return row && sendRow(row); },
     deliveries: (workspace, send) => (deliveries.all(workspace, send) as MailDeliveryRow[]).map(deliveryRow),

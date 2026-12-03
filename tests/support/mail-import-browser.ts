@@ -20,6 +20,8 @@ export async function checkCloudImport(section: Locator, personal: boolean, targ
   await expect(item).toContainText(scope);
   await expect(item.getByRole("link", { name: "Provider authorization guide" })).toHaveAttribute("href", personal ? /^https:\/\/learn\.microsoft\.com\// : /^https:\/\/developers\.google\.com\//);
   const credential = item.getByLabel("OAuth access token");
+  await expect(credential).toBeHidden();
+  await item.getByText("Use an existing IMAP access token", { exact: true }).click();
   await expect(credential).toHaveAttribute("type", "password");
   const route = personal ? "/workspace-api/mail/import/personal/private-source" : "/workspace-api/mail/import/private-source";
   const intercepted = Promise.withResolvers<unknown>();
@@ -31,9 +33,17 @@ export async function checkCloudImport(section: Locator, personal: boolean, targ
   await item.getByRole("button", { name: "Test both mailboxes" }).click();
   assert.deepEqual(await intercepted.promise, { id: await item.getAttribute("data-import-id"), revision: 0, login: source, authentication: "oauth", credential: "test-only" });
   await expect(item.getByRole("alert")).toHaveText("Local test sign-in declined");
+  await item.getByRole("button", { name: "Authorize this import with " + (personal ? "Microsoft 365" : "Gmail") }).click();
+  await expect(item).toContainText("Both mailboxes checked");
+  await expect(item.getByRole("button", { name: "Start import" })).toBeVisible();
+  await expect(credential).toHaveCount(0);
   await item.getByRole("button", { name: "End import" }).click();
   await item.getByRole("button", { name: "Erase working copy and end" }).click();
   await expect(item).toContainText("Ended", { timeout: 30_000 });
+  if (!personal) {
+    await section.getByLabel("Source mailbox").selectOption("private");
+    await section.getByLabel("Member whose mail is being imported").selectOption("ada");
+  }
   await provider.selectOption("");
 }
 

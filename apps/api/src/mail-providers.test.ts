@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { once } from "node:events";
-import { createInterface } from "node:readline";
-import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { launchMailProviders as launch, providerFixtureSecret as APP_SECRET } from "./testing-mail-providers.ts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -19,16 +16,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * providers are the stand-in of tests/support/mail-providers.mjs, not Google, Microsoft or a mail server of the market.
  */
 
-const standIn = fileURLToPath(new URL("../../../tests/support/mail-providers.mjs", import.meta.url));
 const PASSWORD = "imap-app-password";
-const APP_SECRET = "org-app-secret";
-
-async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", CLIENT_ID: "org-app", CLIENT_SECRET: APP_SECRET }, stdio: ["ignore", "pipe", "inherit"] });
-  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
-  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
-  return JSON.parse(line.slice(line.indexOf("{"))) as { http: string; imap: number; smtp: number };
-}
 const control = (stand: { http: string }, path: string, body: object) => fetch(`${stand.http}/control/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 

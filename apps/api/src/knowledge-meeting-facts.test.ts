@@ -33,10 +33,22 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   await ok("models.feature.enable", { feature: "knowledge.meetingFacts", expectedVersion: 0 });
   await ok("models.use.update", { use: "knowledge.answer", expectedVersion: 0, model: { connection, model: "gpt-4.1" }, fallbacks: [] });
   await ok("models.feature.enable", { feature: "knowledge.answers", expectedVersion: 0 });
+  const { meeting } = await ok("meet.meeting.create", { access: "trusted" });
+  const join = (who: typeof ada) => ok("meet.session.join", { code: meeting.code }, who);
+  const { join: host } = await join(ada);
+  const occurrence = { meeting: meeting.id, call: host.call.id };
+  await ok("meet.attendance.set", { ...occurrence, expectedVersion: 0, enabled: true });
+  await join(bob);
+  await join(grace);
+  await ok("rtc.call.end", { call: occurrence.call });
+  const attendance = await ok("meet.attendance.get", occurrence);
+  assert.equal(attendance.state, "ready");
+  assert.ok(attendance.attendees.some((attendee: { user: string }) => attendee.user === "grace"));
+
   const decision = "The budget review moved to noon.";
   const { recording, script, notes: fixtureNotes } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port,
     [{ kind: "decision", text: decision, segments: ["mic-1:2"], due: null, owner: null },
-      { kind: "disagreement", text: "A proposal to close the office is still disputed.", segments: ["mic-1:2"], due: null, owner: null }]);
+      { kind: "disagreement", text: "A proposal to close the office is still disputed.", segments: ["mic-1:2"], due: null, owner: null }], occurrence);
   const { transcript } = await ok("transcription.transcript.create", { recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript })).state, "ready"), { timeout: 15000 });
   const unreviewed = await ok("transcription.transcript.get", { transcript });
@@ -101,6 +113,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   await t.waitFor(async () => assert.equal((await statements("weekly")).length, 1), { timeout: 15000 });
   const [statement] = await statements("weekly");
   assert.equal(statement.person.id, "bob");
+  const expertise = await ok("knowledge.expertise.search", { query: "weekly" });
+  assert.ok(!expertise.entries.some((entry: { person: { id: string } }) => entry.person.id === "grace"),
+    "even the organizer who can see Grace on this meeting’s attendance report cannot recommend her from attendance");
   assert.equal(statement.subject, "Bob will deliver the weekly report by Friday.");
   assert.equal(statement.source.origin, "module");
   assert.equal(statement.source.passage.anchor.segmentId, "mic-1:0");

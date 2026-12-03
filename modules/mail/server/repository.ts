@@ -132,6 +132,8 @@ export interface MailImportRecord extends MailImportView {
   sourceServer?: ImportSourceServer;
   /** The immutable native-worker source version selected by the workspace revision comparison. */
   sourceVersion?: string;
+  /** Only the private worker stores this source version’s renewable grant. */
+  renewableSource?: true;
   workspace: string;
   sourceOwner: string;
   createdBy: string;
@@ -185,7 +187,7 @@ export interface MailRepository {
   /** Keeps a sign-in a person started at Google or Microsoft (E3). */
   addSignIn(signIn: MailSignInRecord): Promise<void>;
   /** Takes a sign-in by its state's hash: answers it and removes it, so that it is finished once. */
-  takeSignIn(id: string): Promise<MailSignInRecord | undefined>;
+  takeSignIn(id: string, workspace?: string, user?: string): Promise<MailSignInRecord | undefined>;
   /** Removes the sign-ins that expired before a time, and answers them, so that their sealed verifiers are forgotten. */
   expiredSignIns(before: number): Promise<MailSignInRecord[]>;
   /** E4: a send by the Message-ID the workspace gave it, sent from a mailbox. */

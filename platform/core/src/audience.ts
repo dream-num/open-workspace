@@ -3,7 +3,7 @@ import { workspaceRoles, type WorkspaceRole } from "./organization.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
- * Audience safety (AX2; docs/design/agent-host.md, section 9): in a shared place, a call or a Chat conversation, an
+ * Audience safety (AX2; requirements-agent-host, AGH-010 to AGH-013; docs/design/agent-host.md, section 9): in a shared place, a call or a Chat conversation, an
  * agent uses only what everyone present may read. One contract answers who is present and, for each source, whether
  * every one of them may read it. It is written here because the module that owns a place says who is present, the
  * module that owns a source says who may read it, and Knowledge and Copilot ask, and none imports another.
@@ -13,8 +13,9 @@ import { resourceRefSchema, type ResourceRef } from "./resource.ts";
  * - An agent in the place is not a principal of its audience: it reads for the people there, never for itself.
  * - A verdict says whether everyone may read a source and, when not, the kind of reason. It never says who could
  *   not: that would tell the place what one of its people has no access to.
- * - An audience is as it was when it was read. Its revision changes when someone joins or leaves, and an answer made
- *   under an older revision is checked again before it is given.
+ * - The check is made when the answer is given, against who is present then (AGH-011): an audience is as it was
+ *   when it was read, its revision changes when someone joins or leaves, and an answer made under an older revision
+ *   is checked again before it is spoken or posted.
  */
 
 /** The kinds of shared place an audience is read for, by the resource type of the place. */

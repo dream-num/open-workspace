@@ -1,5 +1,5 @@
 // The capabilities and events of the agent in a call and of the space agent are declared in the core before any module
-// registers them (docs/design/agent-host.md, section 11), so `pnpm check`, which reads the running server's registry,
+// registers them (requirements-agent-host, AGH-045 and AGH-046; docs/design/agent-host.md, section 11), so `pnpm check`, which reads the running server's registry,
 // does not see them yet. This holds them to the same rules until the packages that register them do.
 import assert from "node:assert/strict";
 import { test } from "node:test";

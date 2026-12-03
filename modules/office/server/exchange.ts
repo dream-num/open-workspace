@@ -50,6 +50,7 @@ import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
+import { licenseMeasures, managedOfficeLicense, officeLicense, officeLicenseSetting } from "./managed-license.ts";
 
 /**
  * Where the collaboration service works on open documents. Worker threads keep a heavy document from holding up the
@@ -57,7 +58,7 @@ import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
  * deployment and the tests: a worker still loading its packages when the process ends takes Node down with it
  * (a Node 22 defect in loading ES modules from CommonJS, which termination interrupts).
  */
-const settings: ConfigDefinition[] = [{
+const settings: ConfigDefinition[] = [officeLicenseSetting, {
   key: "exchange.unitRuntime", version: 1, type: "enum", options: ["worker", "in-process"], label: "Where documents are worked on",
   description: "Where the collaboration service applies changes to open documents and exports read them: worker, in threads of their own, or in-process, in the server's own thread.",
   default: "worker", scopes: [], effect: "restart",
@@ -101,13 +102,17 @@ export const exchange: ServerModule = {
 
     // The SDKs are handed the license here, the deployment's own or the development one that comes with
     // the repository.
-    const { license, licenseKey, development } = config.serverLicense;
-    const refused = await configureExchange({ license, licenseKey }).then(() => undefined,
-      (error: unknown) => (error as { code?: string }).code ?? (error instanceof Error ? error.message : String(error)));
-    // A deployment's own pair that the SDK refuses was typed wrong, and is put right before anything runs.
-    if (refused && !development) throw new SettingError(`The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY was not accepted (${refused}). Correct the pair, or remove both to use the development license.`);
-    // The development license is refused only when its files are damaged. A copy of the repository still
-    // starts then: files are edited and kept as before, and exports run on the free tier.
+    const loaded = await officeLicense(configuration, config.serverLicense);
+    let { license, licenseKey } = loaded.pair;
+    let source = loaded.source;
+    const development = source === "development";
+    let refused = await configureExchange({ license, licenseKey }).then(() => false, () => true);
+    if (refused && source === "host") throw new SettingError("The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY was not accepted. Correct the pair, or remove both to use the development license.");
+    if (refused && source === "admin") {
+      source = "rejected";
+      ({ license, licenseKey } = config.serverLicense);
+      refused = await configureExchange({ license, licenseKey }).then(() => false, () => true);
+    }
     if (refused) await configureExchange({});
     const service = new UniverCollabService({ dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, ...(refused ? {} : { license, licenseKey }) });
     const fileDirectory = resolve(config.data, "files");
@@ -345,7 +350,19 @@ export const exchange: ServerModule = {
     });
 
     return {
-      capabilities: collaborationCapabilities(nodes),
+      capabilities: [...collaborationCapabilities(nodes), ...managedOfficeLicense({
+        configuration, registry, node: config.node, roles: config.roles, running: () => ({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }),
+        async check(pair) {
+          // Per-call credentials; the live Exchange runtime and its current quotas are untouched.
+          await getExportQuota(pair);
+          const probe = new UniverCollabService({ dbAdapter: storage.database, runtime: { execution: { mode: "in-process" } }, ...pair });
+          try {
+            if (probe.license.status !== "valid") throw new Error("Invalid Office license.");
+            return probe.license.nodesLimit;
+          } finally { await probe.dispose(); }
+        },
+      })],
+      measures: () => licenseMeasures({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }, config.roles),
       // The editors ask this before they offer import and export. The license itself never leaves the server.
       async status(): Promise<ModuleStatus["exchange"]> {
         const quota = await getExportQuota().catch(() => undefined);
@@ -355,7 +372,7 @@ export const exchange: ServerModule = {
       notes() {
         const { status, expiresAt } = service.license;
         if (!refused && status === "valid") return [...storage.notes ?? [], ...nodes.notes()];
-        const state = refused ? `not accepted (${refused})` : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
+        const state = refused ? "not accepted" : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
         return [...storage.notes ?? [], ...nodes.notes(), development
           ? `The Univer development license that comes with the repository is ${state}, so exports run on the free tier. Run \`pnpm license:sync\` for the current one and start the server again.`
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];

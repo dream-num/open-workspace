@@ -363,7 +363,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       : page ? <Planned entry={page}/>
       : <p className="ad-message">{t("admin.noPage")}</p>)}
     {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id) && !minuteFallbacks.has(setting.key))
+    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}

@@ -97,6 +97,13 @@ The default, `WORKSPACE_STORAGE=local`, keeps file bytes in the data directory. 
 
 Drive and SDK file bytes use the selected store with either database. SQLite keeps sheet blocks in `collaboration.sqlite`. A fresh PostgreSQL collaboration database on S3 stores sheet blocks in the bucket and records their keys in PostgreSQL. A PostgreSQL database already using the SDK's original document tables keeps its blocks there, and reports this at startup. Keep using the same bucket and prefix for a database that references objects.
 
+## Configure an Office multi-node license
+
+In **Admin › Apps › Office import and export**, a deployment administrator chooses the JSON file issued by Univer containing `license` and `licenseKey`, then selects **Verify and save license**. The installed SDK checks the pair and node entitlement. The deployment keeps the pair encrypted. A failed check leaves the current generation available. The same JSON is accepted by `open-workspace license set --file FILE` for a host-managed installation. Explicit host environment variables and the CLI file take precedence over the Admin setting.
+
+Restart the Office processes one machine at a time. Select **Refresh node reports** to read each reachable machine's current source and SDK mode. **Shared through the bus** requires a shared bus and multi-node entitlement. **Limited to one node** means the SDK refused pub/sub. A silent machine has unknown status. Run `node --test --test-concurrency=1 apps/api/src/office-license.test.ts apps/api/src/collaboration-nodes.test.ts` with `UNIVER_LICENSE` and `UNIVER_LICENSE_KEY` supplied privately in the test environment to qualify the paid upload, second machine, shared sessions and live changes. The bundled development license covers the single-node refusal and recovery path.
+
+
 ## Settings
 
 | Variable | Is |

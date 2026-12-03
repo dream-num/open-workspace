@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
+import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
@@ -237,7 +238,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pending = await rtc.endpoint("default", bob.endpoint);
     assert.deepEqual([pending?.state, pending?.seenAt], ["reconnecting", lostAt]);
     assert.ok(!(await events("rtc.endpoint.changed")).some(event => event.data.endpoint === bob.endpoint && event.data.reason === "returned"));
-    const returningWire = new Promise<Duplex>(resolve => app.server.app.server.once("upgrade", (_request, socket) => resolve(socket)));
+    const returningWire = new Promise<Duplex>(resolve => app.server.app.server.once("upgrade", (_request: IncomingMessage, socket: Duplex) => resolve(socket)));
     const back = await connect(who.bob, rejoin, true);
     assert.deepEqual([back.endpoint, back.joined.participant], [bob.endpoint, bob.joined.participant]);
     const again = await http<CallSnapshot>("rtc.call.get", { call: call.id }, who.ada);

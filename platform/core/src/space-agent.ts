@@ -175,6 +175,25 @@ export const spaceAgentViewSchema = {
   },
 } as const satisfies JsonSchema;
 
+/**
+ * The agents a space can be given, told to a manager who may appoint (AGH-002): their own Workspace Agent where they
+ * have one, and the organization's agents its administrators gave this space. Nobody else is told, and no other
+ * account is ever named.
+ */
+export interface SpaceAgentOffers {
+  own?: { id: string; name: string; face?: AgentFace };
+  organization: { id: string; name: string; face?: AgentFace }[];
+}
+const offeredAgent = { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: id, face: agentFaceSchema } } as const;
+export const spaceAgentOffersSchema = {
+  type: "object", required: ["organization"], additionalProperties: false,
+  description: "For a manager who may appoint: the agents this space can be given. Absent for everyone else.",
+  properties: {
+    own: { ...offeredAgent, description: "Your own Workspace Agent, where you have one that is not paused." },
+    organization: { type: "array", items: offeredAgent, description: "The organization's agents its administrators gave this space, each by its service account id." },
+  },
+} as const satisfies JsonSchema;
+
 const all = { channels: ["http", "mcp", "cli", "automation"], openWorld: false, module: "chat", version: 1, execution: "inline", requires: { scopes: ["write"] } } as const;
 const manages: CapabilityAct[] = [{ act: "manage_access", resource: "chat.conversation", target: "conversation", reaches: ["people"] }];
 const answer = { type: "object", required: ["agent"], properties: { agent: spaceAgentViewSchema, delegation: agentDelegationSchema } } as const;
@@ -198,9 +217,9 @@ export const spaceAgentCapabilities = {
   get: {
     ...all, id: "chat.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
-    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none.",
+    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none. A manager who may appoint is also told, under offers, which agents the space can be given.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
-    output: { type: "object", properties: { agent: spaceAgentViewSchema } },
+    output: { type: "object", properties: { agent: spaceAgentViewSchema, offers: spaceAgentOffersSchema } },
   },
   update: {
     ...all, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,

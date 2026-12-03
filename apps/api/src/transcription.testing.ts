@@ -15,7 +15,7 @@ import { PAGE, turnOnWithDefaults } from "./testing.ts";
 // 120 ms of silence encoded with FFmpeg's Ogg/Opus muxer, the recorder's output format.
 const silence = readFileSync(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
 export interface SpeechFixturePart { audio: Buffer; durationMs: number; startMs: number }
-export async function finishedRecording(db: WorkspaceDatabase, storage: string | BlobStores, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[], windows?: SpeechFixturePart[]) {
+export async function finishedRecording(db: WorkspaceDatabase, storage: string | BlobStores, owner: string, workspace: string, microphone: { audio: Buffer; durationMs: number; occurrence?: { meeting: string; call: string } } = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[], windows?: SpeechFixturePart[]) {
   const { audio, durationMs } = microphone;
   const id = randomUUID(), now = Date.now();
   const store = (typeof storage === "string" ? localBlobStores(storage) : storage).area("recording");
@@ -44,7 +44,7 @@ export async function finishedRecording(db: WorkspaceDatabase, storage: string |
   const folder = randomUUID();
   await db.files.put(workspace, owner, planCreate([], { id: folder, kind: "folder", name: "Meet Recordings", parentId: null }, now));
   await db.files.put(workspace, owner, planCreate(await db.files.list(workspace, owner), { id, kind: "recording", name: "Weekly briefing", parentId: folder }, now));
-  await db.recordings.add({ workspace, id, call: randomUUID(), origin: { type: "meet.meeting", id: randomUUID() }, mode: "audio", state: "ready",
+  await db.recordings.add({ workspace, id, call: microphone.occurrence?.call ?? randomUUID(), origin: { type: "meet.meeting", id: microphone.occurrence?.meeting ?? randomUUID() }, mode: "audio", state: "ready",
     startedBy: { id: owner, name: "Organizer" }, operationId: randomUUID(), requestedAt: now, startedAt: now, endedAt: now + meetingDuration, durationMs: meetingDuration,
     revision: 3, updatedAt: now, marks: [], gaps: [], drive: { file: id, folder, owner, scheduled: false, shared: [], at: now },
     tracks: [{ id: "mic-1", sourceTrack: "rtp-1", source: "microphone", kind: "audio", participant: "p1", endpoint: "room-mic",

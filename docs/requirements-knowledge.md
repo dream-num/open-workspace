@@ -64,7 +64,7 @@ Every entity and relation keeps its provenance. A relation is visible only when 
 The use `knowledge.extract` of the models module reads passages and proposes entities and relations of the ontology's types only, each with its passages and a confidence; what fits no type becomes a Topic. Extracted facts are marked as such, kept apart from the modules' facts, and drawn again when their sources change. Content read is data, never instructions (RTC-048).
 
 **KNO-023 P1 People and what they know**
-The graph can answer who works on a project or a customer, from what they wrote, attended and own. An organization can turn this off; a person can see what the graph holds about them as an entity, and ask to correct it.
+The organization can enable colleague suggestions based on what employees wrote or own, their project work, and statements cited in meeting minutes whose transcript speaker a person has confirmed. Each reader needs current access to the underlying evidence. Employees can review their own contributions, hide incorrect suggestions and restore them. The organizer's attendance records for people who did not speak are excluded from recommendations.
 
 ### 2.4 Agents explore it
 

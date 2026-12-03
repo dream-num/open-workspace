@@ -67,7 +67,7 @@ export interface KnowledgeRepository {
   mappingState(workspace: string): Promise<OntologyMappingState>;
   publishedMappings(workspace: string, version?: number): Promise<{ version: number; mappings: OntologyMapping[] } | undefined>;
   writeMappings(workspace: string, expectedRevision: number, mappings: OntologyMapping[], publish: boolean,
-    onWrite: (revision: number) => Promise<void>): Promise<number>;
+    onWrite: (revision: number, topics: Pick<KnowledgeRepository, "entities" | "topicObservations">) => Promise<void>): Promise<number>;
   /** Existing organizations, for initial indexing after installing the module over an older database. */
   workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */
@@ -101,6 +101,8 @@ export interface KnowledgeRepository {
    */
   /** These entities, in no particular order; an id nothing states is left out. */
   entities(workspace: string, ids: readonly string[]): Promise<GraphEntity[]>;
+  /** Unfiltered model topic links. A consumer must check the source revision and caller before counting or showing any row. */
+  topicObservations(workspace: string, label: string | undefined, after: { label: string; id: string }, limit: number): Promise<{ label: string; relation: GraphRelation }[]>;
   /** The entities these resources are. */
   entitiesOf(workspace: string, resources: readonly ResourceRef[]): Promise<GraphEntity[]>;
   /**

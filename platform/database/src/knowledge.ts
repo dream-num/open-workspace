@@ -43,7 +43,9 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
     AND place IN (${marks}) AND (enabled=0${changed}) LIMIT 1`, values)).length;
 }
 
-export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine): KnowledgeRepository {
+type MappingTransaction = <T>(workspace: string, write: (store: IndexSql) => Promise<T>) => Promise<T>;
+
+export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine, mappingTransaction: MappingTransaction): KnowledgeRepository {
   return {
     ...graphRepository(sql, engine),
     async searchCheckpoint(workspace, target) {
@@ -101,13 +103,13 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         version === undefined ? [workspace] : [workspace, version]);
       return row && { version: Number(row.revision), mappings: JSON.parse(String(row.document)) };
     },
-    writeMappings: (workspace, expected, mappings, publish, onWrite) => sql.atomically(async tx => {
+    writeMappings: (workspace, expected, mappings, publish, onWrite) => mappingTransaction(workspace, async tx => {
       const [latest] = await tx.rows("SELECT revision,published FROM knowledge_ontology_versions WHERE workspace_id=$1 ORDER BY revision DESC LIMIT 1", [workspace]);
       if (Number(latest?.revision ?? 0) !== expected) throw new WorkspaceError("conflict", "The ontology changed. Review the latest revision.");
       const revision = expected + 1;
       await tx.write("INSERT INTO knowledge_ontology_versions(workspace_id,revision,published,document) VALUES($1,$2,$3,$4)",
         [workspace, revision, publish ? revision : Number(latest?.published ?? 0), JSON.stringify(mappings)]);
-      await onWrite(revision);
+      await onWrite(revision, graphRepository(tx, engine));
       return revision;
     }),
     async workspaceIds() {

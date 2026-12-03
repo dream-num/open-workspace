@@ -256,3 +256,4 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.equal(await store.session("default", "s9"), undefined);
   });
 }
+export type { RunEvent, RunSourceSelection, RunView, SessionView } from "@open-workspace/copilot-contracts";

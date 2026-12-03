@@ -99,7 +99,7 @@ export interface DelegatedCall {
   capability: string;
   place: DelegationPlace;
   agent: string;
-  /** The delegation the call's context is marked with, by the run the place's module started; absent in any other run. */
+  /** The delegation the call's run is under (`appointmentOf`): its mark, or its binding; absent in any other run. */
   marked?: string;
   now: number;
 }
@@ -135,20 +135,68 @@ export interface DelegatedAct {
   capability: string;
   starts: ListedRuling;
   most: ListedRuling;
-  /** What a guard checks of the call's input before the act is free, in words. An act with one never starts as free. */
+  /**
+   * What a guard checks of the call's input before the act is free, in words. An act with one never starts as free,
+   * and is never free without its guard's answer, whatever list it is on: putting it on free only lets the guard
+   * decide, and never is the appointer's one way to tighten it.
+   */
   guarded?: string;
+  /**
+   * Set for an act that is the role's alone: nobody but an agent appointed to the place does it, in the place's own
+   * run, as speaking into a call is. Without it the capability is one agents also call by their ordinary rules,
+   * posting a message, changing a meeting, and the role only says how it is done under an appointment.
+   */
+  only?: true;
+}
+
+/** What is known of one call when the delegations are asked about it. */
+export interface RoleCall {
+  /** What the delegation in force for the call's place, agent and run says; `outside` when none covers it. */
+  listed: DelegationRuling;
+  /** Whether the call's run is an appointment's: its context carries a mark, or is bound to one. */
+  appointed: boolean;
+  /** What the act's guard answered after seeing the input, when one is registered and answered. */
+  guard?: ListedRuling;
+  /** The laxest the organization's policy lets the act be now, when it is stricter than the act's own `most` (AGH-030, HAT-16). */
+  policy?: ListedRuling;
 }
 
 /**
- * What an agent's call of an act a role is offered comes to. Such an act is done only under a delegation: where none
- * covers the call (`outside`), it is refused, never left to the agent's ordinary rules, so that an agent without an
- * appointment in force does no host act in any call (AGH-103, HAT-28). A guard that saw the input may make the
- * list's answer stricter, or laxer up to the act's `most`: a recording the appointment started is stopped without
- * asking (AGH-171). A never on the list stays a never.
+ * What an agent's call of an act a role is offered comes to, or `undefined` when the delegations say nothing and the
+ * agent's ordinary rules decide, as before there were appointments.
+ *
+ * - A call no delegation covers is refused where its run is an appointment's (the appointment ended, or the call is
+ *   for another place) and where the act is the role's alone: an agent does no host act by an appointment it does
+ *   not hold (AGH-103, HAT-28). Any other run of an act agents also do by their ordinary rules is not the
+ *   delegations' to decide: a person's agent still posts to Chat or changes a meeting for its person as its rules say.
+ * - A never on the list stays a never.
+ * - A guard's answer takes the list's place: stricter, or laxer, as a recording the appointment started is stopped
+ *   without asking (AGH-171). A guarded act whose guard gave no answer, or has none registered yet, is asked about
+ *   at the least, whatever list it is on.
+ * - The result is never laxer than the act's `most`, nor than the organization's policy now, so an act tightened
+ *   during an appointment is obeyed at its next call.
  */
-export function roleActRuling(act: Pick<DelegatedAct, "most">, listed: DelegationRuling, guard?: ListedRuling): ListedRuling {
-  if (listed === "outside" || listed === "never") return "never";
-  return guard === undefined ? listed : stricter(guard, act.most);
+export function roleActRuling(act: Pick<DelegatedAct, "most" | "guarded" | "only">, call: RoleCall): ListedRuling | undefined {
+  if (call.listed === "outside") return call.appointed || act.only ? "never" : undefined;
+  if (call.listed === "never") return "never";
+  const answered = call.guard ?? (act.guarded === undefined ? call.listed : stricter(call.listed, "ask"));
+  return stricter(stricter(answered, act.most), call.policy ?? "free");
+}
+
+/*
+ * Which appointment a call's run is under. The run a place's module starts for a delegation carries its mark, which
+ * lives only in that process: a run restored from storage, as an approved act run again days later is, has none. So
+ * the place's module also binds the run's id, and the keeper binds the id of each request made under the delegation,
+ * and a call whose context names a bound run or resumes a bound request is under that appointment too, once the
+ * delegation was read again as in force. A binding is accepted only for the delegation's own agent; the ids are the
+ * server's own, never a caller's input.
+ */
+export type AppointmentBinding = { run: string } | { request: string };
+export const appointmentBindingKey = (binding: AppointmentBinding) => "run" in binding ? `run:${binding.run}` : `request:${binding.request}`;
+/** The delegation a call's run is under: its mark, else the binding of its run, else that of the request it resumes. */
+export function appointmentOf(call: { mark?: string; run?: string; request?: string }, bound: (key: string) => string | undefined): string | undefined {
+  return call.mark ?? (call.run === undefined ? undefined : bound(appointmentBindingKey({ run: call.run })))
+    ?? (call.request === undefined ? undefined : bound(appointmentBindingKey({ request: call.request })));
 }
 
 /** The lists a new appointment starts with: every offered act on the list it starts on. */
@@ -214,6 +262,7 @@ export const delegatedActSchema = {
     capability: { type: "string", pattern: CAPABILITY_ID.source }, starts: { enum: [...delegationRulings], description: "The list a new appointment puts it on." },
     most: { enum: [...delegationRulings], description: "The laxest list it may be moved to." },
     guarded: { type: "string", maxLength: 300, description: "What is checked of the call's input before the act is free." },
+    only: { const: true, description: "Present for an act that is the role's alone." },
   },
 } as const satisfies JsonSchema;
 

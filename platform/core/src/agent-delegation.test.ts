@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
 import {
-  agentDelegationSchema, delegatedActSchema, delegationInForce, delegationListProblems, delegationRules, offerProblems, roleActRuling, startingLists,
+  agentDelegationSchema, appointmentBindingKey, appointmentOf, delegatedActSchema, delegationInForce, delegationListProblems, delegationRules, offerProblems,
+  roleActRuling, startingLists,
   type AgentDelegation, type DelegatedAct,
 } from "./agent-delegation.ts";
 
@@ -52,20 +53,56 @@ test("the stricter list wins where an act is on several: a list never widens ano
   assert.equal(delegationRules(hosting, { ...call, capability: "rtc.call.update" }), "never");
 });
 
-test("an act a role offers is refused without a delegation that covers it, and never left to the ordinary rules (AGH-103, HAT-28)", () => {
-  const remove = offer[1], admit = offer[2];
-  assert.equal(roleActRuling(remove, "outside"), "never", "no appointment in force, another call, another run");
-  assert.equal(roleActRuling(remove, "ask"), "ask");
-  assert.equal(roleActRuling(remove, "free"), "free");
-  assert.equal(roleActRuling(remove, "never", "free"), "never", "a guard never lifts a never");
+test("a role's act is refused where its run is an appointment's and no delegation covers the call (AGH-103, HAT-28)", () => {
+  const remove = offer[1];
+  assert.equal(roleActRuling(remove, { listed: "outside", appointed: true }), "never", "the appointment ended, or the call is for another place");
+  assert.equal(roleActRuling(remove, { listed: "ask", appointed: true }), "ask");
+  assert.equal(roleActRuling(remove, { listed: "free", appointed: true }), "free");
+  assert.equal(roleActRuling(remove, { listed: "never", appointed: true, guard: "free" }), "never", "a guard never lifts a never");
 });
 
-test("a guard that saw the input makes the list's answer stricter, or laxer up to the act's most (AGH-171, AGH-172)", () => {
+test("an agent's ordinary run is left to its ordinary rules, but for an act that is the role's alone", () => {
+  const post: DelegatedAct = { capability: "chat.message.send", starts: "free", most: "free" };
+  const update: DelegatedAct = { capability: "meet.meeting.update", starts: "never", most: "never" };
+  const say: DelegatedAct = { capability: "meet.agent.say", starts: "free", most: "free", only: true };
+  // The daily report, a flow's step or a private request: no appointment's run, and the delegations say nothing.
+  assert.equal(roleActRuling(post, { listed: "outside", appointed: false }), undefined);
+  assert.equal(roleActRuling(update, { listed: "outside", appointed: false }), undefined, "a person asks their agent in private to change a meeting");
+  assert.equal(roleActRuling(say, { listed: "outside", appointed: false }), "never", "nobody speaks into a call without an appointment");
+  assert.equal(roleActRuling(update, { listed: "never", appointed: true }), "never", "the hosting run never changes the meeting");
+});
+
+test("a guarded act is never free without its guard's answer, whatever list it is on (AGH-172, HAT-08)", () => {
+  const admit = offer[2];
+  assert.equal(roleActRuling(admit, { listed: "free", appointed: true }), "ask", "the host put it on free before the guard exists");
+  assert.equal(roleActRuling(admit, { listed: "ask", appointed: true }), "ask");
+  assert.equal(roleActRuling(admit, { listed: "free", appointed: true, guard: "free" }), "free", "the host's rule names the person");
+  assert.equal(roleActRuling(admit, { listed: "free", appointed: true, guard: "never" }), "never", "anyone else stays waiting");
+});
+
+test("a guard's answer takes the list's place, within the act's most and the policy now (AGH-171, HAT-16)", () => {
   const stop: DelegatedAct = { capability: "recording.recording.stop", starts: "ask", most: "free", guarded: "The appointment started the recording." };
-  assert.equal(roleActRuling(stop, "ask", "free"), "free", "its own recording is stopped without asking");
-  assert.equal(roleActRuling(stop, "ask", "ask"), "ask", "a person's recording asks");
-  assert.equal(roleActRuling(stop, "free", "never"), "never");
-  assert.equal(roleActRuling({ most: "ask" }, "ask", "free"), "ask", "a guard does not pass the act's most");
+  assert.equal(roleActRuling(stop, { listed: "ask", appointed: true, guard: "free" }), "free", "its own recording is stopped without asking");
+  assert.equal(roleActRuling(stop, { listed: "ask", appointed: true, guard: "ask" }), "ask", "a person's recording asks");
+  assert.equal(roleActRuling({ most: "ask" }, { listed: "ask", appointed: true, guard: "free" }), "ask", "a guard does not pass the act's most");
+  // An organization tightens an act during an appointment: the list still says free, and the next call obeys.
+  assert.equal(roleActRuling({ most: "ask" }, { listed: "free", appointed: true }), "ask", "the act's most now, with no guard");
+  assert.equal(roleActRuling({ most: "free" }, { listed: "free", appointed: true, policy: "never" }), "never");
+  assert.equal(roleActRuling({ most: "free" }, { listed: "free", appointed: true, policy: "free" }), "free");
+});
+
+test("a run is an appointment's by its mark, or by the binding of its run or of the request it resumes", () => {
+  const bindings = new Map([[appointmentBindingKey({ run: "copilot.run:r1" }), "d1"], [appointmentBindingKey({ request: "q9" }), "d2"]]);
+  const bound = (key: string) => bindings.get(key);
+  assert.equal(appointmentOf({ mark: "d1" }, bound), "d1");
+  assert.equal(appointmentOf({ run: "copilot.run:r1" }, bound), "d1", "a run rebuilt field by field has no mark, and is still that run");
+  assert.equal(appointmentOf({ request: "q9" }, bound), "d2", "an approved act run again days later resumes its request");
+  assert.equal(appointmentOf({ run: "copilot.run:r2", request: "q1" }, bound), undefined, "another run of the same agent is bound to nothing");
+  assert.equal(appointmentOf({}, bound), undefined);
+  assert.equal(appointmentOf({ mark: "d3", run: "copilot.run:r1" }, bound), "d3", "a mark is the nearer truth");
+  assert.notEqual(appointmentBindingKey({ run: "x" }), appointmentBindingKey({ request: "x" }));
+  // A binding names the delegation only: whether it is in force is read again, and a covered call needs it to be.
+  assert.equal(delegationRules({ ...hosting, endedAt: 1_500, ended: "stopped" }, { ...call, marked: appointmentOf({ run: "copilot.run:r1" }, bound), capability: "meet.agent.say" }), "outside");
 });
 
 test("a new appointment starts with each act on its list, and the appointer moves an act up to its most (AGH-030, AGH-171, HAT-58)", () => {

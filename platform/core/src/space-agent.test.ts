@@ -26,10 +26,15 @@ test("a managing agent never removes a member or another's message, changes the 
     assert.equal(delegationListProblems({ ...starts, never: starts.never.filter((each) => each !== id), ask: [...starts.ask, id] }, SPACE_ROLE_ACTS).length, 1, `${id} cannot be made a proposal`);
   }
   const remove = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.message.remove")!;
-  assert.equal(roleActRuling(remove, "ask", "free"), "free", "its own message is taken back");
-  assert.equal(roleActRuling(remove, "ask", "never"), "never", "another's is never removed");
+  assert.equal(roleActRuling(remove, { listed: "ask", appointed: true, guard: "free" }), "free", "its own message is taken back");
+  assert.equal(roleActRuling(remove, { listed: "ask", appointed: true, guard: "never" }), "never", "another's is never removed");
+  assert.equal(roleActRuling(remove, { listed: "free", appointed: true }), "ask", "without its guard's answer it is a proposal at the least");
   const add = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.member.add")!;
-  assert.equal(roleActRuling(add, "ask", "free"), "ask", "admitting stays a proposal to the managers");
+  assert.equal(roleActRuling(add, { listed: "ask", appointed: true, guard: "free" }), "ask", "admitting stays a proposal to the managers");
+  // The daily report and a flow's step post to Chat by the agent's ordinary rules, as before there were appointments.
+  const send = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.message.send")!;
+  assert.equal(roleActRuling(send, { listed: "outside", appointed: false }), undefined);
+  assert.equal(roleActRuling(send, { listed: "outside", appointed: true }), "never", "a space's run posts in no other space");
 });
 
 test("a space agent acts by itself only in managed mode with a duty turned on (AGH-202)", () => {

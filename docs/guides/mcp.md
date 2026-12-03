@@ -361,6 +361,7 @@ Each part writes the skills for what it owns beside its code and adds them as it
 | `admin-chat` | `modules/chat` | administrators | The Matrix homeserver and its login key, guests, history for new members, retention, conversations without managers |
 | `admin-drive` | `modules/drive` | administrators | Sharing floors and the largest upload, a file's settings and access, handing files over, shared drives and their policies |
 | `admin-exchange` | `modules/office` | administrators | Where documents are worked on and how many threads, collaboration across machines and the Univer license |
+| `admin-generation` | `modules/office` | administrators | Generated presentations: the feature and its model, and how many slides one may have |
 | `admin-knowledge` | `modules/knowledge` | administrators | Content indexing by source and place, private embeddings, search by meaning and answers |
 | `admin-language-packs` | `modules/localization` | administrators | Default language, region and time zone, the languages offered, language packs and glossaries |
 | `admin-nextcloud` | `connectors/nextcloud` | administrators | The Nextcloud address, a private network, members connecting their own accounts |

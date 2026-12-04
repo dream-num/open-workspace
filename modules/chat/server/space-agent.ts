@@ -769,13 +769,21 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (event.type === "chat.member.removed" || (event.type === "chat.member.changed" && data.role !== "manager")) await end(event.workspace, data.conversation, "appointer_left", event.id);
   }
 
+  /**
+   * Someone left the organization or was suspended (AGH-004): every appointment they made in a space ends, whether or
+   * not the keeper or the space's own events said so first, since a suspended member leaves no space.
+   */
+  async function appointerLeft(workspace: string, user: string, cause?: string) {
+    for (const record of await repository.spaceAgentsAppointedBy(workspace, user)) await end(workspace, record.conversation, "appointer_left", cause);
+  }
+
   /** The organization took the space back from its agent: the agent no longer acts there. */
   async function withdrawn(workspace: string, conversation: string, account: string, cause?: string) {
     const record = await repository.spaceAgent(workspace, conversation);
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, withdrawn, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

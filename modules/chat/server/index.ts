@@ -267,6 +267,8 @@ export const chat: ServerModule = {
         const data = event.data as { userId: string; removed?: boolean; state?: string };
         if (data.removed) await service.forget(event.workspace, data.userId, "membership");
         else if (data.state === "suspended") await provider.revoke(event.workspace, data.userId);
+        // The agents they appointed to spaces stop acting there (AGH-004).
+        if (data.removed || data.state === "suspended") await spaceAgent.appointerLeft(event.workspace, data.userId, event.id);
       },
     });
     let retention: NodeJS.Timeout | undefined;

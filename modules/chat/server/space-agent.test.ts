@@ -420,6 +420,20 @@ test("an end Chat failed to record is tried again, and one it never recorded is 
   assert.equal((await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"))).agent.agent.id, "agent-ada");
 });
 
+test("a manager who is suspended or leaves the organization stops the agents they appointed in every space (AGH-004)", async () => {
+  const world = await sales();
+  const { space } = world;
+  const other = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Support", people: ["grace"] }, as("ada"));
+  const appointed = await Promise.all([space.id, other.id].map((conversation) => world.call<Answer>("chat.agent.appoint", { conversation }, as("ada"))));
+  await world.agents!.appointerLeft("acme", "ada", "event-suspended");
+  assert.deepEqual(appointed.map(({ delegation }) => world.delegations.get(delegation.id)?.ended), ["appointer_left", "appointer_left"]);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { conversation: string; reason: string }).reason), ["appointer_left", "appointer_left"]);
+  assert.equal((await world.read("grace")).agent, undefined);
+  // Asking again ends nothing twice.
+  await world.agents!.appointerLeft("acme", "ada");
+  assert.equal(world.of("chat.agent.stopped").length, 2);
+});
+
 test("a post is the agent's only in the run of its appointment; anything else is not woken or not covered (AGH-001, AGH-013, AGH-027)", async () => {
   const world = await sales();
   const { space } = world;

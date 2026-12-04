@@ -91,6 +91,7 @@ export function createConversation(options: {
   }
 
   function messageId(entry: StoredNotice) {
+    if (entry.attendeeNotes) return "copilot.notify.attendeeNotes";
     if (entry.highlight) return "copilot.notify.conversation.highlight";
     if (entry.due) return "copilot.notify.conversation.due";
     return "copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work");
@@ -158,7 +159,9 @@ export function createConversation(options: {
       ...(report && { report: { id: report.id, name: report.name } }),
       ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
         recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
-      ...(minutes && { minutes }), ...(preparation && { preparation }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
+      ...(minutes && { minutes }), ...(preparation && { preparation }), ...(todo && { todo }),
+      ...(entry.attendeeNotes && { attendeeNotes: entry.attendeeNotes }),
+      ...(entry.request ? { request: entry.request } : {}) };
   }
 
   async function readableOutput(context: ExecutionContext, format: HighlightFormat, id: string) {

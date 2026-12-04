@@ -2,6 +2,7 @@ import { attendanceChange, attendanceReport, attendanceSelection, type Attendanc
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { attendanceCsv } from "./attendance.ts";
 import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema, listeningStateSchema } from "@open-workspace/core/call";
+import { attendeeAgentViewSchema } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { instantSchema, localDateTimeSchema, localeTagSchema } from "@open-workspace/core/localization";
@@ -32,7 +33,7 @@ const languagesSchema = {
   },
 } as const;
 const meetingSchema = {
-  type: "object", required: ["id", "code", "link", "host", "cohosts", "invitees", "timeZone", "access", "guests", "createdAt", "revision", "you"],
+  type: "object", required: ["id", "code", "link", "host", "cohosts", "invitees", "timeZone", "access", "guests", "allowAttendingAgents", "createdAt", "revision", "you"],
   properties: {
     id: { type: "string", description: "The meeting's id." }, code: { type: "string", description: "The code people join with, abc-defg-hij." },
     link: { type: "string", description: "Where the page opens it, under the workspace's address." }, title: text,
@@ -53,6 +54,8 @@ const meetingSchema = {
     languages: languagesSchema,
     files: { type: "array", items: text, description: "Drive file ids attached to the meeting; still checked per participant before use." },
     access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
+    allowAttendingAgents: { type: "boolean", description: "Whether invited organization members may send their personal agent to attend this meeting (AGH-190)." },
+    attendingAgents: { type: "array", items: attendeeAgentViewSchema, description: "Invited members who configured their personal agent to attend this meeting." },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
   },
@@ -69,6 +72,7 @@ const fields = {
   recurrence: { type: "string", maxLength: 500, description: "How it repeats, as an iCalendar rule such as FREQ=WEEKLY;BYDAY=MO. Each time it is held is a call of its own." },
   access: { enum: [...meetingAccess], description: "open: anyone in the organization with the link joins; trusted: members join and others ask; restricted: only people invited join and others ask." },
   guests: { type: "boolean", description: "Whether the organization's guests may ask to join." },
+  allowAttendingAgents: { type: "boolean", description: "Whether invited organization members may send their personal agent to attend this meeting for them (AGH-190). Default true." },
   invitees: { type: "array", maxItems: 200, items: { type: "string" }, description: "User ids of members invited by name, who join without asking." },
   cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
   languages: { ...languagesSchema, description: "The languages of its captions and its transcript, each its own. Given on a change, it replaces both; {} clears them." },

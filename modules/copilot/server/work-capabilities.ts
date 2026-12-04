@@ -52,7 +52,12 @@ const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "tit
     mailbox: { type: "string" }, message: { type: "string" }, item: { type: "string" }, subject: { type: "string" }, excerpt: { type: "string" }, recipients: { type: "array", items: { type: "string" } }, reply: { type: "string" },
   } },
   minutes: { type: "object", required: ["recording", "points"], properties: { recording: { type: "string" }, points: { type: "array", items: { type: "string" } },
-    todos: { type: "array", items: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } } } } }, request: { type: "string" },
+    todos: { type: "array", items: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } } } } },
+  attendeeNotes: { type: "object", required: ["id", "call", "agentName", "summary", "spokeUpdate", "itemCount"], properties: {
+    id: { type: "string" }, call: { type: "string" }, meeting: { type: "string" }, meetingTitle: { type: "string" },
+    agentName: { type: "string" }, summary: { type: "string" }, spokeUpdate: { type: "boolean" }, itemCount: { type: "integer" },
+  } },
+  request: { type: "string" },
 } };
 
 const effect = { type: "string", enum: ["none", "write", "external", "destructive"] };

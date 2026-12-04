@@ -7,7 +7,7 @@ import { epochMilliseconds } from "@open-workspace/intl/time";
 import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
-import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { ATTENDEE_NOTES_DELIVERY, CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_ATTENDEE_NOTES, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
@@ -17,7 +17,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
-import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_EVENTS, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
+import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_EVENTS, CALL_SCHEDULES, CALLS, MEET_ATTENDEE_SYNC } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -50,6 +50,8 @@ const settings: ServerConfigDefinition[] = [
     description: "Minimum interval in milliseconds between presenter view operations of the same type sent to followers (default 200 ms, matching Univer's SAME_OPERATION_SHARE_INTERVAL)." },
   { ...organization, key: "meet.agentHosting", type: "boolean", default: true, narrows: true, label: "Agents host meetings",
     description: "Whether a meeting's host may appoint their own Workspace Agent to host it. Turned off, nobody appoints one, and appointing is shown disabled with this reason." },
+  { ...organization, key: "meet.agentAttending", type: "boolean", default: true, narrows: true, label: "Agents attend meetings for absent invitees",
+    description: "Whether invited organization members may send their Workspace Agent to attend a meeting when they cannot come. Turned off, nobody sends an attending agent." },
   { ...organization, key: "meet.agentHostingMinutes", type: "integer", default: CALL_AGENT_DEFAULTS.hostingMinutes, minimum: 1, maximum: CALL_AGENT_DEFAULTS.hostingMinutes, label: "Longest hosting appointment",
     description: "How long an agent's appointment to host a call lasts at the most, in minutes. It ends with its call; 1440, a day, is Google Meet's longest meeting." },
   { ...organization, key: "meet.agentHearing", type: "boolean", default: true, narrows: true, label: "Agents hear meetings",
@@ -75,11 +77,12 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [
       EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" },
+      { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
@@ -114,13 +117,18 @@ export const meet: ServerModule = {
       },
     });
     let answersService: ReturnType<typeof createMeetAnswers> | undefined;
+    let agentService: ReturnType<typeof meetAgent> | undefined;
     const service = createMeetService({
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
-      onMessagePosted: (caller, callId, message) => answersService?.onMessagePosted(caller, callId, message),
+      onMessagePosted: (caller, callId, message) => {
+        answersService?.onMessagePosted(caller, callId, message);
+        void agentService?.onMessagePosted(caller, callId, message);
+      },
       async defaults(workspace) {
         return {
           access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
           guests: await configuration.value<boolean>("meet.guests", placesOf(workspace)) ?? true,
+          attendingAgents: await configuration.value<boolean>("meet.agentAttending", placesOf(workspace)) ?? true,
         };
       },
     });
@@ -160,6 +168,7 @@ export const meet: ServerModule = {
       "meet.agent.resume": "Never: only the appointer lifts a hold.",
       "meet.agent.instruct": "Never: only the host in person sends hosting instructions.",
       "meet.listening.set": "Never: only the host turns hearing on or off.",
+      "meet.attendee.agent.set": "Never: only an invited member in person configures their attending agent.",
     };
     const delegations = () => {
       const acts = services.find(HOST_ACTS);
@@ -201,16 +210,22 @@ export const meet: ServerModule = {
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, hostActs: () => services.find(HOST_ACTS), accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      calendarEvents: () => services.find(CALL_EVENTS),
+      notesDelivery: () => services.find(ATTENDEE_NOTES_DELIVERY),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {
           hosting: await configuration.value<boolean>("meet.agentHosting", placesOf(workspace)) ?? true,
+          attending: await configuration.value<boolean>("meet.agentAttending", placesOf(workspace)) ?? true,
           minutes: await configuration.value<number>("meet.agentHostingMinutes", placesOf(workspace)) ?? CALL_AGENT_DEFAULTS.hostingMinutes,
           hearing: await configuration.value<boolean>("meet.agentHearing", placesOf(workspace)) ?? true,
           hearingWithGuests: await configuration.value<boolean>("meet.agentHearingWithGuests", placesOf(workspace)) ?? true,
         };
       },
     });
+    agentService = agent;
+    services.provide(CALL_ATTENDEE_NOTES, agent.attendeeNotesPort);
+    services.provide(MEET_ATTENDEE_SYNC, agent.attendeeSyncPort);
     const timeService = services.find(TIME);
     const agenda = meetAgenda({
       repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
@@ -257,6 +272,8 @@ export const meet: ServerModule = {
       audiences: () => services.find(AUDIENCES),
       delegations: () => services.find(AGENT_DELEGATIONS),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      attendeeUpdate: (workspace, call, person) => agent.attendeeNotesPort.preparedUpdate(workspace, call, person),
+      onAttendeeSpoke: (workspace, call, person, spokenText) => agent.attendeeNotesPort.markSpokeUpdate(workspace, call, person, spokenText),
       recordAnswer: (caller, record) => answersService!.recordPublicAnswer(caller, record),
     });
     answersService = createMeetAnswers({

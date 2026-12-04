@@ -426,7 +426,9 @@ export function createHearing({ repository, exits, configuration, captions, part
         const existing = (await store.listening(context.workspace, call)).find((row) => row.participant === agent.participant);
         await store.putListening({
           workspace: context.workspace, call, participant: agent.participant, delegation,
-          by: existing?.by ?? context.actor.id, since: existing?.since ?? now(), notes: Boolean(notes),
+          by: existing?.by ?? (agent.role === "attendee" ? agent.person : context.actor.id),
+          since: existing?.since ?? now(),
+          notes: agent.role === "host" && Boolean(notes),
         });
         if (agent.state === "idle" && !agent.held) {
           await store.putCallAgent({ ...agent, state: "listening", revision: agent.revision + 1 });

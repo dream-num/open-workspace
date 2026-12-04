@@ -584,7 +584,7 @@ export function isAttendeeSpeechAllowed(
   const person = options.personName?.trim() || "my person";
   const passOnEn = normalizeSpeech(attendeePassOnText(person, "en"));
   const passOnZh = normalizeSpeech(attendeePassOnText(person, "zh"));
-  if (spoken === passOnEn || spoken === passOnZh) {
+  if (spoken.toLowerCase() === passOnEn.toLowerCase() || spoken === passOnZh) {
     return { allowed: true, kind: "pass_on" };
   }
   if (!options.passOn && options.preparedUpdate) {

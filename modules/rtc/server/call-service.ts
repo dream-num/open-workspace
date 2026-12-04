@@ -62,6 +62,7 @@ export function participantView(p: ParticipantRecord, endpoints: EndpointRecord[
       kind: "agent" as const,
       agent: {
         of: p.agent.of,
+        ...(p.agent.forName ? { forName: p.agent.forName } : {}),
         hosting: p.agent.role === "host" && p.admission === "admitted",
         role: p.agent.role === "host" ? "host" as const : "attending" as const,
         appointedBy: p.agent.of,

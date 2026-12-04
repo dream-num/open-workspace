@@ -287,7 +287,7 @@ export const agentOfContext = (context: Pick<ExecutionContext, "actor">): string
  * 4. Never stays never. Else the act's guard sees the input, and a guard that fails asks. The answer is held to the
  *    act's `most` and to the organization's policy as it is now (`roleActRuling`).
  */
-export async function delegationRuling(reads: DelegationReads, context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "effect">,
+export async function delegationRuling(reads: DelegationReads, context: ExecutionContext, definition: Pick<CapabilityDefinition, "id"> & Partial<Pick<CapabilityDefinition, "effect">>,
   input: Readonly<Record<string, unknown>>, resumes?: { request: string }): Promise<DelegationAnswer | undefined> {
   const acts = reads.acts.act(definition.id);
   const unappointed = (ended?: DelegationEnd): DelegationAnswer => ({ ruling: "never", because: "unappointed", ...(ended && { ended }) });

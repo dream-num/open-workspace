@@ -8,6 +8,8 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
   "en-US": {
     "copilot.notify.attendeeHighlights": "Meeting highlights from your organizer",
     "copilot.notify.approvedHighlightsContents": "{text}",
+    "copilot.notify.attendeeNotes": "Private notes from your attending agent",
+    "copilot.notify.attendeeNotesBody": "{text}",
     "copilot.notify.conversation.proposal": "Your agent has a proposal for your approval.",
     "copilot.notify.conversation.callback": "It is time for the callback you scheduled.",
     "copilot.notify.conversation.work": "Your agent has finished work for you.",
@@ -25,6 +27,8 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
   "zh-CN": {
     "copilot.notify.attendeeHighlights": "组织者分享了本场会议重点",
     "copilot.notify.approvedHighlightsContents": "{text}",
+    "copilot.notify.attendeeNotes": "你的代参会智能体发来了私密笔记",
+    "copilot.notify.attendeeNotesBody": "{text}",
     "copilot.notify.conversation.proposal": "你的智能体有一项提议，等待你审批。",
     "copilot.notify.conversation.callback": "你预约的智能体通话时间到了。",
     "copilot.notify.conversation.work": "你的智能体完成了一项工作。",

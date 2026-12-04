@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
-import { callAgentCapabilities, type CallAnswerStatus, type CallSourceCitation } from "@open-workspace/core/call-agent";
+import { callAgentCapabilities, isAttendeeSpeechAllowed, type CallAnswerStatus, type CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -31,6 +31,7 @@ export interface SayCapabilityInput {
   call: string;
   text: string;
   delegation?: string;
+  passOn?: boolean;
   sources?: ResourceRef[];
   audience?: string;
   language?: string;
@@ -50,6 +51,8 @@ export interface SpeechCapabilityOptions {
   audiences(): Audiences | undefined;
   delegations?(): AgentDelegations | undefined;
   inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
+  attendeeUpdate?(workspace: string, call: string, person: string): Promise<{ update?: string; personName?: string } | undefined>;
+  onAttendeeSpoke?(workspace: string, call: string, person: string, spokenText: string): Promise<void>;
   recordAnswer?(context: ExecutionContext, record: CallAnswerRecord): Promise<CallAnswerRecord>;
   now?: () => number;
 }
@@ -104,11 +107,31 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     const place = await agents.get(context.workspace, input.call, delegation.id);
     if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
     if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
-    // An attending agent speaks ONLY when explicitly given the floor (AGH-025).
+    // An attending agent speaks ONLY when explicitly given the floor (AGH-025), and strictly ONLY its person's
+    // prepared update verbatim or the fixed pass-on response for a question (AGH-192, HAT-66).
+    let attendeeSpeechKind: "update" | "pass_on" | undefined;
     if (delegation.role === "attendee") {
       const activeFloor = await agents.floor?.(context.workspace, input.call);
       if (!activeFloor || activeFloor.delegation !== delegation.id) {
         throw new WorkspaceError("forbidden", "Only the hosting agent speaks on its own; an attending agent may speak only when given the floor (AGH-025).");
+      }
+      if (input.answer) {
+        throw new WorkspaceError("forbidden", "An attending agent cannot publish answers to the call's Sources panel (AGH-192).");
+      }
+      const plan = await options.attendeeUpdate?.(context.workspace, input.call, delegation.appointedBy);
+      // Enforce strict verbatim prepared-update or safe pass-on invariant whenever the attending agent itself speaks,
+      // OR whenever a prepared update is configured for this attending session (AGH-192, HAT-66).
+      if (isAppointedAgent || plan?.update !== undefined || input.passOn) {
+        const verdict = isAttendeeSpeechAllowed(input.text, {
+          preparedUpdate: plan?.update,
+          personName: plan?.personName ?? place.participant.agent?.forName ?? context.actor.name,
+          language: input.language,
+          passOn: input.passOn,
+        });
+        if (!verdict.allowed) {
+          throw new WorkspaceError("forbidden", "An attending agent may only read aloud its person's prepared update verbatim or state that it will pass a question on (AGH-192).");
+        }
+        attendeeSpeechKind = verdict.kind;
       }
     }
 
@@ -190,6 +213,10 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       text: input.text,
       ...(language ? { language } : {}),
     });
+
+    if (delegation.role === "attendee" && attendeeSpeechKind === "update" && options.onAttendeeSpoke) {
+      await options.onAttendeeSpoke(context.workspace, input.call, delegation.appointedBy, input.text).catch(() => undefined);
+    }
 
     // Publish structured citations to the call's public Sources panel after speech is authorized and queued (MA6; AGH-151).
     let answerId: string | undefined;

@@ -1,5 +1,5 @@
 import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_DEFAULTS, type CallLiveMessage } from "@open-workspace/core/call-agent";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { CALL_PRESENTATIONS } from "@open-workspace/server-core/call-presentations";
@@ -152,6 +152,23 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
       const signaling = serveSignaling(server, { media: running, permissions, configuration, captions,
         dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
+      // Ephemeral live call messages (e.g. emoji reactions, AGH-046): fan out across processes via BUS, off the outbox.
+      const LIVE_CHANNEL = "rtc.live";
+      const clusterBus = services.find(BUS);
+      const stopLiveBus = clusterBus?.subscribe(LIVE_CHANNEL, (text) => {
+        try {
+          const parsed = JSON.parse(text) as { workspace?: string; call?: string; message?: CallLiveMessage };
+          if (typeof parsed?.workspace === "string" && typeof parsed.call === "string" && parsed.message) {
+            signaling.broadcast(parsed.workspace, parsed.call, parsed.message);
+          }
+        } catch { /* ignore malformed live fanout */ }
+      });
+      const broadcastLive = async (workspace: string, call: string, message: CallLiveMessage) => {
+        if (!clusterBus) { signaling.broadcast(workspace, call, message); return; }
+        if (!await clusterBus.publish(LIVE_CHANNEL, JSON.stringify({ workspace, call, message })).catch(() => false)) {
+          signaling.broadcast(workspace, call, message);
+        }
+      };
       // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
       const unlisten = bus.listen((event) => {
         if (!event.type.startsWith("rtc.") || event.type === "rtc.call.media" || typeof event.subject !== "string") return;
@@ -194,7 +211,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         return screen ? { ...input, policy: { ...input.policy, publish: { ...defaultCallPolicy.publish, ...input.policy?.publish, screen } } } : input;
       };
       const port: Calls = {
-        ...calls, available,
+        ...calls, available, broadcastLive,
         originOf: async (workspace, call) => {
           const found = await repository.call(workspace, call);
           return found ? { type: found.originType, id: found.originId } : undefined;
@@ -237,6 +254,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);
           unlisten();
+          stopLiveBus?.();
           callVoice.close();
           captions.close();
           await signaling.close();

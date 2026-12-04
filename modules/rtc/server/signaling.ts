@@ -360,9 +360,20 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   }
   // Sessions end before the HTTP server closes, which waits for every connection.
   app.addHook("preClose", close);
+  /** Sends an ephemeral live message (such as a reaction) to every open session of this call on this process. */
+  function broadcast(workspace: string, call: string, message: CallLiveMessage) {
+    const watch = watches.get(keyOf(workspace, call));
+    if (!watch) return;
+    for (const session of watch.sessions) {
+      if (!session.websocket.open) continue;
+      session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [message] } satisfies SignalingLive));
+    }
+  }
+
   return {
     /** How many sessions this process holds, for the module's status. */
     sessions: () => [...watches.values()].reduce((sum, watch) => sum + watch.sessions.size, 0),
+    broadcast,
     close,
   };
 }

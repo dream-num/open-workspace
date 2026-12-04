@@ -84,6 +84,102 @@ export interface AgentAppointmentRecord {
   updatedAt: number;
 }
 
+export interface PollOptionRecord {
+  id: string;
+  text: string;
+}
+
+export interface PollRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  kind: "poll" | "quiz";
+  question: string;
+  options: PollOptionRecord[];
+  correctOptions?: string[];
+  explanation?: string;
+  multipleChoice: boolean;
+  anonymous: boolean;
+  showResults: boolean;
+  state: "open" | "closed";
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+  closedAt?: number;
+  closedBy?: string;
+}
+
+export interface PollVoteRecord {
+  id: string;
+  workspace: string;
+  poll: string;
+  /** Always absent for anonymous polls/quizzes so ballots cannot be linked to voters. */
+  voterId?: string;
+  voterName?: string;
+  optionIds: string[];
+  isCorrect?: boolean;
+  votedAt: number;
+}
+
+export interface QuestionRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  authorId?: string;
+  authorName?: string;
+  anonymous: boolean;
+  text: string;
+  state: "open" | "answered" | "hidden";
+  answerText?: string;
+  answeredBy?: string;
+  answeredByName?: string;
+  assignedTo?: string;
+  assignedToName?: string;
+  answeredAt?: number;
+  createdAt: number;
+}
+
+export interface BreakoutRoomRecord {
+  id: string;
+  name: string;
+  breakoutCallId?: string;
+  participants: string[];
+  /** Host/co-host user IDs of the main call, stored so breakout admission never re-enters RTC authorization. */
+  hostIds?: string[];
+  helpRequestedAt?: number;
+  helpRequestedBy?: string;
+  helpRequestedByName?: string;
+  helpMessage?: string;
+}
+
+export interface BreakoutBroadcastRecord {
+  id: string;
+  text: string;
+  by: string;
+  byName: string;
+  at: number;
+}
+
+export interface BreakoutSessionRecord {
+  workspace: string;
+  call: string;
+  state: "draft" | "open" | "closing" | "closed";
+  rooms: BreakoutRoomRecord[];
+  broadcasts: BreakoutBroadcastRecord[];
+  openedAt?: number;
+  endsAt?: number;
+  countdownSeconds: number;
+  closedAt?: number;
+  updatedAt: number;
+}
+
+export interface CallInteractionSettingsRecord {
+  workspace: string;
+  call: string;
+  reactionsEnabled: boolean;
+  updatedAt: number;
+}
+
 export interface MeetRepository {
   agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
   /** The appointment in force for a call. */
@@ -99,6 +195,29 @@ export interface MeetRepository {
   meetingsOf(workspace: string, user: string, limit: number): Promise<MeetingRecord[]>;
   messages(workspace: string, call: string, limit: number): Promise<MessageRecord[]>;
   putMessage(message: MessageRecord): Promise<void>;
+  /** Polls and quick quizzes of a call (MA7). */
+  polls(workspace: string, call: string): Promise<PollRecord[]>;
+  poll(workspace: string, id: string): Promise<PollRecord | undefined>;
+  putPoll(poll: PollRecord): Promise<void>;
+  /** Atomically records that a user voted in a poll (separate from ballots); returns false if already voted. */
+  recordPollVoter(workspace: string, poll: string, userId: string, votedAt: number): Promise<boolean>;
+  pollVoters(workspace: string, poll: string): Promise<string[]>;
+  putPollVote(vote: PollVoteRecord): Promise<void>;
+  pollVotes(workspace: string, poll: string): Promise<PollVoteRecord[]>;
+  /** Q&A queue of a call (MA7). */
+  questions(workspace: string, call: string): Promise<QuestionRecord[]>;
+  question(workspace: string, id: string): Promise<QuestionRecord | undefined>;
+  putQuestion(question: QuestionRecord): Promise<void>;
+  questionVotes(workspace: string, call: string): Promise<{ question: string; userId: string }[]>;
+  setQuestionVote(workspace: string, question: string, userId: string, upvote: boolean, at: number): Promise<void>;
+  /** Breakout room sessions (MA7). */
+  breakout(workspace: string, call: string): Promise<BreakoutSessionRecord | undefined>;
+  breakoutByRoom(workspace: string, roomId: string): Promise<BreakoutSessionRecord | undefined>;
+  putBreakout(session: BreakoutSessionRecord): Promise<void>;
+  expiredBreakouts(at: number): Promise<BreakoutSessionRecord[]>;
+  /** Per-call interaction toggles (such as reactionsEnabled). */
+  callInteractionSettings(workspace: string, call: string): Promise<CallInteractionSettingsRecord | undefined>;
+  putCallInteractionSettings(settings: CallInteractionSettingsRecord): Promise<void>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

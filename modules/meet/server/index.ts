@@ -1,6 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
+import { interactionEvents } from "@open-workspace/core/call-interaction";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
 import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
@@ -24,6 +25,7 @@ import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { MODELS } from "@open-workspace/server-core/models";
+import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
@@ -61,6 +63,8 @@ const events: EventDefinition[] = [
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
   ...presentationEvents,
+  // In-call interaction (MA7: polls, quick quizzes, Q&A queue, breakout rooms; reactions stay off the business bus).
+  ...interactionEvents,
   // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3).
   ...callAgentEvents,
 ];
@@ -153,6 +157,7 @@ export const meet: ServerModule = {
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
         presentation.registerHostActs(acts);
+        interaction.registerHostActs(acts);
       }
       const found = services.find(AGENT_DELEGATIONS);
       if (found && found !== bound) {
@@ -177,8 +182,20 @@ export const meet: ServerModule = {
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
     });
     services.provide(CALL_PRESENTATIONS, presentation.port);
+    const interaction = createInteractionService({
+      repository,
+      calls,
+      events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS),
+      agents: () => services.find(CALL_AGENTS),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      onUse: () => { delegations(); },
+      available,
+      log: (error, message) => context.app.log.error(error, message),
+    });
+    calls.origin(interaction.breakoutRules);
     const agent = meetAgent({
-      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
+      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, hostActs: () => { delegations(); return services.find(HOST_ACTS); }, accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
@@ -200,8 +217,8 @@ export const meet: ServerModule = {
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
     });
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech, ...presentation.capabilities],
-      async close() { unlisten?.(); unheard?.(); presentation.close(); },
+      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech, ...presentation.capabilities, ...interaction.capabilities],
+      async close() { unlisten?.(); unheard?.(); presentation.close(); interaction.close(); },
     };
   },
 };

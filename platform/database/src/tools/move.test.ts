@@ -385,6 +385,8 @@ function expectedTables() {
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
     { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 },
+    { table: "meet_polls", rows: 0 }, { table: "meet_poll_voters", rows: 0 }, { table: "meet_poll_votes", rows: 0 },
+    { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },

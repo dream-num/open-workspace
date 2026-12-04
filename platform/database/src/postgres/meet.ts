@@ -1,5 +1,14 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
-import { agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, type AgentAppointmentRow, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues, type MeetingRow, type MessageRow } from "../schema/meet.ts";
+import {
+  agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  breakoutColumns, breakoutRow, breakoutUpdate, breakoutValues,
+  callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
+  meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
+  pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
+  questionColumns, questionRow, questionUpdate, questionValues,
+  type AgentAppointmentRow, type BreakoutRow, type CallInteractionSettingsRow,
+  type MeetingRow, type MessageRow, type PollRow, type PollVoteRow, type QuestionRow,
+} from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
@@ -34,5 +43,64 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     async putMessage(on, entry) {
       await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));
     },
-  }, { lock: "meet", readJoins: ["meeting", "meetingByCode"], joinMethods: ["insertMeeting"] });
+    polls: async (on, workspace, call) =>
+      (await on.query<PollRow>("SELECT * FROM meet_polls WHERE workspace_id = $1 AND call_id = $2 ORDER BY created_at, id", [workspace, call])).rows.map(pollRow),
+    poll: async (on, workspace, id) => {
+      const row = (await on.query<PollRow>("SELECT * FROM meet_polls WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && pollRow(row);
+    },
+    async putPoll(on, entry) {
+      await on.query(`INSERT INTO meet_polls (${pollColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) ON CONFLICT (id) DO UPDATE SET ${pollUpdate}`, pollValues(entry));
+    },
+    recordPollVoter: async (on, workspace, id, userId, at) =>
+      Boolean((await on.query("INSERT INTO meet_poll_voters (workspace_id, poll_id, user_id, voted_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", [workspace, id, userId, at])).rowCount),
+    pollVoters: async (on, workspace, id) =>
+      (await on.query<{ user_id: string }>("SELECT user_id FROM meet_poll_voters WHERE workspace_id = $1 AND poll_id = $2", [workspace, id])).rows.map((r) => r.user_id),
+    async putPollVote(on, entry) {
+      await on.query(`INSERT INTO meet_poll_votes (${pollVoteColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, pollVoteValues(entry));
+    },
+    pollVotes: async (on, workspace, id) =>
+      (await on.query<PollVoteRow>("SELECT * FROM meet_poll_votes WHERE workspace_id = $1 AND poll_id = $2 ORDER BY voted_at, id", [workspace, id])).rows.map(pollVoteRow),
+    questions: async (on, workspace, call) =>
+      (await on.query<QuestionRow>("SELECT * FROM meet_questions WHERE workspace_id = $1 AND call_id = $2 ORDER BY created_at, id", [workspace, call])).rows.map(questionRow),
+    question: async (on, workspace, id) => {
+      const row = (await on.query<QuestionRow>("SELECT * FROM meet_questions WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && questionRow(row);
+    },
+    async putQuestion(on, entry) {
+      await on.query(`INSERT INTO meet_questions (${questionColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (id) DO UPDATE SET ${questionUpdate}`, questionValues(entry));
+    },
+    questionVotes: async (on, workspace, call) =>
+      (await on.query<{ question_id: string; user_id: string }>(`SELECT qv.question_id, qv.user_id FROM meet_question_votes qv
+        JOIN meet_questions q ON q.id = qv.question_id AND q.workspace_id = qv.workspace_id
+        WHERE qv.workspace_id = $1 AND q.call_id = $2`, [workspace, call])).rows.map((r) => ({ question: r.question_id, userId: r.user_id })),
+    async setQuestionVote(on, workspace, id, userId, upvote, at) {
+      if (upvote) await on.query("INSERT INTO meet_question_votes (workspace_id, question_id, user_id, voted_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", [workspace, id, userId, at]);
+      else await on.query("DELETE FROM meet_question_votes WHERE workspace_id = $1 AND question_id = $2 AND user_id = $3", [workspace, id, userId]);
+    },
+    breakout: async (on, workspace, call) => {
+      const row = (await on.query<BreakoutRow>("SELECT * FROM meet_breakouts WHERE workspace_id = $1 AND call_id = $2", [workspace, call])).rows[0];
+      return row && breakoutRow(row);
+    },
+    breakoutByRoom: async (on, workspace, roomId) => {
+      const rows = (await on.query<BreakoutRow>("SELECT * FROM meet_breakouts WHERE workspace_id = $1", [workspace])).rows;
+      for (const row of rows) {
+        const parsed = breakoutRow(row);
+        if (parsed.rooms.some((r) => r.id === roomId)) return parsed;
+      }
+      return undefined;
+    },
+    async putBreakout(on, entry) {
+      await on.query(`INSERT INTO meet_breakouts (${breakoutColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${breakoutUpdate}`, breakoutValues(entry));
+    },
+    expiredBreakouts: async (on, at) =>
+      (await on.query<BreakoutRow>("SELECT * FROM meet_breakouts WHERE state IN ('open', 'closing') AND ends_at IS NOT NULL AND ends_at <= $1", [at])).rows.map(breakoutRow),
+    callInteractionSettings: async (on, workspace, call) => {
+      const row = (await on.query<CallInteractionSettingsRow>("SELECT * FROM meet_call_interactions WHERE workspace_id = $1 AND call_id = $2", [workspace, call])).rows[0];
+      return row && callInteractionSettingsRow(row);
+    },
+    async putCallInteractionSettings(on, entry) {
+      await on.query(`INSERT INTO meet_call_interactions (${callInteractionSettingsColumns}) VALUES ($1, $2, $3, $4) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${callInteractionSettingsUpdate}`, callInteractionSettingsValues(entry));
+    },
+  }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom"], joinMethods: ["insertMeeting"] });
 }

@@ -5,7 +5,7 @@ import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentS
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import type { AgentDelegations, HostActs } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
@@ -60,6 +60,7 @@ export interface MeetAgentOptions {
   /** Looked up when used: RTC provides the agent's place, the delegations are kept beside the grants, Copilot knows the face. */
   agents(): CallAgents | undefined;
   delegations(): AgentDelegations | undefined;
+  hostActs?(): HostActs | undefined;
   accounts(): AgentAccounts | undefined;
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
@@ -87,6 +88,10 @@ type Update = { call: string; revision: number; lists?: DelegationLists; notes?:
 
 export function meetAgent(options: MeetAgentOptions) {
   const { repository, calls, events, log, now = Date.now } = options;
+  const currentOffer = () => {
+    const registered = options.hostActs?.()?.of("host");
+    return registered?.length ? registered : offer;
+  };
   const system = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
   const publish = (context: ExecutionContext, type: string, call: string, data: Record<string, unknown>) => events?.publish(context, type, { call, ...data }, { subject: call });
   const needs = <T>(port: T | undefined): T => port ?? (() => { throw refused("not_installed"); })();
@@ -207,7 +212,7 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!ready.ready) throw refused("no_media", ready.reason);
     const account = await ownAgent(as.workspace, meeting.host);
     if (typeof account === "string") throw refused(account);
-    const lists = chosen.settings.lists ?? startingLists(offer);
+    const lists = chosen.settings.lists ?? startingLists(currentOffer());
     const { minutes } = await options.policy(as.workspace);
     const before = await repository.agentAppointmentOfCall(as.workspace, call.id);
     const delegation = await delegations.appoint(as, { place: { type: CALL_RESOURCE, id: call.id }, role: "host", appointedBy: meeting.host, source, ...lists,
@@ -244,7 +249,7 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!(await options.policy(context.workspace)).hosting) throw refused("organization");
     if (input.hear) await requireHearing(context);
     if (input.lists) {
-      const problems = delegationListProblems(input.lists, offer);
+      const problems = delegationListProblems(input.lists, currentOffer());
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
     const existing = await repository.agentAppointment(context.workspace, meeting.id);
@@ -326,7 +331,7 @@ export function meetAgent(options: MeetAgentOptions) {
       }
     }
     if (input.lists) {
-      const problems = delegationListProblems(input.lists, offer);
+      const problems = delegationListProblems(input.lists, currentOffer());
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
     // The delegation's revision is the appointment's: the keeper compares it, and raises it for whatever changed.

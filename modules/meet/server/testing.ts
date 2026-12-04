@@ -51,4 +51,48 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     }));
     assert.equal(await store.meeting("default", "m1"), undefined);
   });
+
+  test(`${name}: polls, anonymous ballots, Q&A queue, breakouts and call interaction settings round-trip cleanly`, async () => {
+    const store = await make();
+    await store.putPoll({
+      id: "p1", workspace: "default", call: "c1", kind: "quiz", question: "2+2?",
+      options: [{ id: "o1", text: "3" }, { id: "o2", text: "4" }],
+      correctOptions: ["o2"], explanation: "Basic math",
+      multipleChoice: false, anonymous: true, showResults: false, state: "open",
+      createdBy: "ada", createdByName: "Ada", createdAt: 100,
+    });
+    assert.equal((await store.polls("default", "c1")).length, 1);
+    assert.equal(await store.poll("other", "p1"), undefined);
+    assert.equal(await store.recordPollVoter("default", "p1", "bob", 110), true);
+    assert.equal(await store.recordPollVoter("default", "p1", "bob", 111), false);
+    assert.deepEqual(await store.pollVoters("default", "p1"), ["bob"]);
+    await store.putPollVote({ id: "v1", workspace: "default", poll: "p1", optionIds: ["o2"], isCorrect: true, votedAt: 110 });
+    const votes = await store.pollVotes("default", "p1");
+    assert.equal(votes.length, 1);
+    assert.equal(votes[0].voterId, undefined);
+    assert.equal(votes[0].isCorrect, true);
+
+    await store.putQuestion({
+      id: "q1", workspace: "default", call: "c1", authorId: "bob", authorName: "Bob",
+      anonymous: false, text: "When is launch?", state: "open", createdAt: 200,
+    });
+    await store.setQuestionVote("default", "q1", "ada", true, 210);
+    await store.setQuestionVote("default", "q1", "ada", true, 211);
+    assert.deepEqual(await store.questionVotes("default", "c1"), [{ question: "q1", userId: "ada" }]);
+    await store.setQuestionVote("default", "q1", "ada", false, 212);
+    assert.deepEqual(await store.questionVotes("default", "c1"), []);
+
+    await store.putBreakout({
+      workspace: "default", call: "c1", state: "open",
+      rooms: [{ id: "r1", name: "Room 1", breakoutCallId: "bc1", participants: ["bob"] }],
+      broadcasts: [{ id: "b1", text: "2 mins left", by: "ada", byName: "Ada", at: 300 }],
+      openedAt: 250, endsAt: 500, countdownSeconds: 30, updatedAt: 300,
+    });
+    assert.equal((await store.breakoutByRoom("default", "r1"))?.call, "c1");
+    assert.equal((await store.expiredBreakouts(499)).length, 0);
+    assert.equal((await store.expiredBreakouts(500)).length, 1);
+
+    await store.putCallInteractionSettings({ workspace: "default", call: "c1", reactionsEnabled: false, updatedAt: 400 });
+    assert.equal((await store.callInteractionSettings("default", "c1"))?.reactionsEnabled, false);
+  });
 }

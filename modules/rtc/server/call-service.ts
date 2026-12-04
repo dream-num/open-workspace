@@ -511,6 +511,19 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const p = c && await visibleParticipant(store, ctx, c, true);
       return p && participantView(p, await store.endpoints(ctx.workspace, id));
     }),
+    participants: (ctx, id) => repository.atomically(ctx.workspace, async store => {
+      const { c, p } = await current(store, ctx, id, true);
+      if (!maySeeRoster(c, p)) return [];
+      const endpoints = await store.endpoints(ctx.workspace, id);
+      return (await store.participants(ctx.workspace, id))
+        .filter(x => x.admission === "admitted")
+        .map(x => participantView(x, endpoints));
+    }),
+    closeCall: (workspace, id, reason = "ended") => repository.atomically(workspace, async store => {
+      const c = await store.call(workspace, id);
+      if (!c || callOver(c.state)) return;
+      await finish(store, systemContext(workspace), c, reason);
+    }),
     invitations: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       const invitations = await store.invitations(ctx.workspace, id);

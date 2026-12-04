@@ -243,6 +243,7 @@ Left open by M1, each reversible, for the owner:
 
 - **Sites and knowledge sources as an agent's sources.** The contract lets the managers name a site or a knowledge source. Nothing answers yet, one member at a time, who may open either, so `chat.agent.appoint` and `.update` refuse them as `unsupported` and only Drive files and folders can be named. They are taken once their modules register a reader with `AUDIENCES` (AX2).
 - **The organization's policy.** Two settings of Chat's stand where AGH-030 asks for Admin › Apps › Workspace Agent › Spaces at four levels with `copilot.policy.explain`. AX6 replaces them.
+- **Limits on waking and the budget of a space.** CA1 wakes the agent once for each picked mention of it that a member wrote, and limits nothing else: how often members may wake it in a space, how much of its appointer's model budget one space may spend, and what a member is told when either is reached are not settled here. The limits on waking belong to CA2, with the managed wake's own (AGH-032, AGH-212), and the budget per space to AX6, with the organization's policy (AGH-030).
 - **Renewing.** AGH-003 has the appointing manager asked to renew before the appointment ends. `chat.agent.update` renews; nothing asks yet.
 
 ## Forwarding a message

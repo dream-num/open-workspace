@@ -530,7 +530,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-meeting-poll-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface); }
 .ch-meeting-poll-title small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-meeting-slots { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.ch-meeting-slot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.ch-meeting-slot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
 .ch-meeting-slot.chosen { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .ch-meeting-slot-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .ch-meeting-slot-time { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }

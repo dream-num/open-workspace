@@ -458,7 +458,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "meeting_proposal"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

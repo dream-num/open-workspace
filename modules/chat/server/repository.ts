@@ -248,6 +248,10 @@ export interface StoredSpaceMeeting {
   reviewMinutesFirst?: boolean;
   hostAgentAppointed?: boolean;
   reminderMinutes?: number;
+  /** Atomic in-flight claim while confirm() creates Meet + Calendar resources, preventing duplicate invitations. */
+  confirmClaim?: { token: string; slot: number; at: number };
+  /** Atomic in-flight claim while postMinutesInternal creates/posts the minutes card. */
+  minutesClaim?: { token: string; at: number };
   createdAt: number;
   updatedAt: number;
   version: number;
@@ -275,6 +279,8 @@ export interface ChatRepository {
   /** Meetings proposed or arranged in a space (optionally one thread), newest first. */
   spaceMeetings(workspace: string, conversation: string, thread?: string, limit?: number): Promise<StoredSpaceMeeting[]>;
   putSpaceMeeting(entry: StoredSpaceMeeting): Promise<void>;
+  /** Atomically updates a space meeting only if its stored version still equals `expectedVersion` (CAS). */
+  swapSpaceMeeting(entry: StoredSpaceMeeting, expectedVersion: number): Promise<boolean>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

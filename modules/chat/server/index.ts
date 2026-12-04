@@ -256,7 +256,7 @@ export const chat: ServerModule = {
     // Arranging meetings from a space (CA6): free/busy proposals, confirmation, reminders, start cards, and minutes back.
     const meetings = spaceMeetings({
       chat: service, repository, agents: spaceAgent, registry: () => services.find(CAPABILITIES), planner: () => services.find(SPACE_MEETING_PLANNER),
-      audiences: () => services.find(AUDIENCES), calls: () => services.find(CALLS), minutesSource: () => services.find(MEETING_MINUTES_SOURCE),
+      audiences: () => services.find(AUDIENCES), documents: services.find(DOCUMENTS), calls: () => services.find(CALLS), minutesSource: () => services.find(MEETING_MINUTES_SOURCE),
       time, events, log, schedule: scheduleTask,
       localization: async (workspace, user) => await services.find(LOCALIZATION)?.resolve(user ? { workspace, user } : { workspace }) ?? { uiLocale: "en-US", timeZone: "UTC" },
       reminderDefault: async (workspace) => await configuration.value<number>("calendar.defaultReminderMinutes", placesOf(workspace)) ?? DEFAULT_MEETING_REMINDER_MINUTES,

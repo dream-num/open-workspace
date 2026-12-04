@@ -246,6 +246,8 @@ export default {
   "admin.setting.localization.fallbackUiLocale.description": "请求的界面语言不可用时使用的后备语言。",
   "admin.setting.localization.catalogMode.label": "语言包来源",
   "admin.setting.localization.catalogMode.description": "使用随工作区一起发布的语言包。",
+  "admin.setting.calendar.defaultReminderMinutes.label": "默认日程提醒",
+  "admin.setting.calendar.defaultReminderMinutes.description": "日程开始前默认提醒的分钟数，包括聊天室智能体在讨论串中的提醒（Google 日历默认为 10 分钟）。",
   "admin.admin.authorization.access.name": "访问权限和数据控制",
   "admin.admin.calendar.resources.name": "建筑物和资源",
   "admin.admin.console.apps.name": "概览",

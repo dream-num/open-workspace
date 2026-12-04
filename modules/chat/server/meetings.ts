@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CONVERSATION, MESSAGE, sharedRoles, type ChatMessage, type SharedRole } from "@open-workspace/chat-contracts";
-import { personInPerson } from "@open-workspace/core/agent-delegation";
+import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -17,11 +17,11 @@ import type { Audiences } from "@open-workspace/server-core/audiences";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { SpaceMeetingPlanner } from "@open-workspace/server-core/space-meetings";
 import { audienceReading } from "./everyone.ts";
-import { systemContext } from "./projection.ts";
-import type { ChatRepository, StoredConversation, StoredMessage, StoredSpaceAgent, StoredSpaceMeeting } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredSpaceAgent, StoredSpaceMeeting } from "./repository.ts";
 import type { Chat } from "./service.ts";
 import type { SpaceAgents } from "./space-agent.ts";
 
@@ -54,9 +54,40 @@ export interface MeetingMinutesTask { conversation: string; meeting: string; sum
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
+const CLAIM_LEASE_MS = 60_000;
 const MAX_WINDOW_DAYS = 30;
 const MAX_INVITEES = 20;
 const dst = { skipped: "shiftForward", repeated: "earlier" } as const;
+
+const meetingIdSchema = { type: "string", minLength: 1, maxLength: 200 } as const;
+const slotViewSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["index", "start", "end", "votes"],
+  properties: {
+    index: { type: "integer", minimum: 0 },
+    start: instantSchema,
+    end: instantSchema,
+    votes: { type: "array", items: { type: "string" } },
+  },
+};
+export const spaceMeetingViewSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "conversation", "thread", "state", "title", "durationMinutes", "askedBy", "invitees", "agenda", "slots", "createdAt", "updatedAt", "version"],
+  properties: {
+    id: meetingIdSchema, conversation: meetingIdSchema, thread: meetingIdSchema,
+    state: { type: "string", enum: [...spaceMeetingStates] },
+    title: { type: "string" }, durationMinutes: { type: "integer", minimum: 15, maximum: 480 },
+    askedBy: meetingIdSchema, invitees: { type: "array", items: meetingIdSchema }, agenda: { type: "string" },
+    slots: { type: "array", items: slotViewSchema },
+    chosenSlot: { type: "integer", minimum: 0 },
+    calendarEventId: meetingIdSchema, meetId: meetingIdSchema, meetCode: { type: "string" }, meetLink: { type: "string" },
+    pollMessageId: meetingIdSchema, reminderMessageId: meetingIdSchema, startMessageId: meetingIdSchema,
+    minutesMessageId: meetingIdSchema, minutesFileId: meetingIdSchema,
+    minutesShare: { type: "string", enum: [...sharedRoles] },
+    reviewMinutesFirst: { type: "boolean" }, hostAgentAppointed: { type: "boolean" },
+    reminderMinutes: { type: "integer", minimum: 0 },
+    createdAt: { type: "integer" }, updatedAt: { type: "integer" }, version: { type: "integer" },
+  },
+};
 
 const phrases = {
   en: {
@@ -130,10 +161,11 @@ export function meetingViewOf(entry: StoredSpaceMeeting): SpaceMeetingView {
 export interface SpaceMeetingsDeps {
   chat: Pick<Chat, "within" | "messages" | "rolesOf" | "people">;
   repository: ChatRepository;
-  agents: Pick<SpaceAgents, "posting" | "post" | "underAppointment">;
+  agents: Pick<SpaceAgents, "standing" | "posting" | "post" | "underAppointment">;
   registry(): CapabilityRegistry | undefined;
   planner?(): SpaceMeetingPlanner | undefined;
   audiences(): Audiences | undefined;
+  documents?: Documents;
   calls?(): Pick<Calls, "originOf"> | undefined;
   minutesSource?(): MeetingMinutesSource | undefined;
   time: ITimeService;
@@ -197,23 +229,37 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     });
   }
 
-  /** Reads the audience-checked messages of a thread for drafting an agenda (AGH-010, AGH-251). */
+  /** Whether a member's history visibility covers the meeting's originating thread (CHAT-004). */
+  async function threadVisible(store: ChatRepository, workspace: string, conversationId: string, threadId: string, firstPosition: number): Promise<boolean> {
+    const root = await store.message(workspace, threadId);
+    return Boolean(root && root.conversation === conversationId && !root.removedAt && root.position >= firstPosition);
+  }
+
+  /** Reads the audience-checked messages of a thread for drafting an agenda, returning their refs for AX2 re-check (AGH-010, AGH-011, AGH-251). */
   async function threadMessagesForAgenda(
     reader: ExecutionContext,
     conversation: StoredConversation,
     thread: string | undefined,
-  ): Promise<{ author: string; text: string }[]> {
-    if (!thread) return [];
+    everyone: (resources: readonly ResourceRef[]) => Promise<boolean[]>,
+  ): Promise<{ messages: { author: string; text: string }[]; refs: ResourceRef[] }> {
+    if (!thread) return { messages: [], refs: [] };
     const page = await chat.messages(reader, { conversation: conversation.id, thread, forAssistant: true, limit: 40 })
       .catch(() => ({ messages: [] as ChatMessage[], root: undefined as ChatMessage | undefined }));
     const rootView = (page as { root?: ChatMessage }).root;
     const all = [...(rootView ? [rootView] : []), ...page.messages]
       .filter((message) => message.sender.kind === "person" && !message.removed && !message.notice && !message.unavailable && message.text.trim());
-    if (!all.length) return [];
-    const everyone = await readingOf(reader.workspace, conversation);
+    if (!all.length) return { messages: [], refs: [] };
     const refs: ResourceRef[] = all.map((message) => ({ workspace: reader.workspace, type: MESSAGE, id: message.id }));
     const verdicts = await everyone(refs);
-    return all.filter((_message, index) => verdicts[index]).map((message) => ({ author: message.sender.name, text: message.text.trim() }));
+    const messages: { author: string; text: string }[] = [];
+    const checkedRefs: ResourceRef[] = [];
+    for (let index = 0; index < all.length; index += 1) {
+      if (verdicts[index]) {
+        messages.push({ author: all[index]!.sender.name, text: all[index]!.text.trim() });
+        checkedRefs.push(refs[index]!);
+      }
+    }
+    return { messages, refs: checkedRefs };
   }
 
   /**
@@ -225,6 +271,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     conversation: StoredConversation;
     askedBy: string;
     askedRole: ExecutionContext["role"];
+    firstPosition?: number;
     thread?: string;
     title?: string;
     durationMinutes: number;
@@ -235,17 +282,22 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     cause: Pick<EventEnvelope, "id" | "correlationid">;
     throwOnEmpty: boolean;
   }): Promise<{ meeting?: SpaceMeetingView; message: string }> {
-    const { workspace, conversation, askedBy, askedRole, thread, durationMinutes, from, to, cause } = options;
+    const { workspace, conversation, askedBy, askedRole, firstPosition, thread, durationMinutes, from, to, cause } = options;
     const record = await repository.spaceAgent(workspace, conversation.id);
     if (!appointedAgent(record) || !record.duties.includes("meetings")) {
       throw new WorkspaceError("precondition_failed", "This space has no agent appointed with the Meetings duty. A manager can enable it in About this agent.");
+    }
+    // Verify the appointment is still in force BEFORE querying any member's free/busy schedule (AGH-004).
+    if (!await deps.agents.standing(workspace, record)) {
+      throw new WorkspaceError("precondition_failed", "The space's agent appointment is no longer in force.");
     }
     const registry = deps.registry();
     if (!registry) throw new WorkspaceError("unavailable", "Arranging meetings needs Calendar, which this server cannot reach.");
 
     if (thread) {
       const root = await repository.message(workspace, thread);
-      if (!root || root.conversation !== conversation.id || root.thread || root.notice || root.removedAt) {
+      if (!root || root.conversation !== conversation.id || root.thread || root.notice || root.removedAt
+        || (firstPosition !== undefined && root.position < firstPosition)) {
         throw new WorkspaceError("not_found", "There is no such thread in this space.");
       }
     }
@@ -326,6 +378,10 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const under = await deps.agents.posting(acting.context, conversation.id, "chat.message.send");
     if (!under) throw new WorkspaceError("forbidden", "The space's agent cannot post under its current appointment.");
 
+    // Pin the space's audience once before reading thread messages or posting (AGH-010, AGH-011).
+    const everyone = await readingOf(workspace, conversation);
+    const threadRef: ResourceRef | undefined = thread ? { workspace, type: MESSAGE, id: thread } : undefined;
+
     if (!slots.length) {
       if (options.throwOnEmpty) {
         throw new WorkspaceError("precondition_failed", words.noSlots);
@@ -335,21 +391,29 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
         ...(thread ? { thread } : {}),
         text: words.noSlots,
         id: "agent-mtg-none-" + createHash("sha256").update(`${conversation.id}:${thread ?? ""}:${cause.id}`).digest("hex").slice(0, 40),
-      }, under);
+      }, under, threadRef ? async () => {
+        if ((await everyone([threadRef])).some((readable) => !readable)) {
+          throw new WorkspaceError("forbidden", "Someone in the space can no longer read this thread. Nothing is posted.");
+        }
+      } : undefined);
       return { message: posted.id };
     }
 
-    // Draft the agenda from audience-checked thread messages (AGH-010, AGH-251).
+    // Draft the agenda from audience-checked thread messages and keep their refs for re-checking right before posting (AGH-010, AGH-011, AGH-251).
     let title = options.title?.trim() || "";
     let agenda = options.agenda?.trim() || "";
+    const checkedMap = new Map<string, ResourceRef>();
+    if (threadRef) checkedMap.set(threadRef.id, threadRef);
     if (!agenda || !title) {
-      const messages = await threadMessagesForAgenda(fbContext, conversation, thread);
+      const { messages, refs } = await threadMessagesForAgenda(fbContext, conversation, thread, everyone);
+      for (const ref of refs) checkedMap.set(ref.id, ref);
       const drafted = planner
         ? await planner.draftAgenda(fbContext, { ...(title ? { title } : {}), messages, language: spaceLoc.uiLocale })
         : { title: title || words.defaultTitle, agenda: draftAgendaFromMessages(messages, title || undefined) };
       if (!title) title = drafted.title || words.defaultTitle;
       if (!agenda) agenda = drafted.agenda;
     }
+    const checkedRefs = [...checkedMap.values()];
 
     const meetingId = randomUUID();
     const lines = [
@@ -362,7 +426,11 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
       ...(thread ? { thread } : {}),
       text: lines.join("\n"),
       id: pollMessageId,
-    }, under);
+    }, under, checkedRefs.length ? async () => {
+      if ((await everyone(checkedRefs)).some((readable) => !readable)) {
+        throw new WorkspaceError("forbidden", "Someone in the space can no longer read the thread messages used to draft the agenda. Nothing is posted.");
+      }
+    } : undefined);
 
     const at = now();
     const stored: StoredSpaceMeeting = {
@@ -424,7 +492,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
 
   async function propose(input: Input, context: ExecutionContext) {
     const id = String(input.conversation);
-    const { conversation, role } = await chat.within(context, id);
+    const { conversation, member, role } = await chat.within(context, id);
     if (conversation.kind !== "space" || conversation.encrypted) {
       throw new WorkspaceError("precondition_failed", "Meetings can only be arranged from an unencrypted Chat space.");
     }
@@ -448,6 +516,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
       conversation,
       askedBy: context.actor.id,
       askedRole: role,
+      firstPosition: member.firstPosition,
       ...(typeof input.thread === "string" && input.thread ? { thread: input.thread } : {}),
       ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim() } : {}),
       durationMinutes,
@@ -466,11 +535,15 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const meetingId = String(input.meeting);
     const slot = Number(input.slot);
     const chosen = input.vote === undefined ? true : Boolean(input.vote);
-    await chat.within(context, id);
+    const { member } = await chat.within(context, id);
     const updated = await repository.atomically(context.workspace, async (store) => {
       const current = await store.spaceMeeting(context.workspace, meetingId);
-      if (!current || current.conversation !== id) throw new WorkspaceError("not_found", "There is no such meeting proposal in this space.");
-      if (current.state !== "proposed") throw new WorkspaceError("conflict", "Voting is closed: this meeting has already been settled.");
+      if (!current || current.conversation !== id || !await threadVisible(store, context.workspace, id, current.thread, member.firstPosition)) {
+        throw new WorkspaceError("not_found", "There is no such meeting proposal in this space.");
+      }
+      if (current.state !== "proposed" || (current.confirmClaim && now() - current.confirmClaim.at < CLAIM_LEASE_MS)) {
+        throw new WorkspaceError("conflict", "Voting is closed: this meeting has already been settled.");
+      }
       if (!Number.isInteger(slot) || slot < 0 || slot >= current.slots.length) throw new WorkspaceError("invalid_input", "Choose one of the proposed time slots.");
       const key = String(slot);
       const before = current.votes[key] ?? [];
@@ -483,7 +556,9 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
         updatedAt: now(),
         version: current.version + 1,
       };
-      await store.putSpaceMeeting(next);
+      if (!await store.swapSpaceMeeting(next, current.version)) {
+        throw new WorkspaceError("conflict", "This meeting proposal changed concurrently. Try voting again.");
+      }
       return next;
     });
     await events?.publish(context, "chat.meeting.voted", {
@@ -500,145 +575,218 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const id = String(input.conversation);
     const meetingId = String(input.meeting);
     const slot = Number(input.slot);
-    const { conversation } = await chat.within(context, id);
-    const current = await repository.spaceMeeting(context.workspace, meetingId);
-    if (!current || current.conversation !== id) throw new WorkspaceError("not_found", "There is no such meeting proposal in this space.");
-    if (current.askedBy !== context.actor.id) {
-      throw new WorkspaceError("forbidden", "Only the member who asked to arrange this meeting can confirm the time and send invitations.");
-    }
-    if (!Number.isInteger(slot) || slot < 0 || slot >= current.slots.length) {
-      throw new WorkspaceError("invalid_input", "Choose one of the proposed time slots.");
-    }
-    // Idempotent confirmation: repeating confirm for the same slot returns the existing scheduled meeting and never sends duplicate invitations (HAT-93).
-    if ((current.state === "scheduled" || current.state === "completed") && current.chosenSlot === slot) {
-      return { meeting: meetingViewOf(current) };
-    }
-    if (current.state !== "proposed") {
-      throw new WorkspaceError("conflict", "This meeting proposal is no longer open to confirm.");
-    }
-
+    const { conversation, member } = await chat.within(context, id);
     const registry = deps.registry();
     if (!registry) throw new WorkspaceError("unavailable", "Confirming a meeting needs Calendar, which this server cannot reach.");
 
-    const chosen = current.slots[slot]!;
-    const startMs = epochMilliseconds(chosen.start);
-    const endMs = epochMilliseconds(chosen.end);
-    const title = typeof input.title === "string" && input.title.trim() ? input.title.trim().slice(0, 200) : current.title;
-    const agenda = typeof input.agenda === "string" && input.agenda.trim() ? input.agenda.trim().slice(0, 4000) : current.agenda;
-    const minutesShare: SharedRole = input.minutesShare === "editor" ? "editor" : "viewer";
-    const reviewMinutesFirst = Boolean(input.reviewMinutesFirst);
-    const appointHostAgent = Boolean(input.appointHostAgent);
-    const guests = current.invitees.filter((person) => person !== context.actor.id);
-    const askerLoc = await localized(context.workspace, context.actor.id);
-    const spaceLoc = await localized(context.workspace);
-    const words = phrasesFor(spaceLoc.uiLocale);
-    const defined = new Set(registry.definitions().map((entry) => entry.id));
-
-    // 1. Create Meet meeting link without starting a call or ringing anyone (AGH-251, AGH-252).
-    let meetId: string | undefined;
-    let meetCode: string | undefined;
-    let meetLink: string | undefined;
-    let hostAgentAppointed = false;
-    if (defined.has("meet.meeting.create")) {
-      const created = await registry.execute("meet.meeting.create", {
-        title,
-        start: startMs,
-        end: endMs,
-        timeZone: askerLoc.timeZone,
-        invitees: guests,
-      }, context) as { meeting: { id: string; code: string; link: string } };
-      meetId = created.meeting.id;
-      meetCode = created.meeting.code;
-      meetLink = created.meeting.link;
-      // Optional hosting appointment at confirmation time (AGH-253).
-      if (appointHostAgent) {
-        if (!defined.has("meet.agent.appoint")) {
-          throw new WorkspaceError("not_enabled", "Appointing a hosting agent needs Meet's hosting agent feature.");
-        }
-        await registry.execute("meet.agent.appoint", { meeting: meetId }, context);
-        hostAgentAppointed = true;
+    // Atomic CAS claim prevents concurrent confirm() calls from creating duplicate Meet rooms or Calendar invitations.
+    const claimToken = randomUUID();
+    const claim = await repository.atomically(context.workspace, async (store) => {
+      const current = await store.spaceMeeting(context.workspace, meetingId);
+      if (!current || current.conversation !== id || !await threadVisible(store, context.workspace, id, current.thread, member.firstPosition)) {
+        throw new WorkspaceError("not_found", "There is no such meeting proposal in this space.");
       }
-    } else if (appointHostAgent) {
-      throw new WorkspaceError("not_enabled", "Appointing a hosting agent requires the Meet module.");
-    }
-
-    // 2. Create Calendar event as the asker with Meet link, agenda, guests, and thread attachment (AGH-251, HAT-93).
-    const startLocal = time.toLocal(chosen.start, askerLoc.timeZone).slice(0, 16);
-    const endLocal = time.toLocal(chosen.end, askerLoc.timeZone).slice(0, 16);
-    const description = [agenda, meetLink ? `Meet: ${meetLink}` : ""].filter(Boolean).join("\n\n");
-    const attachments = [
-      ...(meetId ? [{ type: "meet.meeting", id: meetId }] : []),
-      { type: CONVERSATION, id: conversation.id },
-      { type: MESSAGE, id: current.thread },
-    ];
-    const createdEvent = await registry.execute("calendar.event.create", {
-      title,
-      time: { kind: "zoned", start: startLocal, end: endLocal, timeZone: askerLoc.timeZone, dst },
-      description,
-      ...(meetLink ? { location: meetLink } : {}),
-      attendees: guests,
-      attachments,
-    }, context) as { id: string };
-
-    const reminderMinutes = await deps.reminderDefault?.(context.workspace).catch(() => DEFAULT_MEETING_REMINDER_MINUTES) ?? DEFAULT_MEETING_REMINDER_MINUTES;
-    const at = now();
-
-    // Post confirmation reply in the thread as the space's agent if still appointed.
-    let confirmMessageId: string | undefined;
-    const acting = await deps.agents.underAppointment(context.workspace, conversation.id, { id: context.requestId, correlationid: context.correlationId ?? context.requestId });
-    if (acting) {
-      const under = await deps.agents.posting(acting.context, conversation.id, "chat.message.send").catch(() => undefined);
-      if (under) {
-        const posted = await deps.agents.post(acting.context, {
-          conversation: conversation.id,
-          thread: current.thread,
-          text: words.scheduled(title, formatSlot(chosen, spaceLoc.timeZone), meetLink),
-          id: "agent-mtg-ok-" + createHash("sha256").update(current.id).digest("hex").slice(0, 40),
-        }, under).catch(() => undefined);
-        confirmMessageId = posted?.id;
+      if (current.askedBy !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "Only the member who asked to arrange this meeting can confirm the time and send invitations.");
       }
-    }
+      if (!Number.isInteger(slot) || slot < 0 || slot >= current.slots.length) {
+        throw new WorkspaceError("invalid_input", "Choose one of the proposed time slots.");
+      }
+      // Idempotent confirmation: repeating confirm for the same slot returns the existing scheduled meeting and never sends duplicate invitations (HAT-93).
+      if ((current.state === "scheduled" || current.state === "completed") && current.chosenSlot === slot) {
+        return { kind: "done" as const, meeting: current };
+      }
+      if (current.state !== "proposed") {
+        throw new WorkspaceError("conflict", "This meeting proposal is no longer open to confirm.");
+      }
+      const at = now();
+      if (current.confirmClaim && at - current.confirmClaim.at < CLAIM_LEASE_MS) {
+        throw new WorkspaceError("conflict", "This meeting is already being confirmed. Try again in a moment.");
+      }
+      const claimed: StoredSpaceMeeting = {
+        ...current,
+        confirmClaim: { token: claimToken, slot, at },
+        updatedAt: at,
+        version: current.version + 1,
+      };
+      if (!await store.swapSpaceMeeting(claimed, current.version)) {
+        throw new WorkspaceError("conflict", "This meeting is already being confirmed. Try again in a moment.");
+      }
+      return { kind: "claimed" as const, meeting: claimed };
+    });
+    if (claim.kind === "done") return { meeting: meetingViewOf(claim.meeting) };
 
-    const scheduled: StoredSpaceMeeting = {
-      ...current,
-      state: "scheduled",
-      title,
-      agenda,
-      chosenSlot: slot,
-      calendarEventId: createdEvent.id,
-      ...(meetId ? { meetId } : {}),
-      ...(meetCode ? { meetCode } : {}),
-      ...(meetLink ? { meetLink } : {}),
-      ...(confirmMessageId ? { confirmMessageId } : {}),
-      minutesShare,
-      ...(reviewMinutesFirst ? { reviewMinutesFirst: true } : {}),
-      ...(hostAgentAppointed ? { hostAgentAppointed: true } : {}),
-      reminderMinutes,
-      updatedAt: at,
-      version: current.version + 1,
+    let claimed = claim.meeting;
+    let meetId = claimed.meetId;
+    let meetCode = claimed.meetCode;
+    let meetLink = claimed.meetLink;
+    let hostAgentAppointed = Boolean(claimed.hostAgentAppointed);
+    let calendarEventId = claimed.calendarEventId;
+
+    const releaseConfirmClaim = async () => {
+      await repository.atomically(context.workspace, async (store) => {
+        const latest = await store.spaceMeeting(context.workspace, meetingId);
+        if (!latest || latest.confirmClaim?.token !== claimToken) return;
+        const { confirmClaim: _drop, ...rest } = latest;
+        const released: StoredSpaceMeeting = {
+          ...rest,
+          ...(meetId ? { meetId } : {}),
+          ...(meetCode ? { meetCode } : {}),
+          ...(meetLink ? { meetLink } : {}),
+          ...(hostAgentAppointed ? { hostAgentAppointed: true } : {}),
+          ...(calendarEventId ? { calendarEventId } : {}),
+          updatedAt: now(),
+          version: latest.version + 1,
+        };
+        await store.swapSpaceMeeting(released, latest.version);
+      }).catch((releaseError) => deps.log?.(releaseError));
     };
-    await repository.putSpaceMeeting(scheduled);
 
-    // 3. Schedule deterministic thread reminder and start-time meeting card (AGH-252, HAT-94).
-    const remindAt = Math.max(at, startMs - reminderMinutes * MINUTE);
-    await deps.schedule(MEETING_REMINDER_TASK, { conversation: conversation.id, meeting: scheduled.id } satisfies MeetingTask,
-      remindAt, `chat-meeting-remind:${context.workspace}:${scheduled.id}`, context.workspace);
-    await deps.schedule(MEETING_START_TASK, { conversation: conversation.id, meeting: scheduled.id } satisfies MeetingTask,
-      Math.max(at, startMs), `chat-meeting-start:${context.workspace}:${scheduled.id}`, context.workspace);
+    try {
+      const chosen = claimed.slots[slot]!;
+      const startMs = epochMilliseconds(chosen.start);
+      const endMs = epochMilliseconds(chosen.end);
+      const title = typeof input.title === "string" && input.title.trim() ? input.title.trim().slice(0, 200) : claimed.title;
+      const agenda = typeof input.agenda === "string" && input.agenda.trim() ? input.agenda.trim().slice(0, 4000) : claimed.agenda;
+      const minutesShare: SharedRole = input.minutesShare === "editor" ? "editor" : "viewer";
+      const reviewMinutesFirst = Boolean(input.reviewMinutesFirst);
+      const appointHostAgent = Boolean(input.appointHostAgent);
+      const guests = claimed.invitees.filter((person) => person !== context.actor.id);
+      const askerLoc = await localized(context.workspace, context.actor.id);
+      const spaceLoc = await localized(context.workspace);
+      const words = phrasesFor(spaceLoc.uiLocale);
+      const defined = new Set(registry.definitions().map((entry) => entry.id));
 
-    await events?.publish(context, "chat.meeting.scheduled", {
-      conversation: conversation.id, thread: scheduled.thread, meeting: scheduled.id,
-      calendarEventId: createdEvent.id, ...(meetId ? { meetId } : {}), start: chosen.start, end: chosen.end,
-    }, { subject: conversation.id });
-    return { meeting: meetingViewOf(scheduled) };
+      // 1. Create Meet meeting link without starting a call or ringing anyone (AGH-251, AGH-252).
+      if (defined.has("meet.meeting.create")) {
+        if (!meetId) {
+          const created = await registry.execute("meet.meeting.create", {
+            title,
+            start: startMs,
+            end: endMs,
+            timeZone: askerLoc.timeZone,
+            invitees: guests,
+          }, context) as { meeting: { id: string; code: string; link: string } };
+          meetId = created.meeting.id;
+          meetCode = created.meeting.code;
+          meetLink = created.meeting.link;
+          // Persist the created Meet room onto the claimed row so a retry after a transient Calendar failure reuses it.
+          claimed = await repository.atomically(context.workspace, async (store) => {
+            const latest = await store.spaceMeeting(context.workspace, meetingId);
+            if (!latest || latest.confirmClaim?.token !== claimToken) return claimed;
+            const next: StoredSpaceMeeting = { ...latest, meetId, meetCode, meetLink, updatedAt: now(), version: latest.version + 1 };
+            await store.swapSpaceMeeting(next, latest.version);
+            return next;
+          });
+        }
+        // Optional hosting appointment at confirmation time (AGH-253).
+        if (appointHostAgent && !hostAgentAppointed) {
+          if (!defined.has("meet.agent.appoint")) {
+            throw new WorkspaceError("not_enabled", "Appointing a hosting agent needs Meet's hosting agent feature.");
+          }
+          await registry.execute("meet.agent.appoint", { meeting: meetId }, context);
+          hostAgentAppointed = true;
+        }
+      } else if (appointHostAgent) {
+        throw new WorkspaceError("not_enabled", "Appointing a hosting agent requires the Meet module.");
+      }
+
+      // 2. Create Calendar event as the asker with Meet link, agenda, guests, and thread attachment (AGH-251, HAT-93).
+      if (!calendarEventId) {
+        const startLocal = time.toLocal(chosen.start, askerLoc.timeZone).slice(0, 16);
+        const endLocal = time.toLocal(chosen.end, askerLoc.timeZone).slice(0, 16);
+        const description = [agenda, meetLink ? `Meet: ${meetLink}` : ""].filter(Boolean).join("\n\n");
+        const attachments = [
+          ...(meetId ? [{ type: "meet.meeting", id: meetId }] : []),
+          { type: CONVERSATION, id: conversation.id },
+          { type: MESSAGE, id: claimed.thread },
+        ];
+        const createdEvent = await registry.execute("calendar.event.create", {
+          title,
+          time: { kind: "zoned", start: startLocal, end: endLocal, timeZone: askerLoc.timeZone, dst },
+          description,
+          ...(meetLink ? { location: meetLink } : {}),
+          attendees: guests,
+          attachments,
+        }, context) as { id: string };
+        calendarEventId = createdEvent.id;
+      }
+
+      const reminderMinutes = await deps.reminderDefault?.(context.workspace).catch(() => DEFAULT_MEETING_REMINDER_MINUTES) ?? DEFAULT_MEETING_REMINDER_MINUTES;
+      const at = now();
+
+      // Post confirmation reply in the thread as the space's agent if still appointed and audience-readable.
+      let confirmMessageId: string | undefined;
+      const acting = await deps.agents.underAppointment(context.workspace, conversation.id, { id: context.requestId, correlationid: context.correlationId ?? context.requestId });
+      if (acting) {
+        const under = await deps.agents.posting(acting.context, conversation.id, "chat.message.send").catch(() => undefined);
+        if (under) {
+          const everyone = await readingOf(context.workspace, conversation);
+          const posted = await deps.agents.post(acting.context, {
+            conversation: conversation.id,
+            thread: claimed.thread,
+            text: words.scheduled(title, formatSlot(chosen, spaceLoc.timeZone), meetLink),
+            id: "agent-mtg-ok-" + createHash("sha256").update(claimed.id).digest("hex").slice(0, 40),
+          }, under, async () => {
+            const [readable] = await everyone([{ workspace: context.workspace, type: MESSAGE, id: claimed.thread }]);
+            if (!readable) throw new WorkspaceError("forbidden", "Not every member can read this thread.");
+          }).catch(() => undefined);
+          confirmMessageId = posted?.id;
+        }
+      }
+
+      const scheduled = await repository.atomically(context.workspace, async (store) => {
+        const latest = await store.spaceMeeting(context.workspace, meetingId);
+        const base = latest ?? claimed;
+        const { confirmClaim: _drop, ...rest } = base;
+        const next: StoredSpaceMeeting = {
+          ...rest,
+          state: "scheduled",
+          title,
+          agenda,
+          chosenSlot: slot,
+          calendarEventId,
+          ...(meetId ? { meetId } : {}),
+          ...(meetCode ? { meetCode } : {}),
+          ...(meetLink ? { meetLink } : {}),
+          ...(confirmMessageId ? { confirmMessageId } : {}),
+          minutesShare,
+          ...(reviewMinutesFirst ? { reviewMinutesFirst: true } : {}),
+          ...(hostAgentAppointed ? { hostAgentAppointed: true } : {}),
+          reminderMinutes,
+          updatedAt: at,
+          version: base.version + 1,
+        };
+        await store.swapSpaceMeeting(next, base.version);
+        return next;
+      });
+
+      // 3. Schedule deterministic thread reminder and start-time meeting card (AGH-252, HAT-94).
+      const remindAt = Math.max(at, startMs - reminderMinutes * MINUTE);
+      await deps.schedule(MEETING_REMINDER_TASK, { conversation: conversation.id, meeting: scheduled.id } satisfies MeetingTask,
+        remindAt, `chat-meeting-remind:${context.workspace}:${scheduled.id}`, context.workspace);
+      await deps.schedule(MEETING_START_TASK, { conversation: conversation.id, meeting: scheduled.id } satisfies MeetingTask,
+        Math.max(at, startMs), `chat-meeting-start:${context.workspace}:${scheduled.id}`, context.workspace);
+
+      await events?.publish(context, "chat.meeting.scheduled", {
+        conversation: conversation.id, thread: scheduled.thread, meeting: scheduled.id,
+        calendarEventId, ...(meetId ? { meetId } : {}), start: chosen.start, end: chosen.end,
+      }, { subject: conversation.id });
+      return { meeting: meetingViewOf(scheduled) };
+    } catch (error) {
+      await releaseConfirmClaim();
+      throw error;
+    }
   }
 
   async function get(input: Input, context: ExecutionContext) {
     const id = String(input.conversation);
     const meetingId = String(input.meeting);
-    await chat.within(context, id);
+    const { member } = await chat.within(context, id);
     const found = await repository.spaceMeeting(context.workspace, meetingId);
-    if (!found || found.conversation !== id) throw new WorkspaceError("not_found", "There is no such meeting in this space.");
+    if (!found || found.conversation !== id || !await threadVisible(repository, context.workspace, id, found.thread, member.firstPosition)) {
+      throw new WorkspaceError("not_found", "There is no such meeting in this space.");
+    }
     return { meeting: meetingViewOf(found) };
   }
 
@@ -646,9 +794,19 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const id = String(input.conversation);
     const thread = typeof input.thread === "string" && input.thread ? input.thread : undefined;
     const limit = typeof input.limit === "number" ? Math.max(1, Math.min(100, Math.floor(input.limit))) : 50;
-    await chat.within(context, id);
+    const { member } = await chat.within(context, id);
+    if (thread && !await threadVisible(repository, context.workspace, id, thread, member.firstPosition)) {
+      return { meetings: [] };
+    }
     const found = await repository.spaceMeetings(context.workspace, id, thread, limit);
-    return { meetings: found.map(meetingViewOf) };
+    if (!found.length) return { meetings: [] };
+    const roots = new Map((await repository.messagesById(context.workspace, [...new Set(found.map((entry) => entry.thread))]))
+      .map((root) => [root.id, root]));
+    const visible = found.filter((entry) => {
+      const root = roots.get(entry.thread);
+      return Boolean(root && root.conversation === id && !root.removedAt && root.position >= member.firstPosition);
+    });
+    return { meetings: visible.map(meetingViewOf) };
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -659,18 +817,36 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     if (!stored || stored.conversation !== task.conversation || stored.state !== "scheduled" || stored.reminderMessageId) {
       return { reminded: false };
     }
+    const conv = await repository.conversation(workspace, stored.conversation);
+    if (!conv || conv.deletedAt) return { reminded: false };
     const acting = await deps.agents.underAppointment(workspace, stored.conversation, cause);
     if (!acting) return { reminded: false, reason: "appointment" };
     const under = await deps.agents.posting(acting.context, stored.conversation, "chat.message.send").catch(() => undefined);
     if (!under) return { reminded: false, reason: "delegation" };
+    const everyone = await readingOf(workspace, conv);
     const spaceLoc = await localized(workspace);
     const words = phrasesFor(spaceLoc.uiLocale);
-    const posted = await deps.agents.post(acting.context, {
-      conversation: stored.conversation,
-      thread: stored.thread,
-      text: words.reminder(stored.title, stored.reminderMinutes ?? DEFAULT_MEETING_REMINDER_MINUTES, stored.agenda),
-      id: "agent-mtg-rem-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40),
-    }, under);
+    let posted: { id: string };
+    try {
+      posted = await deps.agents.post(acting.context, {
+        conversation: stored.conversation,
+        thread: stored.thread,
+        text: words.reminder(stored.title, stored.reminderMinutes ?? DEFAULT_MEETING_REMINDER_MINUTES, stored.agenda),
+        id: "agent-mtg-rem-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40),
+      }, under, async () => {
+        const root = await repository.message(workspace, stored.thread);
+        if (!root || root.conversation !== stored.conversation || root.removedAt) {
+          throw new WorkspaceError("not_found", "The meeting's thread is no longer available.");
+        }
+        const [readable] = await everyone([{ workspace, type: MESSAGE, id: stored.thread }]);
+        if (!readable) throw new WorkspaceError("forbidden", "Not every member of this space can read the meeting's thread. Nothing is posted.");
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
+        return { reminded: false, reason: "audience" };
+      }
+      throw error;
+    }
     const next: StoredSpaceMeeting = { ...stored, reminderMessageId: posted.id, updatedAt: now(), version: stored.version + 1 };
     await repository.putSpaceMeeting(next);
     await events?.publish(acting.context, "chat.meeting.reminded", {
@@ -684,26 +860,44 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     if (!stored || stored.conversation !== task.conversation || stored.state !== "scheduled" || stored.startMessageId) {
       return { started: false };
     }
+    const conv = await repository.conversation(workspace, stored.conversation);
+    if (!conv || conv.deletedAt) return { started: false };
     const acting = await deps.agents.underAppointment(workspace, stored.conversation, cause);
     if (!acting) return { started: false, reason: "appointment" };
     const under = await deps.agents.posting(acting.context, stored.conversation, "chat.message.send").catch(() => undefined);
     if (!under) return { started: false, reason: "delegation" };
+    const everyone = await readingOf(workspace, conv);
     const chosen = stored.chosenSlot !== undefined ? stored.slots[stored.chosenSlot] : undefined;
     const spaceLoc = await localized(workspace);
     const words = phrasesFor(spaceLoc.uiLocale);
-    const posted = await deps.agents.post(acting.context, {
-      conversation: stored.conversation,
-      thread: stored.thread,
-      text: words.started(stored.title, stored.agenda),
-      meeting: {
-        title: stored.title,
-        ...(stored.meetLink ? { link: stored.meetLink } : {}),
-        ...(stored.meetCode ? { code: stored.meetCode } : {}),
-        ...(chosen ? { start: chosen.start, end: chosen.end } : {}),
-        ...(stored.agenda ? { agenda: stored.agenda } : {}),
-      },
-      id: "agent-mtg-start-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40),
-    }, under);
+    let posted: { id: string };
+    try {
+      posted = await deps.agents.post(acting.context, {
+        conversation: stored.conversation,
+        thread: stored.thread,
+        text: words.started(stored.title, stored.agenda),
+        meeting: {
+          title: stored.title,
+          ...(stored.meetLink ? { link: stored.meetLink } : {}),
+          ...(stored.meetCode ? { code: stored.meetCode } : {}),
+          ...(chosen ? { start: chosen.start, end: chosen.end } : {}),
+          ...(stored.agenda ? { agenda: stored.agenda } : {}),
+        },
+        id: "agent-mtg-start-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40),
+      }, under, async () => {
+        const root = await repository.message(workspace, stored.thread);
+        if (!root || root.conversation !== stored.conversation || root.removedAt) {
+          throw new WorkspaceError("not_found", "The meeting's thread is no longer available.");
+        }
+        const [readable] = await everyone([{ workspace, type: MESSAGE, id: stored.thread }]);
+        if (!readable) throw new WorkspaceError("forbidden", "Not every member of this space can read the meeting's thread. Nothing is posted.");
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
+        return { started: false, reason: "audience" };
+      }
+      throw error;
+    }
     const next: StoredSpaceMeeting = { ...stored, startMessageId: posted.id, updatedAt: now(), version: stored.version + 1 };
     await repository.putSpaceMeeting(next);
     await events?.publish(acting.context, "chat.meeting.started", {
@@ -726,77 +920,154 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     actionItems: SpaceMeetingActionItem[];
     share?: SharedRole;
     sharer?: ExecutionContext;
+    extraCheck?: (everyone: (resources: readonly ResourceRef[]) => Promise<boolean[]>) => Promise<void>;
     cause: Pick<EventEnvelope, "id" | "correlationid">;
   }) {
     const { workspace, conversation, meetingId, decisions, actionItems, cause } = options;
-    const stored = await repository.spaceMeeting(workspace, meetingId);
-    if (!stored || stored.conversation !== conversation) {
-      throw new WorkspaceError("not_found", "There is no such meeting in this space.");
-    }
-    if (stored.state === "proposed" || stored.state === "cancelled") {
-      throw new WorkspaceError("precondition_failed", "Minutes can only be posted for a scheduled meeting.");
-    }
-    // Idempotent: once minutes are posted to the thread, delivering the event or calling again posts nothing twice (HAT-61, HAT-95).
-    if (stored.minutesMessageId) {
-      return { meeting: meetingViewOf(stored), message: stored.minutesMessageId, ...(stored.minutesFileId ? { file: stored.minutesFileId } : {}) };
-    }
-    const acting = await deps.agents.underAppointment(workspace, conversation, cause);
-    if (!acting) throw new WorkspaceError("precondition_failed", "The space's agent appointment is no longer in force.");
-    const under = await deps.agents.posting(acting.context, conversation, "chat.message.send");
-    if (!under) throw new WorkspaceError("forbidden", "The space's agent cannot post under its current appointment.");
+    const conv = await repository.conversation(workspace, conversation);
+    if (!conv || conv.deletedAt) throw new WorkspaceError("not_found", "There is no such conversation.");
 
-    const spaceLoc = await localized(workspace);
-    const words = phrasesFor(spaceLoc.uiLocale);
-    const share: SharedRole = options.share ?? stored.minutesShare ?? "viewer";
-
-    const lines: string[] = [words.minutesHeader(stored.title)];
-    if (options.summary?.trim()) lines.push("", options.summary.trim());
-    if (decisions.length) lines.push("", `${words.decisions}:`, ...decisions.map((decision) => `• ${decision}`));
-    if (actionItems.length) {
-      lines.push("", `${words.actions}:`, ...actionItems.map((item) => {
-        const meta = [item.owner, item.dueDate].filter(Boolean).join(", ");
-        return `• ${item.text}${meta ? ` (${meta})` : ""}`;
-      }));
-    }
-    if (lines.length === 1) lines.push("", words.noHighlights);
-    const text = lines.join("\n");
-
-    let fileId = options.file;
-    let sharer = options.sharer;
-    const registry = deps.registry();
-    const defined = new Set(registry?.definitions().map((entry) => entry.id) ?? []);
-    // If no existing Drive document was supplied and Office is available, create the minutes Smart Doc owned by the organizer/sharer.
-    if (!fileId && registry && defined.has("office.document.create") && defined.has("office.doc.write")) {
-      const organizerRole = (await chat.rolesOf(workspace, [stored.askedBy])).get(stored.askedBy);
-      const docOwner = sharer ?? (organizerRole ? personContext(workspace, stored.askedBy, organizerRole, ["read", "write"]) : callUnder(acting.context));
-      const made = await registry.execute("office.document.create", { kind: "doc", name: words.minutesTitle(stored.title).slice(0, 200) }, docOwner) as { id: string };
-      await registry.execute("office.doc.write", { id: made.id, text, mode: "replace" }, docOwner);
-      fileId = made.id;
-      sharer = docOwner;
+    // Atomic CAS claim prevents concurrent postMinutes / minutesDue calls from creating duplicate Office docs or posting twice.
+    const claimToken = randomUUID();
+    const claim = await repository.atomically(workspace, async (store) => {
+      const current = await store.spaceMeeting(workspace, meetingId);
+      if (!current || current.conversation !== conversation) {
+        throw new WorkspaceError("not_found", "There is no such meeting in this space.");
+      }
+      if (current.state === "proposed" || current.state === "cancelled") {
+        throw new WorkspaceError("precondition_failed", "Minutes can only be posted for a scheduled meeting.");
+      }
+      // Idempotent: once minutes are posted to the thread, delivering the event or calling again posts nothing twice (HAT-61, HAT-95).
+      if (current.minutesMessageId) {
+        return { kind: "done" as const, meeting: current };
+      }
+      const at = now();
+      if (current.minutesClaim && at - current.minutesClaim.at < CLAIM_LEASE_MS) {
+        throw new WorkspaceError("conflict", "Meeting minutes are already being posted. Try again in a moment.");
+      }
+      const claimed: StoredSpaceMeeting = {
+        ...current,
+        minutesClaim: { token: claimToken, at },
+        updatedAt: at,
+        version: current.version + 1,
+      };
+      if (!await store.swapSpaceMeeting(claimed, current.version)) {
+        throw new WorkspaceError("conflict", "Meeting minutes are already being posted. Try again in a moment.");
+      }
+      return { kind: "claimed" as const, meeting: claimed };
+    });
+    if (claim.kind === "done") {
+      return { meeting: meetingViewOf(claim.meeting), message: claim.meeting.minutesMessageId!, ...(claim.meeting.minutesFileId ? { file: claim.meeting.minutesFileId } : {}) };
     }
 
-    const posted = await deps.agents.post(acting.context, {
-      conversation,
-      thread: stored.thread,
-      text,
-      ...(fileId ? { files: [fileId], share } : {}),
-      id: "agent-mtg-min-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40),
-    }, under, undefined, false, sharer);
+    let claimed = claim.meeting;
+    let fileId = options.file ?? claimed.minutesFileId;
 
-    const next: StoredSpaceMeeting = {
-      ...stored,
-      state: "completed",
-      minutesMessageId: posted.id,
-      ...(fileId ? { minutesFileId: fileId } : {}),
-      minutesShare: share,
-      updatedAt: now(),
-      version: stored.version + 1,
+    const releaseMinutesClaim = async () => {
+      await repository.atomically(workspace, async (store) => {
+        const latest = await store.spaceMeeting(workspace, meetingId);
+        if (!latest || latest.minutesClaim?.token !== claimToken) return;
+        const { minutesClaim: _drop, ...rest } = latest;
+        const released: StoredSpaceMeeting = {
+          ...rest,
+          ...(fileId ? { minutesFileId: fileId } : {}),
+          updatedAt: now(),
+          version: latest.version + 1,
+        };
+        await store.swapSpaceMeeting(released, latest.version);
+      }).catch((releaseError) => deps.log?.(releaseError));
     };
-    await repository.putSpaceMeeting(next);
-    await events?.publish(acting.context, "chat.meeting.minutes.posted", {
-      conversation, thread: stored.thread, meeting: stored.id, message: posted.id, ...(fileId ? { file: fileId } : {}), share,
-    }, { subject: conversation });
-    return { meeting: meetingViewOf(next), message: posted.id, ...(fileId ? { file: fileId } : {}) };
+
+    try {
+      const acting = await deps.agents.underAppointment(workspace, conversation, cause);
+      if (!acting) throw new WorkspaceError("precondition_failed", "The space's agent appointment is no longer in force.");
+      const under = await deps.agents.posting(acting.context, conversation, "chat.message.send");
+      if (!under) throw new WorkspaceError("forbidden", "The space's agent cannot post under its current appointment.");
+
+      const everyone = await readingOf(workspace, conv);
+      const verifyAudience = async () => {
+        const root = await repository.message(workspace, claimed.thread);
+        if (!root || root.conversation !== conversation || root.removedAt) {
+          throw new WorkspaceError("not_found", "The meeting's thread is no longer available.");
+        }
+        const [threadReadable] = await everyone([{ workspace, type: MESSAGE, id: claimed.thread }]);
+        if (!threadReadable) {
+          throw new WorkspaceError("forbidden", "Not every member of this space can read the meeting's thread. Nothing is posted.");
+        }
+        await options.extraCheck?.(everyone);
+      };
+      // Check audience readability BEFORE creating any Office document so a refusal leaves no orphan file.
+      await verifyAudience();
+
+      const spaceLoc = await localized(workspace);
+      const words = phrasesFor(spaceLoc.uiLocale);
+      const share: SharedRole = options.share ?? claimed.minutesShare ?? "viewer";
+
+      const lines: string[] = [words.minutesHeader(claimed.title)];
+      if (options.summary?.trim()) lines.push("", options.summary.trim());
+      if (decisions.length) lines.push("", `${words.decisions}:`, ...decisions.map((decision) => `• ${decision}`));
+      if (actionItems.length) {
+        lines.push("", `${words.actions}:`, ...actionItems.map((item) => {
+          const meta = [item.owner, item.dueDate].filter(Boolean).join(", ");
+          return `• ${item.text}${meta ? ` (${meta})` : ""}`;
+        }));
+      }
+      if (lines.length === 1) lines.push("", words.noHighlights);
+      const text = lines.join("\n");
+
+      let sharer = options.sharer;
+      const registry = deps.registry();
+      const defined = new Set(registry?.definitions().map((entry) => entry.id) ?? []);
+      // If no existing Drive document was supplied and Office is available, create the minutes Smart Doc owned by the organizer/sharer.
+      if (!fileId && registry && defined.has("office.document.create") && defined.has("office.doc.write")) {
+        const organizerRole = (await chat.rolesOf(workspace, [claimed.askedBy])).get(claimed.askedBy);
+        const docOwner = sharer ?? (organizerRole ? personContext(workspace, claimed.askedBy, organizerRole, ["read", "write"]) : callUnder(acting.context));
+        const made = await registry.execute("office.document.create", { kind: "doc", name: words.minutesTitle(claimed.title).slice(0, 200) }, docOwner) as { id: string };
+        await registry.execute("office.doc.write", { id: made.id, text, mode: "replace" }, docOwner);
+        fileId = made.id;
+        sharer = docOwner;
+        claimed = await repository.atomically(workspace, async (store) => {
+          const latest = await store.spaceMeeting(workspace, meetingId);
+          if (!latest || latest.minutesClaim?.token !== claimToken) return claimed;
+          const next: StoredSpaceMeeting = { ...latest, minutesFileId: fileId, updatedAt: now(), version: latest.version + 1 };
+          await store.swapSpaceMeeting(next, latest.version);
+          return next;
+        });
+      }
+
+      // Re-verify audience readability right before posting (AGH-011).
+      const posted = await deps.agents.post(acting.context, {
+        conversation,
+        thread: claimed.thread,
+        text,
+        ...(fileId ? { files: [fileId], share } : {}),
+        id: "agent-mtg-min-" + createHash("sha256").update(claimed.id).digest("hex").slice(0, 40),
+      }, under, verifyAudience, false, sharer);
+
+      const next = await repository.atomically(workspace, async (store) => {
+        const latest = await store.spaceMeeting(workspace, meetingId);
+        const base = latest ?? claimed;
+        const { minutesClaim: _drop, ...rest } = base;
+        const completed: StoredSpaceMeeting = {
+          ...rest,
+          state: "completed",
+          minutesMessageId: posted.id,
+          ...(fileId ? { minutesFileId: fileId } : {}),
+          minutesShare: share,
+          updatedAt: now(),
+          version: base.version + 1,
+        };
+        await store.swapSpaceMeeting(completed, base.version);
+        return completed;
+      });
+      await events?.publish(acting.context, "chat.meeting.minutes.posted", {
+        conversation, thread: claimed.thread, meeting: claimed.id, message: posted.id, ...(fileId ? { file: fileId } : {}), share,
+      }, { subject: conversation });
+      return { meeting: meetingViewOf(next), message: posted.id, ...(fileId ? { file: fileId } : {}) };
+    } catch (error) {
+      await releaseMinutesClaim();
+      throw error;
+    }
   }
 
   async function postMinutes(input: Input, context: ExecutionContext) {
@@ -804,9 +1075,13 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const meetingId = String(input.meeting);
     const { member, role } = await chat.within(context, id);
     const stored = await repository.spaceMeeting(context.workspace, meetingId);
-    if (!stored || stored.conversation !== id) throw new WorkspaceError("not_found", "There is no such meeting in this space.");
-    const isOrganizer = context.actor.id === stored.askedBy;
-    const isManager = member.role === "manager" && role !== "guest";
+    if (!stored || stored.conversation !== id || !await threadVisible(repository, context.workspace, id, stored.thread, member.firstPosition)) {
+      throw new WorkspaceError("not_found", "There is no such meeting in this space.");
+    }
+    // Agents may only post minutes under a valid active space appointment — never via organizer/manager identity bypass.
+    const person = !namesAgent(context);
+    const isOrganizer = person && context.actor.id === stored.askedBy;
+    const isManager = person && member.role === "manager" && role !== "guest";
     const under = await deps.agents.posting(context, id, "chat.message.send").catch(() => undefined);
     if (!isOrganizer && !isManager && !under) {
       throw new WorkspaceError("forbidden", "Only the meeting organizer, a space manager, or the space's agent can post minutes back to the thread.");
@@ -825,6 +1100,24 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     const share: SharedRole | undefined = input.share === "editor" || input.share === "viewer" ? input.share : undefined;
     const file = typeof input.file === "string" && input.file.trim() ? input.file.trim() : undefined;
     const summary = typeof input.summary === "string" && input.summary.trim() ? input.summary.trim().slice(0, 4000) : undefined;
+
+    if (file) {
+      // Restrict non-organizer managers and agents from sharing arbitrary Drive files under the space agent's name.
+      const organizerInPerson = personInPerson(context) && context.actor.id === stored.askedBy;
+      const alreadyLinked = stored.minutesFileId === file;
+      if (!organizerInPerson && !alreadyLinked) {
+        throw new WorkspaceError("forbidden", "Only the meeting organizer in person can attach an external minutes document.");
+      }
+      if (deps.documents) {
+        const doc = await deps.documents.find(callerOf(context), file);
+        if (!doc) throw new WorkspaceError("not_found", "The minutes document was not found or you do not have access to it.");
+        if (doc.kind !== "doc") throw new WorkspaceError("invalid_input", "Meeting minutes must be a Drive document.");
+        if (!await deps.documents.allowed(callerOf(context), file, "share").catch(() => false)) {
+          throw new WorkspaceError("forbidden", "You do not have permission to share this document with the space.");
+        }
+      }
+    }
+
     return postMinutesInternal({
       workspace: context.workspace,
       conversation: id,
@@ -879,51 +1172,47 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     }));
     const ownerRole = (await chat.rolesOf(workspace, [described.owner])).get(described.owner);
     const sharer = ownerRole ? personContext(workspace, described.owner, ownerRole, ["read", "write"]) : undefined;
-    const result = await postMinutesInternal({
-      workspace,
-      conversation: task.conversation,
-      meetingId: task.meeting,
-      ...(described.document ? { file: described.document } : {}),
-      decisions,
-      actionItems,
-      ...(sharer ? { sharer } : {}),
-      cause,
-    });
-    return { posted: true, ...result };
+    try {
+      const result = await postMinutesInternal({
+        workspace,
+        conversation: task.conversation,
+        meetingId: task.meeting,
+        ...(described.document ? { file: described.document } : {}),
+        decisions,
+        actionItems,
+        ...(sharer ? { sharer } : {}),
+        // AGH-010, AGH-180: verify every current member of the space was invited or can read the minutes before posting transcript highlights in public.
+        extraCheck: async (everyone) => {
+          const currentAudience = await deps.audiences()?.of({ workspace, type: CONVERSATION, id: task.conversation });
+          if (!currentAudience) throw new WorkspaceError("forbidden", "Space audience cannot be verified for automatic minutes posting.");
+          const inviteeSet = new Set(stored.invitees);
+          const hasUninvited = currentAudience.principals.some((principal) => !inviteeSet.has(principal.id));
+          if (hasUninvited) {
+            if (!described.document) {
+              throw new WorkspaceError("forbidden", "Not every current member of the space was invited to the meeting. Automatic minutes were withheld.");
+            }
+            const [docReadable] = await everyone([{ workspace, type: "drive.file", id: described.document }]);
+            if (!docReadable) {
+              throw new WorkspaceError("forbidden", "Not every current member of the space may read the meeting's minutes. Automatic minutes were withheld.");
+            }
+          }
+        },
+        cause,
+      });
+      return { posted: true, ...result };
+    } catch (error) {
+      if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
+        return { posted: false, reason: "audience" };
+      }
+      throw error;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Schemas & Capability Definitions
 
-  const idSchema = { type: "string", minLength: 1, maxLength: 200 } as const;
-  const slotViewSchema: JsonSchema = {
-    type: "object", additionalProperties: false, required: ["index", "start", "end", "votes"],
-    properties: {
-      index: { type: "integer", minimum: 0 },
-      start: instantSchema,
-      end: instantSchema,
-      votes: { type: "array", items: { type: "string" } },
-    },
-  };
-  const meetingViewSchema: JsonSchema = {
-    type: "object", additionalProperties: false,
-    required: ["id", "conversation", "thread", "state", "title", "durationMinutes", "askedBy", "invitees", "agenda", "slots", "createdAt", "updatedAt", "version"],
-    properties: {
-      id: idSchema, conversation: idSchema, thread: idSchema,
-      state: { type: "string", enum: [...spaceMeetingStates] },
-      title: { type: "string" }, durationMinutes: { type: "integer", minimum: 15, maximum: 480 },
-      askedBy: idSchema, invitees: { type: "array", items: idSchema }, agenda: { type: "string" },
-      slots: { type: "array", items: slotViewSchema },
-      chosenSlot: { type: "integer", minimum: 0 },
-      calendarEventId: idSchema, meetId: idSchema, meetCode: { type: "string" }, meetLink: { type: "string" },
-      pollMessageId: idSchema, reminderMessageId: idSchema, startMessageId: idSchema,
-      minutesMessageId: idSchema, minutesFileId: idSchema,
-      minutesShare: { type: "string", enum: [...sharedRoles] },
-      reviewMinutesFirst: { type: "boolean" }, hostAgentAppointed: { type: "boolean" },
-      reminderMinutes: { type: "integer", minimum: 0 },
-      createdAt: { type: "integer" }, updatedAt: { type: "integer" }, version: { type: "integer" },
-    },
-  };
+  const idSchema = meetingIdSchema;
+  const meetingViewSchema = spaceMeetingViewSchema;
 
   const base = { module: "chat", version: 1, execution: "inline", openWorld: false } as const;
   const allChannels = { ...base, channels: ["http", "mcp", "cli", "automation"] } as const;
@@ -1015,7 +1304,11 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
     },
     postMinutes: {
       ...allChannels, id: "chat.meeting.minutes.post", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
-      acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"] }],
+      acts: [
+        { act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"] },
+        { act: "share", resource: "drive.file", reaches: ["people"] },
+        { act: "create", resource: "drive.file", unless: "file" },
+      ],
       description: "Posts the decisions, action items, and a shared Drive minutes card back into the originating thread of a scheduled space meeting, labeled as the space's agent, granting the space's members viewer or editor access following membership. Idempotent: calling again for a meeting whose minutes were already posted posts nothing a second time.",
       input: {
         type: "object", additionalProperties: false, required: ["conversation", "meeting"],

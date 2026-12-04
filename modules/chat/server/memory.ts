@@ -102,6 +102,13 @@ export function memoryChat(): ChatRepository {
         .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && (thread === undefined || entry.thread === thread))
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit)),
       async putSpaceMeeting(entry) { t().spaceMeetings.set(key(entry.workspace, entry.id), copy(entry)); },
+      async swapSpaceMeeting(entry, expectedVersion) {
+        const id = key(entry.workspace, entry.id);
+        const existing = t().spaceMeetings.get(id);
+        if (!existing || existing.version !== expectedVersion) return false;
+        t().spaceMeetings.set(id, copy(entry));
+        return true;
+      },
       digests: async (workspace, conversation, reader, limit) => copy([...t().digests.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.reader === reader)
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit)),
       faq: async (workspace, id) => copy(t().faqs.get(key(workspace, id))),

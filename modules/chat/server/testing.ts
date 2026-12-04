@@ -470,7 +470,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.spaceMeeting("default", "mtg-1"), first);
     assert.deepEqual(await store.spaceMeetingsByMessages("default", ["poll-1", "other"]), [first]);
     const scheduled = { ...first, state: "scheduled" as const, chosenSlot: 0, meetId: "meet-9", calendarEventId: "evt-9", updatedAt: 200, version: 2 };
-    await store.putSpaceMeeting(scheduled);
+    assert.equal(await store.swapSpaceMeeting(scheduled, 99), false);
+    assert.equal(await store.swapSpaceMeeting(scheduled, 1), true);
+    assert.equal(await store.swapSpaceMeeting({ ...scheduled, version: 3 }, 1), false);
     assert.deepEqual(await store.spaceMeetingByMeet("default", "meet-9"), scheduled);
     assert.deepEqual(await store.spaceMeetings("default", "c1", "m1"), [scheduled]);
     assert.deepEqual(await store.spaceMeetings("default", "c1", "other-thread"), []);

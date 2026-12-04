@@ -322,6 +322,7 @@ const spaceMeetings = (big: string) => `
     poll_message_id TEXT,
     calendar_event_id TEXT,
     record TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
     created_at ${big} NOT NULL,
     PRIMARY KEY (workspace_id, id)
   );
@@ -522,11 +523,19 @@ export const chatStatements: ChatStatements = {
     return rows.map((row) => JSON.parse(String(row.record)) as StoredSpaceMeeting);
   },
   *putSpaceMeeting(entry) {
-    yield q(`INSERT INTO chat_agent_meetings (workspace_id, id, conversation_id, thread_id, state, meet_id, poll_message_id, calendar_event_id, record, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    yield q(`INSERT INTO chat_agent_meetings (workspace_id, id, conversation_id, thread_id, state, meet_id, poll_message_id, calendar_event_id, record, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, meet_id = excluded.meet_id, poll_message_id = excluded.poll_message_id,
-        calendar_event_id = excluded.calendar_event_id, record = excluded.record`,
-    entry.workspace, entry.id, entry.conversation, entry.thread, entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.createdAt);
+        calendar_event_id = excluded.calendar_event_id, record = excluded.record, version = excluded.version`,
+    entry.workspace, entry.id, entry.conversation, entry.thread, entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.version, entry.createdAt);
+  },
+  *swapSpaceMeeting(entry, expectedVersion) {
+    const rows = yield q(`UPDATE chat_agent_meetings
+      SET state = ?, meet_id = ?, poll_message_id = ?, calendar_event_id = ?, record = ?, version = ?
+      WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
+    entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.version,
+    entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
   },
   *digests(workspace, conversation, reader, limit) {
     return (yield q("SELECT * FROM chat_agent_digests WHERE workspace_id = ? AND conversation_id = ? AND reader_id = ? ORDER BY at DESC, id DESC LIMIT ?", workspace, conversation, reader, limit))

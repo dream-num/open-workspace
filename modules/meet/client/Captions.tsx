@@ -16,11 +16,15 @@ import { Avatar } from "./common";
  * are off. Where the organization or the deployment cannot caption the call, the button is disabled with the reason.
  */
 
+/** Names a capability's id, which looks like a message id and is not one (as Chat's api.ts does). */
+const capability = (id: string) => id;
+const CAPTIONS_SET = capability("meet.captions.set");
+
 /** Whether the person may turn captions on now, and why not, as the capability's own availability says. */
 async function captionsAvailability(): Promise<string | undefined> {
   const response = await fetch(routes.capabilities, { cache: "no-store" });
   if (!response.ok) return undefined;
-  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === "meet.captions.set");
+  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === CAPTIONS_SET);
   if (!entry) return "";
   return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
 }
@@ -66,7 +70,7 @@ export function useCallCaptions(call: string | undefined): CallCaptions {
     if (!call) return;
     setBusy(true);
     try {
-      const answer = await callCapability<{ on: boolean }>("meet.captions.set", { call, on: !reading.current });
+      const answer = await callCapability<{ on: boolean }>(CAPTIONS_SET, { call, on: !reading.current });
       setOn(answer.on);
       if (!answer.on) store.clear();
     } catch (error) {

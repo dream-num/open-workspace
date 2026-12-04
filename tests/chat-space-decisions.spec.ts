@@ -74,8 +74,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // Bob was given nothing by name: the card opens the log for him, through the conversation.
       await card.getByRole("link", { name: /Decision log · Sales/ }).click();
       await expect(bob).toHaveURL(/#\/file\//);
-      await expect(bob.getByText("Decision log · Sales").first()).toBeVisible({ timeout: 30_000 });
-      await expect(bob.getByText(/We decided on a 5 percent increase/).first()).toBeVisible({ timeout: 30_000 });
+      const fileId = decodeURIComponent(new URL(bob.url()).hash.replace(/^#\/file\/([^?]+).*$/, "$1"));
+      const nameField = bob.getByLabel("File name");
+      await expect(nameField).toHaveValue("Decision log · Sales", { timeout: 30_000 });
+      await expect(nameField).toBeEditable();
+      await expect(bob.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
+      const content = await call<string>(bob, "office.doc.read", { id: fileId });
+      expect(content).toContain("We decided on a 5 percent increase");
       await test.info().attach(`space-decision-log-open-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
     } finally {
       await bob.close();

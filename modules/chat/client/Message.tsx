@@ -370,8 +370,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>}
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {/* The space agent's answer cites its files as cards, each opened under its reader's own access (AGH-210, CHAT-040). */}
-        {(!app || message.agentAnswer) && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
+        {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">

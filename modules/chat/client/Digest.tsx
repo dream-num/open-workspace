@@ -28,11 +28,16 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
     return () => { live = false; };
   }, [conversation.id, manages, conversation.agent?.mode]);
 
-  async function act(change: () => Promise<DigestView>) {
+  async function act(change: () => Promise<DigestView>, optimistic?: Partial<DigestView>) {
+    const previous = view;
+    if (optimistic && previous) setView({ ...previous, ...optimistic });
     setBusy(true);
     setError(undefined);
     try { setView(await change()); }
-    catch (failure) { setError(errorText(failure)); }
+    catch (failure) {
+      if (optimistic && previous) setView(previous);
+      setError(errorText(failure));
+    }
     finally { setBusy(false); }
   }
 
@@ -53,13 +58,13 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
       {why && <small id={`digest-why-${conversation.id}`} className="ch-catchup-why">{why}</small>}
       {view?.frequency && <fieldset className="ch-agent-choice"><legend>{t("chat.digest.delivery")}</legend>
         {digestDeliveries.map((delivery) => <label key={delivery} className="ch-check"><input type="radio" name={`ch-digest-${conversation.id}`} checked={view.delivery === delivery}
-          disabled={busy || Boolean(why)} onChange={() => void act(() => chatApi.setDigest(conversation.id, { frequency: view.frequency!, delivery }))}/>
+          disabled={busy || Boolean(why)} onChange={() => void act(() => chatApi.setDigest(conversation.id, { frequency: view.frequency!, delivery }), { delivery })}/>
           <span>{t(`chat.digest.${delivery}`)}</span></label>)}
       </fieldset>}
     </> : <p>{view?.frequency ? t(`chat.digest.is.${view.frequency}`) : t("chat.digest.none")}</p>}
     {view?.frequency && <p className="ch-note" role="note">{t(`chat.digest.goes.${view.goes}`, { time: view.at ?? "", zone: view.timeZone ?? "" })}</p>}
     {view?.frequency && <label className="ch-check"><input type="checkbox" checked={view.subscribed} disabled={busy}
-      onChange={(event) => void act(() => chatApi.subscribeDigest(conversation.id, event.target.checked))}/>
+      onChange={(event) => { const subscribed = event.target.checked; void act(() => chatApi.subscribeDigest(conversation.id, subscribed), { subscribed }); }}/>
       <span><strong>{t("chat.digest.subscribe")}</strong><small>{t("chat.digest.subscribeMeans")}</small></span></label>}
     {latest && <div className="ch-catchup-card" role="group" aria-label={t("chat.digest.mine", { period: latest.period })}>
       <header><h3>{t("chat.digest.mine", { period: latest.period })}</h3><span className="ch-catchup-private"><Lock size={14}/>{t("chat.catchUp.private")}</span></header>

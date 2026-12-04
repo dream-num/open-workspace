@@ -422,7 +422,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
             else setPresentDialog(true);
           }}><PresentationIcon size={22}/></button>
         <ReactionsButton reactions={reactions}/>
-        <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
+        <CaptionsButton captions={captions}/>
         <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>

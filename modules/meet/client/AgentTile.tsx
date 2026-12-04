@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -336,6 +336,8 @@ function SeriesMemorySection({ meeting, canManage }: { meeting: string; canManag
  */
 export function HostingAgentControls({ call, meeting, agent, listening, me, refresh }: { call: string; meeting?: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
   const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const said = useAgentStateText();
   const refusal = useRefusal();
   const [problem, setProblem] = useState<string>();
@@ -352,9 +354,9 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
   }, [agent?.settings?.skill, agent?.settings?.instructions]);
   useEffect(() => {
     let active = true;
-    void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || t("meet.hosting.hearUnavailable")); }, () => undefined);
+    void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || tRef.current("meet.hosting.hearUnavailable")); }, () => undefined);
     return () => { active = false; };
-  }, [call, t]);
+  }, [call]);
   const act = async (work: () => Promise<unknown>) => {
     setProblem(undefined); setSkillSaved(false); setBusy(true);
     try { await work(); refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }

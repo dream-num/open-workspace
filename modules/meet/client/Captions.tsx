@@ -77,6 +77,8 @@ const permanentRefusal = (error: unknown) =>
 
 export function useCallCaptions(call: string | undefined, onProblem?: (message: string | undefined) => void): CallCaptions {
   const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [store] = useState(() => createCaptionStore());
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -151,10 +153,10 @@ export function useCallCaptions(call: string | undefined, onProblem?: (message: 
       return;
     }
     let active = true;
-    void captionsAvailability().then((reason) => { if (active) setWhy(reason === undefined ? undefined : reason || t("meet.captions.unavailable")); }, () => undefined);
+    void captionsAvailability().then((reason) => { if (active) setWhy(reason === undefined ? undefined : reason || tRef.current("meet.captions.unavailable")); }, () => undefined);
     void refreshTranslation();
     return () => { active = false; };
-  }, [call, t, refreshTranslation, stopAudio]);
+  }, [call, refreshTranslation, stopAudio]);
 
   // A line that was final a while ago goes, as in Google Meet's band.
   useEffect(() => {

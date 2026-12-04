@@ -260,7 +260,7 @@ async function seeded() {
   });
   await chat.replacePollVotes("default", "studio-poll", "u-ada", [0], now);
   await chat.putPollReceipt("default", "studio-poll", "u-ada");
-  await chat.addPollAnonVotes([{ workspace: "default", poll: "studio-poll", id: "anon-vote-move", optionIndex: 0 }]);
+  await chat.addPollAnonVotes("default", [{ workspace: "default", poll: "studio-poll", id: "anon-vote-move", optionIndex: 0 }]);
   await chat.putSurvey({
     workspace: "default", id: "studio-survey", conversation: "studio", messageId: "report", title: "Pulse",
     anonymous: true, state: "open", questions: [{ id: "q1", prompt: "Feedback", kind: "text" }], createdBy: "u-ada", createdAt: now, version: 1,

@@ -105,6 +105,9 @@ export interface AnswerDeps {
   /** Finding candidate meeting times from members' free/busy schedules when asked by a mention (CA6, AGH-250). */
   proposeMeeting?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
     Promise<{ message: string; kind: "meeting_proposal" } | undefined>;
+  /** Creating or closing a poll in the space when asked by a mention (CA7, AGH-260). */
+  handlePoll?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
+    Promise<{ message: string; kind: "poll" } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -230,6 +233,12 @@ export function spaceAnswers(deps: AnswerDeps) {
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
       if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
+    }
+
+    // A member who asks the agent to create or close a poll, where the Polls duty is on (CA7, AGH-260).
+    if (prompted && deps.handlePoll && record.duties.includes("polls")) {
+      const handled = await deps.handlePoll(context, record, conversation, asked);
+      if (handled) return handled;
     }
 
     // A member who asks the agent to arrange a meeting or find a time, where the Meetings duty is on (CA6, AGH-250).

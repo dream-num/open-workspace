@@ -481,7 +481,7 @@ export interface ChatRepository {
   pollReceiptCount(workspace: string, poll: string): Promise<number>;
   pollReceiptsForUser(workspace: string, polls: string[], user: string): Promise<string[]>;
   /** Anonymous poll unlinked votes (no user id, no timestamp). */
-  addPollAnonVotes(entries: StoredPollAnonVote[]): Promise<void>;
+  addPollAnonVotes(workspace: string, entries: StoredPollAnonVote[]): Promise<void>;
   pollAnonVotes(workspace: string, poll: string): Promise<StoredPollAnonVote[]>;
   pollAnonVotesByPolls(workspace: string, polls: string[]): Promise<StoredPollAnonVote[]>;
   // Short surveys (CA7; AGH-261).

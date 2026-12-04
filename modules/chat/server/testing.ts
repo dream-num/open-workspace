@@ -535,7 +535,7 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.hasPollReceipt("default", "poll-2", "ada"), true);
     assert.equal(await store.pollReceiptCount("default", "poll-2"), 1);
     assert.deepEqual(await store.pollReceiptsForUser("default", ["poll-1", "poll-2"], "ada"), ["poll-2"]);
-    await store.addPollAnonVotes([{ workspace: "default", poll: "poll-2", id: "anon-vote-1", optionIndex: 0 }]);
+    await store.addPollAnonVotes("default", [{ workspace: "default", poll: "poll-2", id: "anon-vote-1", optionIndex: 0 }]);
     assert.deepEqual((await store.pollAnonVotes("default", "poll-2")).map((v) => v.optionIndex), [0]);
 
     // Anonymous survey: receipts have no response link, responses have no respondent or timestamp

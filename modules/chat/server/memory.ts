@@ -210,7 +210,7 @@ export function memoryChat(): ChatRepository {
         return count;
       },
       pollReceiptsForUser: async (workspace, polls, user) => polls.filter((poll) => t().pollReceipts.has(key(workspace, poll, user))),
-      async addPollAnonVotes(entries) {
+      async addPollAnonVotes(_workspace, entries) {
         for (const entry of entries) t().pollAnonVotes.set(key(entry.workspace, entry.poll, entry.id), copy(entry));
       },
       pollAnonVotes: async (workspace, poll) => copy([...t().pollAnonVotes.values()]

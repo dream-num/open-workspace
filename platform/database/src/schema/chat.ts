@@ -789,7 +789,7 @@ export const chatStatements: ChatStatements = {
     return (yield q(`SELECT poll_id FROM chat_poll_receipts WHERE workspace_id = ? AND user_id = ? AND poll_id IN (${list(polls)})`, workspace, user, ...polls))
       .map((row) => String(row.poll_id));
   },
-  *addPollAnonVotes(entries) {
+  *addPollAnonVotes(_workspace, entries) {
     for (const entry of entries) {
       yield q("INSERT INTO chat_poll_anon_votes (workspace_id, poll_id, id, option_index) VALUES (?, ?, ?, ?)",
         entry.workspace, entry.poll, entry.id, entry.optionIndex);

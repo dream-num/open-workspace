@@ -298,6 +298,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
         ...(record.duties.includes("todos") ? { todos: true as const } : {}),
         ...(record.duties.includes("meetings") ? { meetings: true as const } : {}),
+        ...(record.duties.includes("polls") ? { polls: true as const } : {}),
+        ...(record.duties.includes("standups") ? { standups: true as const } : {}),
       });
     }
     return found;
@@ -437,6 +439,13 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     "chat.agent.todos.propose": "Propose a pending to-do to a member from a commitment in their message.",
     "chat.agent.todos.remind": "Remind a space to-do's owner before it is due or when it is overdue.",
     "chat.agent.todos.weekly": "Post the space's weekly list of open to-dos grouped by owner.",
+    "chat.poll.create": "Create and post a poll in the space when a member asks.",
+    "chat.poll.close": "Close an open poll in the space and post its result summary.",
+    "chat.poll.remind": "Remind space members who have not voted in an open poll.",
+    "chat.survey.create": "Create and post a short survey in the space.",
+    "chat.survey.close": "Close a survey in the space, compile results without exposing anonymous authors, and post the summary.",
+    "chat.standup.run": "Start a working-day stand-up round and ask participants who are not on leave.",
+    "chat.standup.compile": "Compile and post the space's daily stand-up digest at cut-off.",
     "chat.message.remove": "Take back a message you posted yourself. Never another member's.",
     "chat.member.add": "Propose to the managers that a member of the organization be added. Never a guest.",
   };

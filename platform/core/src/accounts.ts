@@ -262,6 +262,14 @@ export const accountEvents = {
 } satisfies Record<string, EventDefinition>;
 
 /**
+ * The settings by which an organization, or a group of it, requires a second step or a security key (BP18, ADP-010,
+ * ADP-011): the server declares them and Admin's page edits them, and both name them from here.
+ */
+export const signInRequirementKeys = {
+  secondStep: "identity.secondStep", from: "identity.secondStepFrom", enrollmentDays: "identity.secondStepEnrollmentDays", securityKey: "identity.securityKey",
+} as const;
+
+/**
  * An administrator's help for a member locked out by a required second step (BP18, ADP-010). It is administration,
  * served like the rest of it; unlike a recovery link, its answer signs nobody in.
  */

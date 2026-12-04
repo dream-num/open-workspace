@@ -156,6 +156,7 @@ export function TodoChips({ todo, zone, today, me }: { todo: Todo; zone: TimeZon
     ? t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.due.at, zone))), time: timeText(todo.due.at, zone, locale) })
     : dayWord(todo.due.date));
   return <span className="cal-chips">
+    {todo.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
     {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip">{todo.owner.name}</span>}
     {due && <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`} aria-label={t(todo.overdue ? "calendar.tasks.overdueOn" : "calendar.tasks.dueOn", { when: due })}><Clock3 size={14} aria-hidden/>{due}</span>}
     {todo.planned && <span className={`cal-date-chip planned ${todo.planned.afterDue ? "overdue" : ""}`} aria-label={t("calendar.tasks.plannedAt", { when: t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) }) })}>

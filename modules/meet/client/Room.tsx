@@ -23,6 +23,7 @@ import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
 import { AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AfterMeetingControls } from "./AfterMeeting";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
 import { SourcesPanel } from "./SourcesPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
@@ -232,7 +233,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom meeting={meeting} phone={phone} noise={noise} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom meeting={meeting} phone={phone} noise={noise} onMeetingChanged={setMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -376,6 +377,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
       {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
+      {panel === "host" && host && kind === "meeting" && meeting && <AfterMeetingControls meeting={meeting} call={snapshot.call.id} delegationRevision={hosting.agent?.delegation?.revision} onMeetingChanged={setMeeting}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
@@ -582,8 +584,9 @@ function useTrackState(track?: MediaStreamTrack) {
 }
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
-function GreenRoom({ meeting, phone, onJoin, noise }: {
+function GreenRoom({ meeting, phone, onJoin, noise, onMeetingChanged }: {
   meeting?: MeetingView; phone: boolean; noise: NoisePreference;
+  onMeetingChanged?: (next: MeetingView) => void;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
 }) {
@@ -669,6 +672,7 @@ function GreenRoom({ meeting, phone, onJoin, noise }: {
       {meeting?.title && <p className="mg-title">{meeting.title}</p>}
       <p className="mg-here">{here}</p>
       {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening}/>}
+      {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
       <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
       <p className="mg-other">{t("meet.green.otherWays")}</p>
       <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>

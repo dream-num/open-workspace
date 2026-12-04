@@ -845,4 +845,10 @@ export default {
   "admin.setup.waitingFor": "Waits for {steps}",
   "admin.setup.dismiss": "Dismiss",
   "admin.setup.continue": "Continue",
+  "admin.setting.meet.actionFollowUpDays.label": "Follow-up window for meeting action items (days)",
+  "admin.setting.meet.actionFollowUpDays.description": "How many days after an action item's due date (or meeting end when undated) the host's agent continues following it before stopping automatically. 30 days by default.",
+  "admin.setting.meet.actionReminderLeadHours.label": "Pre-due reminder lead time for meeting action items (hours)",
+  "admin.setting.meet.actionReminderLeadHours.description": "How many hours before a meeting action item is due the host's agent sends a private reminder to its owner. 24 hours by default.",
+  "admin.setting.copilot.meetingRecaps.label": "Absent meeting recaps",
+  "admin.setting.copilot.meetingRecaps.description": "Send a private recap from your Workspace Agent when minutes are ready for a meeting you were invited to and missed, when you have access to read them.",
 } satisfies Record<string, string>;

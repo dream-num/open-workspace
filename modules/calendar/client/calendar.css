@@ -340,3 +340,4 @@
   .cal-schedule-period > label:first-child { grid-column: 1 / 3; }
   .cal-schedule-period .cal-round { justify-self: end; grid-column: 2; }
 }
+.cal-accepted-chip { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); border-color: var(--ow-color-secondary-container); }

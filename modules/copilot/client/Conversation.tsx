@@ -464,6 +464,25 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         {notice.minutes.todos?.map(todo => <a key={todo.id} href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}><UserText>{todo.title}</UserText></a>)}
         <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`}>{t("copilot.private.meetingRecord")}</a>
       </>}
+      {notice.meetingRecap && <div className="cp-meeting-recap" data-testid="meeting-recap">
+        {notice.meetingRecap.title && <p className="cp-recap-title"><strong><UserText>{notice.meetingRecap.title}</UserText></strong></p>}
+        {notice.meetingRecap.decisions.length > 0 && <>
+          <p className="cp-recap-heading">{t("copilot.private.recapDecisions")}</p>
+          <ul>{notice.meetingRecap.decisions.map((decision, index) => <li key={index}><UserText>{decision}</UserText></li>)}</ul>
+        </>}
+        {notice.meetingRecap.actions.length > 0 && <>
+          <p className="cp-recap-heading">{t("copilot.private.recapActions")}</p>
+          <ul>{notice.meetingRecap.actions.map((action, index) => <li key={action.todo ?? index}>
+            {action.todo ? <a href={`#/calendar/tasks/item/${encodeURIComponent(action.todo)}`}><UserText>{action.title}</UserText></a> : <UserText>{action.title}</UserText>}
+            {action.dueDate && <small> · {action.dueDate}</small>}
+          </li>)}</ul>
+        </>}
+        {notice.meetingRecap.openQuestions && notice.meetingRecap.openQuestions.length > 0 && <>
+          <p className="cp-recap-heading">{t("copilot.private.recapQuestions")}</p>
+          <ul>{notice.meetingRecap.openQuestions.map((question, index) => <li key={index}><UserText>{question}</UserText></li>)}</ul>
+        </>}
+        <a href={notice.meetingRecap.link}>{t("copilot.private.recapOpenMinutes")}</a>
+      </div>}
       {notice.request && <a href={requestPage(notice.request)}>{t("copilot.work.openRequest")}</a>}
     </article> });
     entries.sort((left, right) => left.at - right.at);

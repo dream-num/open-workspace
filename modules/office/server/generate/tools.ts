@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -15,9 +15,11 @@ import { savedResult } from "../tools/recovery.ts";
 import { presentations } from "../tools/slide.tools.ts";
 import { addSlides, readPresentation } from "../tools/slides.ts";
 import {
-  checkedOutline, deckMessages, DEFAULT_MAX_SLIDES, DRAFT_USE, MAX_INSTRUCTIONS, MAX_SLIDES_SETTING, outlineMessages, outlineSchema, slidesOf, SLIDES_CEILING, type Outline,
+  checkedOutline, deckMessages, DEFAULT_MAX_SLIDES, DRAFT_USE, MAX_INSTRUCTIONS, MAX_SLIDES_SETTING, outlineMessages, outlineSchema, outlineTokens, slidesOf, SLIDES_CEILING, type Outline,
 } from "./presentation.ts";
-import { MAX_SOURCES, readSources, type SourceReader } from "./sources.ts";
+import {
+  CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
+} from "./sources.ts";
 
 /*
  * What Office generates with the model an organization chose (BP19): here a presentation from instructions, as a
@@ -41,7 +43,15 @@ export const generationFeatures: ModelFeatureDeclaration[] = [{
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
   label: "Slides in a generated presentation",
-  description: "How many slides one generated presentation may have. 20 by default; neither Google nor Microsoft publishes a number for its own.",
+  description: "How many slides one generated presentation may have. 20 by default, at most 30, which one answer of a model writes in full; neither Google nor Microsoft publishes a number for its own.",
+}, {
+  key: SOURCES_SETTING, version: 1, type: "integer", default: DEFAULT_SOURCES, minimum: 1, maximum: SOURCES_CEILING, scopes: ["organization"], effect: "live",
+  label: "Source documents in one request",
+  description: "How many documents a person may name for a model to take facts from in one request. 5 by default, at most 10; neither Google nor Microsoft publishes a number for its own.",
+}, {
+  key: CHARACTERS_SETTING, version: 1, type: "integer", default: DEFAULT_CHARACTERS, minimum: CHARACTERS_FLOOR, maximum: CHARACTERS_CEILING, scopes: ["organization"], effect: "live",
+  label: "Characters read of each source",
+  description: "How much of each source document is sent to the model, in characters; the person is told when a source was read in part. 16,000 by default, what Copilot reads of one answer of a tool.",
 }];
 
 export interface GenerationOptions {
@@ -65,7 +75,7 @@ const outlineView = {
     },
   },
 } as const;
-const sourceIds = { type: "array", maxItems: MAX_SOURCES, uniqueItems: true, items: { type: "string", minLength: 1 }, description: "The ids of documents, smart documents and presentations to take facts from, as drive.file.list gives them. Each is read as the caller." };
+const sourceIds = { type: "array", maxItems: SOURCES_CEILING, uniqueItems: true, items: { type: "string", minLength: 1 }, description: "The ids of documents, smart documents and presentations to take facts from, as drive.file.list gives them. Each is read as the caller; a protected one is refused. An organization sets how many (5 unless it changed it) and how much of each is read." };
 const instructions = { type: "string", minLength: 1, maxLength: MAX_INSTRUCTIONS, description: "What the presentation is about, for whom, and anything else it should follow, in the person's own words." };
 const notices = { type: "array", items: { type: "string" }, description: "What to tell the person beside the result, such as a source read in part or a budget nearly used." };
 
@@ -83,8 +93,13 @@ export function generationTools(options: GenerationOptions): Capability[] {
       return snapshot === undefined ? "" : options.textOf(snapshot);
     },
   };
-  const maxSlides = async (context: ExecutionContext) =>
-    Math.min(SLIDES_CEILING, Math.max(1, await options.configuration?.value<number>(MAX_SLIDES_SETTING, placesOf(context.workspace)) ?? DEFAULT_MAX_SLIDES));
+  const setting = async (context: ExecutionContext, key: string, fallback: number, floor: number, ceiling: number) =>
+    Math.min(ceiling, Math.max(floor, await options.configuration?.value<number>(key, placesOf(context.workspace)) ?? fallback));
+  const maxSlides = (context: ExecutionContext) => setting(context, MAX_SLIDES_SETTING, DEFAULT_MAX_SLIDES, 1, SLIDES_CEILING);
+  const limits = async (context: ExecutionContext): Promise<SourceLimits> => ({
+    maxSources: await setting(context, SOURCES_SETTING, DEFAULT_SOURCES, 1, SOURCES_CEILING),
+    characters: await setting(context, CHARACTERS_SETTING, DEFAULT_CHARACTERS, CHARACTERS_FLOOR, CHARACTERS_CEILING),
+  });
   const asked = (given: string | undefined) => {
     const words = present(given)?.trim();
     if (words && words.length > MAX_INSTRUCTIONS) throw new WorkspaceError("invalid_input", `Instructions are at most ${MAX_INSTRUCTIONS} characters long.`);
@@ -115,9 +130,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
     const most = await maxSlides(context);
     if (input.slides !== undefined && input.slides > most) throw new WorkspaceError("invalid_input", `Your organization makes presentations of at most ${most} slides at once.`);
     const current = input.outline === undefined ? undefined : checkedOutline(input.outline, most);
-    const sources = await readSources(reader, context, input.sources);
+    const sources = await readSources(reader, context, input.sources, await limits(context));
     const answer = await models.generate({
-      use: DRAFT_USE, output: outlineSchema(input.slides ?? most), authorize: sources.authorize, maxOutputTokens: Math.min(8_000, 512 + 200 * (input.slides ?? most)),
+      use: DRAFT_USE, output: outlineSchema(input.slides ?? most), authorize: sources.authorize, maxOutputTokens: outlineTokens(input.slides ?? most),
       messages: outlineMessages({ instructions: words, slides: input.slides, maxSlides: most, current, sources: sources.list }),
     }, context);
     const planned = checkedOutline(answer.output, most);
@@ -159,19 +174,30 @@ export function generationTools(options: GenerationOptions): Capability[] {
     if (adding && (input.name !== undefined || input.folder !== undefined)) throw new WorkspaceError("invalid_input", "name and folder belong to a new presentation: leave out id to make one.");
     const approved = checkedOutline(input.outline, await maxSlides(context));
     const owner = callerOf(context);
-    // The file and the right to change it are asked before a model is: a refusal costs nothing.
+    const moved = "The presentation changed since the outline was approved. Approve it again to add the slides to the presentation as it is now.";
+    const asPresentation = (error: unknown) => isWorkspaceError(error) && error.code === "precondition_failed" ? new WorkspaceError("precondition_failed", moved) : error;
+    // Everything the person can be refused for is asked before the sources are read and the model is called, so a
+    // refusal costs nothing: the presentation, the right to change it, its revision and where the slides go; or the
+    // folder a new presentation goes in.
     const target = adding ? await kit.fileOf(context, input.id!, "slide") : undefined;
-    if (target && !await documents.allowed(owner, target.id, "edit")) throw new WorkspaceError("forbidden", "Editing this presentation requires edit access.");
-    if (target && input.expectedRevision !== undefined && (await options.snapshots.read(owner, target.id)).revision !== input.expectedRevision) {
-      throw new WorkspaceError("precondition_failed", "The presentation changed since the outline was approved. Approve it again to add the slides to the presentation as it is now.");
+    if (target) {
+      if (!await documents.allowed(owner, target.id, "edit")) throw new WorkspaceError("forbidden", "Editing this presentation requires edit access.");
+      const count = await kit.read(context, target, presentations, (_api, deck) => deck.getSlides().length, input.expectedRevision).catch((error: unknown) => { throw asPresentation(error); });
+      if (input.at !== undefined && input.at > count + 1) throw new WorkspaceError("invalid_input", `at is a slide number from 1 to ${count + 1}.`);
+    } else if (input.folder !== undefined) {
+      const folder = await documents.find(owner, input.folder);
+      if (!folder || (folder.kind !== "folder" && folder.kind !== "project")) throw new WorkspaceError("not_found", "There is no folder or shared drive with that id that you can see.");
+      if (!await documents.allowed(owner, folder.id, "create_child")) throw new WorkspaceError("forbidden", `You may not add files to ${folder.name}.`);
     }
-    const sources = await readSources(reader, context, input.sources);
+    const sources = await readSources(reader, context, input.sources, await limits(context));
     const request = deckMessages({ outline: approved, instructions: asked(input.instructions), sources: sources.list });
     const answer = await models.generate({ use: DRAFT_USE, ...request, authorize: sources.authorize }, context);
     const slides = slidesOf(approved, answer.output);
     const told = together(sources.notices, answer.notices);
     if (target) {
-      await kit.change(context, "office.presentation.generate", target, presentations, (api, deck) => addSlides(api, deck, slides, input.at), input.expectedRevision);
+      // The presentation may have changed while the model wrote: then nothing is added, and the person is told why.
+      await kit.change(context, "office.presentation.generate", target, presentations, (api, deck) => addSlides(api, deck, slides, input.at), input.expectedRevision)
+        .catch((error: unknown) => { throw asPresentation(error); });
       const { revision } = await options.snapshots.read(owner, target.id);
       return { file: await documents.find(owner, target.id) ?? target, revision, slides, ...told };
     }

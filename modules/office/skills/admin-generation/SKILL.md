@@ -1,6 +1,6 @@
 ---
 name: admin-generation
-description: Turning on what Office generates with a model for an organization - a presentation from instructions in Slides, with a plan a person reviews before the slides are made - choosing the model that writes it, and setting how many slides one generated presentation may have. For an administrator's agent; read it before turning the feature on or changing the office.generation setting.
+description: Turning on what Office generates with a model for an organization - a presentation from instructions in Slides, with a plan a person reviews before the slides are made - choosing the model that writes it, and setting how many slides one may have and how many source documents are read and how much of each. For an administrator's agent; read it before turning the feature on or changing an office.generation setting.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -24,13 +24,14 @@ The feature is off until an administrator turns it on with a model (Admin › Ap
 
 - `capability:models.feature.list`: the feature `office.generation` with its switch, its version, its use `office.draft` and the model confirmed for it, and under `defaults` the chat model the organization would be proposed.
 - `capability:models.model.list`: a model for the use holds conversations and answers in a given structure (the capabilities `chat` and `structured-output`). Without one, set up a connection first (skill `admin-models`).
-- `capability:admin.setting.list` with scope `organization`: `setting:office.generation.maxSlides` with its value in effect and its version.
+- `capability:admin.setting.list` with scope `organization`: `setting:office.generation.maxSlides`, `setting:office.generation.maxSources` and `setting:office.generation.sourceCharacters`, each with its value in effect and its version.
 
 ## Steps
 
 1. **Turn the feature on with its model**: `capability:models.feature.enable` with the feature `office.generation`, the version read, and for the use `office.draft` the model to confirm. Say which model will receive people's instructions and source documents, and through which connection, and wait for a yes: where the organization keeps documents on its own servers, only a connection marked private is asked.
-2. **How many slides one generated presentation may have**, `setting:office.generation.maxSlides`: 20 unless changed, from 1 to 100. A person who asks for more is told the number. Lower it where the model is slow or its answers are cut; a longer presentation is made by adding slides afterwards.
-3. **Turn it off** with `capability:models.feature.disable`: the two capabilities are then refused with the reason and no longer offered to programs. Presentations already made stay as they are.
+2. **How many slides one generated presentation may have**, `setting:office.generation.maxSlides`: 20 unless changed, from 1 to 30, which one answer of a model writes in full. A person who asks for more is told the number. Lower it where the model is slow or its answers are cut; a longer presentation is made by adding slides afterwards.
+3. **How many source documents one request reads**, `setting:office.generation.maxSources`: 5 unless changed, from 1 to 10; and **how much of each**, `setting:office.generation.sourceCharacters`: 16,000 characters unless changed, from 2,000 to 64,000. A person is told when a source was read in part. More of each costs more of the model's context and of the budget. A protected file is never read for a model, whatever these say.
+4. **Turn it off** with `capability:models.feature.disable`: the two capabilities are then refused with the reason and no longer offered to programs. Presentations already made stay as they are.
 
 ## Outside the workspace
 
@@ -49,10 +50,12 @@ The feature is off until an administrator turns it on with a model (Admin › Ap
 | `not_enabled`: Generated presentations is turned off | Step 1 was not done for this organization |
 | `not_configured`: no model that can serve it is chosen | The confirmed model was removed or turned off, or cannot answer in a structure: confirm another in step 1 |
 | "at most N slides at once" | The request asks for more than `setting:office.generation.maxSlides`: fewer slides, or a higher setting |
+| "… is protected" | The person named a file under a protected place: its content opens only in an approved browser and is never sent to a model (decision 0044). Nothing is to change; they take the facts from another source |
+| "reads at most N sources at once" | More sources than `setting:office.generation.maxSources`: fewer sources, or a higher setting |
 | "The source … cannot be read" | The person named a file they may not read, or one that is gone. Nothing was sent to a model. Access is the file owner's to give, never yours |
 | `rate_limited` with the budget named | The organization's or the person's AI budget is used up (skill `admin-models`) |
 | None of the models answered | The connection is out of reach or the answer was cut: `capability:models.usage.list` says why for each attempt |
 
 ## Undo
 
-`capability:models.feature.disable` for `office.generation`, and `capability:admin.setting.change` back to the value read before, from the version it has now. A generated presentation is an ordinary file: its owner moves it to the trash, and slides added to an open presentation are taken back from its version history.
+`capability:models.feature.disable` for `office.generation`, and `capability:admin.setting.change` back to the values read before, from the versions they have now. A generated presentation is an ordinary file: its owner moves it to the trash, and slides added to an open presentation are taken back from its version history.

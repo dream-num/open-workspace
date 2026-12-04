@@ -100,3 +100,8 @@ Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a cal
 1. Captions a person turns on for themselves, without any agent in the call: `meet.captions.set` and `meet.captions.list`, served over HTTP alone, refused to an agent and to an app acting for the person, and nothing said before the caller's admission ([`server/captions.ts`](server/captions.ts)). Done; proven in [`rtc-captions.test.ts`](../../apps/api/src/rtc-captions.test.ts)
 2. Captions on the page: the button in the call's controls and the captions over the tiles, `client/Captions.tsx`, measured against Google Meet
 3. Hearing for the agent: `meet.listening.set`, the notice for everyone, before joining too and at a phone's width, the kept transcript and "notes are taken"
+
+## MA3: Hosting agent speaks
+
+1. `meet.agent.say` (`server/speech.ts`) with model use and AI feature `meet.agentSpeech`, AX2 audience re-checking on named sources, and streaming synthesis into RTC (`CALL_AGENTS.say`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
+2. `meet.listening.set` with `meet.listening.changed` event, `hear: true` on `meet.agent.appoint`, and member-name refusal on `meet.agent.update` voice selection (`server/agent.ts`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).

@@ -250,3 +250,8 @@ The [weekly report and mail routines](server/secretary.ts) run at the times thei
 - [x] Read one selected Chat timeline and its accessible native Docs and Smart Docs attachments for a combined summary, preserving read markers. The API tests change access and remove an attached message while the model is responding.
 
 The Docs panel's Sources control includes other readable Docs and Smart Docs files in a question (COP-03, COP-09). The selected documents are read through the ordinary Office capability, and access to every source is checked again before the answer. The HTTP, MCP and desktop cases are in [copilot.test.ts](../../apps/api/src/copilot.test.ts) and [copilot.spec.ts](../../tests/copilot.spec.ts).
+
+## MA3: Live call hosting loop
+
+- [x] Pure turn-taking rules, wake-name matching (`@open-workspace/core/wake-name`), first-speech AI introduction, and speaking-share tracking (`server/call-turn.ts`, [`server/call-turn.test.ts`](server/call-turn.test.ts)).
+- [x] Call hosting loop (`server/call-loop.ts`) registered on `CALL_VOICE_SESSIONS`, `BackgroundTask.use` and `systemExtra` (`server/runs.ts`), model uses `copilot.callHost` and `copilot.callTurn`, AI feature `copilot.callHosting`, and settings `copilot.callTurnPauseMs`, `copilot.callBargeInMs` and `copilot.callSpeakingShare` documented in `skills/admin-copilot/SKILL.md`. Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts) on SQLite and PostgreSQL and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).

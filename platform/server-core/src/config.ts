@@ -6,6 +6,7 @@ import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
 import { platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
+import { parseTrustedProxies } from "./transport.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Decision 0056 limits an access token to one hour. An organization can shorten its mention task credentials. */
@@ -130,6 +131,8 @@ export interface Config {
   drainMs: number;
   /** The certificate and key, PEM files, the gateway serves TLS with; none serves plain HTTP behind something that does. */
   gatewayTls?: { certificate: string; key: string };
+  /** Reverse proxy IPs or CIDR ranges whose X-Forwarded-Proto header this server trusts (WORKSPACE_TRUSTED_PROXIES). */
+  trustedProxies?: string[];
   /**
    * Who this machine is in its cluster, when `open-workspace init` or `join` made it a member (N2): its node file in
    * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
@@ -328,6 +331,16 @@ function gatewayTlsOf(certificate: string | undefined, key: string | undefined):
   return { certificate: resolve(files.certificate), key: resolve(files.key) };
 }
 
+function trustedProxiesOf(value: string | undefined, file: Config["deploymentFile"]): string[] {
+  const raw = value !== undefined
+    ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
+    : Array.isArray(file?.["workspace.trustedProxies"])
+      ? file["workspace.trustedProxies"].map((entry) => String(entry).trim()).filter(Boolean)
+      : [];
+  parseTrustedProxies(raw);
+  return raw;
+}
+
 /** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
 function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
   const license = env.UNIVER_LICENSE?.trim();
@@ -392,6 +405,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
     drainMs: Math.max(0, Number(env.WORKSPACE_DRAIN_SECONDS?.trim() || 30) || 0) * 1000,
     gatewayTls: gatewayTlsOf(env.WORKSPACE_GATEWAY_TLS_CERT, env.WORKSPACE_GATEWAY_TLS_KEY),
+    trustedProxies: trustedProxiesOf(env.WORKSPACE_TRUSTED_PROXIES, deploymentFile),
     journal: journalOf(env.WORKSPACE_JOURNAL),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),

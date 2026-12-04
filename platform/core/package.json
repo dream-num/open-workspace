@@ -77,6 +77,8 @@
     "./call-voice-service": "./src/call-voice-service.ts",
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
-    "./space-agent": "./src/space-agent.ts"
+    "./space-agent": "./src/space-agent.ts",
+    "./transport": "./src/transport.ts",
+    "./trusted-domains": "./src/trusted-domains.ts"
   }
 }

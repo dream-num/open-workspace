@@ -21,6 +21,7 @@ import { digestOfConfirmed, fingerprintOfAct, refOf, refusalWith, type Requests 
 import type { Act, ConfirmedAct, RequestRef } from "@open-workspace/core/request";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
+import { principalTransport, type WithTransport } from "./transport.ts";
 import { principalSetup, type WithSetup } from "./setup-session.ts";
 import { setupSessionCapabilities } from "@open-workspace/core/setup";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
@@ -287,9 +288,11 @@ export function contextFor(principal: RequestPrincipal, channel: ExecutionContex
   const localization = principal[principalLocalization];
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
+  const transport = (principal as WithTransport)[principalTransport];
   return { workspace: workspace.id, ...(workspace.role ? { role: workspace.role } : {}), actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
     ...(via ? { delegation: via } : {}), ...(setup ? { setup: true as const, [principalSetup]: setup } : {}),
-    ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
+    ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}),
+    ...(transport ? { [principalTransport]: transport } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */

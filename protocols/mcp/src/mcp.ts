@@ -89,7 +89,13 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
     if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-    const principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
+    let principal;
+    try {
+      principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(failure(error.message, null, -32000, errorForChannel(error, "mcp")));
+    }
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
       return reply.code(401).send(signIn("Sign in to download this result."));
@@ -108,8 +114,14 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     app.post<{ Querystring: { toolsets?: string }; Params: { toolset?: string } }>(url, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
       if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
       const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
-      const principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
-        ? await options.taskBearer?.(request.raw) : undefined);
+      let principal;
+      try {
+        principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
+          ? await options.taskBearer?.(request.raw) : undefined);
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(failure(error.message, message.id ?? null, -32000, errorForChannel(error, "mcp")));
+      }
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
         return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));

@@ -9,6 +9,7 @@ import { uploadIcon } from "@open-workspace/client-core/uploads";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
 import { Avatar, External } from "./Message";
+import { SpaceAgentMember } from "./SpaceAgent";
 import { findPeople } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
@@ -182,7 +183,7 @@ export function AddPeopleDialog({ conversation, me, onClose, onDone }: { convers
 }
 
 /** The people of a conversation, their roles, and what a manager may change (CHAT-003). */
-export function MembersDialog({ conversation, me, onClose, onChanged }: { conversation: ConversationView; me: string; onClose: () => void; onChanged: () => void }) {
+export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }: { conversation: ConversationView; me: string; onClose: () => void; onChanged: () => void; onAgent?: () => void }) {
   const t = useT();
   const [members, setMembers] = useState<Member[]>();
   const [error, setError] = useState("");
@@ -193,6 +194,10 @@ export function MembersDialog({ conversation, me, onClose, onChanged }: { conver
     try { await work(); load(); onChanged(); } catch (failure) { setError(errorText(failure)); }
   };
   return <Dialog title={t("chat.members", { count: members?.length ?? conversation.memberCount })} onClose={onClose} wide>
+    {/* The space's agent is listed apart from the people, first, as the space's agent (AGH-203). */}
+    {conversation.agent && <ul className="ch-members ch-agent-members" aria-label={t("chat.spaceAgent.member")}>
+      <SpaceAgentMember agent={conversation.agent} onOpen={() => onAgent?.()}/>
+    </ul>}
     <ul className="ch-members" aria-label={t("chat.people")}>
       {(members ?? []).map((member) => <li key={member.id}>
         <Avatar person={member} size={32}/>
@@ -212,7 +217,7 @@ export function MembersDialog({ conversation, me, onClose, onChanged }: { conver
 }
 
 /** A space's name, description and settings, for its managers; what a person may not change says why (CAT-31). */
-export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwardRules }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onForwardRules(): void }) {
+export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwardRules, onAgent }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onForwardRules(): void; onAgent?(): void }) {
   const t = useT();
   const [name, setName] = useState(conversation.name);
   const [description, setDescription] = useState(conversation.description ?? "");
@@ -239,6 +244,10 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
   }
   return <Dialog title={t("chat.spaceSettings")} onClose={onClose}>
     <button type="button" className="text-button" onClick={onForwardRules}>{t("chat.rules.title")}</button>
+    {/* "Agent for this space" (AGH-200): a manager appoints there; anyone else reads about it, or why there is none. */}
+    {onAgent && <button type="button" className="text-button" disabled={!conversation.agent && !conversation.may.appointAgent.allowed} onClick={onAgent}>
+      {conversation.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
+    {onAgent && !conversation.agent && !conversation.may.appointAgent.allowed && <p className="ch-note">{t(`chat.why.${conversation.may.appointAgent.why}`)}</p>}
     <form onSubmit={save}>
       <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} disabled={!rename.allowed} onChange={(event) => setName(event.target.value)}/></label>
       {!rename.allowed && <p className="ch-note">{t(`chat.why.${rename.why}`)}</p>}

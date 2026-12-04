@@ -32,6 +32,11 @@ export function Avatar({ person, size = 32, state }: { person: ChatPerson & { ki
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
   const t = useT();
+  // A person's agent says that it is one and whose it is wherever it writes (WSA-031, AGH-210): the "AI" mark and its person.
+  if (author.kind === "app" && author.personalAgent && author.of) {
+    return <>{author.name}<span className="ch-app-label ch-agent-mark" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
+      <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span></>;
+  }
   return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label">{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
 }
 
@@ -173,8 +178,19 @@ export function VoiceMessage({ message }: { message: ChatMessage }) {
   </div>;
 }
 
-export function noticeText(notice: Notice, names: (ids: string[]) => string, t: ReturnType<typeof useT>) {
+export function noticeText(notice: Notice, names: (ids: string[]) => string, t: ReturnType<typeof useT>, known: (id: string) => string | undefined = () => undefined) {
   switch (notice.kind) {
+    case "agent": {
+      // The agent by its name, then whose it is where its person is known to this reader (AGH-203, AGH-005).
+      const person = notice.agent.of && known(notice.agent.of);
+      const agent = notice.agent.kind === "organization" ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.organization") })
+        : person ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.of", { person }) }) : notice.agent.name;
+      const by = notice.by ? names([notice.by]) : "";
+      if (notice.change === "appointed") return t("chat.notice.agentAppointed", { by, agent });
+      if (notice.change === "managed") return t("chat.notice.agentManaged", { by, agent });
+      if (notice.change === "mentioned") return t("chat.notice.agentMentioned", { by, agent });
+      return notice.by ? t("chat.notice.agentStoppedBy", { by, agent }) : t("chat.notice.agentStopped", { agent, reason: notice.reason ?? "other" });
+    }
     case "created": return t("chat.notice.created", { name: names([notice.by]) });
     case "added": return t("chat.notice.added", { people: names(notice.people), count: notice.people.length, history: t(`chat.history.${notice.history.mode}`, { count: notice.history.count ?? 0 }) });
     case "removed": return t("chat.notice.removed", { people: names(notice.people), by: names([notice.by]) });
@@ -273,7 +289,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
   if (!app && message.notice) {
-    return <div className="ch-notice" role="note" id={`message-${message.id}`}>{noticeText(message.notice, names, t)}</div>;
+    return <div className="ch-notice" role="note" id={`message-${message.id}`} data-notice={message.notice.kind}>{noticeText(message.notice, names, t, (id) => people.get(id)?.name)}</div>;
   }
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);

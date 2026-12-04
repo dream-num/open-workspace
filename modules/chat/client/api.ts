@@ -1,3 +1,4 @@
+import type { SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
@@ -25,7 +26,17 @@ export interface Draft { quote?: string; text: string; mentions?: Mention[]; eve
 
 const capability = (id: string) => id;
 
+/** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
+export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
+export interface SpaceAgentSettings { duties?: SpaceAgentDuty[]; sources?: { type: string; id: string }[]; tone?: string }
+
 export const chatApi = {
+  /** The space's agent (CA1): which, whose, its mode, duties and sources, as this reader may see them. */
+  spaceAgent: (conversation: string) => callCapability<SpaceAgentRead>("chat.agent.get", { conversation }),
+  appointAgent: (conversation: string, input: SpaceAgentSettings & { agent?: string }) => callCapability<{ agent: SpaceAgentView }>("chat.agent.appoint", { conversation, ...input }),
+  updateAgent: (conversation: string, revision: number, input: SpaceAgentSettings) => callCapability<{ agent: SpaceAgentView }>("chat.agent.update", { conversation, revision, ...input }),
+  agentMode: (conversation: string, mode: SpaceAgentMode) => callCapability<{ agent: SpaceAgentView }>("chat.agent.mode.set", { conversation, mode }),
+  stopAgent: (conversation: string) => callCapability("chat.agent.stop", { conversation }),
   sharedSources: (conversation: string, address: string, question: string) =>
     callCapability<KnowledgeSearchPage>("chat.agent.sources", { conversation, address, question, limit: 8 }),
   askInSpace: (conversation: string, address: string, question: string, evidence?: KnowledgeAnswerInput["evidence"]) =>

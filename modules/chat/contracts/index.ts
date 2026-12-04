@@ -4,7 +4,7 @@ import { conversationRoute } from "@open-workspace/core/navigation";
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { EventDefinition } from "@open-workspace/core/event";
-import type { SpaceAgentMode } from "@open-workspace/core/space-agent";
+import type { SpaceAgentDuty, SpaceAgentMode } from "@open-workspace/core/space-agent";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import { snippet, type Mention } from "./text.ts";
@@ -303,6 +303,12 @@ export interface ConversationPermissions {
    */
   appointAgent: Permission;
 }
+
+/**
+ * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
+ * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
+ */
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = [];
 
 /**
  * The agent appointed to a space, as its header and its member list show it (AGH-203): which agent, whose it is, and

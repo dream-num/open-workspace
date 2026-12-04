@@ -22,12 +22,14 @@ import { srtpContext } from "./srtp.ts";
  */
 
 export const OPUS_PAYLOAD_TYPE = 111;
+/** The source number a stand-in exit sends from unless a test names another, as the exit's parameters say. */
+export const EXIT_SSRC = 0x5eed5eed;
 export const LEVEL_EXTENSION = 1;
 /** What an exit says it sends: Opus at 48 kHz, with or without the audio level among its header extensions. */
 export const exitParameters = (options: { ssrc?: number; level?: boolean } = {}): MediaRtpParameters => ({
   codecs: [{ mimeType: "audio/opus", payloadType: OPUS_PAYLOAD_TYPE, clockRate: 48000, channels: 2 }],
   headerExtensions: options.level === false ? [] : [{ uri: AUDIO_LEVEL_URI, id: LEVEL_EXTENSION }],
-  encodings: options.ssrc === undefined ? [] : [{ ssrc: options.ssrc }],
+  encodings: [{ ssrc: options.ssrc ?? EXIT_SSRC }],
 });
 
 /** 20 ms of Opus the stand-in codec decodes at this loudness: 0 is silence, 127 full scale. Its bytes are a valid packet's first. */
@@ -51,7 +53,7 @@ export const standInCodec: VoiceCodec = {
 /** A stand-in for a media service's exit: one source sending Opus over RTP to a track's address. */
 export function standInExit(target: MediaExitTarget, options: { ssrc?: number; srtp?: MediaSrtpParameters; sequence?: number } = {}) {
   const socket = createSocket("udp4");
-  const ssrc = options.ssrc ?? randomBytes(4).readUInt32BE(0);
+  const ssrc = options.ssrc ?? EXIT_SSRC;
   const srtp = options.srtp && srtpContext(options.srtp);
   let sequence = options.sequence ?? 1000, timestamp = 48_000;
   const dispatch = (bytes: Uint8Array) => new Promise<void>((resolve, reject) => socket.send(bytes, target.port, target.ip, (error) => error ? reject(error) : resolve()));
@@ -89,6 +91,7 @@ export interface StandInStream {
   closed: Promise<{ code: number; reason: string }>;
   sendText(message: VoiceStreamMessage | string): void;
   sendFrame(frame: VoiceFrame | Uint8Array): void;
+
   /** Waits until the test's condition holds on what has arrived. */
   until(condition: (stream: StandInStream) => boolean, withinMs?: number): Promise<void>;
   end(): void;
@@ -125,8 +128,8 @@ export function standInWorkspace(url: string, secret: string, now: () => number 
      * Opens a session's stream with its holder's fence, as a WebSocket client written out here, so that a refusal's
      * status and body can be read. `address` says another fence or session than was signed, for a test of that.
      */
-    stream(sessionId: string, fence: number, address?: { sessionId?: string; fence?: number }, unsigned = false): Promise<StandInStream> {
-      const signedHeaders = unsigned ? {} : headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned(sessionId, fence));
+    stream(sessionId: string, fence: number, address?: { sessionId?: string; fence?: number }, unsigned = false, given?: Record<string, string>): Promise<StandInStream> {
+      const signedHeaders = given ?? (unsigned ? {} : headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned(sessionId, fence)));
       const path = "/" + callVoiceRoutes.stream(address?.sessionId ?? sessionId, address?.fence ?? fence);
       return new Promise((resolve, reject) => {
         const request = httpRequest(url + path, { headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64"), ...signedHeaders } });

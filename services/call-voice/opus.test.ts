@@ -58,10 +58,10 @@ test("a track whose sender writes no level is heard as PCM: silence is not sent 
   context.after(() => { stream.end(); return exit.close(); });
   await exit.send(10, undefined);
   for (const packet of tone(10)) await exit.dispatch(exit.next(undefined, packet));
-  await stream.until(({ frames }) => frames.length >= 14);
+  await stream.until(({ frames }) => frames.length >= 15);
   assert.deepEqual(stream.messages, [{ type: "voice", track: 1, speaking: true, atMs: 200 }]);
-  assert.deepEqual(stream.frames.slice(0, 4).map((frame) => [frame.voice, frame.level, frame.payload.byteLength]), Array.from({ length: 4 }, () => [false, 127, 640]));
-  for (const frame of stream.frames.slice(4)) {
+  assert.deepEqual(stream.frames.slice(0, 5).map((frame) => [frame.voice, frame.level, frame.payload.byteLength]), Array.from({ length: 5 }, () => [false, 127, 640]));
+  for (const frame of stream.frames.slice(5)) {
     assert.deepEqual([frame.format, frame.voice, frame.payload.byteLength], ["pcm16", true, 640]);
     assert.equal(frame.level, pcmLevel(frame.payload));
   }

@@ -62,8 +62,8 @@ export interface CallVoiceOptions {
   log?(line: string): void;
 }
 
-/** What is kept of the moment before a voice, in packets: 100 ms at the usual 20 ms. */
-const PREROLL_PACKETS = 5;
+/** What is kept of the moment before a voice, in packets, the voiced one among them: 100 ms before it at the usual 20 ms. */
+const PREROLL_PACKETS = 6;
 /** After how many packets without a level a track that declared one is given up as `no_level`: a second of audio. */
 const NO_LEVEL_PACKETS = 50;
 /** After how many packets in a row that do not decode a track is given up. */
@@ -78,7 +78,7 @@ interface Heard { packet: RtpPacket; level?: number; voiced: boolean; pcm?: Uint
 interface Track {
   trackId: string; number: number; participant: string; format: VoiceFormat; state: CallVoiceTrack["state"]; reason?: string;
   port: number; socket?: Socket;
-  started?: { payloadType: number; levelId?: number; ssrc?: number; srtp?: SrtpContext };
+  started?: { payloadType: number; ssrc: number; levelId?: number; srtp?: SrtpContext };
   source?: string;
   extender: ReturnType<typeof sequenceExtender>; buffer: ReturnType<typeof reorderBuffer<RtpPacket>>; decoder?: VoiceDecoder;
   firstTimestamp?: number; frames: number; withoutLevel: number; undecoded: number;
@@ -99,6 +99,11 @@ export function createCallVoice(options: CallVoiceOptions) {
   const voiceLevel = options.voiceLevel ?? 50, hangoverMs = options.hangoverMs ?? 200, sessionIdleMs = (options.sessionIdleSeconds ?? 60) * 1000;
   const listenIp = options.listenIp ?? options.receiveIp;
   if (!isIP(options.receiveIp) || !isIP(listenIp)) throw new Error("The call voice service receives at an IP address.");
+  // Packets in the clear are taken only where nothing off this host can send them: both addresses on the loopback.
+  if (loopbackAddress(options.receiveIp) && !loopbackAddress(listenIp)) {
+    throw new Error("The call voice service binds an address others can reach but is reached at a loopback address: set the receiving address to the one the media service sends to.");
+  }
+  const onlyLoopback = loopbackAddress(options.receiveIp) && loopbackAddress(listenIp);
   const hears: VoiceFormat[] = options.codec ? [...voiceFormats] : ["opus"];
   const sessions = new Map<string, Session>();
   const ports = new Set<number>();
@@ -145,11 +150,16 @@ export function createCallVoice(options: CallVoiceOptions) {
     stream.socket.sendBinary(encodeVoiceFrame(frame));
     stream.lastSentAt = now();
   }
+  /** Says what a stream that ended did not get, whichever side ended it. */
+  function ended(session: Session, stream: Stream) {
+    if (stream.dropped) log(`A stream of session ${session.sessionId} was sent ${stream.dropped} frames fewer than were heard: its reader did not keep up.`);
+    stream.dropped = 0;
+  }
   function endStream(session: Session, code: number, reason: string) {
     const stream = session.stream;
     if (!stream) return;
     session.stream = undefined;
-    if (stream.dropped) log(`A stream of session ${session.sessionId} was sent ${stream.dropped} frames fewer than were heard: its reader did not keep up.`);
+    ended(session, stream);
     stream.socket.close(code, reason);
   }
 
@@ -249,9 +259,13 @@ export function createCallVoice(options: CallVoiceOptions) {
     if (!started || !live(track) || isRtcp(datagram)) return;
     // The first sender whose packet is taken is the exit; what comes from elsewhere afterwards is not it.
     if (track.source !== undefined && track.source !== from) return;
+    // The source number is in the clear, also under SRTP: another source's packet is not even opened.
+    if (datagram.byteLength < 12 || datagram.readUInt32BE(8) !== started.ssrc) return;
     const opened = started.srtp ? started.srtp.unprotect(datagram) : datagram;
     const packet = opened && readRtp(opened);
-    if (!packet || packet.payloadType !== started.payloadType || (started.ssrc !== undefined && packet.ssrc !== started.ssrc) || !packet.payload.byteLength) return;
+    if (!packet || packet.payloadType !== started.payloadType || packet.ssrc !== started.ssrc || !packet.payload.byteLength) return;
+    // No Opus packet is this long: one that is would not fit a frame of the stream.
+    if (packet.payload.byteLength > CALL_VOICE_RPC.frameBytes) return;
     const sequence = track.extender.of(packet.sequence);
     if (sequence < 0) return;
     track.extender.seen(sequence);
@@ -278,12 +292,20 @@ export function createCallVoice(options: CallVoiceOptions) {
         continue;
       }
       socket.on("error", (error) => { log(`The port of track ${track.trackId} failed: ${error.message}`); endTrack(session, track, "failed", "receive_failed", true); });
-      socket.on("message", (datagram, remote) => receive(session, track, datagram, remote.address + " " + remote.port));
+      socket.on("message", (datagram, remote) => {
+        // Whatever one packet does wrong ends its track, never the service.
+        try { receive(session, track, datagram, remote.address + " " + remote.port); } catch (error) { fail(session, track, error); }
+      });
       track.socket = socket;
       track.port = port;
       return;
     }
     throw new CallVoiceRefusal("capacity", "No port is free to receive another track.");
+  }
+
+  function fail(session: Session, track: Track, error: unknown) {
+    log(`Track ${track.trackId} failed: ${(error as Error)?.message ?? error}`);
+    endTrack(session, track, "failed", "receive_failed", true);
   }
 
   function closeSession(session: Session, reason: string) {
@@ -299,11 +321,13 @@ export function createCallVoice(options: CallVoiceOptions) {
   function tick() {
     const at = now();
     for (const session of [...sessions.values()]) {
-      for (const track of session.tracks.values()) {
+      for (const track of [...session.tracks.values()]) {
         if (!live(track)) continue;
-        for (const ordered of track.buffer.due(at)) hear(session, track, ordered);
-        // A microphone muted in the middle of a word sends nothing more: its voice ended with its last packet.
-        if (track.speaking && at - track.lastPacketAt >= hangoverMs + CALL_VOICE_RPC.jitterMs) endVoice(session, track);
+        try {
+          for (const ordered of track.buffer.due(at)) hear(session, track, ordered);
+          // A microphone muted in the middle of a word sends nothing more: its voice ended with its last packet.
+          if (track.speaking && at - track.lastPacketAt >= hangoverMs + CALL_VOICE_RPC.jitterMs) endVoice(session, track);
+        } catch (error) { fail(session, track, error); }
       }
       const stream = session.stream;
       if (stream) {
@@ -394,15 +418,17 @@ export function createCallVoice(options: CallVoiceOptions) {
       const levelId = typeof extension?.id === "number" && Number.isInteger(extension.id) && extension.id >= 1 && extension.id <= 255 ? extension.id : undefined;
       const encoding = Array.isArray(parameters.encodings) && parameters.encodings.length ? recordOf(parameters.encodings[0], "An encoding") : undefined;
       const ssrc = typeof encoding?.ssrc === "number" && Number.isInteger(encoding.ssrc) && encoding.ssrc >= 0 && encoding.ssrc <= 0xffffffff ? encoding.ssrc : undefined;
+      // A port is used again by later tracks: the source number is what keeps a track to its own exit's packets.
+      if (ssrc === undefined) throw invalid("What the exit sends names its source number (encodings[0].ssrc).");
       let srtp: SrtpContext | undefined;
       if (request.srtp !== undefined) {
         const given = recordOf(request.srtp, "srtp");
         if (!(mediaSrtpSuites as readonly unknown[]).includes(given.cryptoSuite) || typeof given.keyBase64 !== "string") throw invalid("srtp is a crypto suite of " + mediaSrtpSuites.join(", ") + " and its key in base64.");
         try { srtp = srtpContext(given as unknown as MediaSrtpParameters); } catch (error) { if (error instanceof SrtpKeyError) throw invalid(error.message); throw error; }
-      } else if (!loopbackAddress(options.receiveIp)) {
-        throw invalid("A track that reaches this service from another host is sent with SRTP only.");
+      } else if (!onlyLoopback) {
+        throw invalid("A track that may reach this service from another host is sent with SRTP only.");
       }
-      track.started = { payloadType, ...(levelId === undefined ? {} : { levelId }), ...(ssrc === undefined ? {} : { ssrc }), ...(srtp ? { srtp } : {}) };
+      track.started = { payloadType, ssrc, ...(levelId === undefined ? {} : { levelId }), ...(srtp ? { srtp } : {}) };
       if (track.format === "pcm16") track.decoder ??= options.codec!.decoder();
       if (track.state === "allocated") track.state = "ready";
       return { ready: true as const };
@@ -480,7 +506,7 @@ export function createCallVoice(options: CallVoiceOptions) {
           if ("problem" in read) return broken(read.problem);
           if (read.frame.direction !== "say") broken("The workspace sends only what is to be said.");
         },
-        closed() { if (mine()) session.stream = undefined; },
+        closed() { if (mine()) { session.stream = undefined; ended(session, stream); } },
       };
     },
     /** What the service holds, for its tests. */

@@ -7,7 +7,7 @@ import type { VoiceCodec } from "./codec.ts";
 import { pcmLevel } from "./rtp.ts";
 import { createCallVoice, type CallVoiceOptions } from "./registry.ts";
 import { serveCallVoice } from "./server.ts";
-import { RpcRefused, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
+import { EXIT_SSRC, RpcRefused, exitParameters, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
 
 /*
  * The service with a stand-in for each side of it (HAT-29 to HAT-32 on the service's side): the workspace as a
@@ -120,11 +120,11 @@ test("a track is sent on only while there is voice, from a little before it to a
     { type: "voice", track: 1, speaking: true, atMs: 200 },
     { type: "voice", track: 1, speaking: false, atMs: 400 },
   ]);
-  // Four packets before the voice, the ten of it, and the ten of the 200 ms after its last: nothing of the silence around them.
+  // The 100 ms before the voice, the ten packets of it, and the ten of the 200 ms after its last: nothing of the silence around them.
   assert.deepEqual(stream.frames.map(shape), [
-    ...[120, 140, 160, 180].map((ms, index) => ({ sequence: index, ms, level: SILENT, voice: false })),
-    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 4 + index, ms: 200 + 20 * index, level: LOUD, voice: true })),
-    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 14 + index, ms: 400 + 20 * index, level: SILENT, voice: false })),
+    ...[100, 120, 140, 160, 180].map((ms, index) => ({ sequence: index, ms, level: SILENT, voice: false })),
+    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 5 + index, ms: 200 + 20 * index, level: LOUD, voice: true })),
+    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 15 + index, ms: 400 + 20 * index, level: SILENT, voice: false })),
   ]);
   for (const frame of stream.frames) assert.deepEqual({ direction: frame.direction, format: frame.format, stream: frame.stream, payload: [...frame.payload] }, { direction: "heard", format: "opus", stream: 1, payload: [...OPUS_SILENCE] });
   assert.equal(service.inspect()[0].tracks[0].state, "receiving");
@@ -135,8 +135,8 @@ test("a track is sent on only while there is voice, from a little before it to a
   await exit.send(1, 50);
   await stream.until(({ frames }) => frames.length > before);
   assert.deepEqual(stream.messages.at(-1), { type: "voice", track: 1, speaking: true, atMs: 860 });
-  assert.equal(stream.frames[before].sequence, 24);
-  assert.equal(stream.frames.length, before + 5);
+  assert.equal(stream.frames[before].sequence, 25);
+  assert.equal(stream.frames.length, before + 6);
 });
 
 test("packets leave in the order they were sent, a lost one is waited for 40 ms, and a muted microphone ends its voice", async (context) => {
@@ -181,10 +181,10 @@ test("a track passed through without a level cannot be told voice from silence, 
   context.after(() => heard.close());
   await heard.send(6, undefined, loudPacket(0));
   await heard.send(3, undefined, loudPacket(64));
-  await stream.until(({ frames }) => frames.filter((frame) => frame.stream === 3).length === 7);
+  await stream.until(({ frames }) => frames.filter((frame) => frame.stream === 3).length === 8);
   const frames = stream.frames.filter((frame) => frame.stream === 3);
   assert.deepEqual(frames.map((frame) => [frame.format, frame.level, frame.voice, frame.payload.byteLength, pcmLevel(frame.payload)]), [
-    ...Array.from({ length: 4 }, () => ["pcm16", 127, false, 640, 127]), ...Array.from({ length: 3 }, () => ["pcm16", 6, true, 640, 6]),
+    ...Array.from({ length: 5 }, () => ["pcm16", 127, false, 640, 127]), ...Array.from({ length: 3 }, () => ["pcm16", 6, true, 640, 6]),
   ]);
 });
 
@@ -194,9 +194,9 @@ test("PCM is decoded only around a voice where the sender wrote the level, and a
   const { stream, exit, workspace } = await hearing(context, { codec: counting, format: "pcm16" });
   await exit.send(30, SILENT, loudPacket(0));
   await exit.send(1, LOUD, loudPacket(64));
-  await stream.until(({ frames }) => frames.length === 5);
-  assert.equal(decoded, 5, "thirty packets of silence were not decoded: only the moment before the voice and the voice");
-  assert.deepEqual(stream.frames.map((frame) => [frame.level, pcmLevel(frame.payload)]), [[127, 127], [127, 127], [127, 127], [127, 127], [30, 6]], "the level is the sender's, the audio the decoder's");
+  await stream.until(({ frames }) => frames.length === 6);
+  assert.equal(decoded, 6, "thirty packets of silence were not decoded: only the moment before the voice and the voice");
+  assert.deepEqual(stream.frames.map((frame) => [frame.level, pcmLevel(frame.payload)]), [[127, 127], [127, 127], [127, 127], [127, 127], [127, 127], [30, 6]], "the level is the sender's, the audio the decoder's");
 
   // Bytes that are an Opus packet by their first byte and no more: after 25 in a row the track ends, and says why.
   await exit.send(25, LOUD, new Uint8Array([OPUS_SILENCE[0]]));
@@ -262,7 +262,8 @@ test("off its own host a track comes with SRTP only: what does not open with the
   const srtp = { cryptoSuite: "AEAD_AES_256_GCM" as const, keyBase64: randomBytes(44).toString("base64") };
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp: { cryptoSuite: "AEAD_AES_256_GCM", keyBase64: randomBytes(30).toString("base64") } }), refused("invalid_request"));
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp: { cryptoSuite: "NULL" as never, keyBase64: "" } }), refused("invalid_request"));
-  await workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp });
+  await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp }), refused("invalid_request"), "what an exit sends names its source number");
+  await workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters: { ...rtpParameters, encodings: [{ ssrc: EXIT_SSRC }] }, srtp });
   const stream = await workspace.stream("s1", 1);
   const target = { ip: "127.0.0.1", port: added.target.port };
   const clear = standInExit(target), other = standInExit(target, { srtp: { ...srtp, keyBase64: randomBytes(44).toString("base64") } }), exit = standInExit(target, { srtp });
@@ -431,4 +432,80 @@ test("audio is kept nowhere: without a stream it is dropped, a later holder gets
   const again = await workspace.track("s2", "t1");
   assert.deepEqual(await workspace.call("session.close", { sessionId: "s2" }), { closed: true });
   assert.equal(typeof again.target.port, "number");
+});
+
+test("one packet never ends the service: one longer than any Opus packet is dropped, and a track that fails ends alone", async (context) => {
+  const { stream, exit, target, service, workspace } = await hearing(context);
+  // 40,000 bytes behind a first byte of an Opus packet: no frame of the stream holds it.
+  await exit.send(1, LOUD, new Uint8Array(40_000).fill(0xf8));
+  await exit.send(1, LOUD);
+  await stream.until(({ frames }) => frames.length === 1);
+  assert.equal(stream.frames[0].payload.byteLength, OPUS_SILENCE.length);
+  assert.equal(service.inspect()[0].tracks[0].state, "receiving");
+  // A second track goes on whatever the first does.
+  const second = await workspace.track("s1", "t2");
+  assert.notEqual(second.target.port, target.port);
+});
+
+test("two people speaking at once are heard apart, each on its own track's number", async (context) => {
+  const { stream, exit, workspace } = await hearing(context);
+  const other = await workspace.track("s1", "t2");
+  const second = standInExit(other.target);
+  context.after(() => second.close());
+  for (let index = 0; index < 5; index++) {
+    await exit.dispatch(exit.next(LOUD));
+    await second.dispatch(second.next(LOUD, loudPacket(1)));
+  }
+  await stream.until(({ frames }) => frames.length === 10);
+  assert.deepEqual(stream.frames.filter((frame) => frame.stream === 1).map((frame) => frame.sequence), [0, 1, 2, 3, 4]);
+  assert.deepEqual(stream.frames.filter((frame) => frame.stream === 2).map((frame) => frame.sequence), [0, 1, 2, 3, 4]);
+  assert.ok(stream.frames.filter((frame) => frame.stream === 2).every((frame) => frame.payload[1] === 1), "each track's own packets");
+  assert.deepEqual(stream.messages.filter((message) => message.type === "voice").map((message) => message.type === "voice" && message.track).sort(), [1, 2]);
+});
+
+test("a stream whose reader does not keep up is not waited for: past 1 MiB waiting, frames are dropped, counted and said", async (context) => {
+  const lines: string[] = [];
+  const { workspace, open, service } = await running(context, { log: (line) => lines.push(line) });
+  await open("s1");
+  const { target } = await workspace.track("s1", "t1");
+  // A connection whose peer stopped reading: what is written waits, and past 1 MiB the service writes no more.
+  let waiting = 0;
+  const sent: Uint8Array[] = [];
+  service.streamAllowed("s1", 1);
+  const handlers = service.attach("s1", 1, {
+    open: true, get buffered() { return waiting; },
+    sendText() {}, sendBinary(bytes) { sent.push(bytes); waiting += bytes.byteLength; }, close() {},
+  });
+  const exit = standInExit(target);
+  context.after(() => exit.close());
+  const big = new Uint8Array(1275).fill(0x5a);
+  big[0] = 0xf8;
+  // Sent a little at a time, so that the kernel's buffer of the port drops none of them.
+  for (let batch = 0; batch < 20; batch++) { await exit.send(50, LOUD, big); await delay(10); }
+  for (let tries = 0; tries < 100 && sent.length < 800; tries++) await delay(20);
+  await delay(200);
+  assert.ok(sent.length >= 800 && sent.length < 1000, `${sent.length} frames were written`);
+  assert.ok(waiting <= 1024 * 1024 + 1289 + 14, `no more than a frame past 1 MiB waits: ${waiting}`);
+  // The holder's stream ends, and the service says how many frames its reader did not get.
+  handlers.closed();
+  assert.ok(lines.some((line) => /frames fewer than were heard: its reader did not keep up/.test(line)), lines.join("\n"));
+});
+
+test("an opening of a stream sent again is a stranger's: its nonce was taken", async (context) => {
+  const { workspace, open, url } = await running(context);
+  await open("s1");
+  const headers = workspace.headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned("s1", 1));
+  const first = await workspace.stream("s1", 1, undefined, false, headers);
+  const replayed = await workspace.stream("s1", 1, undefined, false, headers).then(() => "opened", (error: unknown) => error instanceof RpcRefused ? error.status : String(error));
+  assert.equal(replayed, 401);
+  first.end();
+  void url;
+});
+
+test("a service that binds an address others reach is not reached at a loopback address, and in the clear only where both are the loopback", async (context) => {
+  assert.throws(() => createCallVoice({ nodeId: "a", receiveIp: "127.0.0.1", listenIp: "0.0.0.0", ports: [40000, 40001], capacity: { sessions: 1, tracks: 1 } }), /binds an address others can reach/);
+  const { workspace, open } = await running(context, { receiveIp: "192.0.2.10", listenIp: "0.0.0.0" });
+  await open("s1");
+  await workspace.call("track.add", { operationId: randomUUID(), sessionId: "s1", trackId: "t1", participant: "ada", format: "opus" });
+  await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters: exitParameters() }), refused("invalid_request"));
 });

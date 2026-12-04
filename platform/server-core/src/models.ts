@@ -14,10 +14,10 @@ import { token } from "./module.ts";
 /**
  * What a use asks of a model. `chat` is a capable model that holds a conversation; `fast` a cheaper, quicker one for
  * short completions; `vision` one that reads images; `embedding` turns text into vectors; `speech` reads text aloud;
- * `transcription` turns speech into text. Each kind has a default model, which Admin proposes when a feature is
- * turned on (decision 0054); a default makes no use work by itself.
+ * `transcription` turns speech into text; `image` draws a picture from a description. Each kind has a default model,
+ * which Admin proposes when a feature is turned on (decision 0054); a default makes no use work by itself.
  */
-export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription", "translation"] as const;
+export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription", "translation", "image"] as const;
 export type ModelKind = (typeof modelKinds)[number];
 
 /** What a use needs beyond its kind; Admin offers it only the models that can. */
@@ -281,6 +281,29 @@ export interface SpokenStream {
   /** Once the audio has ended: how much of the text was read, and whether that was all of it. */
   done: Promise<Pick<SpokenAudio, "characters" | "complete">>;
 }
+/** The shapes a picture is asked for in; the engine chooses the nearest size its model draws. */
+export const imageShapes = ["square", "landscape", "portrait"] as const;
+export type ImageShape = (typeof imageShapes)[number];
+export interface DrawInput {
+  /** Recheck permission to send this description after waiting for a provider. */
+  authorize?(): Promise<void>;
+  /** A use of the kind `image`, such as `office.illustration`. */
+  use: string;
+  /** What the picture shows, in words: what the caller's permissions already let the person read. */
+  prompt: string;
+  /** Square unless said: a slide takes `landscape`. */
+  shape?: ImageShape;
+  priority?: "interactive" | "batch";
+  signal?: AbortSignal;
+}
+/** A picture as an engine drew it: the file in memory with its media type, kept nowhere by the models module. */
+export interface DrawnImage {
+  bytes: Uint8Array;
+  /** `image/png` unless the engine says otherwise. */
+  mediaType: string;
+  /** As a generated answer's: what to tell the person beside it. */
+  notices?: string[];
+}
 export interface TranslateInput {
   use: string; texts: string[]; from?: string; to: string;
   /** Organization glossary id and terms resolved by the requesting module for that actor and language pair. */
@@ -314,6 +337,11 @@ export interface ModelService {
    * reads whole files, and a caller that needs a stream says that the use cannot serve a call.
    */
   speakStream?(input: SpeakStreamInput, context: ExecutionContext): Promise<SpokenStream>;
+  /**
+   * Draws one picture from a description through a use of the kind `image`: the file comes back in memory and is
+   * kept nowhere. Only the description is sent to the model, and each picture is recorded as usage.
+   */
+  draw(input: DrawInput, context: ExecutionContext): Promise<DrawnImage>;
   /** Translates an ordered batch through the organization’s configured translation use. */
   translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;
   /**

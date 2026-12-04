@@ -97,7 +97,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
   test(`ADT-06 on ${where}: the policy refuses short and reused passwords, makes expired ones change, and the report names who does not comply`, async (context) => {
     const { capability, app, ada, sessionOf, state, reaches, attempt, join, signIn, choose, set, age, tool } = await on(context, engine);
-    // Carol joins while the workspace's own 12 characters hold; then the organization asks for 16.
+    // Carol joins while Google's default of 8 characters holds; then the organization asks for 16.
     const carol = await join("carol@example.com", "Carol Shaw", madePassword(13));
     await set("identity.passwordMinLength", 16);
     const short = await attempt("bob@example.com", "Bob Kahn", madePassword(15));
@@ -146,7 +146,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const report = await capability(passwordReport.id, {}, ada);
     assert.equal(report.status, 200, JSON.stringify(report.body));
     const { policy, accounts } = report.body as { policy: PasswordPolicy; accounts: PasswordReportRow[] };
-    assert.deepEqual(policy, { minLength: 16, maxLength: 128, reuse: false, expiryDays: 30, enforceAtNextSignIn: true });
+    assert.deepEqual(policy, { minLength: 16, maxLength: 128, reuse: false, expiryDays: 30, enforceAtNextSignIn: true, strong: true, history: 24 });
     const row = (email: string) => accounts.find((entry) => entry.email === email)!;
     assert.deepEqual([row("carol@example.com").length, row("carol@example.com").expired], ["short", false]);
     assert.deepEqual([row("bob@example.com").length, row("bob@example.com").expired], ["compliant", false]);

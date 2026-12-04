@@ -19,9 +19,12 @@ const kept = (current?: string, before: string[] = []) => ({
   passwordHistory: async () => before,
 }) as unknown as AccountsRepository;
 
-test("the defaults are the workspace's own: 12 to 128 characters, no reuse, no expiry, not enforced at sign-in", () => {
+test("the defaults are Google's: 8 to 100 characters, strong passwords, no reuse, no expiry, not enforced at sign-in", () => {
   const byKey = Object.fromEntries(passwordPolicySettings.map((setting) => [setting.key, setting]));
-  assert.deepEqual([byKey["identity.passwordMinLength"].default, byKey["identity.passwordMinLength"].minimum, byKey["identity.passwordMinLength"].maximum], [12, 12, 100]);
+  assert.deepEqual([byKey["identity.passwordMinLength"].default, byKey["identity.passwordMinLength"].minimum, byKey["identity.passwordMinLength"].maximum], [8, 8, 100]);
+  assert.equal(byKey["identity.passwordStrong"].default, true);
+  // Google publishes no history length: Microsoft's default.
+  assert.deepEqual([byKey["identity.passwordHistory"].default, byKey["identity.passwordHistory"].minimum, byKey["identity.passwordHistory"].maximum], [24, 1, 24]);
   assert.deepEqual([byKey["identity.passwordMaxLength"].default, byKey["identity.passwordMaxLength"].maximum], [128, 128]);
   assert.equal(byKey["identity.passwordReuse"].default, false);
   assert.deepEqual([byKey["identity.passwordExpiryDays"].default, byKey["identity.passwordExpiryDays"].maximum], [0, 365]);
@@ -30,9 +33,10 @@ test("the defaults are the workspace's own: 12 to 128 characters, no reuse, no e
 });
 
 test("the strictest of several policies holds, and lengths that leave no password between them keep the least", () => {
-  const loose = { ...DEFAULT_POLICY, reuse: true, expiryDays: 0 };
-  const tight = { ...DEFAULT_POLICY, minLength: 16, maxLength: 64, expiryDays: 90, enforceAtNextSignIn: true };
-  assert.deepEqual(strictest([loose, tight]), { minLength: 16, maxLength: 64, reuse: false, expiryDays: 90, enforceAtNextSignIn: true });
+  const loose = { ...DEFAULT_POLICY, reuse: true, expiryDays: 0, strong: false, history: 1 };
+  const tight = { ...DEFAULT_POLICY, minLength: 16, maxLength: 64, expiryDays: 90, enforceAtNextSignIn: true, history: 5 };
+  assert.deepEqual(strictest([loose, tight]), { minLength: 16, maxLength: 64, reuse: false, expiryDays: 90, enforceAtNextSignIn: true, strong: true, history: 5 });
+  assert.equal(strictest([loose, { ...loose }]).strong, false);
   assert.deepEqual(strictest([{ ...DEFAULT_POLICY, expiryDays: 180 }, { ...DEFAULT_POLICY, expiryDays: 30 }]).expiryDays, 30);
   assert.deepEqual(strictest([{ ...DEFAULT_POLICY, minLength: 40 }, { ...DEFAULT_POLICY, maxLength: 20 }]), { ...DEFAULT_POLICY, minLength: 40, maxLength: 40 });
   assert.deepEqual(strictest([]), DEFAULT_POLICY);
@@ -43,7 +47,7 @@ test("a kept length stands against the policy, and one not yet known says so", (
   assert.deepEqual([lengthAgainst(policy, 15), lengthAgainst(policy, 16), lengthAgainst(policy, 21), lengthAgainst(policy, undefined)], ["short", "compliant", "long", "unknown"]);
 });
 
-test("a password is refused for the policy's lengths, the workspace's own rules and, where reuse is refused, any kept before", async () => {
+test("a password is refused for the policy's lengths, its strength check and, where reuse is refused, as many before as it remembers", async () => {
   const old = await hashPassword("an old garden path in May");
   const current = await hashPassword("the current river of stones");
   const policies = passwordPolicies(settings({}), kept(current, [old]));
@@ -55,8 +59,13 @@ test("a password is refused for the policy's lengths, the workspace's own rules 
   assert.equal(await policies.problem("an old garden path in May", policy, ada), "reused");
   assert.equal(await policies.problem("the current river of stones", policy, ada), "reused");
   assert.equal(await policies.problem("a brand new lantern at dusk", policy, ada), undefined);
-  // Where the organization allows reuse, the old one is taken again.
+  // Where the organization allows reuse, the old one is taken again; where it remembers only the current one, too.
   assert.equal(await policies.problem("an old garden path in May", { ...policy, reuse: true }, ada), undefined);
+  assert.equal(await policies.problem("an old garden path in May", { ...policy, history: 1 }, ada), undefined);
+  assert.equal(await policies.problem("the current river of stones", { ...policy, history: 1 }, ada), "reused");
+  // Without the strength check, a trivial password of the right length is taken.
+  assert.equal(await policies.problem("aaaaaaaaaaaaaaaaaa", policy, ada), "common");
+  assert.equal(await policies.problem("aaaaaaaaaaaaaaaaaa", { ...policy, strong: false }, ada), undefined);
 });
 
 test("a password owes a change once it expires, or when its length no longer complies and the policy is enforced", () => {

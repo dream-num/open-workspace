@@ -307,10 +307,21 @@ export function spaceAnswers(deps: AnswerDeps) {
     return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1 };
   }
 
+  /**
+   * The space's frequent questions a reader is shown: only those whose thread they may read, a thread that is still
+   * there and starts within the history they were given (CHAT-004), managers included; proposed ones to managers alone.
+   */
   async function listFaqs(input: Input, context: ExecutionContext) {
     const { conversation, member, role } = await chat.within(context, String(input.conversation));
     const manager = member.role === "manager" && role !== "guest";
-    return { entries: (await repository.faqs(context.workspace, conversation.id)).filter((entry) => manager || entry.state === "accepted").map(faqView) };
+    const shown: FaqEntry[] = [];
+    for (const entry of await repository.faqs(context.workspace, conversation.id)) {
+      if (!manager && entry.state !== "accepted") continue;
+      const root = await repository.message(context.workspace, entry.thread);
+      if (!root || root.conversation !== conversation.id || root.removedAt || root.position < member.firstPosition) continue;
+      shown.push(faqView(entry));
+    }
+    return { entries: shown };
   }
 
   async function changeFaq(input: Input, context: ExecutionContext) {

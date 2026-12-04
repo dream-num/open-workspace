@@ -159,6 +159,10 @@ test("a resolved thread is proposed as a frequent question, accepted, then cited
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("bob")).then(() => "allowed", (error) => error.code), "forbidden");
   await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("ada"));
   assert.deepEqual((await world.agentReplies(later.id, "grace"))[0].agentAnswer, {});
+  // Someone added without the history, a manager among them, is not shown an entry from before it: its text is that history.
+  await world.call("chat.member.add", { conversation: world.sales.id, people: ["lee"], history: { mode: "none" } }, as("ada"));
+  await world.call("chat.member.update", { conversation: world.sales.id, user: "lee", role: "manager" }, as("ada"));
+  assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("lee"))).entries, []);
   // A member's own message takes no feedback; the entry goes with its thread.
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: root.id, verdict: "wrong" }, as("bob")).then(() => "allowed", (error) => error.code), "invalid_input");
   await world.call("chat.message.remove", { conversation: world.sales.id, message: root.id }, as("grace"));

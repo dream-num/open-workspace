@@ -939,7 +939,8 @@ export function createCalls(options: CallsOptions): Calls {
       const { list } = await admitted(id, context, [], { priority: "interactive", check: true });
       if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${id} can be asked now.`);
       const [first] = list;
-      return { streams: await engineOf(first).then((engine) => engine.streams(first.model), () => false), concurrency: Math.max(1, first.connection.limits.concurrency) };
+      // One organization runs at most half of a connection's calls at once, as its queue shares them (W14).
+      return { streams: await engineOf(first).then((engine) => engine.streams(first.model), () => false), concurrency: Math.max(1, Math.ceil(first.connection.limits.concurrency / 2)) };
     },
     async available(id, context, execution) {
       try {

@@ -346,7 +346,7 @@ export interface ModelService {
    * How a use of the kind `transcription` takes speech now, for a caller that must choose a form before it has any
    * audio (MA2; docs/design/agent-host.md, section 3): whether its model gives words while audio arrives, so that it
    * is sent 16-bit PCM as a stream, or answers at the end, so that it is sent a file; and how many streams its
-   * connection takes at once, each holding a place for as long as it runs. Refused as `available` is. Optional: an
+   * connection takes at once for one organization, each holding a place for as long as it runs. Refused as `available` is. Optional: an
    * implementation without it serves no live hearing.
    */
   hearing?(use: string, context: ExecutionContext): Promise<{ streams: boolean; concurrency: number }>;

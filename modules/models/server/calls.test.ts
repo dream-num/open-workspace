@@ -604,18 +604,18 @@ test("a picture is drawn through a use of the kind image: the description and th
   await assert.rejects(service.draw({ use: "office.illustration", prompt: "a".repeat(4001) }, context), /at most 4000 characters/);
 });
 
-test("a speech use says how it takes speech before any is sent: as a stream where its model gives words while audio arrives, whole otherwise, and how many streams its connection takes", async () => {
+test("a speech use says how it takes speech before any is sent: as a stream where its model gives words while audio arrives, whole otherwise, and how many streams its connection takes for one organization", async () => {
   const { service, repository } = await setUp();
   const use = "transcription.speech";
   await repository.putModel({ connection: "c1", model: "whisper-1", name: "Speech", capabilities: ["transcription"], corrected: false, enabled: true });
   await repository.putUse({ workspace: "default", use, model: { connection: "c1", model: "whisper-1" }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
-  assert.deepEqual(await service.hearing!(use, context), { streams: false, concurrency: 2 });
+  assert.deepEqual(await service.hearing!(use, context), { streams: false, concurrency: 1 }, "one organization takes half of a connection's places");
   // A streaming model on OpenAI's own interface gives words while audio arrives.
   const connection = (await repository.connection("c1"))!;
   await repository.putConnection({ ...connection, preset: "openai", limits: { ...connection.limits, concurrency: 6 } });
   await repository.putModel({ connection: "c1", model: "gpt-realtime-whisper", name: "Live speech", capabilities: ["transcription", "streaming-transcription"], corrected: false, enabled: true });
   await repository.putUse({ workspace: "default", use, model: { connection: "c1", model: "gpt-realtime-whisper" }, enabled: true, fallbacks: [], version: 2, changedBy: "ada", changedAt: 2 });
-  assert.deepEqual(await service.hearing!(use, context), { streams: true, concurrency: 6 });
+  assert.deepEqual(await service.hearing!(use, context), { streams: true, concurrency: 3 });
   await assert.rejects(service.hearing!("minutes.summary", context), { code: "invalid_input" }, "a use that is no speech use is not asked how it hears");
   assert.deepEqual(await asked("gpt-realtime-whisper"), [], "asking how a use hears asks its model nothing");
 });

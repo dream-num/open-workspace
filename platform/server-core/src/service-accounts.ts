@@ -19,6 +19,8 @@ export interface ServiceAccounts {
   homeSpaces?(workspace: string): Promise<{ account: string; conversation: string }[]>;
   /** The names of those of these ids that are service accounts of the organization, for where a member's would be shown. */
   people(workspace: string, ids: string[]): Promise<Person[]>;
+  /** Active service accounts of the organization, by id and name, for pickers that may grant them a role (K6). */
+  active?(workspace: string): Promise<Person[]>;
 }
 
 /** The explanation attached by the worker when a governed organization action waits for its reviewer. */

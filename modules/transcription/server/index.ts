@@ -7,6 +7,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
+import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -14,6 +15,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { transcriptKnowledge } from "./knowledge.ts";
 import { matchingPassages } from "./passage-search.ts";
 import { editPassage } from "./revisions.ts";
+import { LIVE_USE, liveRecognition } from "./live.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
 import { followId, followKind, meetingTranscripts, processKind, speechUse } from "./service.ts";
@@ -26,18 +28,23 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS], provides: [MEETING_TRANSCRIPT_SOURCE],
+    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS, CALL_VOICE_SESSIONS], provides: [MEETING_TRANSCRIPT_SOURCE],
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
-      priority: "batch", sends: ["recordings"] }],
+      priority: "batch", sends: ["recordings"] },
+    { id: LIVE_USE, kind: "transcription", label: "Live captions", description: "Recognize what each person says on their microphone in a call, as they say it.", priority: "interactive", sends: ["recordings"] }],
     aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the chosen speech model on request or automatically when the organization enables transcription after recording.",
-      uses: [speechUse], runs: "itself" }],
+      uses: [speechUse], runs: "itself" },
+    { id: "transcription.live", name: "Live captions in calls", description: "Sends each person's microphone in a call to the chosen speech model while someone in the call reads captions, and shows who said what as it is said. Nothing is heard while nobody reads them, and no audio is kept.",
+      uses: [LIVE_USE], runs: "asked" }],
     events: [...["changed", "ready"].map(state => ({
       type: "transcription.transcript." + state, version: 1, resource: "transcription.transcript",
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
       data: object({ transcript: id, state: { enum: processingStates }, revision }),
     })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) }] },
-  start(_server, services) {
+  start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
+    // Live captions in calls (MA2): the part that recognizes what a call's voice session hears.
+    services.find(CALL_VOICE_SESSIONS)?.hearing(liveRecognition(models, (error, message) => server.app.log.error(error, message)));
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     services.find(PASSAGE_SOURCES)?.registerQuery("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), services.find(AUTHORIZATION)));
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);

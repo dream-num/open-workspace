@@ -10,13 +10,13 @@ import "./apps.css";
 /*
  * Security › Session control (BP18; ADP-001 to ADP-003), where Google's console has "Google session control" and
  * "Google Cloud session control" under Access and data control: how long a web session lasts, how often the apps and
- * programs people connected sign in again, and where a member is signed in, with signing them out of one browser or of
- * everything. The settings are the organization's, saved against the version they were read at (ADM-05); the
+ * programs people connected sign in again, and where a member is signed in to this organization, with signing them out
+ * of one browser or of the organization. The settings are the organization's, saved against the version they were read at (ADM-05); the
  * capabilities behind the list (modules/identity/server/session-control.ts) decide what the caller may do.
  */
 
 /** A setting as admin.setting.list answers it. */
-interface Setting { key: string; minimum?: number; maximum?: number; effective: { value?: unknown; locked?: { reason: string } }; own?: { version: number } }
+interface Setting { key: string; minimum?: number; maximum?: number; effective: { value?: unknown; locked?: { by: string; reason: string } }; own?: { version: number } }
 interface Member { userId: string; name: string; email?: string; state?: string }
 
 type Translate = (id: string, params?: Record<string, string | number>) => string;
@@ -107,6 +107,12 @@ export default function SessionControl() {
   };
   const exempt = settings?.[keys.trustedExempt];
   const scope = settings?.[keys.appScope];
+  /** Why a setting cannot be changed here, where a higher place locked it. */
+  const locked = (key: string) => {
+    const lock = settings?.[key]?.effective.locked;
+    return lock && <p className="id-note">{t("admin.lockedBy", { layer: t(`admin.layer.${lock.by}`), reason: lock.reason })}</p>;
+  };
+  const nothingToEnd = Boolean(sessions) && !sessions!.sessions.length && !sessions!.apps;
 
   return <>
     <h1>{t("identity.sessions.title")}</h1>
@@ -118,6 +124,7 @@ export default function SessionControl() {
       <div className="id-form">
         <label htmlFor={`${id}-${keys.web}`}>{t("identity.sessions.web.label")}</label>
         {lengthField(keys.web, webSessionChoices, t("identity.sessions.web.label"))}
+        {locked(keys.web)}
       </div>
     </section>
     <section className="ad-section" aria-labelledby={`${id}-apps`}>
@@ -129,14 +136,17 @@ export default function SessionControl() {
           value={typeof scope?.effective.value === "string" ? scope.effective.value : "administration"} onChange={(event) => void change(keys.appScope, event.target.value)}>
           {appSessionScopes.map((option) => <option key={option} value={option}>{t(`identity.sessions.apps.scope.${option}`)}</option>)}
         </select>
+        {locked(keys.appScope)}
         <p className="id-note">{t("identity.sessions.apps.scopeNote")}</p>
         <label htmlFor={`${id}-${keys.apps}`}>{t("identity.sessions.apps.label")}</label>
         {lengthField(keys.apps, appSessionChoices, t("identity.sessions.apps.label"))}
+        {locked(keys.apps)}
         <label className="id-check">
           <input type="checkbox" disabled={!exempt || Boolean(exempt.effective.locked)} checked={exempt?.effective.value === true}
             onChange={(event) => void change(keys.trustedExempt, event.target.checked)}/>
           <span>{t("identity.sessions.apps.exempt")}<small>{t("identity.sessions.apps.exemptNote")}</small></span>
         </label>
+        {locked(keys.trustedExempt)}
       </div>
     </section>
     <section className="ad-section" aria-labelledby={`${id}-members`}>
@@ -156,22 +166,22 @@ export default function SessionControl() {
         {sessions.sessions.length > 0 && <div className="id-scroll"><table className="ad-table" aria-label={t("identity.sessions.members.tableOf", { name: chosen.name })}>
           <thead><tr>
             <th>{t("identity.sessions.members.device")}</th><th>{t("identity.sessions.members.signedIn")}</th><th>{t("identity.sessions.members.lastUsed")}</th>
-            <th>{t("identity.sessions.members.ends")}</th><th>{t("identity.sessions.members.worksIn")}</th><th>{t("identity.sa.actions")}</th>
+            <th>{t("identity.sessions.members.ends")}</th><th>{t("identity.sa.actions")}</th>
           </tr></thead>
           <tbody>{sessions.sessions.map((session) => <tr key={session.id}>
             <td><strong>{deviceOf(session)}</strong></td>
             <td>{when(session.signedInAt)}</td>
             <td>{session.lastUsedAt === undefined ? t("identity.sa.never") : when(session.lastUsedAt)}</td>
             <td>{when(session.endsAt)}</td>
-            <td>{t(session.here ? "identity.sessions.members.here" : "identity.sessions.members.elsewhere")}</td>
             <td><button type="button" className="ad-button" disabled={busy} aria-label={t("identity.sessions.members.signOutOf", { name: chosen.name, device: deviceOf(session) })}
               onClick={() => void end({ session: session.id })}>{t("identity.sessions.members.signOut")}</button></td>
           </tr>)}</tbody>
         </table></div>}
         <p className="id-note">{t("identity.sessions.members.apps", { count: sessions.apps })}</p>
         <div className="ad-actions">
-          <button type="button" className="ad-button" disabled={busy || (!sessions.sessions.length && !sessions.apps)} onClick={() => setConfirming(true)}>{t("identity.sessions.members.signOutAll")}</button>
+          <button type="button" className="ad-button" disabled={busy || nothingToEnd} aria-describedby={nothingToEnd ? `${id}-nothing` : undefined} onClick={() => setConfirming(true)}>{t("identity.sessions.members.signOutAll")}</button>
         </div>
+        {nothingToEnd && <p id={`${id}-nothing`} className="id-note">{t("identity.sessions.members.nothingToEnd", { name: chosen.name })}</p>}
       </>}
       {confirming && chosen && <Dialog title={t("identity.sessions.members.allTitle", { name: chosen.name })} className="id-dialog" onClose={() => { if (!busy) setConfirming(false); }}>
         <p>{t("identity.sessions.members.allNotice", { name: chosen.name })}</p>

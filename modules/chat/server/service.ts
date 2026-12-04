@@ -1283,7 +1283,8 @@ export function createChat(deps: ChatDeps) {
       const message: ProviderMessage = { id, ...draft, ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       const shared = input.share ? await shareFiles(context, context, conversation, draft.files, input.share) : undefined;
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
-      await projectOwn(context, conversation, sent);
+      await projectOwn(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent);
+      // Where the room's stream projected it first, the sharing is kept now.
       await markShared(context.workspace, id, shared);
       return service.message(context, { conversation: conversation.id, message: id });
     },
@@ -1335,7 +1336,7 @@ export function createChat(deps: ChatDeps) {
       const shared = input.share ? await shareFiles(context, reading, conversation, files, input.share) : undefined;
       const sent = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, authorize);
       if (sent.message.id !== id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
-      const stored = await projectSent(context, conversation, sent) ?? await repository.message(context.workspace, id);
+      const stored = await projectSent(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent) ?? await repository.message(context.workspace, id);
       if (!stored || stored.eventId !== sent.eventId || stored.sender !== agent.id) {
         if (stored?.eventId !== sent.eventId) await provider.redact(context.workspace, room(conversation), sent.eventId, "The message id was already in use.");
         throw new WorkspaceError("conflict", "That message id is taken.");

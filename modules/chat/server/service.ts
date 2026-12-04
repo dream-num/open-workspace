@@ -386,7 +386,8 @@ export function createChat(deps: ChatDeps) {
     const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
     const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
     // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
-    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
+    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const [feedback, resolutions] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],
       Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),

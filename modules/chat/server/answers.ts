@@ -100,6 +100,16 @@ export interface AnswerDeps {
 type Input = Record<string, unknown>;
 const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: "drive.file", id });
 const messageRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: MESSAGE, id });
+/**
+ * The id of the agent's reply to a member's message: one per asked message, so that a run done twice posts once. A
+ * real answer, from the sources or a frequent question, is marked by its id: only it takes Helpful and Wrong and may
+ * become a frequent question; "I cannot answer", "I don't know" and a handover are replies, not answers.
+ */
+export const ANSWER_PREFIX = "agent-answer-";
+const REPLY_PREFIX = "agent-reply-";
+const replyId = (asked: string, kind: string) => (kind === "answer" || kind === "faq" ? ANSWER_PREFIX : REPLY_PREFIX) + createHash("sha256").update(asked).digest("hex").slice(0, 40);
+export const isAgentAnswer = (message: Pick<StoredMessage, "id" | "app">) => Boolean(message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(ANSWER_PREFIX));
+
 const appointedAgent = (record: StoredSpaceAgent | undefined): record is StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">> =>
   Boolean(record?.delegation && record.agent && record.appointedBy);
 
@@ -224,7 +234,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     const everyone = await readingOf(workspace, conversation);
     const admitted = new Map<string, ResourceRef>();
     async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = []) {
-      const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: "agent-answer-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40) }, under!, async () => {
+      const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: replyId(stored.id, kind) }, under!, async () => {
         // Checked again right before the answer is posted, against who is in the space now (AGH-011): what it cites
         // and every source that was let through to the model.
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));

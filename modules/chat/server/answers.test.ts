@@ -125,6 +125,9 @@ test("a question its sources do not answer is handed over to the person named fo
   const other = await world.mention("who won the game?", "bob");
   await world.deliver();
   assert.equal((await world.agentReplies(other.id))[0].text, "I don't know the answer from this space's sources.");
+  // A handover and "I don't know" are no answers: they take neither Helpful nor Wrong.
+  assert.equal(handed.agentAnswer, undefined);
+  assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: handed.id, verdict: "wrong" }, as("bob")).then(() => "allowed", (error) => error.code), "invalid_input");
 });
 
 test("a resolved thread is proposed as a frequent question, accepted, then cited; a wrong answer is disputed until corrected (HAT-78)", async () => {

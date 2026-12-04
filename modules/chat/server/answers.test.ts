@@ -147,6 +147,11 @@ test("a resolved thread proposes a person's answer, never the agent's \"I don't 
   await world.call("chat.thread.resolve", { conversation: world.sales.id, thread: asked.id }, as("grace"));
   const [proposed] = (await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries;
   assert.equal(proposed.answer, "Your manager approves expenses.");
+  // The reply it was copied from is removed: the entry goes with it, though the thread stays.
+  const reply = (await world.replies(asked.id)).find((message) => message.text === "Your manager approves expenses.")!;
+  await world.call("chat.message.remove", { conversation: world.sales.id, message: reply.id }, as("bob"));
+  await world.deliver();
+  assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries, []);
 });
 
 test("a resolved thread is proposed as a frequent question, accepted, then cited; a wrong answer is disputed until corrected (HAT-78)", async () => {

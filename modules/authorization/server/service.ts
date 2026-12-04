@@ -112,7 +112,20 @@ export const initialAgentTargets: import("@open-workspace/server-core/capabiliti
   return { targets: [], uses };
 };
 
-export function createAuthorization(options: AuthorizationOptions): Authorization {
+/**
+ * What the audience service asks beside the port (AX2; audiences.ts): for one person and one type the service resolves,
+ * where each of these resources that exists sits, and which of them the person may read now. One resolve and one load for all of them,
+ * so that a check of many people costs one such read each. `undefined` for a type nothing here resolves.
+ */
+export interface AudienceReads {
+  /** Whether a module registered how resources of this type are placed, so that this service decides who reads them. */
+  resolves(type: string): boolean;
+  /** Where each of these resources that exists sits, as the person in `context` finds it: no grant is read. */
+  placementsOf(context: ExecutionContext, type: string, ids: readonly string[]): Promise<Map<string, Placement> | undefined>;
+  readableAmong(context: ExecutionContext, type: string, ids: readonly string[]): Promise<{ placements: Map<string, Placement>; readable: Set<string> } | undefined>;
+}
+
+export function createAuthorization(options: AuthorizationOptions): Authorization & AudienceReads {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
@@ -453,6 +466,20 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!isModuleSubject({ kind: provider.kind, id: "" })) throw new Error(`A module's subjects are named <module>.<type>, not ${provider.kind}.`);
       if (subjectProviders.has(provider.kind)) throw new Error(`Two modules provide the subjects ${provider.kind}.`);
       subjectProviders.set(provider.kind, provider);
+    },
+    resolves: (type) => resolvers.has(type),
+    async placementsOf(context, type, ids) {
+      const found = resolvers.get(type);
+      return found && found.resolve(context.workspace, [...new Set(ids)], context);
+    },
+    async readableAmong(context, type, ids) {
+      const found = resolvers.get(type);
+      if (!found) return undefined;
+      const placements = await found.resolve(context.workspace, [...new Set(ids)], context);
+      const data = await loaded(context, type, placements, !transactionReads.getStore());
+      const readable = new Set<string>();
+      for (const [id, placement] of placements) if (decide(context, id, placement, data).answers.read.allowed) readable.add(id);
+      return { placements, readable };
     },
     async check(context, resource, action) {
       const { decision, data, placement } = await one(context, resource, action === "read" && !transactionReads.getStore());

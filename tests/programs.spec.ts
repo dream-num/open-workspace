@@ -72,7 +72,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
-    "office_board_read", "office_board_add", "office_board_change", "office_document_export",
+    "office_board_read", "office_board_add", "office_board_change", "office_document_export", "office_doc_spoken_get",
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.

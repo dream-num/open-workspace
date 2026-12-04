@@ -278,3 +278,26 @@ test("a question is a message that ends with a question mark or starts with a qu
   assert.equal(asksSomething("See https://example.com/?ref=chat for the details"), false);
   assert.equal(asksSomething("The answer to \"why?\" is in the doc."), false);
 });
+
+test("one answer reads who is in the space once and weighs at most 40 sources, without the audience service too (AGH-010)", async () => {
+  const many: Record<string, { words: string[]; answer: string }> = {};
+  for (let index = 0; index < 45; index++) many[`f-${index}`] = { words: ["refund"], answer: `Refund rule ${index}.` };
+  const world = await space({ answers: knowledge(many).port });
+  for (const id of Object.keys(many)) world.drive.add(id, "ada", id, ["grace", "bob", "mei"]);
+  for (let index = 0; index < 45; index += 15) await world.call("chat.message.send", { conversation: world.sales.id, text: "Policies", files: Object.keys(many).slice(index, index + 15) }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  const members = world.repository.members.bind(world.repository);
+  const allowed = world.drive.documents.allowed.bind(world.drive.documents);
+  let memberReads = 0;
+  const weighed = new Set<string>();
+  world.repository.members = (async (...input: Parameters<typeof members>) => { memberReads++; return members(...input); }) as typeof members;
+  world.drive.documents.allowed = (async (...input: Parameters<typeof allowed>) => { weighed.add(input[1]); return allowed(...input); }) as typeof allowed;
+  const asked = await world.mention("what is the refund rule?", "grace");
+  memberReads = 0;
+  weighed.clear();
+  await world.deliver();
+  const [reply] = await world.agentReplies(asked.id);
+  assert.match(reply.text, /^Refund rule \d+\.$/);
+  assert.ok(memberReads <= 2, `the space's members were read ${memberReads} times`);
+  assert.ok(weighed.size <= 40, `${weighed.size} files were weighed`);
+});

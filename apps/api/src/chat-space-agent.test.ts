@@ -21,6 +21,8 @@ interface Delegation { id: string; place: { type: string; id: string }; role: st
 interface Message { id: string; text: string; thread?: string; sender: { kind: string; id: string; name: string; personalAgent?: true; of?: string }; notice?: { kind: string; change?: string; by?: string; reason?: string; agent?: Agent & { of?: string } } }
 interface Conversation { id: string; agent?: { kind: string; id: string; name: string; of?: { id: string; name: string }; mode: string }; may: { appointAgent: { allowed: boolean; why?: string; reason?: string } } }
 
+const OLIVES_AGENT = "agent-olive";
+
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: a manager appoints an agent to a space, members see it, it answers when mentioned, and it stops when its appointer leaves (HAT-71 to HAT-74)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -34,6 +36,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, [...installed, fixture.module]).finally(() => { if (pg) t.after(() => pg.stop()); });
     const { database } = server;
     const owner = await server.person("olive", "owner", "default", 3_600_000);
+    assert.ok(await database.accounts.putAgentAccount({ workspace: "default", id: OLIVES_AGENT, person: "olive", name: "Juniper", createdAt: Date.now(), updatedAt: Date.now() }));
     const events = (type: string) => database.work.outbox.list({ workspace: "default", type, limit: 200 });
     const until = async <T>(read: () => Promise<T | undefined | false>, what: string): Promise<T> => {
       for (let tries = 0; tries < 200; tries++) {
@@ -136,7 +139,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
       const app = await server.app(`Helper ${channel}`, ada, almostNothing);
       assert.equal((await refused("chat.agent.mode.set", { conversation, mode: "mentioned" }, app.headers)).code, "forbidden");
-      assert.equal((await read(ada)).agent?.mode, "managed");
+      // An app Ada gave plain read and write is refused too: appointing, changing and stopping are her own acts in person.
+      const assistant = await server.app(`Assistant ${channel}`, ada, "read write");
+      assert.equal((await read(assistant.headers)).offers, undefined, "an app is offered nothing to appoint");
+      for (const [capability, input] of [["chat.agent.appoint", {}], ["chat.agent.mode.set", { mode: "mentioned" }], ["chat.agent.update", { revision: managed.agent.revision, duties: [] }], ["chat.agent.stop", {}]] as const) {
+        const refusal = await refused(capability, { conversation, ...input }, assistant.headers);
+        assert.equal(refusal.code, "forbidden", capability);
+        assert.match(refusal.message, /An app acting for a person does not/, capability);
+      }
+      const other = await ok<Conversation>("chat.conversation.create", { kind: "space", name: `Apps ${channel}`, people: [id("grace")] }, ada);
+      assert.match((await refused("chat.agent.appoint", { conversation: other.id }, assistant.headers)).message, /An app acting for a person does not/);
+      assert.equal((await ok<Conversation>("chat.conversation.get", { conversation: other.id }, ada)).agent, undefined);
+      assert.deepEqual([(await read(ada)).agent?.mode, (await read(ada)).agent?.revision], ["managed", managed.agent.revision]);
       // An encrypted space says why it has no agent; a group conversation offers none.
       const secret = await ok<Conversation>("chat.conversation.create", { kind: "space", name: `Secret ${channel}`, people: [id("grace")] }, ada);
       await database.chat.putConversation({ ...(await database.chat.conversation("default", secret.id))!, encrypted: true });
@@ -153,9 +167,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const account = (await server.capability("identity.serviceaccount.create", { name: `Atlas ${channel}`, responsible: "olive", purpose: "Answers for the organization" }, owner)).body.account as { id: string };
       const elsewhere = await ok<Conversation>("chat.conversation.create", { kind: "space", name: `Given ${channel}`, people: [id("grace")] }, owner);
       assert.equal((await refused("chat.agent.appoint", { conversation: elsewhere.id, agent: account.id }, owner)).code, "not_found");
+      // The owner appoints her own agent there first; the organization's, once given the space, replaces it.
+      const own = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation: elsewhere.id }, owner);
+      assert.equal(own.agent.agent.id, OLIVES_AGENT);
       assert.equal((await server.capability("chat.announcement.publisher", { conversation: elsewhere.id, account: account.id, enabled: true }, owner)).status, 200);
-      const organization = await ok<{ agent: View }>("chat.agent.appoint", { conversation: elsewhere.id, agent: account.id }, owner);
+      const organization = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation: elsewhere.id, agent: account.id }, owner);
       assert.deepEqual(organization.agent.agent, { kind: "organization", id: account.id, name: `Atlas ${channel}` });
+      assert.equal(fixture.delegations.get(own.delegation.id)?.ended, "replaced");
+      const swapped = (await ok<{ messages: Message[] }>("chat.message.list", { conversation: elsewhere.id }, grace)).messages.flatMap((message) => message.notice?.kind === "agent" ? [message.notice] : []);
+      assert.deepEqual(swapped.map((notice) => [notice.change, notice.agent?.id, notice.reason]), [["appointed", OLIVES_AGENT, undefined], ["stopped", OLIVES_AGENT, "replaced"], ["appointed", account.id, undefined]]);
+      assert.deepEqual((await events("chat.agent.stopped")).map((event) => event.data as { conversation: string; reason: string }).filter((data) => data.conversation === elsewhere.id).map((data) => data.reason), ["replaced"]);
+      // The space records the new appointment, which its managers change and its agent's mention wakes.
+      assert.equal((await ok<{ agent: View }>("chat.agent.mode.set", { conversation: elsewhere.id, mode: "managed" }, owner)).agent.mode, "managed");
+      assert.equal((await ok<{ agent: View }>("chat.agent.mode.set", { conversation: elsewhere.id, mode: "mentioned" }, owner)).agent.mode, "mentioned");
+      assert.equal(fixture.delegations.all().filter((delegation) => delegation.place.id === elsewhere.id && delegation.endedAt === undefined).length, 1);
       // Given one space, it is offered in no other, and taken back it stops.
       assert.equal((await refused("chat.agent.stop", { conversation: elsewhere.id }, grace)).code, "forbidden");
       assert.equal((await server.capability("chat.announcement.publisher", { conversation: elsewhere.id, account: account.id, enabled: false }, owner)).status, 200);

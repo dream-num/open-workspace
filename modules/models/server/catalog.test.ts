@@ -12,6 +12,9 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("text-embedding-3-small"), ["embedding"]);
   assert.deepEqual(of("whisper-1"), ["transcription"]);
   assert.deepEqual(of("tts-1-hd"), ["speech"]);
+  for (const id of ["gpt-image-1", "openai/dall-e-3", "imagen-4.0-generate-001", "stable-diffusion-3.5-large", "sdxl-turbo", "flux.1-schnell"]) assert.deepEqual(of(id), ["image"], id);
+  // A chat model that also reads images is not one that draws them.
+  assert.deepEqual(of("gemini-2.5-flash"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("deepseek-reasoner"), ["chat", "reasoning"]);
   assert.deepEqual(of("qwen2.5-vl-72b-instruct"), ["chat", "images-in"]);
   assert.deepEqual(of("my-own-model"), ["chat"]);
@@ -25,4 +28,6 @@ test("a listed model keeps an administrator's corrections, its switch and its pr
   assert.equal(serves({ capabilities: ["chat", "tools"] }, "chat", ["tools"]), true);
   assert.equal(serves({ capabilities: ["chat", "tools"] }, "vision"), false);
   assert.equal(serves({ capabilities: ["chat"] }, "fast", ["structured-output"]), false);
+  assert.equal(serves({ capabilities: ["image"] }, "image"), true);
+  assert.equal(serves({ capabilities: ["chat", "images-in"] }, "image"), false);
 });

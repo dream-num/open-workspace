@@ -4,6 +4,7 @@ import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -13,11 +14,11 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import { everyoneReader } from "./everyone.ts";
+import { audienceReading } from "./everyone.ts";
 import { asksToConclude } from "./summaries.ts";
 import { systemContext } from "./projection.ts";
 import type { AnswerFeedback, ChatRepository, StoredConversation, StoredFaq, StoredMessage, StoredSpaceAgent } from "./repository.ts";
-import type { Chat } from "./service.ts";
+import { answerState, type Chat } from "./service.ts";
 import type { SpaceAgents } from "./space-agent.ts";
 
 /*
@@ -74,11 +75,14 @@ export function faqMatches(question: string, entry: Pick<StoredFaq, "question">)
   return own.length > 0 && own.filter((word) => asked.has(word)).length / own.length >= 0.6;
 }
 
-/** Whether a message asks something, by rules alone (WSA-014, AGH-212): a question mark, or a question word first. */
+/**
+ * Whether a message asks something, by rules alone (WSA-014, AGH-212): a question mark at its end, or a question word
+ * first. A question mark elsewhere, in a link or a quotation, makes no question.
+ */
 export function asksSomething(text: string) {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (/[?？]\s*$/u.test(trimmed) || /[?？]/u.test(trimmed)) return true;
+  if (/[?？]\s*$/u.test(trimmed)) return true;
   return /^(who|what|when|where|why|how|which|is|are|can|could|does|do|did|should|will|would)\b/iu.test(trimmed) || /^(谁|什么|何时|哪里|为什么|怎么|如何|哪|是否|能否|可以)/u.test(trimmed) || /(吗|呢)[。.!！]?$/u.test(trimmed);
 }
 
@@ -101,6 +105,16 @@ export interface AnswerDeps {
 type Input = Record<string, unknown>;
 const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: "drive.file", id });
 const messageRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: MESSAGE, id });
+/**
+ * The id of the agent's reply to a member's message: one per asked message, so that a run done twice posts once. A
+ * real answer, from the sources or a frequent question, is marked by its id: only it takes Helpful and Wrong and may
+ * become a frequent question; "I cannot answer", "I don't know" and a handover are replies, not answers.
+ */
+export const ANSWER_PREFIX = "agent-answer-";
+const REPLY_PREFIX = "agent-reply-";
+const replyId = (asked: string, kind: string) => (kind === "answer" || kind === "faq" ? ANSWER_PREFIX : REPLY_PREFIX) + createHash("sha256").update(asked).digest("hex").slice(0, 40);
+export const isAgentAnswer = (message: Pick<StoredMessage, "id" | "app">) => Boolean(message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(ANSWER_PREFIX));
+
 const appointedAgent = (record: StoredSpaceAgent | undefined): record is StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">> =>
   Boolean(record?.delegation && record.agent && record.appointedBy);
 
@@ -115,39 +129,59 @@ export function spaceAnswers(deps: AnswerDeps) {
       requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
   }
 
-  const everyoneReads = everyoneReader({ chat, repository, audiences: deps.audiences });
+  const readingOf = audienceReading({ chat, repository, audiences: deps.audiences });
 
-  /** The files the space may answer from: those sent in it and the files the managers named. */
+  /**
+   * The files the space may answer from: the files the managers named and those sent in its newest 100 messages that
+   * carry files. Read once per answer, never the whole space's history.
+   */
   async function spaceFiles(workspace: string, conversation: string, record: StoredSpaceAgent) {
     const files = new Set(record.sources.filter((source) => source.type === "drive.file").map((source) => source.id));
-    let before: number | undefined;
-    do {
-      const page = await repository.withFiles(workspace, conversation, { from: 0, before, limit: 100 });
-      for (const message of page) if (!message.removedAt) for (const id of message.files) files.add(id);
-      before = page.length === 100 ? page[page.length - 1].position : undefined;
-    } while (before !== undefined);
+    for (const message of await repository.withFiles(workspace, conversation, { from: 0, limit: 100 })) if (!message.removedAt) for (const id of message.files) files.add(id);
     return files;
   }
 
-  /** The space's sources, each let through by `allowed`: everyone's reading for the answer, the agent's person's for the check of AGH-211. */
+  /**
+   * The space's sources, each let through by `allowed`: everyone's reading for the answer, the agent's person's for the
+   * check of AGH-211. Each time Knowledge asks for access, every verdict is made anew: none is kept across the model's
+   * call. At most 40 sources are weighed each time (AUDIENCE_DEFAULTS.candidates); past them nothing more is let
+   * through. Each source let through is kept in `admitted`, so that all of them are checked again before posting.
+   */
   function access(workspace: string, conversation: StoredConversation, files: Set<string>, reader: ExecutionContext,
-    allowed: (resource: ResourceRef) => Promise<boolean>): () => Promise<SharedFileAccess> {
-    const checked = new Map<string, boolean>();
-    const once = async (resource: ResourceRef) => {
-      const key = `${resource.type}\u0000${resource.id}`;
-      if (!checked.has(key)) checked.set(key, await allowed(resource).catch(() => false));
-      return checked.get(key)!;
+    allowed: (resource: ResourceRef) => Promise<boolean>, admitted?: Map<string, ResourceRef>): () => Promise<SharedFileAccess> {
+    return async () => {
+      const checked = new Map<string, boolean>();
+      const once = async (resource: ResourceRef) => {
+        const key = `${resource.type}\u0000${resource.id}`;
+        if (!checked.has(key)) {
+          if (checked.size >= AUDIENCE_DEFAULTS.candidates) return false;
+          const verdict = await allowed(resource).catch(() => false);
+          checked.set(key, verdict);
+          if (verdict) admitted?.set(key, resource);
+        }
+        return checked.get(key)!;
+      };
+      return {
+        files, readable: async (id) => files.has(id) && once(fileRef(workspace, id)),
+        passages: { type: MESSAGE, place: { workspace, type: CONVERSATION, id: conversation.id }, reader, async readable(id) {
+          const message = await repository.message(workspace, id);
+          return Boolean(message && message.conversation === conversation.id && !message.app && !message.notice && !message.removedAt) && once(messageRef(workspace, id));
+        } },
+      };
     };
-    return async () => ({
-      files, readable: async (id) => files.has(id) && once(fileRef(workspace, id)),
-      passages: { type: MESSAGE, place: { workspace, type: CONVERSATION, id: conversation.id }, reader, async readable(id) {
-        const message = await repository.message(workspace, id);
-        return Boolean(message && message.conversation === conversation.id && !message.app && !message.notice && !message.removedAt) && once(messageRef(workspace, id));
-      } },
-    });
   }
 
+  /** Answers once; where an unprompted run ends without posting, the place its wake reserved is given back (AGH-032). */
   async function answer(input: Input, context: ExecutionContext, signal?: AbortSignal) {
+    const run = { posted: false, unprompted: false };
+    try { return await answerOnce(input, context, run, signal); }
+    catch (error) {
+      if (run.unprompted && !run.posted) await repository.releaseUnprompted(context.workspace, String(input.message)).catch((failure) => deps.log?.(failure));
+      throw error;
+    }
+  }
+
+  async function answerOnce(input: Input, context: ExecutionContext, run: { posted: boolean; unprompted: boolean }, signal?: AbortSignal) {
     const { workspace } = context;
     const id = String(input.conversation);
     const under = await deps.agents.posting(context, id, "chat.agent.answer");
@@ -167,20 +201,27 @@ export function spaceAnswers(deps: AnswerDeps) {
     const question = asked.text.trim();
     const words = phrasesFor(context);
     const prompted = asked.mentions.some((mention) => mention.ref.kind === "agent" && mention.ref.id === record.agent.id);
+    run.unprompted = !prompted;
     // The run asked once for this message: an answer already in its thread is the answer (AGH-212).
     const earlier = await repository.timeline(workspace, id, { thread, from: 0, after: stored.position, limit: 100, order: "asc" });
     const given = earlier.find((entry) => entry.app && entry.sender === record.agent.id && !entry.removedAt);
     if (given) return { message: given.id, kind: "earlier" as const };
 
+    // Who is in the space, read once for this answer; every source it weighs is checked against it (AGH-010, AGH-011).
+    const everyone = await readingOf(workspace, conversation);
+    const admitted = new Map<string, ResourceRef>();
     async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = []) {
-      const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: "agent-answer-" + createHash("sha256").update(stored.id).digest("hex").slice(0, 40) }, under!, async () => {
-        // Checked again right before the answer is posted, against who is in the space now (AGH-011).
-        const fresh = (await repository.conversation(workspace, id))!;
-        const now = await everyoneReads(workspace, fresh, sources);
-        if (now.readable.some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
+      const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: replyId(stored.id, kind) }, under!, async () => {
+        // Checked again right before the answer is posted, against who is in the space now (AGH-011): what it cites
+        // and every source that was let through to the model.
+        const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
+        if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
+        if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
       });
-      // What the agent posts unprompted counts toward managed mode's limits (AGH-032).
-      if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: posted.id, thread, at: now() });
+      run.posted = true;
+      // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
+      // keyed by the asked message, which stays; kept here too where nothing reserved it.
+      if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
     }
 
@@ -196,8 +237,8 @@ export function spaceAnswers(deps: AnswerDeps) {
     if (faq) {
       const source = await repository.message(workspace, faq.thread);
       if (source && !source.removedAt) {
-        const { readable } = await everyoneReads(workspace, conversation, [messageRef(workspace, faq.thread)]);
-        if (readable[0]) return reply(words.faq(faq.answer, "#" + chatRoute({ conversation: id, thread: faq.thread })), [], "faq", [messageRef(workspace, faq.thread)]);
+        const [readable] = await everyone([messageRef(workspace, faq.thread)]);
+        if (readable) return reply(words.faq(faq.answer, "#" + chatRoute({ conversation: id, thread: faq.thread })), [], "faq", [messageRef(workspace, faq.thread)]);
       }
     }
 
@@ -206,15 +247,16 @@ export function spaceAnswers(deps: AnswerDeps) {
     const files = await spaceFiles(workspace, id, record);
     let found: KnowledgeAnswer = { found: false, sources: [] };
     if (knowledge && question) {
-      const everyone = async (resource: ResourceRef) => (await everyoneReads(workspace, (await repository.conversation(workspace, id))!, [resource])).readable[0] === true;
-      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, everyone), signal);
+      const each = async (resource: ResourceRef) => (await everyone([resource]))[0] === true;
+      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal);
     }
     if (found.found && found.answer) {
       const cited = [...new Set(found.sources.filter((source) => source.resource.type === "drive.file").map((source) => source.resource.id))];
       const sources = found.sources.map((source) => source.resource);
       // Every member may read each of them, the agent's person among them: they go as cards, each opened under its reader's access.
       const own = deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
-      return reply(found.answer, own, "answer", sources);
+      // A message carries at most 20 files: the first cited go as cards, every source is still checked before posting.
+      return reply(found.answer, own.slice(0, 20), "answer", sources);
     }
 
     // 3. Not everyone may read what answers it: said so, and nothing of it is named (AGH-211).
@@ -222,7 +264,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       const mine = async (resource: ResourceRef) => resource.type === "drive.file" ? Boolean(await deps.documents?.allowed(callerOf(reader), resource.id, "read"))
         : resource.type === MESSAGE ? Boolean(await chat.message(reader, { conversation: id, message: resource.id }).then(() => true, () => false)) : false;
       const page = await knowledge.search({ query: question, ranking: "keyword", limit: 10 }, context, access(workspace, conversation, files, reader, mine));
-      const hidden = page.passages.length ? (await everyoneReads(workspace, conversation, page.passages.map((passage) => passage.resource))).readable.some((readable) => !readable) : false;
+      const hidden = page.passages.length ? (await everyone(page.passages.map((passage) => passage.resource))).some((readable) => !readable) : false;
       if (hidden) return reply(words.cannot, [], "cannot");
     }
     // 4. Handed over to whom the managers name for the topic, mentioned once in the thread; it never guesses (AGH-213).
@@ -280,13 +322,20 @@ export function spaceAnswers(deps: AnswerDeps) {
     return { conversation: conversation.id, thread: root.id, resolved: { at, by: context.actor.id } };
   }
 
-  /** The entry the agent proposes for a resolved thread: its question, and the agent's answer there or else the last reply. */
+  /**
+   * The entry the agent proposes for a resolved thread: its question, and the last answer in it, a person's reply or
+   * an answer of the agent's own that nobody disputes. The agent's "I cannot answer", "I don't know" or handover is
+   * never taken for an answer, nor an app's post.
+   */
   async function proposeFaq(context: ExecutionContext, conversation: StoredConversation, root: StoredMessage): Promise<StoredFaq | undefined> {
     const { workspace } = context;
     const record = await repository.spaceAgent(workspace, conversation.id);
     if (!appointedAgent(record) || !record.duties.includes("answering")) return undefined;
     const replies = (await repository.timeline(workspace, conversation.id, { thread: root.id, from: 0, limit: 200, order: "asc" })).filter((entry) => !entry.removedAt && !entry.notice);
-    const last = [...replies].reverse().find((entry) => entry.app && entry.sender === record.agent.id) ?? [...replies].reverse().find((entry) => !entry.app);
+    const answers = replies.filter((entry) => isAgentAnswer(entry) && entry.sender === record.agent.id);
+    const said = answers.length ? await repository.feedback(workspace, answers.map((entry) => entry.id)) : [];
+    const disputed = (entry: StoredMessage) => Boolean(answerState(said.filter((each) => each.message === entry.id), "").disputed);
+    const last = [...replies].reverse().find((entry) => entry.app ? answers.includes(entry) && !disputed(entry) : true);
     if (!last) return undefined;
     const text = async (id: string) => (await chat.message(context, { conversation: conversation.id, message: id }).catch(() => undefined))?.text.trim() ?? "";
     const [question, answer] = await Promise.all([text(root.id), text(last.id)]);
@@ -295,10 +344,21 @@ export function spaceAnswers(deps: AnswerDeps) {
     return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1 };
   }
 
+  /**
+   * The space's frequent questions a reader is shown: only those whose thread they may read, a thread that is still
+   * there and starts within the history they were given (CHAT-004), managers included; proposed ones to managers alone.
+   */
   async function listFaqs(input: Input, context: ExecutionContext) {
     const { conversation, member, role } = await chat.within(context, String(input.conversation));
     const manager = member.role === "manager" && role !== "guest";
-    return { entries: (await repository.faqs(context.workspace, conversation.id)).filter((entry) => manager || entry.state === "accepted").map(faqView) };
+    const shown: FaqEntry[] = [];
+    for (const entry of await repository.faqs(context.workspace, conversation.id)) {
+      if (!manager && entry.state !== "accepted") continue;
+      const root = await repository.message(context.workspace, entry.thread);
+      if (!root || root.conversation !== conversation.id || root.removedAt || root.position < member.firstPosition) continue;
+      shown.push(faqView(entry));
+    }
+    return { entries: shown };
   }
 
   async function changeFaq(input: Input, context: ExecutionContext) {
@@ -326,14 +386,16 @@ export function spaceAnswers(deps: AnswerDeps) {
     return result ? { entry: faqView(result) } : {};
   }
 
-  /** A frequent question goes with its thread (AGH-214). */
-  async function threadGone(workspace: string, conversation: string, message: string) {
-    for (const entry of (await repository.faqs(workspace, conversation)).filter((each) => each.thread === message)) {
-      await repository.atomically(workspace, async (store) => {
-        await store.removeFaq(workspace, entry.id);
-        await events?.publish(systemContext(workspace), "chat.faq.changed", { conversation, faq: entry.id, state: "removed" }, { subject: conversation });
-      });
-    }
+  /**
+   * What was kept of a removed message goes with it, and of a deleted conversation all of it (AGH-214, AGH-215): a
+   * thread's resolution and frequent questions with its root, what members said of an answer with the answer.
+   */
+  async function gone(workspace: string, conversation: string, message?: string) {
+    await repository.atomically(workspace, async (store) => {
+      for (const faq of await store.forgetAnswerRecords(workspace, conversation, message === undefined ? undefined : [message])) {
+        await events?.publish(systemContext(workspace), "chat.faq.changed", { conversation, faq, state: "removed" }, { subject: conversation });
+      }
+    });
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -357,8 +419,10 @@ export function spaceAnswers(deps: AnswerDeps) {
       await events?.publish(context, "chat.agent.disputed", { conversation: conversation.id, message: shown.id, disputed }, { subject: conversation.id });
       if (disputed) {
         const managers = await deps.agents.managers(workspace, conversation.id);
+        // One notice per answer until a manager marks it corrected: a later dispute after a correction is a new one.
+        const corrected = Math.max(0, ...(await repository.feedback(workspace, [shown.id])).filter((entry) => entry.verdict === "corrected").map((entry) => entry.at));
         if (managers.length) await deps.notifications?.notify(systemContext(workspace), {
-          recipients: managers, app: "chat", category: "agent", key: `chat-agent-disputed:${shown.id}:${after.agentAnswer?.mine ?? ""}:${now()}`, title: { id: "chat.agentDisputed.title" },
+          recipients: managers, app: "chat", category: "agent", key: `chat-agent-disputed:${shown.id}:${corrected}`, title: { id: "chat.agentDisputed.title" },
           body: { id: "chat.agentDisputed.body" }, link: `/#${conversationRoute(conversation.id, shown.thread ?? shown.id, shown.id)}`, resource: { type: CONVERSATION, id: conversation.id }, actor: context.actor.id,
         }).catch((error) => deps.log?.(error));
       }
@@ -421,7 +485,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     { definition: definitions.faqUpdate, run: changeFaq },
     { definition: definitions.feedback, run: feedback },
   ];
-  return { capabilities, threadGone };
+  return { capabilities, gone };
 }
 
 /** What tells the managers of a proposed frequent question and of a disputed answer, without the space's name or its words. */

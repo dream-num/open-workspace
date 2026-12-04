@@ -267,11 +267,12 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
 }
 
 /** Picks Drive files the sender can open, to send as cards (CHAT-040). */
-export function DrivePicker({ catalog, onClose, onPick }: { catalog: WorkspaceFile[]; onClose: () => void; onPick: (files: WorkspaceFile[]) => void }) {
+/** Files from Drive to pick; with `folders`, folders too, for what names a whole folder (a space agent's sources). */
+export function DrivePicker({ catalog, onClose, onPick, folders = false }: { catalog: WorkspaceFile[]; onClose: () => void; onPick: (files: WorkspaceFile[]) => void; folders?: boolean }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<WorkspaceFile[]>([]);
-  const files = catalog.filter((file) => !isContainer(file.kind) && !isTrashed(catalog, file) && file.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const files = catalog.filter((file) => (!isContainer(file.kind) || (folders && file.kind === "folder")) && !isTrashed(catalog, file) && file.name.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((left, right) => (right.modifiedAt ?? 0) - (left.modifiedAt ?? 0)).slice(0, 50);
   return <Dialog title={t("chat.addFromDrive")} onClose={onClose} wide>
     <input className="ch-search-field" aria-label={t("chat.searchDrive")} placeholder={t("chat.searchDrive")} value={query} onChange={(event) => setQuery(event.target.value)} autoFocus/>

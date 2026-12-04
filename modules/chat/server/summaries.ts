@@ -17,7 +17,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import { everyoneReader } from "./everyone.ts";
+import { audienceReading } from "./everyone.ts";
 import { systemContext } from "./projection.ts";
 import type { ChatRepository, DigestSettings, StoredConversation, StoredDigest, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -175,7 +175,10 @@ const clock = (value: unknown) => typeof value === "string" && /^([01]\d|2[0-3])
 export function spaceSummaries(deps: SummaryDeps) {
   const { chat, repository, events } = deps;
   const now = deps.now ?? Date.now;
-  const everyoneReads = everyoneReader({ chat, repository, audiences: deps.audiences });
+  const readingOf = audienceReading({ chat, repository, audiences: deps.audiences });
+  /** Whether everyone in the space may read each resource now, read afresh for each check (AGH-010, AGH-011). */
+  const everyoneReads = async (workspace: string, conversation: StoredConversation, resources: ResourceRef[]) =>
+    ({ readable: resources.length ? await (await readingOf(workspace, conversation))(resources) : [] });
 
   async function localized(workspace: string) {
     return await deps.localization?.(workspace).catch(() => undefined) ?? { uiLocale: "en-US", timeZone: "UTC" };
@@ -245,9 +248,9 @@ export function spaceSummaries(deps: SummaryDeps) {
 
   /** What every current member may read of these messages, and the revision of who they were (AGH-010). */
   async function forEveryone(workspace: string, conversation: StoredConversation, messages: ChatMessage[]) {
-    if (!messages.length) return { messages, revision: "" };
-    const { readable, revision } = await everyoneReads(workspace, conversation, messages.map((message) => messageRef(workspace, message.id)));
-    return { messages: messages.filter((_, index) => readable[index]), revision };
+    if (!messages.length) return { messages };
+    const { readable } = await everyoneReads(workspace, conversation, messages.map((message) => messageRef(workspace, message.id)));
+    return { messages: messages.filter((_, index) => readable[index]) };
   }
 
   /**

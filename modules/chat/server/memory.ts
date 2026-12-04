@@ -100,6 +100,14 @@ export function memoryChat(): ChatRepository {
       feedback: async (workspace, messages) => copy([...t().feedback.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
         .sort((left, right) => left.at - right.at || (left.user < right.user ? -1 : 1))),
       async putFeedback(entry) { t().feedback.set(key(entry.workspace, entry.message, entry.user), copy(entry)); },
+      async forgetAnswerRecords(workspace, conversation, messages) {
+        const of = (entry: { workspace: string; conversation: string }, id: string) => entry.workspace === workspace && entry.conversation === conversation && (!messages || messages.includes(id));
+        for (const [name, entry] of t().resolutions) if (of(entry, entry.thread)) t().resolutions.delete(name);
+        for (const [name, entry] of t().feedback) if (of(entry, entry.message)) t().feedback.delete(name);
+        const removed: string[] = [];
+        for (const [name, entry] of t().faqs) if (of(entry, entry.thread)) { t().faqs.delete(name); removed.push(entry.id); }
+        return removed.sort();
+      },
       spaceAgent: async (workspace, conversation) => copy(t().spaceAgents.get(key(workspace, conversation))),
       spaceAgents: async (workspace, conversations) => copy(agentsOf(workspace).filter((entry) => conversations.includes(entry.conversation))
         .sort((left, right) => left.conversation < right.conversation ? -1 : 1)),
@@ -114,6 +122,7 @@ export function memoryChat(): ChatRepository {
       unprompted: async (workspace, conversation, since) => copy([...t().unprompted.values()]
         .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.at >= since)
         .sort((left, right) => left.at - right.at || (left.message < right.message ? -1 : 1))),
+      async releaseUnprompted(workspace, message) { t().unprompted.delete(key(workspace, message)); },
       async forgetUnprompted(workspace, before) {
         let forgotten = 0;
         for (const [id, entry] of t().unprompted) if (entry.workspace === workspace && entry.at < before) { t().unprompted.delete(id); forgotten += 1; }
@@ -175,6 +184,7 @@ export function memoryChat(): ChatRepository {
       messageByEvent: async (workspace, eventId) => copy(messagesOf(workspace).find((entry) => entry.eventId === eventId)),
       hasMessage: async (workspace, id, eventId) => t().messages.has(key(workspace, id)) ||
         messagesOf(workspace).some(entry => entry.eventId === eventId),
+      messagesById: async (workspace, ids) => copy(messagesOf(workspace).filter((entry) => ids.includes(entry.id)).sort((left, right) => left.position - right.position)),
       messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
         .sort((left, right) => left.position - right.position)),
       async editState(workspace, id) {
@@ -196,6 +206,9 @@ export function memoryChat(): ChatRepository {
           t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+          t().resolutions.delete(key(workspace, id));
+          for (const [name, entry] of t().faqs) if (entry.workspace === workspace && entry.thread === id) t().faqs.delete(name);
+          for (const [name, entry] of t().feedback) if (entry.workspace === workspace && entry.message === id) t().feedback.delete(name);
         }
         return copy(deleted);
       },

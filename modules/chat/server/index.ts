@@ -52,6 +52,7 @@ import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
 import { chatAvailability, chatCapabilities } from "./capabilities.ts";
+import { chatAudience } from "./audience.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
 import { startConsumer } from "./consumer.ts";
@@ -75,9 +76,9 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...AUDIENCES, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -132,6 +133,7 @@ export const chat: ServerModule = {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
         availability: async (context) => await agents?.availability(context) ?? false,
         named: async (workspace, conversation) => agents?.named(workspace, conversation),
+        mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
       },
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
@@ -198,10 +200,10 @@ export const chat: ServerModule = {
       conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
     });
     events?.subscribe({
-      name: "chat.spaceAgent.faq", types: ["chat.message.removed"],
+      name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
       async handle(event) {
-        const { conversation, message, thread } = event.data as { conversation: string; message: string; thread: string | null };
-        if (!thread) await answers.threadGone(event.workspace, conversation, message);
+        const { conversation, message } = event.data as { conversation: string; message?: string };
+        await answers.gone(event.workspace, conversation, event.type === "chat.message.removed" ? message : undefined);
       },
     });
     // Managed mode's wake waits for people to answer first, in a task of its own queue.
@@ -342,6 +344,13 @@ export const chat: ServerModule = {
       },
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
+    // Audience safety (AX2): who is present in a conversation, and whether one of them reads a message.
+    const audiences = services.find(AUDIENCES);
+    if (audiences) {
+      const mine = chatAudience(service, repository, services.find(MEMBERSHIPS));
+      audiences.register(mine.source);
+      audiences.registerReader(mine.reader);
+    }
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider, services.find(CAPABILITIES),
       workspace => isOn(workspace, { fresh: true })));
@@ -356,6 +365,8 @@ export const chat: ServerModule = {
         const data = event.data as { userId: string; removed?: boolean; state?: string };
         if (data.removed) await service.forget(event.workspace, data.userId, "membership");
         else if (data.state === "suspended") await provider.revoke(event.workspace, data.userId);
+        // The agents they appointed to spaces stop acting there (AGH-004).
+        if (data.removed || data.state === "suspended") await spaceAgent.appointerLeft(event.workspace, data.userId, event.id);
       },
     });
     let retention: NodeJS.Timeout | undefined;

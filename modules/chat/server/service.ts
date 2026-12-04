@@ -16,7 +16,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
-import { displayMentions, draftMentions, nameSpaceAgent, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
+import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -68,6 +68,8 @@ export interface ChatDeps {
     shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>>;
     availability(context: ExecutionContext): Promise<false | Availability>;
     named(workspace: string, conversation: string): Promise<{ id: string; name: string } | undefined>;
+    /** The names of the agents among these ids that the space has had, its agent now and the organization's after it stopped, for mentions already written. */
+    mentionNames(workspace: string, conversation: string, ids: string[]): Promise<Map<string, string>>;
   };
   now?: () => number;
 }
@@ -185,9 +187,15 @@ export function createChat(deps: ChatDeps) {
     return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(people.has(message.app.requester) && { of: people.get(message.app.requester)!.name }) }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
-  /** The names mentions are drawn with: the directory's and the connectors', and the space's own agent's (CA1). */
+  /**
+   * The names mentions are drawn with: the directory's and the connectors', and the space's own agent's (CA1), now
+   * or one it had, so that a mention of the organization's agent keeps its name after the agent stopped there.
+   */
   async function referenceNames(context: ExecutionContext, mentions: Mention[], registry: CapabilityRegistry | undefined, connectors: Mentionable | undefined, conversation: StoredConversation) {
-    return directoryNames(context, mentions, registry, connectors, false, await nameSpaceAgent(mentions, () => deps.spaceAgents?.named(context.workspace, conversation.id) ?? Promise.resolve(undefined)));
+    const agents = [...new Set(mentions.flatMap(({ ref }) => ref.kind === "agent" ? [ref.id] : []))];
+    const known = new Map<string, string>();
+    if (agents.length && deps.spaceAgents) for (const [id, name] of await deps.spaceAgents.mentionNames(context.workspace, conversation.id, agents)) known.set(`agent:${id}`, name);
+    return directoryNames(context, mentions, registry, connectors, false, known);
   }
 
   /** The reader's current organization role, including while a provider response is outstanding. */
@@ -378,7 +386,8 @@ export function createChat(deps: ChatDeps) {
     const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
     const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
     // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
-    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
+    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const [feedback, resolutions] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],
       Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),

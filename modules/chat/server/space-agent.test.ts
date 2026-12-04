@@ -160,9 +160,17 @@ test("only a manager appoints or changes the mode; an encrypted space is refused
   assert.equal((await refusal(world.call("chat.agent.appoint", { conversation: space.id }, as("lee")))).code, "not_found");
   // No agent appoints itself, changes its duties or turns managed mode on, whoever its person is (AGH-013).
   const asAgent: ExecutionContext = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "agent-ada", name: "Mochi" } } };
+  // Nor does an app acting for a manager, by whatever grant she gave it: these are her own acts, in person. Asked of
+  // Chat's capabilities themselves, past the pipeline's check of the app's grant, which the API test passes with one.
+  const asApp = { ...as("ada"), delegation: { client: "app-helper", name: "Helper", grant: "g-helper" } } as ExecutionContext;
+  const run = (id: string, input: object, context: ExecutionContext) => world.agents!.capabilities.find((entry) => entry.definition.id === id)!.run(input as never, context);
   for (const [id, input] of [["chat.agent.appoint", {}], ["chat.agent.mode.set", { mode: "managed" }], ["chat.agent.update", { revision: 1, duties: [] }], ["chat.agent.stop", {}]] as const) {
     assert.equal((await refusal(world.call(id, { conversation: space.id, ...input }, asAgent))).code, "forbidden", id);
+    const app = await refusal(Promise.resolve(run(id, { conversation: space.id, ...input }, asApp)));
+    assert.deepEqual([app.code, /An app acting for a person/.test(app.message)], ["forbidden", true], `${id}: ${app.message}`);
   }
+  assert.equal((await run("chat.agent.get", { conversation: space.id }, asApp) as Read).offers, undefined, "an app is offered nothing to appoint");
+  assert.ok((await world.read()).agent, "the app stopped nothing");
 
   // An encrypted space: disabled with the reason, for its manager too.
   const secret = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Secret", people: ["grace"] }, as("ada"));
@@ -325,7 +333,7 @@ test("a source's name is given only to a reader who may open it, and how many ca
   assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 2, duties: [] }, as("grace")))).code, "conflict");
 });
 
-test("an appointment lasts 90 days unless its appointer renews it, and until revoked only where the organization allows (AGH-003)", async () => {
+test("an appointment lasts 90 days unless its appointer renews it, within the organization's rule for grants (AGH-003, AGP-032)", async () => {
   let clock = 1_000_000;
   const world = await sales({ now: () => clock });
   const { space } = world;
@@ -336,11 +344,94 @@ test("an appointment lasts 90 days unless its appointer renews it, and until rev
   // Another manager changes what the agent does and does not renew what she did not appoint.
   assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 1, duration: "P30D" }, as("grace")))).code, "forbidden");
   clock += 86_400_000;
+  // A renewal counts from the day it is made, as Identity's keeper counts it.
   const renewed = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 1, duration: "P30D" }, as("ada"));
   assert.deepEqual([renewed.delegation.expiresAt, renewed.agent.expiresAt], [clock + 30 * 86_400_000, clock + 30 * 86_400_000]);
-  world.settingsValues["chat.agents.untilRevoked"] = true;
-  const open = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 2, duration: "until_revoked" }, as("ada"));
+  // It lasts at most the organization's longest grant, counted from the renewal too.
+  world.settingsValues["identity.grantMaximum"] = "P30D";
+  clock += 10 * 86_400_000;
+  const capped = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 2, duration: "P90D" }, as("ada"));
+  assert.deepEqual([capped.delegation.expiresAt, capped.agent.expiresAt], [clock + 30 * 86_400_000, clock + 30 * 86_400_000]);
+  // Until revoked is Identity's to allow: Chat keeps no rule of its own.
+  assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 3, duration: "until_revoked" }, as("ada")))).code, "forbidden");
+  world.settingsValues["identity.grantUntilRevoked"] = true;
+  const open = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 3, duration: "until_revoked" }, as("ada"));
   assert.deepEqual([open.delegation.expiresAt, open.agent.expiresAt], [undefined, undefined]);
+});
+
+test("a manager who replaces their agent with another is answered, however late the keeper tells of the end, and nothing is left unrecorded (AGH-025)", async () => {
+  const given = new Set<string>();
+  const serviceAccounts = { async of(id: string) { return id === "svc-helper" ? { id, workspace: "acme", name: "Helper", active: true } : undefined; }, people: async () => [] } as ServiceAccounts;
+  // The memory store's transactions take turns, but an end the keeper tells at once settles before the caller's own
+  // transaction begins: told later, as another machine hears of it, the caller's transaction finds the old record.
+  const world = await sales({ serviceAccounts, given: async (_workspace, conversation, account) => given.has(`${conversation}/${account}`), endsLater: true });
+  const { space } = world;
+  const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  given.add(`${space.id}/svc-helper`);
+  const second = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
+  assert.deepEqual([second.agent.agent.id, world.delegations.get(first.delegation.id)?.ended], ["svc-helper", "replaced"]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Told once, whether Chat or the keeper's late end settled it.
+  assert.deepEqual((await world.notices()).map((notice) => [notice.change, notice.agent.id, notice.reason]),
+    [["appointed", "agent-ada", undefined], ["stopped", "agent-ada", "replaced"], ["appointed", "svc-helper", undefined]]);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["replaced"]);
+  assert.equal((await world.call<Answer>("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada"))).agent.mode, "managed");
+  assert.deepEqual(world.runs.cancelled.map((entry) => entry.delegation), [first.delegation.id]);
+
+  // Where the space cannot record the new appointment, the keeper does not keep it either.
+  const atomically = world.repository.atomically.bind(world.repository);
+  world.repository.atomically = (() => Promise.reject(new Error("The store is gone."))) as typeof atomically;
+  await assert.rejects(world.call("chat.agent.appoint", { conversation: space.id }, as("ada")), /The store is gone/);
+  world.repository.atomically = atomically;
+  const standing = world.delegations.all().filter((delegation) => delegation.place.id === space.id && delegation.endedAt === undefined);
+  assert.deepEqual(standing.map((delegation) => delegation.agent.id), [], "the helper's was replaced by the keeper, and the one Chat could not record was ended");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await world.read()).agent, undefined, "the helper's end, told late, brings the space in line");
+});
+
+test("an end Chat failed to record is tried again, and one it never recorded is recorded at the agent's next use (AGH-004)", async () => {
+  const world = await sales();
+  const { space } = world;
+  const atomically = world.repository.atomically.bind(world.repository);
+  const failing = (times: number) => {
+    let left = times;
+    world.repository.atomically = ((organization, change) => left-- > 0 ? Promise.reject(new Error("The store is busy.")) : atomically(organization, change)) as typeof atomically;
+  };
+  // Told of an end while the store fails once, Chat records it at its next try.
+  const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  failing(1);
+  world.delegations.finish(first.delegation.id, "expired");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  world.repository.atomically = atomically;
+  assert.equal((await world.read()).agent, undefined);
+  assert.deepEqual((await world.notices()).map((notice) => [notice.change, notice.reason]), [["appointed", undefined], ["stopped", "expired"]]);
+
+  // Every try failing, the space still names the agent; the next act on it records the end the keeper keeps, once.
+  const second = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  failing(10);
+  world.delegations.finish(second.delegation.id, "agent_paused");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  world.repository.atomically = atomically;
+  assert.equal((await world.read()).agent?.agent.id, "agent-ada");
+  assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
+  assert.equal((await world.read()).agent, undefined);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["expired", "agent_paused"]);
+  // With the space in line, its manager appoints anew.
+  assert.equal((await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"))).agent.agent.id, "agent-ada");
+});
+
+test("a manager who is suspended or leaves the organization stops the agents they appointed in every space (AGH-004)", async () => {
+  const world = await sales();
+  const { space } = world;
+  const other = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Support", people: ["grace"] }, as("ada"));
+  const appointed = await Promise.all([space.id, other.id].map((conversation) => world.call<Answer>("chat.agent.appoint", { conversation }, as("ada"))));
+  await world.agents!.appointerLeft("acme", "ada", "event-suspended");
+  assert.deepEqual(appointed.map(({ delegation }) => world.delegations.get(delegation.id)?.ended), ["appointer_left", "appointer_left"]);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { conversation: string; reason: string }).reason), ["appointer_left", "appointer_left"]);
+  assert.equal((await world.read("grace")).agent, undefined);
+  // Asking again ends nothing twice.
+  await world.agents!.appointerLeft("acme", "ada");
+  assert.equal(world.of("chat.agent.stopped").length, 2);
 });
 
 test("a post is the agent's only in the run of its appointment; anything else is not woken or not covered (AGH-001, AGH-013, AGH-027)", async () => {
@@ -417,7 +508,12 @@ test("the organization's agent is appointed only in a space its administrators g
   assert.equal(world.agentNotices.length, 0);
   // Appointed again, the organization's agent stops when its administrators take the space back.
   const back = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
+  const asked = await world.call<ChatMessage>("chat.message.send", { conversation: space.id, text: "@Helper what changed?",
+    mentions: [{ ref: { kind: "agent", id: "svc-helper", resource: { workspace: "acme", type: "chat.conversation", id: space.id } }, start: 0, length: 7 }] }, as("grace"));
   await world.agents!.withdrawn("acme", space.id, "svc-helper");
   assert.equal(world.delegations.get(back.delegation.id)?.ended, "removed");
   assert.equal((await world.view()).agent, undefined);
+  // A mention written while it was the space's agent keeps its name, though the directory does not hold the organization's agent.
+  const kept = (await world.call<Page>("chat.message.list", { conversation: space.id }, as("bob"))).messages.find((message) => message.id === asked.id);
+  assert.equal(kept?.text, "@Helper what changed?");
 });

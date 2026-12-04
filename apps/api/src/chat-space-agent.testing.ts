@@ -45,7 +45,8 @@ export function spaceAgentFixture(options: {
   /** Holds people's agents to a rule that lets them change files in Drive, as Copilot's rules do, for a server without Copilot (CA5's decision log). */
   agentsChangeFiles?: boolean;
 } = {}) {
-  const delegations = standInDelegations();
+  // Ends are told after the call that made them, as on a machine other than the one that ended them.
+  const delegations = standInDelegations({ later: true });
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {

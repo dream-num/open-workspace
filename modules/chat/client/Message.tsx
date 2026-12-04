@@ -33,10 +33,11 @@ export function Avatar({ person, size = 32, state }: { person: ChatPerson & { ki
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
   const t = useT();
-  // A person's agent says that it is one and whose it is wherever it writes (WSA-031, AGH-210): the "AI" mark and its person.
-  if (author.kind === "app" && author.personalAgent && author.of) {
+  // A person's agent says that it is one wherever it writes (WSA-031, AGH-210): the "AI" mark always, and whose it is
+  // where its person is still known to the reader; a past message of one who left keeps the mark.
+  if (author.kind === "app" && author.personalAgent) {
     return <>{author.name}<span className="ch-app-label ch-agent-mark" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
-      <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span></>;
+      {author.of && <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span>}</>;
   }
   return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label">{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
 }

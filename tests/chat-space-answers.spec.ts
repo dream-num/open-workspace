@@ -99,6 +99,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(faq).toContainText("Proposed");
       await faq.getByRole("button", { name: "Accept" }).click();
       await expect(faq).not.toContainText("Proposed");
+      // A manager edits its words on the page (AGH-214).
+      await faq.getByRole("button", { name: "Edit" }).click();
+      await faq.getByLabel("Answer").fill("Refunds are accepted within 30 days of purchase.");
+      await faq.getByRole("button", { name: "Save" }).click();
+      await expect(faq).toContainText("Refunds are accepted within 30 days of purchase.");
+      await expect(faq.getByLabel("Answer")).toHaveCount(0);
       await test.info().attach(`space-faq-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });
     } finally {
       await bob.close();

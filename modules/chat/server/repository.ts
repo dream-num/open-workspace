@@ -240,6 +240,11 @@ export interface ChatRepository {
   feedback(workspace: string, messages: string[]): Promise<AnswerFeedback[]>;
   /** One verdict per person and message: a later one replaces theirs. */
   putFeedback(entry: AnswerFeedback): Promise<void>;
+  /**
+   * Forgets what was kept of these messages of a conversation, or of all of it: a thread's resolution and frequent
+   * questions with its root, what was said of an answer with the answer. Answers the frequent questions it removed.
+   */
+  forgetAnswerRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<string[]>;
   /** What the space keeps about its agent, whether one is appointed now or not. */
   spaceAgent(workspace: string, conversation: string): Promise<StoredSpaceAgent | undefined>;
   /** The same for several conversations at once, for a list of them; those that keep nothing are left out. */
@@ -256,6 +261,8 @@ export interface ChatRepository {
   unprompted(workspace: string, conversation: string, since: number): Promise<UnpromptedMessage[]>;
   /** Forgets the unprompted messages before a time: the limits look back a day at most. Answers how many. */
   forgetUnprompted(workspace: string, before: number): Promise<number>;
+  /** Gives back the place a wake reserved for this asked message, where its run posted nothing. */
+  releaseUnprompted(workspace: string, message: string): Promise<void>;
 
   incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;
@@ -307,6 +314,8 @@ export interface ChatRepository {
   messageByEvent(workspace: string, eventId: string): Promise<StoredMessage | undefined>;
   /** A provider event or its logical message ID has already been projected in this workspace. */
   hasMessage(workspace: string, id: string, eventId: string): Promise<boolean>;
+  /** These messages of the organization that exist, by id, in one read: for a check of many at once. */
+  messagesById(workspace: string, ids: string[]): Promise<StoredMessage[]>;
   /** The messages these events wrote or last edited. */
   messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
   editState(workspace: string, id: string): Promise<EditState | undefined>;

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { turnOnWithDefaults } from "./support/features";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
-import { saved } from "./support/workspace";
+import { downloadSnapshot, menu, saved } from "./support/workspace";
 
 /*
  * A presentation from instructions in Slides' panel (BP19; GEN-001, GEN-002, GEN-015): the plan a person reviews,
@@ -92,9 +92,20 @@ test("GEN-AT-02 and GEN-AT-03: a Slides author plans a presentation from instruc
     const approve = form.getByRole("button", { name: "Approve" });
     await info.attach("desktop-controls", { body: JSON.stringify({ panel: await side.boundingBox(), approve: await approve.boundingBox(), step: await steps.first().boundingBox() }), contentType: "application/json" });
 
-    // She renames a step and deletes one, then approves: four slides, in the plan's order, each with notes.
+    // She renames a step and deletes one.
     await form.getByLabel("Title of slide 2").fill("The repair, pier by pier");
     await form.getByRole("button", { name: "Delete slide 4" }).click();
+    await expect(steps).toHaveCount(4);
+    // A step without a title holds the approval back, and says why.
+    await form.getByLabel("Title of slide 3").fill("");
+    await expect(approve).toBeDisabled();
+    await expect(form.getByText("Give every slide of the plan a title to approve it.")).toBeVisible();
+    await form.getByLabel("Title of slide 3").fill("Safety checks");
+    // She goes on editing the presentation while the plan is shown: the plan stays as she left it, and is approved
+    // at the revision the presentation has once her change is saved.
+    await menu(page, "Slide", "New slide");
+    await saved(page);
+    await expect(form.getByLabel("Title of slide 2")).toHaveValue("The repair, pier by pier");
     await expect(steps).toHaveCount(4);
     await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ promptIncludes: "<plan>", text: JSON.stringify({ slides: [1, 2, 3, 4].map(number => ({
       body: ["Point A of slide " + number, "Point B of slide " + number], notes: number === 3 ? "" : "The presenter explains slide " + number + ".",
@@ -103,13 +114,18 @@ test("GEN-AT-02 and GEN-AT-03: a Slides author plans a presentation from instruc
     await expect(form.getByRole("status").filter({ hasText: "4 slides were added to this presentation, each with speaker notes" })).toBeVisible({ timeout: 60_000 });
     await info.attach("presentation-made", { body: await side.screenshot(), contentType: "image/png" });
     const made = (await read()).slides as { notes?: string; elements: { role?: string; text?: string }[] }[];
-    expect(made.map(slide => slide.elements.find(element => /title/i.test(element.role ?? ""))?.text)).toEqual(
+    // Her own new slide is where she put it, and the plan's slides follow at the end, in the plan's order.
+    expect(made).toHaveLength(6);
+    expect(made.map(slide => slide.elements.find(element => /title/i.test(element.role ?? ""))?.text).filter(Boolean)).toEqual(
       ["Agenda", "Why the bridge closed", "The repair, pier by pier", "Safety checks", "What happens next"]);
+    const added = made.slice(2);
     // Where the model wrote no notes, the plan's own points are what the presenter says.
-    expect(made.slice(1).map(slide => slide.notes)).toEqual([
+    expect(added.map(slide => slide.notes)).toEqual([
       "The presenter explains slide 1.", "The presenter explains slide 2.", "Safety checks. Load test passed on 12 June.", "The presenter explains slide 4.",
     ]);
-    expect(made[1].elements.find(element => element.role === "body")?.text).toBe("Point A of slide 1\nPoint B of slide 1");
+    expect(added[0].elements.find(element => element.role === "body")?.text).toBe("Point A of slide 1\nPoint B of slide 1");
+    // The open editor has the added slides, as the collaboration service gave them to it.
+    await expect.poll(async () => (await downloadSnapshot(page)).data.slideOrder.length, { timeout: 20_000 }).toBe(6);
     const writing = await chats();
     expect(writing).toHaveLength(2);
     expect(writing[1].messages.find(message => message.role === "user")!.content).toContain("The repair, pier by pier");

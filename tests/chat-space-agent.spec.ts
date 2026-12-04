@@ -1,0 +1,164 @@
+import { fork, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
+
+/*
+ * A space's agent as its members see it (CA1; requirements-agent-host, HAT-71 to HAT-74), on a computer and at a
+ * phone's width. The server is tests/support/chat-space-agent-server.ts: Chat on the Matrix stand-in, with stand-ins of
+ * the keeper of appointments and of the agent's run, whose agent answers a mention in its thread. What a program sees
+ * of the same scenarios is apps/api/src/chat-space-agent.test.ts.
+ */
+
+let origin: string, directory: string, child: ChildProcess, exited: Promise<unknown>;
+let sessions: Record<string, string>;
+const api = (name: string) => origin + "/workspace-api/capabilities/" + name;
+
+test.setTimeout(240_000);
+
+test.beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "workspace-space-agent-"));
+  child = fork(resolve("tests/support/chat-space-agent-server.ts"), [directory], { execArgv: ["--experimental-strip-types", "--no-warnings"] });
+  exited = once(child, "exit");
+  const [ready] = await Promise.race([once(child, "message"), exited.then(() => { throw new Error("The space agent's server exited before listening"); })]);
+  ({ origin, sessions } = ready as { origin: string; sessions: Record<string, string> });
+});
+test.afterEach(async () => {
+  if (child?.connected) child.send("stop");
+  await exited;
+  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
+
+async function command(input: object) {
+  const answer = once(child, "message");
+  child.send(input);
+  const [body] = await answer as [{ error?: string }];
+  expect(body.error).toBeUndefined();
+}
+async function call<T>(page: Page, name: string, data: object): Promise<T> {
+  const response = await page.request.post(api(name), { data, headers: { origin } });
+  if (!response.ok()) throw new Error(name + " " + response.status() + " " + (await response.json()).message);
+  return response.json();
+}
+const menu = (page: Page) => page.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true });
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`HAT-71 to HAT-74: a space's agent is appointed, shown, answers when mentioned and stops when its appointer leaves at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
+    const grace = await browser.newPage({ viewport });
+    try {
+      await page.setViewportSize(viewport);
+      for (const [reader, id] of [[page, "ada"], [grace, "grace"]] as const) {
+        await reader.context().addCookies([{ name: "ow_session", value: sessions[id], url: origin, httpOnly: true }]);
+      }
+      const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob", "gus"], allowsGuests: true });
+      const href = origin + "/#/chat/c/" + space.id;
+
+      // HAT-71. Ada, a manager of Sales, appoints her own agent from "Agent for this space".
+      await page.goto(href);
+      await expect(page.locator(".ch-conversation-head h1")).toHaveText("Sales");
+      await menu(page).click();
+      await page.getByRole("button", { name: "Agent for this space" }).click();
+      const appoint = page.getByRole("dialog", { name: "Agent for this space" });
+      await expect(appoint.getByText("This space has no agent.")).toBeVisible();
+      await expect(appoint.getByRole("radio", { name: "Mochi, your agent" })).toBeChecked();
+      // Duties no package built yet are shown, disabled, never as if they did something.
+      await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeDisabled();
+      await appoint.getByRole("button", { name: "Appoint" }).click();
+      await expect(appoint).toBeHidden();
+      // The header shows the agent, the "AI" mark, whose it is and its mode; a notice says who appointed it.
+      const entry = page.getByRole("button", { name: /^Mochi, this space’s agent\. Ada Lovelace’s agent\. When mentioned$/ });
+      await expect(entry).toBeVisible();
+      await expect(entry.locator(".ch-agent-mark")).toHaveText("AI");
+      if (viewport.width > 600) await expect(entry.locator(".ch-space-agent-mode")).toHaveText("When mentioned");
+      const notices = page.locator('[data-notice="agent"]');
+      await expect(notices.last()).toHaveText("Ada Lovelace appointed Mochi · Ada Lovelace’s agent to this space. It acts when a member mentions it.");
+      // The member list shows it first, apart from the people.
+      await menu(page).click();
+      await page.getByRole("button", { name: "View members" }).click();
+      const members = page.getByRole("dialog", { name: /^Members/ });
+      const listed = members.getByRole("list", { name: "This space’s agent" });
+      await expect(listed).toContainText("Mochi");
+      await expect(listed).toContainText("AI");
+      await expect(listed).toContainText("Ada Lovelace’s agent · When mentioned");
+      await members.getByRole("button", { name: "Done" }).click();
+      await info(page, viewport, "header");
+
+      // HAT-73. Grace, a member, sees the agent too and is told why she cannot change it.
+      await grace.goto(href);
+      const seen = grace.getByRole("button", { name: /^Mochi, this space’s agent/ });
+      await expect(seen).toBeVisible();
+      await seen.click();
+      const about = grace.getByRole("dialog", { name: "About this agent" });
+      await expect(about).toContainText("Ada Lovelace’s agent");
+      await expect(about).toContainText("When mentioned");
+      await expect(about.getByRole("switch", { name: /Managed mode/ })).toHaveCount(0);
+      await expect(about).toContainText("Only the space's managers can do this.");
+      await about.getByRole("button", { name: "Close" }).click();
+
+      // HAT-72. A question without a mention gets no reply; one that mentions the agent is answered in its thread.
+      const plain = await call<ChatMessage>(grace, "chat.message.send", { conversation: space.id, text: "What is the refund window?" });
+      const mention = { ref: { kind: "agent", id: "agent-ada", resource: { workspace: "default", type: "chat.conversation", id: space.id } }, start: 0, length: 6 };
+      const asked = await call<ChatMessage>(grace, "chat.message.send", { conversation: space.id, text: "@Mochi what is the refund window?", mentions: [mention] });
+      await page.goto(`${href}/t/${asked.id}`);
+      const thread = page.locator(".ch-thread");
+      await expect(thread.getByText("The refund window is 30 days (asked by grace).")).toBeVisible({ timeout: 30_000 });
+      const author = thread.locator(".ch-message").filter({ hasText: "The refund window is 30 days" }).locator(".ch-name");
+      await expect(author).toContainText("Mochi");
+      await expect(author.locator(".ch-agent-mark")).toHaveText("AI");
+      await expect(author).toContainText("Ada Lovelace’s agent");
+      expect((await call<{ messages: ChatMessage[] }>(page, "chat.message.list", { conversation: space.id, thread: plain.id })).messages).toEqual([]);
+      await info(page, viewport, "reply");
+
+      // Ada turns managed mode on: the space is told and the header says so.
+      await page.goto(href);
+      await page.getByRole("button", { name: /^Mochi, this space’s agent/ }).click();
+      const manage = page.getByRole("dialog", { name: "About this agent" });
+      await manage.getByRole("switch", { name: /Managed mode/ }).check();
+      await expect(manage.getByRole("switch", { name: /Managed mode/ })).toBeChecked();
+      await manage.getByRole("button", { name: "Close" }).click();
+      await expect(page.getByRole("button", { name: /^Mochi, this space’s agent\. Ada Lovelace’s agent\. Managed mode$/ })).toBeVisible();
+      await expect(notices.last()).toHaveText("Ada Lovelace turned managed mode on: Mochi · Ada Lovelace’s agent now also answers and does its duties without being mentioned.");
+
+      // HAT-73. An encrypted space says why it has no agent; a group conversation offers none.
+      const secret = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Secret", people: ["grace"] });
+      await command({ encrypt: secret.id });
+      await page.goto(origin + "/#/chat/c/" + secret.id);
+      await expect(page.locator(".ch-conversation-head h1")).toHaveText("Secret");
+      await menu(page).click();
+      const sealed = page.getByRole("button", { name: "Agent for this space" });
+      await expect(sealed).toBeDisabled();
+      await expect(sealed).toHaveAttribute("title", "An encrypted space has no agent: the workspace cannot read what is written here for one.");
+      await page.keyboard.press("Escape");
+      const group = await call<ConversationView>(page, "chat.conversation.create", { kind: "group", people: ["grace", "bob"] });
+      await page.goto(origin + "/#/chat/c/" + group.id);
+      await menu(page).click();
+      await expect(page.getByRole("button", { name: "View members" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Agent for this space" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // HAT-74. Ada leaves the organization: the agent stops and the space is told; Grace, a manager now, may appoint hers.
+      await call(page, "chat.member.update", { conversation: space.id, user: "grace", role: "manager" });
+      await command({ leave: "ada" });
+      await grace.goto(href);
+      await expect(grace.locator('[data-notice="agent"]').last()).toHaveText(/^Mochi.* no longer acts in this space: whoever appointed it left or is no longer a manager\.$/, { timeout: 30_000 });
+      await expect(grace.getByRole("button", { name: /^Mochi, this space’s agent/ })).toHaveCount(0);
+      await menu(grace).click();
+      await grace.getByRole("button", { name: "Agent for this space" }).click();
+      const next = grace.getByRole("dialog", { name: "Agent for this space" });
+      await expect(next.getByRole("radio", { name: "Pico, your agent" })).toBeChecked();
+      await next.getByRole("button", { name: "Appoint" }).click();
+      await expect(grace.getByRole("button", { name: /^Pico, this space’s agent\. Grace Hopper’s agent\. When mentioned$/ })).toBeVisible();
+      await info(grace, viewport, "next");
+    } finally {
+      await grace.close();
+    }
+  });
+}
+
+/** A picture of what was checked, kept with the report for the reviewer who compares it with Google Chat. */
+async function info(page: Page, viewport: { width: number }, name: string) {
+  await test.info().attach(`space-agent-${name}-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });
+}

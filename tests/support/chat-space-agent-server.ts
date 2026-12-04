@@ -1,0 +1,90 @@
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
+import { spaceAgentFixture } from "../../apps/api/src/chat-space-agent.testing.ts";
+import { compose, installed } from "../../apps/api/src/server.ts";
+import { CHAT_REPOSITORY } from "../../modules/chat/server/repository.ts";
+import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
+import { ORGANIZATION_REPOSITORY } from "../../modules/organization/server/repository.ts";
+import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
+import { readConfig } from "../../platform/server-core/src/config.ts";
+import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
+import { createHomeserver } from "./matrix-homeserver.mjs";
+
+/*
+ * The server tests/chat-space-agent.spec.ts runs against (CA1): the workspace with Chat on the Matrix stand-in, its
+ * people signed in, Ada's and Grace's Workspace Agents, and the module made for the tests that provides the keeper of
+ * appointments and the agent's run as the chat module's stand-ins (apps/api/src/chat-space-agent.testing.ts). The
+ * stand-in agent answers a mention in its thread. The spec asks it, by messages, for what only the server can do.
+ */
+
+const sessions: Record<string, string> = {};
+let chat!: ReturnType<typeof seeded>;
+const people = [["ada", "Ada Lovelace", "member"], ["grace", "Grace Hopper", "member"], ["bob", "Bob Kahn", "member"], ["gus", "Gus Guest", "guest"], ["owner", "Olive Owner", "owner"]] as const;
+function seeded(services: Parameters<ServerModule["start"]>[1]) {
+  return { chat: services.get(CHAT_REPOSITORY), organization: services.get(ORGANIZATION_REPOSITORY) };
+}
+const seed: ServerModule = {
+  manifest: { id: "spaceagentseed", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [ACCOUNTS_REPOSITORY, ORGANIZATION_REPOSITORY, CHAT_REPOSITORY] },
+  async start(_host, services) {
+    const now = Date.now();
+    const accounts = services.get(ACCOUNTS_REPOSITORY);
+    for (const [id, name, role] of people) {
+      const email = id + "@example.test";
+      await accounts.putUser({ id, name, email }, now, true);
+      await services.get(ORGANIZATION_REPOSITORY).putMember("default", id, role, "active", "test", now);
+      sessions[id] = randomUUID();
+      await accounts.putSession(createHash("sha256").update(sessions[id]).digest("hex"), id, now, now + 3_600_000);
+    }
+    for (const [person, name] of [["ada", "Mochi"], ["grace", "Pico"]] as const) {
+      await accounts.putAgentAccount({ workspace: "default", id: "agent-" + person, person, name, createdAt: now, updatedAt: now });
+    }
+    chat = seeded(services);
+    return {};
+  },
+};
+
+const fixture = spaceAgentFixture();
+// The stand-in agent answers in the thread of the message that mentioned it.
+fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
+
+const key = randomUUID();
+const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+const matrixPort = await matrix.listen(0);
+const probe = createServer().listen(0, "127.0.0.1");
+await once(probe, "listening");
+const port = (probe.address() as AddressInfo).port;
+await new Promise<void>((done) => probe.close(() => done()));
+const origin = "http://127.0.0.1:" + port;
+const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_TEST_DATABASE_URL ?? process.env.WORKSPACE_DATABASE_URL) : undefined;
+const config = readConfig({
+  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: postgres ? "postgres" : "sqlite",
+  WORKSPACE_DATABASE_URL: await postgres?.database(), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist",
+  WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+  WORKSPACE_MODULES: "files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed",
+  WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+});
+const server = await compose(config, [...installed, fixture.module, seed]);
+await server.app.listen({ port, host: "127.0.0.1" });
+process.send!({ origin, sessions });
+
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string }) => {
+  try {
+    if (command === "stop") {
+      await server.close();
+      await postgres?.stop();
+      await matrix.close();
+      process.disconnect();
+    } else if ("encrypt" in command) {
+      // Encrypted conversations are not made by Chat yet (its README, "Later"): the store is told, as the server tests do.
+      const stored = await chat.chat.conversation("default", command.encrypt);
+      await chat.chat.putConversation({ ...stored!, encrypted: true });
+      process.send!({ ok: true });
+    } else if ("leave" in command) {
+      // Someone leaves the organization, as its owner removes them.
+      const reply = await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/organization.member.remove",
+        headers: { host: new URL(origin).host, cookie: "ow_session=" + sessions.owner, origin }, payload: { userId: command.leave } });
+      process.send!(reply.statusCode === 200 ? { ok: true } : { error: reply.body });
+    }
+  } catch (error) { process.send!({ error: error instanceof Error ? error.message : "Fixture command failed" }); }
+});

@@ -362,6 +362,13 @@ test("a phone joins with its camera, turns to the other one, is turned, and come
     expect(snapshot.participants.map((person) => [person.user.name, person.endpoints.length]).sort()).toEqual([["Ada Lovelace", 1], ["Hedy Lamarr", 1]]);
     expect(snapshot.participants.find((person) => person.user.name === "Hedy Lamarr")!.endpoints[0].id).toBe(before.endpoint);
 
+    // Every call control fits inside the 390px phone viewport without horizontal overflow.
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    for (const button of await phone.locator(".mc-controls button").all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
     await control(phone, "Leave call").click();
     await expect(phone.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect.poll(() => captures(phone).then((list) => list.map((entry) => entry.state))).toEqual(["ended", "ended", "ended"]);

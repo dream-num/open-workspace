@@ -65,6 +65,7 @@ test("one person reads captions with the speakers' names, the other sees none, a
   await hedy.getByRole("button", { name: "Turn on microphone" }).click();
   await hedy.getByRole("button", { name: "Join now" }).click();
   await live(hedy);
+  await expect(control(hedy, "Turn off microphone")).toBeEnabled();
   await visit(ada, `#/meet/${meeting.code}`);
   await ada.getByRole("button", { name: "Join now" }).click();
   await expect(ada.getByTestId("tile")).toHaveCount(2);

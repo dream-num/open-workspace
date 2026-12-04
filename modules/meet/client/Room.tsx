@@ -508,10 +508,10 @@ function GreenRoom({ meeting, phone, onJoin, noise }: {
   }, [micPreview.stream, cameraPreview.stream]);
   useEffect(() => { if (view.current) view.current.srcObject = cameraPreview.stream ?? null; }, [cameraPreview.stream, cameraState]);
 
-  // What is on and working in the preview is on in the call; a device that could not be opened here is not asked for again.
+  // What the person turned on in the lobby is on in the call, even if joining before the preview opened; a device that could not be opened or stopped here is not asked for again.
   const join = (event: FormEvent) => {
     event.preventDefault();
-    onJoin({ microphone: audio && !!micPreview.stream, camera: video && !!cameraPreview.stream },
+    onJoin({ microphone: audio && !micPreview.problem && micState !== "ended", camera: video && !cameraPreview.problem && cameraState !== "ended" },
       { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}), ...(speaker ? { speaker } : {}), ...(phone ? { facing } : {}) });
   };
   // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.

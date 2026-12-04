@@ -266,11 +266,12 @@
 .meet-phone .mc-presenting > .mc-tile { aspect-ratio: 16 / 9; flex: none; }
 .meet-phone .mc-strip { flex-direction: row; width: auto; overflow-x: auto; }
 .meet-phone .mc-strip > .mc-tile { width: 40%; }
-.meet-phone .mc-bar { grid-template-columns: 1fr; height: 88px; padding-bottom: env(safe-area-inset-bottom); }
-.meet-phone .mc-controls { justify-content: center; }
-.meet-phone .mc-button, .meet-phone .mc-round, .meet-phone .mc-leave { height: 48px; }
-.meet-phone .mc-button { width: 64px; border-radius: 24px; }
-.meet-phone .mc-round { width: 48px; }
+.meet-phone .mc-bar { grid-template-columns: minmax(0, 1fr); gap: 8px; height: auto; min-height: 88px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+.meet-phone .mc-controls { flex-wrap: wrap; justify-content: center; gap: 8px; min-width: 0; }
+.meet-phone .mc-button, .meet-phone .mc-round, .meet-phone .mc-leave { height: 44px; }
+.meet-phone .mc-button, .meet-phone .mc-round { width: 44px; border-radius: 22px; }
+.meet-phone .mc-leave { width: 56px; border-radius: 22px; }
+.meet-phone .mc-bar-end { flex-wrap: wrap; justify-content: center; gap: 4px 8px; min-width: 0; }
 .meet-phone .mc-panel { position: fixed; z-index: 40; inset: 0; width: auto; border-radius: 0; }
 .meet-phone .mc-menu { left: auto; right: 0; transform: none; }
 .meet-phone .mr { left: 8px; right: 8px; bottom: 8px; width: auto; }
@@ -353,7 +354,8 @@ audio.mr-player { background: transparent; }
   .mr-file .mr-replay > :not(.mr-replay-player, .mr-transcript) { grid-column: 1 / -1; }
 }
 
-.mc-agent { position: relative; }
+.mc-agent { position: relative; display: flex; align-items: center; gap: 12px; }
+.meet-phone .mc-agent { gap: 8px; }
 .mc-agent-status { position: absolute; z-index: 5; inset-block-end: calc(100% + 12px); inset-inline-start: 50%; transform: translateX(-50%); width: max-content; max-width: min(340px, 72vw); padding: 8px 12px; border-radius: 8px; background: #3c4043; color: #e8eaed; }
 .mc-agent-status span, .mc-agent-status a { display: block; }
 .mc-agent-status a, .mc-agent-disclosure { color: #a8c7fa; }

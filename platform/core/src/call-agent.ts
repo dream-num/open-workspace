@@ -112,6 +112,38 @@ export const CALL_AGENT_BOUNDS = {
  * Captions (AGH-112, AGH-113).
  */
 
+/** One piece of what was said on one microphone, translated for a specific listener while keeping the original text intact (AGH-195, AGH-197). */
+export interface CaptionTranslation {
+  /** Target BCP 47 language tag (for example `zh-CN`, `fr`). */
+  language: string;
+  /** Translated caption text for the listener. */
+  text: string;
+  /** Source language tag detected or reported for the original utterance, when known. */
+  from?: string;
+}
+
+/** Private synthesized speech of a translated caption delivered only to listeners who enabled spoken interpretation (AGH-196). */
+export interface SpokenInterpretation {
+  /** The final caption id this interpretation speaks. */
+  captionId: string;
+  /** The participant whose words are interpreted. */
+  participant: string;
+  /** Present when interpreting speech from a call's appointed agent (AGH-196). */
+  byAgent?: true;
+  /** Target BCP 47 language tag of the spoken interpretation. */
+  language: string;
+  /** The translated text spoken in the audio. */
+  text: string;
+  /** The original spoken words in their original language (AGH-197). */
+  originalText: string;
+  /** Base64-encoded audio bytes, delivered privately to the listener and never stored. */
+  audio: string;
+  /** Media type of `audio` (for example `audio/mpeg`, `audio/wav`, `audio/ogg`). */
+  mediaType: string;
+  /** Always true so every client marks the audio as machine interpretation (AGH-196, HAT-69). */
+  machineInterpretation: true;
+}
+
 /** One piece of what was said on one microphone. A later caption of the same `id` replaces the earlier one until one is final. */
 export interface Caption {
   /** Unique in the call, and the same for every text of one segment. */
@@ -126,6 +158,8 @@ export interface Caption {
   final: boolean;
   /** A language tag, where the engine says. */
   language?: string;
+  /** Present when translated for this listener: `text` and `language` always keep the original spoken words (AGH-195, AGH-197). */
+  translation?: CaptionTranslation;
   /** When the segment started and ended, in milliseconds since 1970 by the server's clock. */
   startAt: number;
   endAt?: number;
@@ -205,6 +239,8 @@ export type CallLiveMessage =
   | { type: "listening"; listening: ListeningState[] }
   /** Sent only to the endpoints of those who turned captions on. */
   | { type: "caption"; caption: Caption }
+  /** Sent only to the endpoints of listeners who turned private spoken interpretation on (AGH-196). */
+  | { type: "interpretation"; interpretation: SpokenInterpretation }
   | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock };
 
 /** Server to client: live messages of one call, in order. A client ignores a `type` it does not know. */
@@ -212,6 +248,32 @@ export interface SignalingLive { version: number; event: "live"; callId: string;
 
 const id = { type: "string", minLength: 1, maxLength: 64 } as const;
 const time = { type: "integer", minimum: 0 } as const;
+
+export const captionTranslationSchema = {
+  type: "object", required: ["language", "text"], additionalProperties: false,
+  properties: {
+    language: { type: "string", minLength: 2, maxLength: 35, description: "Target BCP 47 language tag of the translated text." },
+    text: { type: "string", maxLength: CAPTION_LIMITS.textLength, description: "Translated caption text for this listener." },
+    from: { type: "string", minLength: 2, maxLength: 35, description: "Source language tag detected or reported for the original utterance." },
+  },
+} as const satisfies JsonSchema;
+
+export const spokenInterpretationSchema = {
+  type: "object",
+  required: ["captionId", "participant", "language", "text", "originalText", "audio", "mediaType", "machineInterpretation"],
+  additionalProperties: false,
+  properties: {
+    captionId: { ...id, description: "The final caption id this interpretation speaks." },
+    participant: { ...id, description: "The participant whose words are interpreted." },
+    byAgent: { const: true, description: "Present when interpreting speech from a call's appointed agent." },
+    language: { type: "string", minLength: 2, maxLength: 35, description: "Target BCP 47 language tag of the spoken interpretation." },
+    text: { type: "string", maxLength: CAPTION_LIMITS.textLength, description: "Translated text synthesized into audio." },
+    originalText: { type: "string", maxLength: CAPTION_LIMITS.textLength, description: "Original spoken words in their original language." },
+    audio: { type: "string", minLength: 1, description: "Base64-encoded private audio bytes." },
+    mediaType: { type: "string", minLength: 3, maxLength: 100, description: "Media type of the synthesized audio." },
+    machineInterpretation: { const: true, description: "Always true so listeners know the audio is machine interpretation." },
+  },
+} as const satisfies JsonSchema;
 
 export const captionSchema = {
   type: "object", required: ["id", "participant", "text", "final", "startAt"], additionalProperties: false,
@@ -222,6 +284,7 @@ export const captionSchema = {
     position: { type: "integer", minimum: 1, description: "The position of a final caption in the call: what meet.captions.list is paged by." },
     text: { type: "string", maxLength: CAPTION_LIMITS.textLength }, final: { type: "boolean" },
     language: { type: "string", minLength: 2, maxLength: 35, description: "A language tag, where the engine says." },
+    translation: captionTranslationSchema,
     startAt: { ...time, description: "When the segment started, in milliseconds since 1970." }, endAt: time,
   },
 } as const satisfies JsonSchema;
@@ -240,6 +303,7 @@ export const callLiveMessageSchema = {
   oneOf: [
     { type: "object", required: ["type", "listening"], additionalProperties: false, properties: { type: { const: "listening" }, listening: { type: "array", items: listeningStateSchema } } },
     { type: "object", required: ["type", "caption"], additionalProperties: false, properties: { type: { const: "caption" }, caption: captionSchema } },
+    { type: "object", required: ["type", "interpretation"], additionalProperties: false, properties: { type: { const: "interpretation" }, interpretation: spokenInterpretationSchema } },
     {
       type: "object", required: ["type", "participant", "state"], additionalProperties: false,
       properties: { type: { const: "agent.state" }, participant: id, state: { enum: [...agentStates] }, utterance: id, blocked: { enum: [...agentBlocks] } },

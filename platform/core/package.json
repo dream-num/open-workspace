@@ -79,6 +79,7 @@
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
     "./call-presentation": "./src/call-presentation.ts",
+    "./call-translation": "./src/call-translation.ts",
     "./space-agent": "./src/space-agent.ts",
     "./space-meeting": "./src/space-meeting.ts",
     "./space-todos": "./src/space-todos.ts",

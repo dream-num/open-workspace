@@ -325,3 +325,118 @@ test("late-starting AGENT_DELEGATIONS binds lazily, ends agent presentation on d
   service.close();
   assert.equal(unsubscribed, 1);
 });
+
+test("narrate concurrency and caller abort: superseding draft never clobbers replacement state, aborted signal skips say, and unasked agent passes AX2 sources (B3, B4)", async () => {
+  const h = harness();
+  const sayCalls: Array<Record<string, unknown>> = [];
+  let releaseDraft1: ((value: string | undefined) => void) | undefined;
+  let releaseSay2: (() => void) | undefined;
+  let draftCount = 0;
+
+  const collab: PresentationCollab = {
+    async ensureUnit() { return { revision: 1 }; },
+    async publishOperation() {},
+    async evictUnauthorized() {},
+    async readPages(_caller, fileId) {
+      return {
+        fileId,
+        name: "Q3 Deck",
+        kind: "slide",
+        pages: [
+          { id: "s1", number: 1, title: "Slide 1", text: "Body 1" },
+          { id: "s2", number: 2, title: "Slide 2", text: "Body 2", notes: "Speaker notes for slide 2." },
+        ],
+      };
+    },
+  };
+
+  const models = { async available() { return { state: "ready" as const }; } };
+  const audiences = {
+    async of() { return { revision: "rev-1", people: ["ada", "bob"] }; },
+    async readable(_audience: unknown, resources: ReadonlyArray<unknown>) {
+      return resources.map((resource) => ({ resource, readable: true }));
+    },
+  };
+  const callAnswers = {
+    async answer() { return { status: "unknown" as const, answer: "", citations: [], checked: [] }; },
+    async draftNarration(_req: unknown, signal?: AbortSignal) {
+      draftCount++;
+      if (draftCount === 1) {
+        // Resolve only after caller triggers `releaseDraft1` (simulating a slow LLM draft superseded by slide 2).
+        return await new Promise<string | undefined>((resolve) => {
+          releaseDraft1 = resolve;
+        });
+      }
+      // Second draft waits until caller aborts its signal.
+      return await new Promise<string | undefined>((resolve) => {
+        signal?.addEventListener("abort", () => resolve("late aborted draft"), { once: true });
+      });
+    },
+  };
+  const capabilities = {
+    async execute(id: string, input: Record<string, unknown>) {
+      if (id === "meet.agent.say") {
+        sayCalls.push(input);
+        if (input.text === "Speaker notes for slide 2.") {
+          await new Promise<void>((resolve) => { releaseSay2 = resolve; });
+        }
+        return { utterance: `utt-${sayCalls.length}`, playedMs: 250 };
+      }
+      throw new Error(`unexpected capability: ${id}`);
+    },
+  };
+
+  const service = createPresentationService({
+    calls: {
+      async get() { return h.call; },
+      async participant(c: ExecutionContext) { return h.participants.get(c.actor.agent?.id ?? c.actor.id); },
+    } as unknown as Calls,
+    documents: () => ({
+      async find() { return { id: "deck-1", name: "Q3 Deck", kind: "slide" as const, parentId: null, createdAt: 1, modifiedAt: 1 }; },
+    }) as unknown as Documents,
+    collab: () => collab,
+    agents: () => ({ ...h.agents, speakingAvailable: async () => ({ state: "ready" as const }) }) as never,
+    models: () => models as never,
+    audiences: () => audiences as never,
+    callAnswers: () => callAnswers as never,
+    capabilities: () => capabilities as never,
+    inForce: h.inForce,
+  });
+
+  // Agent starts presenting unasked (`hostAuthorized === false`).
+  const agentCtx = h.ctx("ada", { id: "agent-ada", name: "Mochi" });
+  await service.start(agentCtx, { call: "call-1", file: "deck-1" });
+
+  // (B4a) Start slide 1 narration (enters pending draftNarration), then immediately supersede with slide 2 narration.
+  const firstRun = service.narrate(agentCtx, { call: "call-1", pageNumber: 1 });
+  while (!releaseDraft1) await new Promise((r) => setTimeout(r, 5));
+
+  const secondRun = service.narrate(agentCtx, { call: "call-1", pageNumber: 2 });
+  while (!releaseSay2) await new Promise((r) => setTimeout(r, 5));
+
+  // While slide 2 is actively speaking, slide 1's cancelled draft resolves -> MUST NOT clobber slide 2's active: true state!
+  releaseDraft1("Stale slide 1 draft");
+  const firstRes = await firstRun;
+  assert.equal(firstRes.narration.active, false);
+  const liveDuringSlide2 = service.port.get("ws-1", "call-1");
+  assert.equal(liveDuringSlide2?.narration?.active, true, "cancelled draft must not clobber superseding active narration");
+  assert.equal(liveDuringSlide2?.narration?.pageNumber, 2);
+
+  // Release slide 2 and verify ONLY slide 2 called meet.agent.say, AND (B3) passed `sources` for AX2 re-check!
+  releaseSay2();
+  const secondRes = await secondRun;
+  assert.equal(secondRes.narration.ended, "completed");
+  assert.equal(sayCalls.length, 1, "superseded draft never called meet.agent.say");
+  assert.deepEqual(sayCalls[0].sources, [{ workspace: "ws-1", type: "drive.file", id: "deck-1" }], "unasked agent narration passes file in sources for AX2 pre-TTS & in-stream re-check");
+
+  // (B4b) Aborting caller signal during draftNarration yields cleanly without calling meet.agent.say.
+  const callerAbort = new AbortController();
+  const abortedRun = service.narrate(agentCtx, { call: "call-1", pageNumber: 1 }, callerAbort.signal);
+  await new Promise((r) => setTimeout(r, 10));
+  callerAbort.abort("caller-cancelled");
+  const abortedRes = await abortedRun;
+  assert.equal(abortedRes.narration.active, false);
+  assert.equal(abortedRes.interrupted, "stopped");
+  assert.equal(sayCalls.length, 1, "caller-aborted draft never called meet.agent.say");
+  assert.equal(service.port.get("ws-1", "call-1")?.narration?.active, false);
+});

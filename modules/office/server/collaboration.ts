@@ -634,6 +634,9 @@ export function setUpCollaboration(options: CollaborationOptions) {
     },
     async readPages(caller, fileId) {
       const file = await fileFor(caller, fileId);
+      if (file.protected) {
+        throw new WorkspaceError("forbidden", "Protected files cannot be read by an AI agent for spoken narration.");
+      }
       if (!isPresentableKind(file.kind)) return undefined;
       const { snapshot, kind } = await collaboration.read(caller, fileId);
       if (!isPresentableKind(kind)) return undefined;

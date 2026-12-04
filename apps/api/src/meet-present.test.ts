@@ -586,6 +586,33 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(ws.voice.spoken()[spokenBeforeEnd].cleared, true, "meet.present.stop cleared active narration");
     assert.equal((await ws.app.call("GET", `/workspace-api/files/${deckId}`, undefined, ws.who.bob)).status, 404);
     assert.equal((await ws.app.call("GET", `/workspace-api/files/${deckId}`, undefined, ws.who.gus)).status, 404);
+
+    // 9. EN2 protected file refusal (B2): even when triggered by the host from an approved browser,
+    // `PRESENTATION_COLLAB.readPages` refuses before reading snapshot content and makes zero TTS calls.
+    const vaultRes = await ws.app.call("POST", "/workspace-api/files", { kind: "folder", name: "Protected Vault", parentId: null }, ws.who.ada);
+    assert.equal(vaultRes.status, 201, JSON.stringify(vaultRes.body));
+    const vaultId = vaultRes.body.id as string;
+    const lockedDeckRes = await ws.app.call("POST", "/workspace-api/files", { kind: "slide", name: "Board Secrets", parentId: vaultId }, ws.who.ada);
+    assert.equal(lockedDeckRes.status, 201, JSON.stringify(lockedDeckRes.body));
+    const lockedDeckId = lockedDeckRes.body.id as string;
+    await ws.as("ada")("office.slide.add", {
+      id: lockedDeckId,
+      slides: [{ title: "Confidential", body: "Top secret figures", notes: "Confidential speaker notes." }],
+    });
+    assert.equal((await ws.as("ada")("meet.present.start", { call, file: lockedDeckId })).status, 200);
+    const protectedRes = await ws.as("ada")("authorization.protection.set", {
+      resource: { type: "drive.file", id: vaultId },
+      reverifyHours: 1,
+      approvers: "administrators",
+    });
+    assert.equal(protectedRes.status, 200, JSON.stringify(protectedRes.body));
+    const ttsBeforeProtected = (await speechRequests()).filter((req) => req.path === "/v1/audio/speech").length;
+    const narrateProtected = await ws.as("ada")("meet.present.narrate", { call });
+    assert.equal(narrateProtected.status, 403, JSON.stringify(narrateProtected.body));
+    assert.match(narrateProtected.body.message, /Protected files cannot be read by an AI agent for spoken narration/);
+    const ttsAfterProtected = (await speechRequests()).filter((req) => req.path === "/v1/audio/speech").length;
+    assert.equal(ttsAfterProtected, ttsBeforeProtected, "protected file never reached speech synthesis");
+    assert.equal((await ws.as("ada")("meet.present.stop", { call })).status, 200);
   });
 
   test(`${engine}: AGH-105 graceful degradation: meet.present.narrate refuses cleanly when speech is unconfigured/disabled without breaking visual presentation`, async (t) => {

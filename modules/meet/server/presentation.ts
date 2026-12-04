@@ -656,6 +656,13 @@ export function createPresentationService(options: PresentationServiceOptions) {
       delegationId: delegation.id,
       pageId: page.id,
     };
+    // Re-cancel any concurrent narration that entered while awaiting `publishOperation`, with NO `await` before assigning `activeRun`.
+    const superseded = entry.activeNarration;
+    if (superseded) {
+      superseded.endedReason = page.id !== superseded.pageId ? "slide_changed" : "stopped";
+      superseded.abort.abort(superseded.endedReason);
+      void options.agents?.()?.clear(entry.workspace, entry.call, superseded.delegationId).catch(() => undefined);
+    }
     entry.activeNarration = activeRun;
     const combinedSignal = signal ? AbortSignal.any([signal, narrationAbort.signal]) : narrationAbort.signal;
 
@@ -684,8 +691,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
         .slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
     }
 
-    // If cancelled while drafting (e.g. host held, presentation stopped, or slide changed), yield cleanly without speaking.
-    if (narrationAbort.signal.aborted || entry.activeNarration !== activeRun || byCall.get(callKey(context.workspace, input.call)) !== entry) {
+    // If cancelled while drafting (caller abort, host held, presentation stopped, slide changed, or superseded), yield cleanly without speaking.
+    if (combinedSignal.aborted || entry.activeNarration !== activeRun || byCall.get(callKey(context.workspace, input.call)) !== entry) {
+      if (entry.activeNarration === activeRun) entry.activeNarration = undefined;
       const reason = activeRun.endedReason ?? "stopped";
       const state: PresentationNarrationState = {
         active: false,
@@ -696,7 +704,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
         ended: reason,
         updatedAt: now(),
       };
-      if (byCall.get(callKey(context.workspace, input.call)) === entry) entry.narration = state;
+      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+        entry.narration = state;
+      }
       return { narration: state, interrupted: reason === "barge_in" ? "voice" : reason === "completed" ? "stopped" : reason };
     }
 
@@ -709,6 +719,24 @@ export function createPresentationService(options: PresentationServiceOptions) {
       updatedAt: now(),
     };
     await emitNarrationEvent(context, entry, entry.narration);
+
+    if (combinedSignal.aborted || entry.activeNarration !== activeRun || byCall.get(callKey(context.workspace, input.call)) !== entry) {
+      if (entry.activeNarration === activeRun) entry.activeNarration = undefined;
+      const reason = activeRun.endedReason ?? "stopped";
+      const state: PresentationNarrationState = {
+        active: false,
+        pageId: page.id,
+        pageNumber: page.number,
+        totalPages,
+        source,
+        ended: reason,
+        updatedAt: now(),
+      };
+      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+        entry.narration = state;
+      }
+      return { narration: state, interrupted: reason === "barge_in" ? "voice" : reason === "completed" ? "stopped" : reason };
+    }
 
     // Execute `meet.agent.say` through the capability pipeline under the AX1 appointment mark so delegation lists
     // (`free`/`ask`/`never`), speech synthesis, AI captions, barge-in, and `AUDIT_LOG` apply uniformly.
@@ -739,6 +767,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
         call: input.call,
         text,
         interrupt: true,
+        ...(!entry.hostAuthorized && !isAppointer
+          ? { sources: [{ workspace: context.workspace, type: "drive.file", id: entry.file.id }] }
+          : {}),
         ...(language ? { language } : {}),
       }, sayContext, combinedSignal) as { utterance: string; interrupted?: "voice" | "held" | "stopped" | "replaced" };
     } catch (error) {

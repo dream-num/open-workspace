@@ -179,6 +179,12 @@ test("a resolved thread is proposed as a frequent question, accepted, then cited
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("bob")).then(() => "allowed", (error) => error.code), "forbidden");
   await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("ada"));
   assert.deepEqual((await world.agentReplies(later.id, "grace"))[0].agentAnswer, {});
+  // The managers are told once per dispute, however many say it is wrong; marked wrong again after the correction, again.
+  const disputes = () => world.answerNotices.filter((notice) => notice.title.id === "chat.agentDisputed.title").length;
+  assert.equal(disputes(), 1);
+  await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "wrong" }, as("grace"));
+  await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "wrong" }, as("mei"));
+  assert.equal(disputes(), 2);
   // Someone added without the history, a manager among them, is not shown an entry from before it: its text is that history.
   await world.call("chat.member.add", { conversation: world.sales.id, people: ["lee"], history: { mode: "none" } }, as("ada"));
   await world.call("chat.member.update", { conversation: world.sales.id, user: "lee", role: "manager" }, as("ada"));

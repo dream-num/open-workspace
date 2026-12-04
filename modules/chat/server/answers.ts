@@ -433,8 +433,10 @@ export function spaceAnswers(deps: AnswerDeps) {
       await events?.publish(context, "chat.agent.disputed", { conversation: conversation.id, message: shown.id, disputed }, { subject: conversation.id });
       if (disputed) {
         const managers = await deps.agents.managers(workspace, conversation.id);
+        // One notice per answer until a manager marks it corrected: a later dispute after a correction is a new one.
+        const corrected = Math.max(0, ...(await repository.feedback(workspace, [shown.id])).filter((entry) => entry.verdict === "corrected").map((entry) => entry.at));
         if (managers.length) await deps.notifications?.notify(systemContext(workspace), {
-          recipients: managers, app: "chat", category: "agent", key: `chat-agent-disputed:${shown.id}:${after.agentAnswer?.mine ?? ""}:${now()}`, title: { id: "chat.agentDisputed.title" },
+          recipients: managers, app: "chat", category: "agent", key: `chat-agent-disputed:${shown.id}:${corrected}`, title: { id: "chat.agentDisputed.title" },
           body: { id: "chat.agentDisputed.body" }, link: `/#${conversationRoute(conversation.id, shown.thread ?? shown.id, shown.id)}`, resource: { type: CONVERSATION, id: conversation.id }, actor: context.actor.id,
         }).catch((error) => deps.log?.(error));
       }

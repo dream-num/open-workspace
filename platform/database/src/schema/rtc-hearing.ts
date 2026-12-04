@@ -1,4 +1,4 @@
-import type { CaptionReaderRecord, CaptionRecord, ListeningRecord } from "@open-workspace/rtc-server/repository";
+import type { CaptionReaderRecord, CaptionRecord, ListeningRecord, VoiceUtteranceRecord } from "@open-workspace/rtc-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -46,11 +46,36 @@ const captions = (big: string) => `
   );
 `;
 
+const utterances = (big: string) => `
+  CREATE TABLE rtc_voice_utterances (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    delegation_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    text TEXT,
+    language TEXT,
+    format TEXT NOT NULL,
+    sample_rate INTEGER,
+    audio_base64 TEXT,
+    interrupt INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    interrupted TEXT,
+    played_ms INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, call_id, id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX idx_rtc_voice_utterances_queued ON rtc_voice_utterances (workspace_id, call_id, state, created_at);
+`;
+
 export const rtcHearingMigrations: Migration[] = [
   { id: 332, name: "who reads a call's captions and which agents hear it", sqlite: hearers("INTEGER"), postgres: hearers("BIGINT") },
   { id: 333, name: "a call's final captions while it runs", sqlite: captions("INTEGER"), postgres: captions("BIGINT") },
+  { id: 334, name: "utterances handed to a call's voice holder", sqlite: utterances("INTEGER"), postgres: utterances("BIGINT") },
 ];
-export const rtcHearingTables = ["rtc_caption_readers", "rtc_listening", "rtc_captions"] as const;
+export const rtcHearingTables = ["rtc_caption_readers", "rtc_listening", "rtc_captions", "rtc_voice_utterances"] as const;
 
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
 
@@ -83,3 +108,23 @@ export const captionRow = (row: CaptionRow): CaptionRecord => {
     ...(Number(row.by_agent) === 1 ? { byAgent: true as const } : {}), ...(row.language !== null ? { language: row.language } : {}), ...(end !== undefined ? { endAt: end } : {}),
   };
 };
+
+export interface VoiceUtteranceRow {
+  workspace_id: string; call_id: string; id: string; delegation_id: string; participant_id: string; text: string | null; language: string | null;
+  format: string; sample_rate: number | null; audio_base64: string | null; interrupt: number; state: string; interrupted: string | null;
+  played_ms: number | string; created_at: number | string; updated_at: number | string;
+}
+export const voiceUtteranceColumns = "workspace_id, call_id, id, delegation_id, participant_id, text, language, format, sample_rate, audio_base64, interrupt, state, interrupted, played_ms, created_at, updated_at";
+export const voiceUtteranceUpdate = "audio_base64 = excluded.audio_base64, state = excluded.state, interrupted = excluded.interrupted, played_ms = excluded.played_ms, updated_at = excluded.updated_at";
+export const voiceUtteranceValues = (entry: VoiceUtteranceRecord) => [
+  entry.workspace, entry.call, entry.id, entry.delegation, entry.participant, entry.text ?? null, entry.language ?? null, entry.format, entry.sampleRate ?? null,
+  entry.audioBase64 ?? null, entry.interrupt ? 1 : 0, entry.state, entry.interrupted ?? null, entry.playedMs, entry.createdAt, entry.updatedAt,
+];
+export const voiceUtteranceRow = (row: VoiceUtteranceRow): VoiceUtteranceRecord => ({
+  workspace: row.workspace_id, call: row.call_id, id: row.id, delegation: row.delegation_id, participant: row.participant_id,
+  ...(row.text !== null ? { text: row.text } : {}), ...(row.language !== null ? { language: row.language } : {}),
+  format: row.format as VoiceUtteranceRecord["format"], ...(row.sample_rate !== null ? { sampleRate: Number(row.sample_rate) } : {}),
+  ...(row.audio_base64 !== null ? { audioBase64: row.audio_base64 } : {}), interrupt: Number(row.interrupt) === 1,
+  state: row.state as VoiceUtteranceRecord["state"], ...(row.interrupted !== null ? { interrupted: row.interrupted as VoiceUtteranceRecord["interrupted"] } : {}),
+  playedMs: Number(row.played_ms), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});

@@ -1,4 +1,5 @@
 import type { Caption } from "@open-workspace/core/call-agent";
+import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 
 /*
  * What RTC keeps of a call's hearing (MA2; docs/design/agent-host.md, section 7): who reads captions, which agents
@@ -38,6 +39,31 @@ export interface CaptionRecord extends Caption {
   final: true;
 }
 
+/**
+ * An utterance handed to the holder of a call's voice session (MA3, migration 334): written when an utterance is
+ * asked for on a machine that does not hold the session (or tracked while playing), cleared of audio bytes as soon as
+ * the holder claims it, and deleted when the call ends. Audio is never kept after playing (AGH-114).
+ */
+export interface VoiceUtteranceRecord {
+  workspace: string;
+  call: string;
+  id: string;
+  delegation: string;
+  participant: string;
+  text?: string;
+  language?: string;
+  format: VoiceFormat;
+  sampleRate?: number;
+  /** Temporary base64 audio for cross-machine handoff only; cleared to `undefined` immediately when claimed. */
+  audioBase64?: string;
+  interrupt: boolean;
+  state: "queued" | "playing" | "done" | "interrupted" | "cancelled";
+  interrupted?: "voice" | "held" | "stopped" | "replaced";
+  playedMs: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface RtcHearingRepository {
   captionReaders(workspace: string, call: string): Promise<CaptionReaderRecord[]>;
   putCaptionReader(reader: CaptionReaderRecord): Promise<void>;
@@ -55,7 +81,13 @@ export interface RtcHearingRepository {
   lastCaptionPosition(workspace: string, call: string): Promise<number>;
   /** Keeps a final caption at its position. Inside a transaction that read the last position. */
   putCaption(caption: CaptionRecord): Promise<void>;
-  /** Forgets a call's captions, its readers and its listening: the call is over. */
+
+  /** Utterances handed to the voice session's holder (MA3, migration 334). */
+  putVoiceUtterance(utterance: VoiceUtteranceRecord): Promise<void>;
+  voiceUtterance(workspace: string, call: string, id: string): Promise<VoiceUtteranceRecord | undefined>;
+  queuedVoiceUtterances(workspace: string, call: string): Promise<VoiceUtteranceRecord[]>;
+
+  /** Forgets a call's captions, its readers, its listening and its handed-over utterances: the call is over. */
   forgetHearing(workspace: string, call: string): Promise<void>;
   /** Calls that are over and still have something of their hearing kept, of every organization: what the sweep forgets. */
   heardCallsOver(limit: number): Promise<{ workspace: string; call: string }[]>;

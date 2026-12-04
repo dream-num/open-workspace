@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, WorktreeRecord } from "@open-workspace/office-server/repository";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, SpokenDocumentRecord, WorktreeRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -81,7 +81,31 @@ export const officeReviewMigrations: Migration[] = [
   { id: 255, name: "office: a document's \"Agent changes need review\" setting", sqlite: reviewTable("INTEGER"), postgres: reviewTable("BIGINT") },
   { id: 256, name: "office: the record of a document's worktrees", sqlite: worktreeTable("INTEGER"), postgres: worktreeTable("BIGINT") },
 ];
-export const officeTables = ["office_document_locales", "office_exports", "office_document_reviews", "office_worktrees"] as const;
+
+const spokenTable = (big: string) => `
+  CREATE TABLE office_spoken_documents (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    source_revision ${big} NOT NULL,
+    media_type TEXT NOT NULL,
+    sections TEXT NOT NULL,
+    task_id TEXT,
+    created_at ${big} NOT NULL,
+    created_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX office_spoken_documents_source ON office_spoken_documents (workspace_id, source_id, created_at);
+`;
+
+/** BP19 step E (GEN-007): tracks generated spoken audio files and the source document revision each reads. */
+export const officeSpokenMigration: Migration = {
+  id: 347, name: "office: spoken audio versions of documents",
+  sqlite: spokenTable("INTEGER"), postgres: spokenTable("BIGINT"),
+};
+
+export const officeTables = ["office_document_locales", "office_exports", "office_document_reviews", "office_worktrees", "office_spoken_documents"] as const;
 
 export interface LocaleRow {
   workspace_id: string; file_id: string; content_language: string; calculation_locale: string; calculation_time_zone: string; origin: string;
@@ -131,4 +155,19 @@ export const worktreeChange = (record: WorktreeRecord) => [record.state, stepsOf
 export const worktreeRow = (row: WorktreeRow): WorktreeRecord => ({
   ...JSON.parse(row.record), workspace: row.workspace_id, id: row.id, file: row.file_id, state: row.state as WorktreeRecord["state"],
   author: row.author, scope: row.scope, baseRevision: Number(row.base_revision), updatedAt: Number(row.updated_at),
+});
+
+export interface SpokenDocumentRow {
+  workspace_id: string; id: string; source_id: string; file_id: string; source_revision: number | string;
+  media_type: string; sections: string; task_id: string | null; created_at: number | string; created_by: string;
+}
+export const spokenDocumentValues = (record: SpokenDocumentRecord) => [
+  record.workspace, record.id, record.source, record.file, record.sourceRevision,
+  record.mediaType, JSON.stringify(record.sections), record.task ?? null, record.createdAt, record.createdBy,
+];
+export const spokenDocumentRow = (row: SpokenDocumentRow): SpokenDocumentRecord => ({
+  workspace: row.workspace_id, id: row.id, source: row.source_id, file: row.file_id,
+  sourceRevision: Number(row.source_revision), mediaType: row.media_type,
+  sections: JSON.parse(row.sections), ...(row.task_id !== null ? { task: row.task_id } : {}),
+  createdAt: Number(row.created_at), createdBy: row.created_by,
 });

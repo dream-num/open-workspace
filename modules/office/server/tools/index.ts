@@ -340,7 +340,7 @@ export const office: ServerModule = {
     // What a model writes (BP19), where the models module runs: not queued with the tools above, since a call of a
     // model waits on its connection's queue and would hold a place of the headless one meanwhile.
     const models = services.find(MODELS);
-    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration }) : [];
+    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration, repository, events }) : [];
     // A tool that changes a document's content asks `edit` of it, or `write_worktree` where the caller's change is
     // held for review and goes to its worktree (AP5, AGP-025): an app is granted the one or the other.
     if (reviews) {

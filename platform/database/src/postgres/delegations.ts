@@ -20,6 +20,7 @@ export function postgresDelegations(database: PostgresDatabase): DelegationRepos
       return (await on.query<{ delegation_id: string }>(sql.bound, [workspace, key])).rows[0].delegation_id;
     },
     bound: async (on, workspace, key) => (await on.query<{ delegation_id: string }>(sql.bound, [workspace, key])).rows[0]?.delegation_id,
+    requests: async (on, delegation) => (await on.query<{ binding: string }>(sql.requests, [delegation])).rows.map((row) => row.binding.slice("request:".length)),
     due: (on, now, limit) => rows(on, sql.due, [now, limit]),
     standing: (on, after, limit) => rows(on, sql.standing, [after ?? "", limit]),
   }, { lock: "agent_delegations", joins: true });

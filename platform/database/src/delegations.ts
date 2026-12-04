@@ -39,6 +39,8 @@ export function delegationStatements(p: (index: number) => string) {
       WHERE id = ${p(4)} AND ended_at IS NULL`,
     bind: `INSERT INTO agent_delegation_bindings (workspace_id, binding, delegation_id, created_at) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT DO NOTHING`,
     bound: `SELECT delegation_id FROM agent_delegation_bindings WHERE workspace_id = ${p(1)} AND binding = ${p(2)}`,
+    // A request's key is `request:<id>` (appointmentBindingKey); compared as text, so no character of an id is a pattern.
+    requests: `SELECT binding FROM agent_delegation_bindings WHERE delegation_id = ${p(1)} AND substr(binding, 1, 8) = 'request:' ORDER BY created_at, binding`,
     due: `SELECT * FROM agent_delegations WHERE ended_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ${p(1)} ORDER BY expires_at, id LIMIT ${p(2)}`,
     standing: `SELECT * FROM agent_delegations WHERE ended_at IS NULL AND id > ${p(1)} ORDER BY id LIMIT ${p(2)}`,
   };

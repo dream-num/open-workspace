@@ -33,6 +33,8 @@ export interface DelegationRepository {
   /** Binds a run or a request, by its key, to a delegation. A key is bound once: answers the delegation it is bound to after. */
   bind(workspace: string, key: string, delegation: string, at: number): Promise<string>;
   bound(workspace: string, key: string): Promise<string | undefined>;
+  /** The ids of the requests bound to a delegation, ended or not: what is withdrawn when it ends. */
+  requests(delegation: string): Promise<string[]>;
   /** Delegations of any organization that have not ended and whose time ran out at `now`, the earliest end first. */
   due(now: number, limit: number): Promise<AgentDelegation[]>;
   /** Delegations of any organization that have not ended, by id after `after`: for the sweep that asks their places. */

@@ -84,6 +84,12 @@ export function delegationRepositoryContract(name: string, make: (t: TestContext
     assert.equal(await store.bound("other", "run:r1"), undefined);
     await store.end("d1", { at: 200, reason: "stopped" });
     assert.equal(await store.bound("default", "run:r1"), "d1");
+    // The requests bound to each, for withdrawing them when it ends.
+    await store.bind("default", "request:q2", "d1", 210);
+    await store.bind("default", "request:q3", "d1", 220);
+    assert.deepEqual(await store.requests("d1"), ["q2", "q3"]);
+    assert.deepEqual(await store.requests("d2"), ["q1"]);
+    assert.deepEqual(await store.requests("none"), []);
   });
 
   test(`${name}: what ran out of time and what still stands are found for the sweep, and a person's are listed with the recently ended`, async (t) => {

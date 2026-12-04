@@ -206,6 +206,8 @@ export interface ChatRepository {
   unprompted(workspace: string, conversation: string, since: number): Promise<UnpromptedMessage[]>;
   /** Forgets the unprompted messages before a time: the limits look back a day at most. Answers how many. */
   forgetUnprompted(workspace: string, before: number): Promise<number>;
+  /** Gives back the place a wake reserved for this asked message, where its run posted nothing. */
+  releaseUnprompted(workspace: string, message: string): Promise<void>;
 
   incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;

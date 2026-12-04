@@ -262,11 +262,13 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
     agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed,
     /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
-    async due(at = Infinity) {
+    async due(at = Infinity, together = false) {
       const ready = waiting.filter((entry) => entry.runAfter <= at);
       for (const entry of ready) waiting.splice(waiting.indexOf(entry), 1);
-      const results = [];
-      for (const entry of ready) results.push(await managed!.due("acme", entry.task, { id: entry.key, correlationid: entry.key }));
+      const run = (entry: (typeof ready)[number]) => managed!.due("acme", entry.task, { id: entry.key, correlationid: entry.key });
+      // `together` runs them at once, as a queue with several workers does.
+      const results = together ? await Promise.all(ready.map(run)) : [];
+      if (!together) for (const entry of ready) results.push(await run(entry));
       await deliver();
       return results;
     } };

@@ -230,3 +230,23 @@ test("managed mode answers an unanswered question after the wait, within its lim
   await world.deliver();
   assert.equal(world.waiting.length, 0);
 });
+
+test("tasks due at once cannot pass managed mode's limits: each counts and reserves its place in one step (AGH-032, HAT-18)", async () => {
+  let clock = 20_000_000;
+  const facts = knowledge({ "f-refund": { words: ["refund"], answer: "Refunds are accepted within 30 days." } });
+  const world = await space({ answers: facts.port, now: () => clock });
+  world.drive.add("f-refund", "ada", "Refund policy", ["grace", "bob", "mei"]);
+  await world.call("chat.message.send", { conversation: world.sales.id, text: "Our policy", files: ["f-refund"] }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.sales.id, mode: "managed" }, as("ada"));
+  const asked: ChatMessage[] = [];
+  for (let index = 0; index < 20; index++) asked.push(await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: `Refund question ${index}?` }, as(index % 2 ? "grace" : "mei")));
+  await world.deliver();
+  clock += 121_000;
+  const results = await world.due(clock, true);
+  assert.equal(results.filter((result) => result.woken).length, 6);
+  let answered = 0;
+  for (const message of asked) answered += (await world.agentReplies(message.id)).length;
+  assert.equal(answered, 6);
+  assert.equal((await world.repository.unprompted("acme", world.sales.id, 0)).length, 6);
+});

@@ -166,7 +166,17 @@ export function spaceAnswers(deps: AnswerDeps) {
     });
   }
 
+  /** Answers once; where an unprompted run ends without posting, the place its wake reserved is given back (AGH-032). */
   async function answer(input: Input, context: ExecutionContext, signal?: AbortSignal) {
+    const run = { posted: false, unprompted: false };
+    try { return await answerOnce(input, context, run, signal); }
+    catch (error) {
+      if (run.unprompted && !run.posted) await repository.releaseUnprompted(context.workspace, String(input.message)).catch((failure) => deps.log?.(failure));
+      throw error;
+    }
+  }
+
+  async function answerOnce(input: Input, context: ExecutionContext, run: { posted: boolean; unprompted: boolean }, signal?: AbortSignal) {
     const { workspace } = context;
     const id = String(input.conversation);
     const under = await deps.agents.posting(context, id, "chat.agent.answer");
@@ -186,6 +196,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     const question = asked.text.trim();
     const words = phrasesFor(context);
     const prompted = asked.mentions.some((mention) => mention.ref.kind === "agent" && mention.ref.id === record.agent.id);
+    run.unprompted = !prompted;
     // The run asked once for this message: an answer already in its thread is the answer (AGH-212).
     const earlier = await repository.timeline(workspace, id, { thread, from: 0, after: stored.position, limit: 100, order: "asc" });
     const given = earlier.find((entry) => entry.app && entry.sender === record.agent.id && !entry.removedAt);
@@ -198,8 +209,10 @@ export function spaceAnswers(deps: AnswerDeps) {
         const now = await everyoneReads(workspace, fresh, sources);
         if (now.readable.some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
       });
-      // What the agent posts unprompted counts toward managed mode's limits (AGH-032).
-      if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: posted.id, thread, at: now() });
+      run.posted = true;
+      // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
+      // keyed by the asked message, which stays; kept here too where nothing reserved it.
+      if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
     }
 

@@ -90,6 +90,7 @@ export function memoryChat(): ChatRepository {
       unprompted: async (workspace, conversation, since) => copy([...t().unprompted.values()]
         .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.at >= since)
         .sort((left, right) => left.at - right.at || (left.message < right.message ? -1 : 1))),
+      async releaseUnprompted(workspace, message) { t().unprompted.delete(key(workspace, message)); },
       async forgetUnprompted(workspace, before) {
         let forgotten = 0;
         for (const [id, entry] of t().unprompted) if (entry.workspace === workspace && entry.at < before) { t().unprompted.delete(id); forgotten += 1; }

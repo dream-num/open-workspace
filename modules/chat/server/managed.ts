@@ -86,12 +86,42 @@ export function managedWake(deps: ManagedDeps) {
     await deps.schedule({ conversation, message }, now() + waitSeconds * 1000, `chat-managed:${event.workspace}:${message}`, event);
   }
 
+  /**
+   * Counts what the agent posted unprompted and reserves a place for this message in one serialized step (AGH-032):
+   * inside the organization's transaction, which takes turns with every other of the organization on each store, so
+   * that tasks due at once cannot all pass the count. The place is the asked message's own row, which the answer
+   * keeps; a wake that posts nothing gives it back.
+   */
+  async function reserve(workspace: string, task: ManagedTask): Promise<"hour" | "day" | "thread" | "answered" | undefined> {
+    const limits = await deps.settings.agents(workspace);
+    return repository.atomically(workspace, async (store) => {
+      const stored = await store.message(workspace, task.message);
+      if (!stored) return "answered";
+      const thread = stored.thread || stored.id;
+      const at = now();
+      const given = await store.unprompted(workspace, task.conversation, at - 86_400_000);
+      // Woken for this message already: that wake answers it.
+      if (given.some((entry) => entry.message === task.message)) return "answered";
+      if (given.filter((entry) => entry.at >= at - 3_600_000).length >= limits.perHour) return "hour";
+      if (given.length >= limits.perDay) return "day";
+      const [lastPerson] = (await store.timeline(workspace, task.conversation, { thread, from: 0, limit: 50, order: "desc" }))
+        .filter((entry) => !entry.app && !entry.notice && !entry.removedAt);
+      const since = Math.max(stored.sentAt, lastPerson?.sentAt ?? 0);
+      if (given.filter((entry) => entry.thread === thread && entry.at >= since).length >= limits.perThread) return "thread";
+      await store.putUnprompted({ workspace, conversation: task.conversation, message: task.message, thread, at });
+      return undefined;
+    });
+  }
+
   /** The wait is over: the rules are asked again, and the agent is woken, or the space's people are told why not. */
   async function due(workspace: string, task: ManagedTask, cause: Pick<EventEnvelope, "id" | "correlationid">) {
-    const skip = await decide(workspace, task.conversation, task.message);
+    const skip = await decide(workspace, task.conversation, task.message) ?? await reserve(workspace, task);
     if (skip === "hour" || skip === "day") await limited(workspace, task.conversation, skip);
     if (skip) return { woken: false, skip };
-    return { woken: await deps.agents.wakeFor(workspace, task.conversation, task.message, cause) };
+    let woken = false;
+    try { woken = await deps.agents.wakeFor(workspace, task.conversation, task.message, cause); }
+    finally { if (!woken) await repository.releaseUnprompted(workspace, task.message).catch((error) => deps.log?.(error)); }
+    return { woken };
   }
 
   /** Past a limit the agent stays quiet, and its appointer and the managers are told once in the window (AGH-032, HAT-18). */

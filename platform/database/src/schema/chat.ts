@@ -443,6 +443,9 @@ export const chatStatements: ChatStatements = {
   *unprompted(workspace, conversation, since) {
     return (yield q("SELECT * FROM chat_agent_unprompted WHERE workspace_id = ? AND conversation_id = ? AND at >= ? ORDER BY at, message_id", workspace, conversation, since)).map(unpromptedRow);
   },
+  *releaseUnprompted(workspace, message) {
+    yield q("DELETE FROM chat_agent_unprompted WHERE workspace_id = ? AND message_id = ?", workspace, message);
+  },
   *forgetUnprompted(workspace, before) {
     return (yield q("DELETE FROM chat_agent_unprompted WHERE workspace_id = ? AND at < ? RETURNING message_id", workspace, before)).length;
   },

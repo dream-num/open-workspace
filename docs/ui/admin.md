@@ -487,3 +487,7 @@ The [targets scenario](../../tests/chat-targets.spec.ts) checks at 1440×900 and
 ### HTTPS and device trust
 
 Account › HTTPS and device trust uses the console’s 828px detail column. A two-column DNS form becomes one column below 640px. An administrator can test staging before confirming production. The panel shows the current served fingerprint, expiry and most recent challenge outcome. Device enrollment presents the QR code beside its SHA-256 fingerprint. Google Workspace hosts its own TLS termination; the console’s other deployment forms provide the relevant layout reference.
+
+### Data export (BP18)
+
+Security › Data export (`console.dataExport`, `modules/admin/client/data-export.tsx`, ADP-050) follows the console's existing tables, status chips, dialogs and buttons using `--ow-color-*` tokens. Administrators click **Start export** to choose which registered apps to include and how many days to retain the archive (`admin.dataExportRetentionDays`, default 30 matching Google Workspace Data Export), follow queued and running jobs as the worker builds the ZIP archive, inspect per-file SHA-256 checksums in the **Archive manifest** dialog, download ready archives from `/workspace-api/admin/exports/:id/archive`, cancel queued or running jobs, and delete finished or expired archives. At 390×844 the history table scrolls horizontally inside its container without overflowing the viewport (`tests/data-export.spec.ts`). Google's Data Export screen was not captured during implementation; the existing Admin console pages serve as the layout reference.

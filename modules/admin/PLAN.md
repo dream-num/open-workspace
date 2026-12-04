@@ -69,6 +69,15 @@ Proves: what a person sees of RAT-02 and RTC-050, in `tests/calls-platform.spec.
 
 Account › Cluster for the deployment's administrators, on the host's capabilities `workspace.cluster.get`, `.token.create`, `.token.list`, `.token.revoke` and `.node.remove` (platform/server-core, N2). Roles that share the stores are shown disabled with the reason where the cluster keeps them on one machine. Proves: `tests/cluster.spec.ts`.
 
+## BP18, step E: Organization data export
+
+1. Contracts and ports in `platform/core/src/data-export.ts` and `platform/server-core/src/data-export.ts`: `DATA_EXPORTERS`, `DATA_EXPORT_REPOSITORY`, sensitive-field guard and zero-dependency ZIP archive writer/reader.
+2. Migration 346 (`data_exports`) with SQLite and PostgreSQL adapters (`platform/database/src/data-export.test.ts` and `move.test.ts`).
+3. Worker queue (`exports`), `admin.export.{sources,create,list,get,cancel,delete}`, authenticated download route `/workspace-api/admin/exports/:id/archive` with audit and expiry, and per-app exporters in Drive, Chat, Organization, Calendar, Contacts and Admin.
+4. Admin › Security › Data export (`client/data-export.tsx`) with EN and zh-CN catalogs.
+
+Proves: ADP-050 and ADT-09 in `apps/api/src/data-export.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/data-export.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

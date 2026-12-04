@@ -186,6 +186,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     assert.equal((await ws.http<Appointment>("meet.agent.get", { call }, "ada")).state, "held", "still held");
 
+    // An app acting for Ada with plain read and write scopes does none of it: these are Ada's acts in person (CA1's review).
+    const helper = await ws.app.app("Helper", ws.who.ada, "read write");
+    for (const [capability, input] of [["meet.agent.appoint", { call }], ["meet.agent.update", { call, revision: 2, lists }], ["meet.agent.hold", { call }],
+      ["meet.agent.resume", { call }], ["meet.agent.stop", { call }]] as const) {
+      const answer = await ws.app.capability(capability, input, helper.headers);
+      assert.equal(answer.status, 403, `${capability}: ${JSON.stringify(answer.body)}`);
+      assert.match(JSON.stringify(answer.body), /in person/, capability);
+    }
+    const asApp = await ws.app.capability("meet.agent.get", { call }, helper.headers);
+    assert.equal(asApp.body.appoint.reason, "not_in_person");
+    assert.equal((await ws.http<Appointment>("meet.agent.get", { call }, "ada")).state, "held", "the app changed nothing");
+
     // Stop: a participant may not; a co-host may. It lands in the request: the agent has left, and its endpoint is closed.
     await ws.refused("meet.agent.stop", { call }, "cho", 403);
     const asked = Date.now(), before = ws.media.count("endpoint.close");

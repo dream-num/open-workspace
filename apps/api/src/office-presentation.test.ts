@@ -134,7 +134,7 @@ scenario("GEN-AT-02 and GEN-AT-03: an outline from instructions and a source the
   const [planning] = await asked();
   assert.match(said(planning, "system"), /Plan exactly 5 slides/);
   assert.match(said(planning, "user"), /<instructions>\nFive slides on reopening the East Bridge, for the town council\.\n<\/instructions>/);
-  assert.match(said(planning, "user"), /<source name="Bridge brief" kind="smartdoc">[^]*load test passed on 12 June/);
+  assert.match(said(planning, "user"), /<source-[0-9a-f]{16} kind="smartdoc">\n\{"name":"Bridge brief","text":"[^"]*load test passed on 12 June/);
   assert.equal(planning.responseFormat?.schema.properties.slides.maxItems, 5);
 
   // A file she may not read refuses the whole request by the id she gave, and no model is asked: over HTTP and MCP.
@@ -149,7 +149,26 @@ scenario("GEN-AT-02 and GEN-AT-03: an outline from instructions and a source the
   const sheet = (await ok("office.document.create", { kind: "sheet", name: "Costs", rows: [[1]] }, ada)).id as string;
   assert.match((await capability(OUTLINE, { instructions, sources: [sheet] }, ada)).body.message, /Costs is a sheet file\. A source is a document, a smart document or a presentation/);
   assert.match((await capability(OUTLINE, { instructions, slides: 21 }, ada)).body.message, /at most 20 slides at once/);
+  // A protected file never reaches a model, though Ada may open it in an approved browser (decision 0044).
+  const vault = (await server.call("POST", "/workspace-api/files", { kind: "folder", name: "Vault", parentId: null }, ada)).body.id as string;
+  const locked = (await ok("office.document.create", { kind: "doc", name: "Budget notes", folder: vault, text: "Private budget figures." }, ada)).id as string;
+  await ok("authorization.protection.set", { resource: { type: "drive.file", id: vault }, reverifyHours: 1, approvers: "administrators" }, ada);
+  for (const answer of [await capability(OUTLINE, { instructions, sources: [brief, locked] }, ada), { status: 403, body: (await tool(OUTLINE, { instructions, sources: [locked] }, ada)).output }]) {
+    assert.equal(answer.status, 403, JSON.stringify(answer.body));
+    assert.match(JSON.stringify(answer.body), /Budget notes is protected: its content opens only in an approved browser and is never sent to a model/);
+  }
+  // An organization lowers how many sources one request reads.
+  await ok("admin.setting.change", { key: "office.generation.maxSources", value: 1, expectedVersion: 0 }, ada);
+  assert.match((await capability(OUTLINE, { instructions, sources: [brief, sheet] }, ada)).body.message, /reads at most 1 sources at once/);
   assert.equal((await asked()).length, 1);
+  assert.doesNotMatch(JSON.stringify(await asked()), /Private budget figures/);
+
+  // A program plans over MCP the same way.
+  await answers(bridge);
+  const planned = await tool(OUTLINE, { instructions, slides: 5 }, ada);
+  assert.equal(planned.refused, false, JSON.stringify(planned.output));
+  assert.deepEqual([planned.output.title, planned.output.slides.length, planned.output.sources], [bridge.title, 5, []]);
+  assert.equal((await asked()).length, 2);
 
   // GEN-AT-03: she renames a step, removes one and approves; a program does the same over MCP.
   const approved = { title: outline.title, slides: [outline.slides[0], { ...outline.slides[1], title: "The repair, pier by pier" }, outline.slides[2], outline.slides[4]] };
@@ -159,10 +178,10 @@ scenario("GEN-AT-02 and GEN-AT-03: an outline from instructions and a source the
   const deck = made.output as { file: { id: string; kind: string; name: string }; revision: number; slides: { title: string; body: string; notes: string }[] };
   assert.deepEqual([deck.file.kind, deck.file.name, deck.slides.map((slide) => slide.title)], ["slide", "Reopening the East Bridge",
     ["Why the bridge closed", "The repair, pier by pier", "Safety checks", "What happens next"]]);
-  const writing = (await asked())[1];
+  const writing = (await asked())[2];
   assert.match(said(writing, "system"), /exactly 4 slides/);
   assert.match(said(writing, "user"), /<plan>\n\{"title":"Reopening the East Bridge"[^]*The repair, pier by pier/);
-  assert.match(said(writing, "user"), /<source name="Bridge brief"/);
+  assert.match(said(writing, "user"), /\{"name":"Bridge brief"/);
   // The saved presentation has the outline's slides in order, each with text and speaker notes; where the model
   // wrote no notes, the outline's own points are what the presenter says.
   const read = await ok("office.slide.read", { id: deck.file.id }, ada) as { slides: { number: number; notes?: string; elements: { role?: string; text?: string }[] }[] };
@@ -181,6 +200,9 @@ scenario("GEN-AT-02 and GEN-AT-03: an outline from instructions and a source the
   const after = await ok("office.slide.read", { id: deck.file.id }, ada) as { slides: { notes?: string; elements: { role?: string; text?: string }[] }[] };
   assert.deepEqual([after.slides.length, after.slides[1].elements.find((element) => /title/i.test(element.role ?? ""))?.text, Boolean(after.slides[1].notes)], [5, "Costs so far", true]);
   const calls = (await asked()).length;
+  // Where the slides go is asked before a model is: a slide number past the end, a folder that is not there.
+  assert.match((await capability(GENERATE, { outline: more, id: deck.file.id, at: 9 }, ada)).body.message, /at is a slide number from 1 to 6/);
+  assert.equal((await capability(GENERATE, { outline: more, folder: "no-such-folder" }, ada)).status, 404);
   // The revision she approved for is gone: refused, a new request is asked for, and no model is called.
   const stale = await capability(GENERATE, { outline: more, id: deck.file.id, expectedRevision: deck.revision }, ada);
   assert.equal(stale.status, 412, JSON.stringify(stale.body));
@@ -193,7 +215,7 @@ scenario("GEN-AT-02 and GEN-AT-03: an outline from instructions and a source the
 
   // Every call of the model is usage of the use, and the change is announced with the capability that made it.
   const usage = await ok("models.usage.list", { use: "office.draft" }, ada) as { operation: string; outcome: string; module: string }[];
-  assert.deepEqual(usage.map((entry) => [entry.module, entry.operation, entry.outcome]), Array.from({ length: 3 }, () => ["office", "generate", "done"]));
+  assert.deepEqual(usage.map((entry) => [entry.module, entry.operation, entry.outcome]), Array.from({ length: 4 }, () => ["office", "generate", "done"]));
   const events = await ok("admin.event.list", { type: "office.document.changed", limit: 50 }, ada) as { subject: string; data: { capability: string; revision: number } }[];
   assert.deepEqual(events.filter((event) => event.subject === deck.file.id).map((event) => [event.data.capability, event.data.revision]), [[GENERATE, added.revision]]);
 });
@@ -220,4 +242,11 @@ scenario("GEN-AT-12: in a presentation whose agent changes need review, an agent
   const [draft] = await ok("office.worktree.list", { id: deck }, ada) as DocumentWorktree[];
   assert.ok(draft, "the agent's change is held in a worktree");
   assert.deepEqual(await titles(assistant.headers), ["Agenda", "Safety checks"], "the agent reads its own worktree");
+  // Over HTTP the same: the agent's next slides join its worktree, and the main presentation still has its one slide.
+  await answers(written(1));
+  const viaHttp = await server.capability(GENERATE, { outline: { title: "Bridge", slides: [{ title: "Costs", points: ["Within budget"] }] }, id: deck }, assistant.headers);
+  assert.equal(viaHttp.status, 200, JSON.stringify(viaHttp.body));
+  assert.deepEqual(await titles(ada), ["Agenda"]);
+  assert.deepEqual(await titles(assistant.headers), ["Agenda", "Safety checks", "Costs"]);
+  assert.equal((await ok("office.worktree.list", { id: deck }, ada) as DocumentWorktree[]).length, 1, "one worktree holds both");
 });

@@ -50,14 +50,16 @@ const seed: ServerModule = {
 // the refund policy and board minutes are named by the spec; else it posts a fixed reply in the thread (CA1).
 const files = { refund: "", board: "" };
 const answering = process.argv[3] === "answers";
-const summariesMode = process.argv[3] === "summaries";
-const todosMode = process.argv[3] === "todos";
-// With "summaries" or "todos", the models module is a stand-in (CA5, CA4).
-const models = summariesMode || todosMode ? standInModels() : undefined;
-// With summaries, Office keeps the decision log, and people's agents may change files in Drive as Copilot's rules let them.
+const mode = process.argv[3];
+const summariesMode = mode === "summaries";
+const todosMode = mode === "todos";
+const meetings = mode === "meetings";
+// With "summaries", "todos" or "meetings", the models module is a stand-in (CA5, CA4, CA6).
+const models = summariesMode || todosMode || meetings ? standInModels() : undefined;
+// With summaries or meetings, Office keeps documents, and people's agents may change files in Drive as Copilot's rules let them.
 const fixture = spaceAgentFixture({
   ...(answering ? { answers: knowledgeStandIn(() => files) } : {}),
-  ...(models ? { models: models.port, ...(summariesMode ? { agentsChangeFiles: true } : {}) } : {}),
+  ...(models ? { models: models.port, ...(summariesMode || meetings ? { agentsChangeFiles: true } : {}) } : {}),
   ...(todosMode ? { useAnswer: true } : {}),
 });
 if (!answering && !todosMode) fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
@@ -80,7 +82,7 @@ const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: postgres ? "postgres" : "sqlite",
   WORKSPACE_DATABASE_URL: await postgres?.database(), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist",
   WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: `files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed${summariesMode ? ",exchange,office,features" : ""}${todosMode ? ",todos,calendar" : ""}`,
+  WORKSPACE_MODULES: `files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed${summariesMode || meetings ? ",exchange,office,features" : ""}${todosMode ? ",todos,calendar" : ""}${meetings ? ",localization,calendar,rtc,meet" : ""}`,
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
 const server = await compose(config, [...installed, fixture.module, seed]);

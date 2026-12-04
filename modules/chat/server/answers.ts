@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CONVERSATION, MESSAGE, chatRoute, type ChatMessage, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
+import { asksToArrangeMeeting } from "@open-workspace/core/space-meeting";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -101,6 +102,9 @@ export interface AnswerDeps {
   /** A commitment proposed as a pending to-do when mentioned on a message (CA4, AGH-230, HAT-87). */
   proposeTodo?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
     Promise<{ text: string; sources: ResourceRef[] } | undefined>;
+  /** Finding candidate meeting times from members' free/busy schedules when asked by a mention (CA6, AGH-250). */
+  proposeMeeting?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
+    Promise<{ message: string; kind: "meeting_proposal" } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -226,6 +230,12 @@ export function spaceAnswers(deps: AnswerDeps) {
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
       if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
+    }
+
+    // A member who asks the agent to arrange a meeting or find a time, where the Meetings duty is on (CA6, AGH-250).
+    if (prompted && deps.proposeMeeting && record.duties.includes("meetings") && asksToArrangeMeeting(question)) {
+      const proposed = await deps.proposeMeeting(context, record, conversation, asked);
+      if (proposed) return proposed;
     }
 
     // A member who asks the agent to sum up a thread, where it makes summaries, is answered with the thread's conclusion (AGH-242).
@@ -457,7 +467,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Mentioned on a commitment, where the agent tracks to-dos, it proposes a pending to-do. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal", "meeting_proposal"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

@@ -37,6 +37,9 @@ import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
 import { eventCapabilities } from "./service.ts";
+import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
+import type { ConfigScope } from "@open-workspace/core/configuration";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { CALENDAR_REPOSITORY, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarOwner, type CalendarRepository } from "./repository.ts";
 
 /*
@@ -356,9 +359,18 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
   ];
 }
 
+export const calendarSettings: ServerConfigDefinition[] = [
+  {
+    key: "calendar.defaultReminderMinutes", type: "integer", default: DEFAULT_MEETING_REMINDER_MINUTES, minimum: 0, maximum: 10080,
+    scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Default event notification",
+    description: "Minutes before an event for default notifications, including a space agent's reminder in a thread (Google Calendar's default is 10 minutes).",
+  },
+];
+
 export const calendar: ServerModule = {
   manifest: {
     id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    configuration: calendarSettings,
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
     aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",

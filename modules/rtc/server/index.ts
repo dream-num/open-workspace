@@ -195,6 +195,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       };
       const port: Calls = {
         ...calls, available,
+        originOf: async (workspace, call) => {
+          const found = await repository.call(workspace, call);
+          return found ? { type: found.originType, id: found.originId } : undefined;
+        },
         async start(ctx, input) { await enabled(ctx); return calls.start(ctx, await withDefaults(ctx, input)); },
         async join(ctx, call, options) { await enabled(ctx); return calls.join(ctx, call, options); },
         async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },

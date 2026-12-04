@@ -563,3 +563,30 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-tasks-input, .ch-tasks-date { height: 44px; }
   .ch-task-pending-actions button, .ch-todo-complete { min-height: 44px; }
 }
+
+/* Arranging meetings from a space (CA6): time-slot poll card, rich start card, and arrange dialog. */
+.ch-card.meeting.rich { flex-direction: column; align-items: stretch; gap: 8px; }
+.ch-card-meeting-top { display: flex; align-items: center; gap: 12px; width: 100%; }
+.ch-card-meeting-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ch-card-meeting-time { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-card-meeting-agenda, .ch-meeting-agenda { margin: 0; white-space: pre-line; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-meeting-poll { max-width: 440px; padding: 12px; gap: 10px; }
+.ch-meeting-poll-head { display: flex; align-items: center; gap: 10px; }
+.ch-meeting-poll-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ch-meeting-poll-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface); }
+.ch-meeting-poll-title small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-meeting-slots { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ch-meeting-slot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
+.ch-meeting-slot.chosen { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.ch-meeting-slot-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ch-meeting-slot-time { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
+.ch-meeting-slot-votes { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-meeting-slot-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ch-meeting-slot-actions .text-button[aria-pressed="true"] { background: var(--ow-color-surface-container); }
+.ch-meeting-confirm-options { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ch-meeting-share-pick { display: flex; align-items: center; gap: 8px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ch-meeting-share-pick select { height: var(--ow-control-height-28); }
+.ch-meeting-poll-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); }
+.ch-arrange-form { display: flex; flex-direction: column; gap: 12px; }
+.ch-meeting-people { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px; }
+.ch-meeting-people legend { margin-block-end: 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

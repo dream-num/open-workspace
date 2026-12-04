@@ -17,6 +17,7 @@ import { EmojiPicker } from "./Emoji";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
+import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -125,10 +126,19 @@ export function CallCardView({ id, notice, me, caller, time, ready }: { id: stri
 
 export function MeetingCardView({ meeting, ready }: { meeting: NonNullable<ChatMessage["meeting"]>; ready: boolean }) {
   const t = useT();
-  return <div className="ch-card meeting" role="group" aria-label={t("chat.meeting")}>
-    <Video size={20}/><span className="ch-card-name">{meeting.title || t("chat.meeting")}</span>
-    {meeting.link && ready ? <a className="ch-card-open" href={meeting.link} target={meeting.link.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">{t("chat.join")}</a>
-      : <span className="ch-card-open disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>}
+  const locale = useLocale();
+  const rich = Boolean(meeting.start || meeting.agenda);
+  return <div className={`ch-card meeting ${rich ? "rich" : ""}`} role="group" aria-label={t("chat.meeting")}>
+    <div className="ch-card-meeting-top">
+      <Video size={20} aria-hidden/>
+      <div className="ch-card-meeting-meta">
+        <span className="ch-card-name">{meeting.title || t("chat.meeting")}</span>
+        {meeting.start && meeting.end && <small className="ch-card-meeting-time">{formatMeetingRange(meeting.start, meeting.end, locale)}</small>}
+      </div>
+      {meeting.link && ready ? <a className="ch-card-open" href={meeting.link} target={meeting.link.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">{t("chat.join")}</a>
+        : <span className="ch-card-open disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>}
+    </div>
+    {meeting.agenda && <p className="ch-card-meeting-agenda">{meeting.agenda}</p>}
   </div>;
 }
 
@@ -402,7 +412,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
-        {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
+        {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}

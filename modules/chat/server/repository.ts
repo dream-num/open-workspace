@@ -3,6 +3,7 @@ import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-tar
 import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
+import type { SpaceMeetingSlot, SpaceMeetingState } from "@open-workspace/core/space-meeting";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -247,6 +248,45 @@ export interface StoredTodoWeekly {
   sentAt: number;
 }
 
+/** A meeting arranged from a Chat space thread (CA6; AGH-250 to AGH-253). */
+export interface StoredSpaceMeeting {
+  workspace: string;
+  id: string;
+  conversation: string;
+  thread: string;
+  state: SpaceMeetingState;
+  title: string;
+  durationMinutes: number;
+  askedBy: string;
+  invitees: string[];
+  agenda: string;
+  slots: SpaceMeetingSlot[];
+  /** Slot index (stringified) to list of active member user ids who voted for that slot. */
+  votes: Record<string, string[]>;
+  chosenSlot?: number;
+  calendarEventId?: string;
+  meetId?: string;
+  meetCode?: string;
+  meetLink?: string;
+  pollMessageId?: string;
+  confirmMessageId?: string;
+  reminderMessageId?: string;
+  startMessageId?: string;
+  minutesMessageId?: string;
+  minutesFileId?: string;
+  minutesShare?: SharedRole;
+  reviewMinutesFirst?: boolean;
+  hostAgentAppointed?: boolean;
+  reminderMinutes?: number;
+  /** Atomic in-flight claim while confirm() creates Meet + Calendar resources, preventing duplicate invitations. */
+  confirmClaim?: { token: string; slot: number; at: number };
+  /** Atomic in-flight claim while postMinutesInternal creates/posts the minutes card. */
+  minutesClaim?: { token: string; at: number };
+  createdAt: number;
+  updatedAt: number;
+  version: number;
+}
+
 export interface ChatRepository {
   /** Who asked for a space's digest in private, in the order they asked. */
   digestSubscribers(workspace: string, conversation: string): Promise<DigestSubscriber[]>;
@@ -277,6 +317,17 @@ export interface ChatRepository {
   putTodoWeekly(entry: StoredTodoWeekly): Promise<boolean>;
   /** Weekly records of a space, newest first. */
   todoWeeklies(workspace: string, conversation: string, limit: number): Promise<StoredTodoWeekly[]>;
+  /** A meeting proposed or arranged from a space thread (CA6). */
+  spaceMeeting(workspace: string, id: string): Promise<StoredSpaceMeeting | undefined>;
+  /** The scheduled space meeting linked to a Meet meeting id, for posting minutes back (AGH-253). */
+  spaceMeetingByMeet(workspace: string, meetId: string): Promise<StoredSpaceMeeting | undefined>;
+  /** Space meetings whose poll message is among these message ids. */
+  spaceMeetingsByMessages(workspace: string, messages: string[]): Promise<StoredSpaceMeeting[]>;
+  /** Meetings proposed or arranged in a space (optionally one thread), newest first. */
+  spaceMeetings(workspace: string, conversation: string, thread?: string, limit?: number): Promise<StoredSpaceMeeting[]>;
+  putSpaceMeeting(entry: StoredSpaceMeeting): Promise<void>;
+  /** Atomically updates a space meeting only if its stored version still equals `expectedVersion` (CAS). */
+  swapSpaceMeeting(entry: StoredSpaceMeeting, expectedVersion: number): Promise<boolean>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

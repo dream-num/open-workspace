@@ -2,7 +2,7 @@ import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-wor
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
-  StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly,
+  StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -348,6 +348,28 @@ const spaceTodos = (big: string) => `
   );
 `;
 
+// Arranging meetings from a space (CA6; AGH-250 to AGH-253): proposed slots, votes, confirmed event & Meet link,
+// reminder & start-card delivery, and posted minutes card.
+const spaceMeetings = (big: string) => `
+  CREATE TABLE chat_agent_meetings (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    meet_id TEXT,
+    poll_message_id TEXT,
+    calendar_event_id TEXT,
+    record TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_agent_meetings_space ON chat_agent_meetings (workspace_id, conversation_id, created_at);
+  CREATE INDEX chat_agent_meetings_meet ON chat_agent_meetings (workspace_id, meet_id);
+  CREATE INDEX chat_agent_meetings_poll ON chat_agent_meetings (workspace_id, poll_message_id);
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -365,12 +387,13 @@ export const chatMigrations: Migration[] = [
   { id: 338, name: "chat: resolved threads, a space's frequent questions and feedback on answers", sqlite: publicAnswers("INTEGER"), postgres: publicAnswers("BIGINT") },
   { id: 339, name: "chat: a space agent's digests, who asks for them, and its decision log", sqlite: summaries("INTEGER"), postgres: summaries("BIGINT") },
   { id: 360, name: "chat: a space's to-do reminders, private-reminder preferences, and weekly open lists", sqlite: spaceTodos("INTEGER"), postgres: spaceTodos("BIGINT") },
+  { id: 365, name: "chat: meetings arranged from a space thread", sqlite: spaceMeetings("INTEGER"), postgres: spaceMeetings("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
-  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly"] as const;
+  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -535,6 +558,40 @@ export const chatStatements: ChatStatements = {
       workspace: String(row.workspace_id), conversation: String(row.conversation_id), thread: String(row.thread_id),
       ...(JSON.parse(String(row.record)) as Omit<StoredDecision, "workspace" | "conversation" | "thread" | "at">), at: Number(row.at),
     }));
+  },
+  *spaceMeeting(workspace, id) {
+    const [row] = yield q("SELECT record FROM chat_agent_meetings WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && JSON.parse(String(row.record)) as StoredSpaceMeeting;
+  },
+  *spaceMeetingByMeet(workspace, meetId) {
+    const [row] = yield q("SELECT record FROM chat_agent_meetings WHERE workspace_id = ? AND meet_id = ? ORDER BY created_at DESC LIMIT 1", workspace, meetId);
+    return row && JSON.parse(String(row.record)) as StoredSpaceMeeting;
+  },
+  *spaceMeetingsByMessages(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT record FROM chat_agent_meetings WHERE workspace_id = ? AND poll_message_id IN (${list(messages)})`, workspace, ...messages))
+      .map((row) => JSON.parse(String(row.record)) as StoredSpaceMeeting);
+  },
+  *spaceMeetings(workspace, conversation, thread, limit = 50) {
+    const rows = thread === undefined
+      ? yield q("SELECT record FROM chat_agent_meetings WHERE workspace_id = ? AND conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", workspace, conversation, limit)
+      : yield q("SELECT record FROM chat_agent_meetings WHERE workspace_id = ? AND conversation_id = ? AND thread_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", workspace, conversation, thread, limit);
+    return rows.map((row) => JSON.parse(String(row.record)) as StoredSpaceMeeting);
+  },
+  *putSpaceMeeting(entry) {
+    yield q(`INSERT INTO chat_agent_meetings (workspace_id, id, conversation_id, thread_id, state, meet_id, poll_message_id, calendar_event_id, record, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, meet_id = excluded.meet_id, poll_message_id = excluded.poll_message_id,
+        calendar_event_id = excluded.calendar_event_id, record = excluded.record, version = excluded.version`,
+    entry.workspace, entry.id, entry.conversation, entry.thread, entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.version, entry.createdAt);
+  },
+  *swapSpaceMeeting(entry, expectedVersion) {
+    const rows = yield q(`UPDATE chat_agent_meetings
+      SET state = ?, meet_id = ?, poll_message_id = ?, calendar_event_id = ?, record = ?, version = ?
+      WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
+    entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.version,
+    entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
   },
   *digests(workspace, conversation, reader, limit) {
     return (yield q("SELECT * FROM chat_agent_digests WHERE workspace_id = ? AND conversation_id = ? AND reader_id = ? ORDER BY at DESC, id DESC LIMIT ?", workspace, conversation, reader, limit))

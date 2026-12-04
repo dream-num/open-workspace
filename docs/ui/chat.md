@@ -264,4 +264,7 @@ An unencrypted space shows a **Tasks** icon button (`ListChecks`, 20px icon in t
 
 `tests/chat-space-todos.spec.ts` verifies and attaches screenshots of the private pending proposal, space task board, and thread reminder card at 1440 × 900 and 390 × 844.
 
+### Arranging meetings from a space
+
+CA6 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-250 to AGH-253). Google Chat has no space-agent scheduling poll to measure, so its parts are made of Chat's measured cards, dialogs, and chips. In a space whose agent has the Meetings duty enabled, non-guest members have **Arrange meeting** in the thread header and under More options, opening a dialog with title, duration (`15`, `30`, `45`, `60` min), participant checkboxes, and optional agenda. The agent posts a time-slot poll card (`ch-meeting-poll`, max-width 440px, radius 12px) listing up to three candidate times formatted in each reader's own time zone and locale, each with a Vote toggle and vote count; only the asker sees **Confirm** and a viewer/editor access selector for post-meeting minutes. Once confirmed, the card shows the scheduled status, agenda, and direct **Join** Meet link; at start time the agent posts a rich meeting card (`ch-card.meeting.rich`) with title, time range, agenda, and Join link, and after the meeting posts the shared minutes document card (`SharedCover`). `tests/chat-space-meetings.spec.ts` keeps screenshots at 1440 × 900 and 390 × 844.
 

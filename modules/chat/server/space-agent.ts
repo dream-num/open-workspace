@@ -297,6 +297,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
         ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
         ...(record.duties.includes("todos") ? { todos: true as const } : {}),
+        ...(record.duties.includes("meetings") ? { meetings: true as const } : {}),
       });
     }
     return found;
@@ -749,7 +750,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
    * `cardsAsReader` is set for Chat's own public posts (`chat.agent.answer`, `chat.agent.digest`) whose file cards
    * were already checked for every member of the space and are resolved as the member the agent reads as.
    */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false) {
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false, sharer?: ExecutionContext) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
@@ -762,7 +763,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;
       if (live?.id !== record.delegation) throw forbidden("The agent's appointment to this space ended. Nothing is posted.");
       await check?.();
-    });
+    }, sharer);
   }
 
   /**

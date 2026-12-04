@@ -248,6 +248,12 @@ async function seeded() {
       fields: ["text", "files"], createdBy: "u-ada", createdAt: now, changedAt: now }, destinations: [{ name: "Sales", recipient: { kind: "target", id: "sales" } }],
     pending: { message: "report", position: 13, task: "outbound-task" } });
   await chat.putStream("default", "checkpoint", now);
+  await chat.putSpaceMeeting({
+    workspace: "default", id: "studio-sync", conversation: "studio", thread: "report", state: "scheduled",
+    title: "Studio sync", durationMinutes: 30, askedBy: "u-ada", invitees: ["u-ada"], agenda: "• Review studio",
+    slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }], votes: { "0": ["u-ada"] },
+    chosenSlot: 0, meetId: "meet-studio", calendarEventId: "evt-studio", pollMessageId: "report", createdAt: now, updatedAt: now, version: 1,
+  });
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
     model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
@@ -385,7 +391,7 @@ function expectedTables() {
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
     { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
-    { table: "chat_agent_todo_reminders", rows: 0 }, { table: "chat_space_todo_prefs", rows: 0 }, { table: "chat_agent_todo_weekly", rows: 0 },
+    { table: "chat_agent_todo_reminders", rows: 0 }, { table: "chat_space_todo_prefs", rows: 0 }, { table: "chat_agent_todo_weekly", rows: 0 }, { table: "chat_agent_meetings", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },

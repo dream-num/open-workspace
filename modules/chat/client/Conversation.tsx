@@ -23,6 +23,7 @@ import { ForwardDialog } from "./ForwardDialog";
 import { SpaceQuestion } from "./SpaceQuestion";
 import { SpaceAgentDialog, SpaceAgentEntry } from "./SpaceAgent";
 import { SpaceTasksPanel } from "./SpaceTasks";
+import { ArrangeMeetingDialog } from "./SpaceMeeting";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -169,7 +170,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
-  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent">();
+  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting">();
   const [side, setSide] = useState<"threads" | "files" | "tasks">();
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
@@ -409,6 +410,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           if (data.thread === openThread) threadArrivals.current?.changed();
         }
         break;
+      case "meeting.voted":
+      case "meeting.scheduled":
+      case "meeting.minutes.posted":
+        if (data.thread && data.thread === openThread) threadArrivals.current?.changed();
+        else mainArrivals.current?.changed();
+        break;
       case "message.edited": case "message.transcribed": case "message.removed": case "reaction.changed": case "call.changed":
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
         if (data.thread) updateSummary(data.thread);
@@ -581,6 +588,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {/* "Agent for this space": offered in a space, disabled with the reason where nobody may appoint and there is none (AGH-200). */}
           {view.kind === "space" && <button type="button" disabled={!view.agent && !view.may.appointAgent.allowed && view.may.appointAgent.why !== "managers" && view.may.appointAgent.why !== "guest"}
             title={view.agent ? undefined : refused(view.may.appointAgent)} onClick={() => setDialog("agent")}>{view.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
+          {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
+            <button type="button" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
           <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)}>{t("chat.appsAndIntegrations")}</button>
           {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t("chat.leave")}</button>}
@@ -609,6 +618,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           <a className="ch-icon-button" href={`#${chatRoute({ conversation: id })}`} aria-label={t("chat.closeThread")} title={t("chat.closeThread")}><ArrowLeft size={20} className="narrow"/><X size={20} className="wide"/></a>
           <div><h2>{t("chat.thread")}</h2><span>{name}</span></div>
           {/* A thread is resolved by whoever started it or a manager (AGH-242); resolved, it says so. */}
+          {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
+            <button type="button" className="text-button ch-arrange-trigger" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
           {root && root.replies?.resolved ? <span className="ch-chip ch-resolved" role="status">{t("chat.thread.resolved")}</span>
             : root && root.replies && (root.sender.id === me || (view.kind === "space" && view.role === "manager")) && <button type="button" className="text-button ch-resolve"
               onClick={() => void chatApi.resolveThread(id, root.id).then(() => refreshMessage(root.id, null), (failure) => setError(errorText(failure)))}>{t("chat.thread.resolve")}</button>}
@@ -642,6 +653,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     </Dialog>}
     {dialog === "members" && <MembersDialog conversation={view} me={me} onAgent={() => setDialog("agent")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "agent" && <SpaceAgentDialog conversation={view} catalog={catalog} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "arrangeMeeting" && <ArrangeMeetingDialog conversation={view} thread={openThread} me={me} onClose={() => setDialog(undefined)} onProposed={() => {
+      if (openThread) threadArrivals.current?.changed();
+      else mainArrivals.current?.changed();
+    }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onAgent={() => setDialog("agent")} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}

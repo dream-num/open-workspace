@@ -143,6 +143,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
           onChange={(change) => setTitle(change.target.value)} autoFocus={!todo}/>
       </div>
       {pending && <div className="cal-todo-pending" role="status">
+        {todo?.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
         {todo?.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
         <span>{waitsForMe ? (todo?.assignedBy ? t("calendar.tasks.assignedBy", { name: todo.assignedBy.name ?? todo.assignedBy.id }) : t("calendar.tasks.waitsForYou")) : t("calendar.tasks.waitsFor", { name: todo?.assignedTo?.name ?? todo?.assignedTo?.id ?? "" })}</span>
         {waitsForMe && todo && <span>

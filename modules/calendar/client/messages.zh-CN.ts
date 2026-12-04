@@ -272,6 +272,7 @@ export default {
   "calendar.tasks.ruleUndo": "撤销助理的更改",
   "calendar.tasks.ruleUpdated": "任务已更新",
   "calendar.tasks.minutesChanged": "会议行动项已更新，请核对后确认。",
+  "calendar.tasks.acceptedInMeeting": "已在会议中认领",
   "calendar.tasks.openStepsQuestion": "{count, plural, other {此任务还有 # 个未完成的子任务。一并完成吗？}}",
   "calendar.tasks.overdueOn": "已逾期，原定 {when} 截止",
   "calendar.tasks.pendingCount": "{count, plural, other {# 个待确认任务}}",

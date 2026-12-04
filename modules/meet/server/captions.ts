@@ -24,7 +24,11 @@ const forPerson = (context: ExecutionContext) => {
   if (!personInPerson(context)) throw new WorkspaceError("forbidden", "Captions are read by a person in the call, for themselves: an agent or an app cannot turn them on or read them.");
 };
 
-export function captionCapabilities(agents: () => CallAgents | undefined, models: () => ModelService | undefined): Capability[] {
+export function captionCapabilities(
+  agents: () => CallAgents | undefined,
+  models: () => ModelService | undefined,
+  enrich?: (context: ExecutionContext, call: string, captions: Caption[], signal?: AbortSignal) => Promise<Caption[]>,
+): Capability[] {
   async function availability(context: ExecutionContext): Promise<Availability> {
     const current = agents();
     if (!current) return { state: "not_configured", reason: "Calls are not installed, so a call has nothing to caption." };
@@ -50,9 +54,11 @@ export function captionCapabilities(agents: () => CallAgents | undefined, models
   const list: Capability<{ call: string; after?: number; limit?: number }, { captions: Caption[]; position: number }> = {
     definition: callAgentCapabilities.captionList,
     availability,
-    async run({ call, after, limit }, context) {
+    async run({ call, after, limit }, context, signal) {
       forPerson(context);
-      return port().captionsAfter(context, call, after, limit);
+      const result = await port().captionsAfter(context, call, after, limit);
+      if (!enrich || !result.captions.length) return result;
+      return { captions: await enrich(context, call, result.captions, signal), position: result.position };
     },
   };
   return [set, list] as Capability[];

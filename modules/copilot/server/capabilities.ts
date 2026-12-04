@@ -1,3 +1,4 @@
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
@@ -255,11 +256,13 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       } }, output: run,
     }, async (input, caller) => {
       requirePrivateChat(caller);
+      // Only a human participant on their own connected device microphone may ask their private agent (AGH-026, AGH-027, HAT-13, HAT-14).
+      if (namesAgent(caller)) throw new WorkspaceError("forbidden", "Only a human participant on their own microphone may invoke copilot.meeting.ask.");
       if (!calls || !media) throw new WorkspaceError("not_enabled", "Meeting calls are not available.");
       const [call, person] = await Promise.all([calls.get(caller, input.call), calls.participant(caller, input.call)]);
       if (call?.origin.type !== "meet.meeting" || call.state !== "active" || person?.admission !== "admitted" ||
-          person.user.id !== caller.actor.id || person.stopped.audio ||
-          !person.endpoints.some(endpoint => endpoint.id === input.endpoint && endpoint.state === "connected" && endpoint.mode === "publish"))
+          person.kind === "agent" || person.user.id !== caller.actor.id || person.stopped.audio ||
+          !person.endpoints.some(endpoint => endpoint.id === input.endpoint && endpoint.clientKind !== "agent" && endpoint.state === "connected" && endpoint.mode === "publish"))
         throw new WorkspaceError("forbidden", "Use your connected microphone in the active meeting.");
       const published = await media.tracks(caller.workspace, call.id);
       if (!published?.ready || published.over || !published.tracks.some(track => track.endpoint === input.endpoint &&

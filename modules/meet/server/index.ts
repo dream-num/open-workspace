@@ -1,20 +1,28 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { AFTER_MEETING_DEFAULTS, callAfterMeetingEvents } from "@open-workspace/core/call-after-meeting";
 import { AGENDA_DEFAULTS, callAgendaEvents } from "@open-workspace/core/call-agenda";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import { interactionEvents } from "@open-workspace/core/call-interaction";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { callTranslationEvents } from "@open-workspace/core/call-translation";
 import { epochMilliseconds } from "@open-workspace/intl/time";
 import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
-import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_MEETING_INFO, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { MEETING_MINUTES_SOURCE, MEETING_TODOS } from "@open-workspace/server-core/call-permissions";
+import { MEETING_CONVERSATION_POSTS } from "@open-workspace/server-core/chat-posts";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { REQUESTS } from "@open-workspace/server-core/requests";
+import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
+import { createMeetAfterMeeting, FOLLOWUP_CHECK_TASK, meetAfterMeetingNotificationTexts, meetAfterMeetingSettings } from "./after-meeting.ts";
 import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
 import { createMeetAnswers } from "./answers.ts";
+import { meetPlaceMemoryPolicy } from "./place-memory.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
@@ -27,10 +35,13 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
+import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
@@ -61,6 +72,7 @@ const settings: ServerConfigDefinition[] = [
   { ...organization, key: "meet.agentHearingWithGuests", type: "boolean", default: true, narrows: true, label: "Agents hear meetings with guests",
     description: "Whether an appointed agent may hear a meeting while a guest is present. Allowed by default; turned off, hearing is refused with guests present and turns off if a guest joins." },
   ...meetAgendaSettings,
+  ...meetAfterMeetingSettings,
 ];
 
 const events: EventDefinition[] = [
@@ -76,29 +88,47 @@ const events: EventDefinition[] = [
   // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3), and agenda hosting (MA5).
   ...callAgentEvents,
   ...callAgendaEvents,
+  // Per-listener live caption translation and spoken interpretation (MA11).
+  ...callTranslationEvents,
+  ...callAfterMeetingEvents,
 ];
 
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, NOTIFICATIONS,
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
-      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
+      { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...MEETING_TODOS, lookup: "on-use" }, { ...MEETING_CONVERSATION_POSTS, lookup: "on-use" },
     ],
     configuration: settings, events,
-    models: [{
-      id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
-      sends: ["typed", "messages", "documents"],
-      description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
-    }],
-    aiFeatures: [{
-      id: "meet.agentSpeech", name: "Meeting host agent voice",
-      description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
-      uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
-    }],
+    models: [
+      {
+        id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
+        sends: ["typed", "messages", "documents"],
+        description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
+      },
+      {
+        id: MEET_INTERPRETATION_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting spoken interpretation",
+        sends: ["typed"],
+        description: "Synthesize translated meeting captions as private spoken interpretation audio for listeners who turned it on.",
+      },
+    ],
+    aiFeatures: [
+      {
+        id: "meet.agentSpeech", name: "Meeting host agent voice",
+        description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
+        uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
+      },
+      {
+        id: "meet.interpretation", name: "Meeting spoken interpretation",
+        description: "Synthesizes translated meeting captions as private spoken audio for participants who enable spoken interpretation.",
+        uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
+      },
+    ],
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);
@@ -136,6 +166,10 @@ export const meet: ServerModule = {
     const service = createMeetService({
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
       onMessagePosted: (caller, callId, message) => answersService?.onMessagePosted(caller, callId, message),
+      canLinkConversation: async (caller, conversation, thread) => {
+        const port = services.find(MEETING_CONVERSATION_POSTS);
+        return port ? port.canLink(caller, conversation, thread) : false;
+      },
       async defaults(workspace) {
         return {
           access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
@@ -197,6 +231,10 @@ export const meet: ServerModule = {
           }
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
+        for (const act of CALL_ROLE_ACTS.attendee) {
+          try { acts.register({ ...act, role: "attendee", placeOf: callOf, when: "Speak the attending agent's brief update when explicitly given the floor (AGH-025)." }); }
+          catch (error) { context.app.log.error(error, `Registering attendee act ${act.capability} failed`); }
+        }
         presentation.registerHostActs(acts);
         interaction.registerHostActs(acts);
       }
@@ -235,11 +273,74 @@ export const meet: ServerModule = {
       log: (error, message) => context.app.log.error(error, message),
     });
     calls.origin(interaction.breakoutRules);
+    notifications?.catalog("meet", meetAfterMeetingNotificationTexts);
+    const tasks = services.find(TASKS);
+    const timeService = services.find(TIME);
+    const afterMeeting = createMeetAfterMeeting({
+      repository,
+      calls,
+      events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS),
+      notifications,
+      tasks,
+      time: timeService,
+      accounts: () => services.find(AGENT_ACCOUNTS),
+      feed: () => services.find(INSIDE_AGENT_FEED),
+      minutesSource: () => services.find(MEETING_MINUTES_SOURCE),
+      meetingTodos: () => services.find(MEETING_TODOS),
+      conversationPosts: () => services.find(MEETING_CONVERSATION_POSTS),
+      documents: () => services.find(DOCUMENTS),
+      delegations,
+      capabilities: () => services.find(CAPABILITIES),
+      isOn: (workspace) => context.isOn(workspace, { fresh: true }),
+      log: (error, message) => context.app.log.error(error, message),
+      async settings(workspace) {
+        const places = placesOf(workspace);
+        return {
+          followUpDays: await configuration.value<number>("meet.actionFollowUpDays", places) ?? AFTER_MEETING_DEFAULTS.followUpDays,
+          reminderLeadHours: await configuration.value<number>("meet.actionReminderLeadHours", places) ?? AFTER_MEETING_DEFAULTS.reminderLeadHours,
+        };
+      },
+    });
+    services.provide(CALL_MEETING_INFO, afterMeeting.meetingInfoPort);
+    tasks?.defineQueue({ name: "meet.followups", concurrency: 4, timeoutMs: 30_000, maxWaiting: 50_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
+    tasks?.define({
+      kind: FOLLOWUP_CHECK_TASK,
+      queue: "meet.followups",
+      description: "Checks a tracked meeting action item against the workspace clock to send a pre-due reminder, notify the host if overdue, or end follow-up.",
+      maxAttempts: 4,
+      run: (input: { workspace: string; meeting?: string; followupId?: string }) =>
+        afterMeeting.evaluateFollowups(input.workspace, { ...(input.meeting ? { meeting: input.meeting } : {}), ...(input.followupId ? { followupId: input.followupId } : {}) }),
+    });
+    const eventBus = services.find(EVENTS);
+    eventBus?.subscribe({
+      name: "meet.afterMeeting.minutesReady",
+      types: ["minutes.summary.ready"],
+      wants: (event) => event.module === "minutes" && Boolean((event.data as { summary?: string }).summary),
+      async handle(event) {
+        const summary = (event.data as { summary?: string }).summary;
+        if (summary) await afterMeeting.handleMinutesReady(event.workspace, summary);
+      },
+    });
+    eventBus?.subscribe({
+      name: "meet.afterMeeting.todos",
+      types: ["todos.item.completed", "todos.item.dismissed", "todos.item.deleted", "todos.item.confirmed", "todos.item.changed"],
+      wants: async (event) => {
+        const item = (event.data as { item?: string }).item;
+        if (!item) return false;
+        return Boolean(await repository.actionFollowupByTodo(event.workspace, item));
+      },
+      async handle(event) {
+        await afterMeeting.onTodoChanged(event);
+      },
+    });
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, hostActs: () => { delegations(); return services.find(HOST_ACTS); }, accounts: () => services.find(AGENT_ACCOUNTS),
-      models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), skills: () => services.find(SKILLS), memberships: services.find(MEMBERSHIPS),
       registry: () => services.find(CAPABILITIES), requests: () => services.find(REQUESTS), delegationPolicy: () => services.find(DELEGATION_POLICY), notifications,
       guestsAllowed: async (workspace) => (await configuration.value<boolean>("meet.guests", placesOf(workspace))) ?? true,
+      onRevoked: (workspace, meeting, call, host, reason) => afterMeeting.markRevoked(workspace, meeting, call, host, reason),
+      onAppointed: (workspace, call) => afterMeeting.clearRevoked(workspace, call),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {
@@ -250,7 +351,6 @@ export const meet: ServerModule = {
         };
       },
     });
-    const timeService = services.find(TIME);
     const agenda = meetAgenda({
       repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
       calendarEvents: () => services.find(CALL_EVENTS),
@@ -258,6 +358,7 @@ export const meet: ServerModule = {
       audiences: () => services.find(AUDIENCES),
       capabilities: () => services.find(CAPABILITIES),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      followupStatuses: (workspace, meetingId) => afterMeeting.followupStatusesForMeeting(workspace, meetingId),
       now: timeService ? () => epochMilliseconds(timeService.now()) : Date.now,
       log: (error, message) => context.app.log.error(error, message),
       async settings(workspace) {
@@ -281,6 +382,19 @@ export const meet: ServerModule = {
     };
     delegations();
     registerPrompt();
+    services.provide(MEETING_SERIES_MEMORY_POLICY, meetPlaceMemoryPolicy({
+      repository, calls, delegations, callAgents: () => services.find(CALL_AGENTS),
+    }));
+    const liveTranslation = createCallLiveTranslation({
+      repository,
+      calls,
+      agents: () => services.find(CALL_AGENTS),
+      translator: () => services.find(TEXT_TRANSLATOR),
+      models: () => services.find(MODELS),
+      events: services.find(EVENTS),
+      available,
+    });
+    services.find(CALL_VOICE_SESSIONS)?.translator?.(liveTranslation.hook);
     const unlisten = services.find(EVENTS)?.listen((event) => {
       delegations();
       registerPrompt();
@@ -288,15 +402,19 @@ export const meet: ServerModule = {
       if (event.type === "rtc.participant.hand" && typeof event.subject === "string") {
         agenda.wake(event.workspace, event.subject);
       }
+      if (event.type === "rtc.call.ended" && typeof event.subject === "string") {
+        liveTranslation.forgetCall(event.workspace, event.subject);
+      }
     });
     const unrestrict = calls.onRestrict?.((notice) => {
       void agent.recordPrivateRestriction(notice).catch((error) => context.app.log.error(error, "Recording private restriction notice failed"));
     });
-    // Captions a person reads for themselves (MA2), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
+    // Captions a person reads for themselves (MA2), live translation (MA11), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
     const speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
       audiences: () => services.find(AUDIENCES),
+      delegations: () => services.find(AGENT_DELEGATIONS),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       recordAnswer: (caller, record) => answersService!.recordPublicAnswer(caller, record),
     });
@@ -314,8 +432,23 @@ export const meet: ServerModule = {
     });
     services.provide(CALL_OPEN_QUESTIONS, answersService.openQuestionsPort);
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech.capabilities, ...presentation.capabilities, ...agenda.capabilities, ...answersService.capabilities, ...interaction.capabilities],
-      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); interaction.close(); },
+      capabilities: [
+        ...meetCapabilities(service, available),
+        ...captionCapabilities(
+          () => services.find(CALL_AGENTS),
+          () => services.find(MODELS),
+          async (ctx, callId, list, signal) => (await liveTranslation.enrichForCaller(ctx, callId, list, undefined, signal)).captions,
+        ),
+        ...liveTranslation.capabilities,
+        ...agent.capabilities,
+        ...speech.capabilities,
+        ...presentation.capabilities,
+        ...agenda.capabilities,
+        ...answersService.capabilities,
+        ...interaction.capabilities,
+        ...afterMeeting.capabilities,
+      ],
+      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); interaction.close(); liveTranslation.close(); },
     };
   },
 };

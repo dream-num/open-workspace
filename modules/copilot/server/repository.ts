@@ -1,9 +1,10 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { PlainDate } from "@open-workspace/core/localization";
+import type { PlaceMemoryCategory, PlaceMemoryEntry, PlaceMemoryKind } from "@open-workspace/core/place-memory";
 import type {
   ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
-import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
+import type { AgentSkillRole, SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
 import type { SelectedRunSources } from "./selected-sources.ts";
 
@@ -65,6 +66,10 @@ export interface StoredSkill {
   /** The organization's skill: its text, and the person's skill it was published from. */
   text?: SkillText;
   publishedFrom?: string;
+  /** When set, this skill is for hosting meetings (`host`) or managing Chat spaces (`spaceAgent`) (AGH-021). */
+  role?: AgentSkillRole;
+  /** True when this organization skill is the default replacing the shipped skill for `role`. */
+  roleDefault?: boolean;
 }
 
 /** A person's choice for one skill. */
@@ -89,6 +94,14 @@ export interface StoredAgent {
 /** A note of the agent's memory (WSA-004), its person's data. */
 export interface StoredNote { workspace: string; person: string; id: string; text: string; createdAt: number; updatedAt: number }
 
+/**
+ * A note kept for a shared place (AX3; AGH-015, AGH-016): a meeting series (`meet.meeting`) or a Chat space
+ * (`chat.conversation`). Kept in its own table (`copilot_place_memories`), strictly separate from `StoredNote`.
+ */
+export interface StoredPlaceMemory extends PlaceMemoryEntry {
+  workspace: string;
+}
+
 /*
  * The agent at work on its own (WA2, migration 184): its work state, what changed for it since it last looked, its
  * activity and its failures, each its person's. Its proposals are requests of the request service (AP3, migration 260). Kept as JSON beside the columns that are searched.
@@ -100,6 +113,7 @@ export interface DueTodo { item: string; date: PlainDate }
 export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
   minutes?: { summary: string; recording: string };
+  meetingRecap?: { summary: string; call: string; meeting?: string; title?: string; file?: string };
   preparation?: { event: string; recurrenceId: string; start: string };
   due?: DueTodo;
   report?: string;
@@ -213,6 +227,24 @@ export interface CopilotRepository {
   putNote(note: StoredNote): Promise<boolean>;
   /** Removes one of the person's notes, or all of them without an id. Answers how many. */
   removeNotes(workspace: string, person: string, id?: string): Promise<number>;
+  /** Notes kept for one shared place (AX3), newest change first. Strictly separate from personal `notes`. */
+  placeMemories(workspace: string, placeKind: PlaceMemoryKind, placeId: string, options?: { category?: PlaceMemoryCategory; includeArchived?: boolean; now?: number }): Promise<StoredPlaceMemory[]>;
+  /** One note of a shared place by id, or undefined. */
+  placeMemory(workspace: string, placeKind: PlaceMemoryKind, placeId: string, id: string): Promise<StoredPlaceMemory | undefined>;
+  /**
+   * Adds or updates a note in one shared place. When `expectedVersion` is omitted or 0, inserts a new row (refusing
+   * duplicates); when positive, updates only if the existing row matches `expectedVersion`.
+   */
+  putPlaceMemory(entry: StoredPlaceMemory, expectedVersion?: number): Promise<boolean>;
+  /** Permanently removes one note of a shared place. Answers whether it existed. */
+  removePlaceMemory(workspace: string, placeKind: PlaceMemoryKind, placeId: string, id: string): Promise<boolean>;
+  /** Permanently clears all notes of a shared place, or only those of `category`. Answers how many were removed. */
+  clearPlaceMemories(workspace: string, placeKind: PlaceMemoryKind, placeId: string, category?: PlaceMemoryCategory): Promise<number>;
+  /**
+   * Purges expired or retained-out notes for a place kind (CHAT-071): when `before` is given, deletes entries with
+   * `updatedAt < before` or expired at `now`; when `before` is omitted and `placeId` is given, deletes all entries of that place.
+   */
+  purgePlaceMemories(workspace: string, placeKind: PlaceMemoryKind, options?: { placeId?: string; before?: number; now?: number }): Promise<number>;
   /** The agent's work state, when it has worked or been planned. */
   work(workspace: string, person: string): Promise<StoredWork | undefined>;
   /** Keeps it, as its version `expectedVersion` was read: 0 makes it. Answers false when it changed in between. */

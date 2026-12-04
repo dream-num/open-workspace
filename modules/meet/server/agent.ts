@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
-import { CALL_RESOURCE, callOver, hosts, type CallView, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentAdmitRule, type CallAgentSettings, type CallHostActNotice, type CallPendingConfirmation, type HostActKind, type MayAppoint } from "@open-workspace/core/call-agent";
+import { CALL_RESOURCE, callOver, hosts, type CallAgentRole, type CallView, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentAdmitRule, type CallAgentFloor, type CallAgentSettings, type CallAgentSummary, type CallHostActNotice, type CallPendingConfirmation, type HostActKind, type MayAppoint } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { withAppointment, type AgentDelegations, type DelegationPolicy, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, withAppointment, type AgentDelegations, type DelegationPolicy, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
@@ -18,6 +18,8 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { Audiences } from "@open-workspace/server-core/audiences";
+import type { Skills } from "@open-workspace/server-core/skills";
+import { BUILTIN_ROLE_SKILLS, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
 import { LIVE_CAPTIONS_USE } from "./captions.ts";
 import type { AgentActRecord, AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
 
@@ -71,12 +73,15 @@ export interface MeetAgentOptions {
   requests?(): Pick<Requests, "get" | "list"> | undefined;
   delegationPolicy?(): DelegationPolicy | undefined;
   notifications?: Pick<Notifications, "notify">;
+  skills?(): Pick<Skills, "forRole" | "roleOptions"> | undefined;
   memberships?: Pick<Memberships, "people" | "roles">;
   events?: Pick<Events, "publish">;
   /** Whether the organization allows guests in meetings (RTC-022). */
   guestsAllowed?(workspace: string): Promise<boolean>;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
+  onRevoked?(workspace: string, meeting: string, call: string, host: string, reason: string): void | Promise<void>;
+  onAppointed?(workspace: string, call: string): void | Promise<void>;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -86,7 +91,11 @@ interface Answer {
   participant?: ParticipantView;
   state?: AgentState;
   listening?: ListeningState[];
+  agents?: CallAgentSummary[];
+  floor?: CallAgentFloor;
   settings?: CallAgentSettings;
+  skill?: ActivitySkillRef;
+  availableSkills?: RoleSkillSummary[];
   waiting?: boolean;
   appoint?: MayAppoint;
   pending?: CallPendingConfirmation[];
@@ -94,8 +103,10 @@ interface Answer {
   actPolicies?: Record<string, { ruling: ListedRuling; rule?: { key: string; level: string } }>;
 }
 type Which = { call?: string; meeting?: string };
-type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; lists?: DelegationLists };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean };
+type StopInput = Which & { delegation?: string; role?: CallAgentRole };
+type Appoint = Which & { role?: CallAgentRole; series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; lists?: DelegationLists; skill?: string; instructions?: string };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; skill?: string; instructions?: string };
+type FloorInput = { call: string; delegation?: string; release?: boolean };
 
 export function meetAgent(options: MeetAgentOptions) {
   const { repository, calls, events, log, now = Date.now } = options;
@@ -110,7 +121,34 @@ export function meetAgent(options: MeetAgentOptions) {
     series: row.series, ...(row.settings.notes !== undefined && { notes: row.settings.notes }), ...(row.settings.voice !== undefined && { voice: row.settings.voice }),
     ...(row.settings.language !== undefined && { language: row.settings.language }), ...(row.settings.quiet !== undefined && { quiet: row.settings.quiet }),
     ...(row.settings.admitRule !== undefined && { admitRule: row.settings.admitRule }), ...(row.settings.attendance !== undefined && { attendance: row.settings.attendance }),
+    ...(row.settings.reviewBeforePost !== undefined && { reviewBeforePost: row.settings.reviewBeforePost }),
+    ...(row.settings.minutesShare !== undefined && { minutesShare: row.settings.minutesShare }),
+    ...(row.settings.skill ? { skill: row.settings.skill } : {}), ...(row.settings.instructions ? { instructions: row.settings.instructions } : {}),
   };
+
+  /** Validates an explicitly chosen hosting skill against this organization's selectable host skills (AGH-021). */
+  async function validateSkill(workspace: string, chosen: string | undefined): Promise<string | undefined> {
+    if (chosen === undefined) return undefined;
+    const trimmed = chosen.trim();
+    if (!trimmed) return "";
+    const skills = options.skills?.();
+    if (!skills?.forRole) {
+      if (trimmed === BUILTIN_ROLE_SKILLS.host.id) return trimmed;
+      throw new WorkspaceError("not_found", "There is no such hosting skill in this organization.");
+    }
+    const found = await skills.forRole(workspace, "host", trimmed);
+    if (!found) throw new WorkspaceError("not_found", "There is no such hosting skill in this organization.");
+    return found.id;
+  }
+
+  async function resolvedSkillRef(workspace: string, skillId?: string): Promise<ActivitySkillRef> {
+    const skills = options.skills?.();
+    const resolved = skills?.forRole
+      ? (await skills.forRole(workspace, "host", skillId).catch(() => undefined)) ?? (await skills.forRole(workspace, "host").catch(() => undefined))
+      : undefined;
+    if (resolved) return { id: resolved.id, name: resolved.name, source: resolved.source };
+    return { id: BUILTIN_ROLE_SKILLS.host.id, name: BUILTIN_ROLE_SKILLS.host.name, source: "workspace" };
+  }
 
   /** Builds a marked ExecutionContext for the appointed hosting agent in its call. */
   async function agentContext(workspace: string, delegation: AgentDelegation, idempotencyKey?: string): Promise<ExecutionContext> {
@@ -359,6 +397,14 @@ export function meetAgent(options: MeetAgentOptions) {
         const running = row && await calls.running(context.workspace, { type: MEETING_CALLS, id: row.meeting });
         if (running?.id === which.call) call = running;
       }
+      if (!call) {
+        // An invited member who is absent from the call may still send, inspect or stop their attending agent (AGH-025, AGH-190).
+        const mine = await repository.meetingsOf(context.workspace, context.actor.id, 100);
+        for (const meeting of mine) {
+          const running = await calls.running(context.workspace, { type: MEETING_CALLS, id: meeting.id });
+          if (running?.id === which.call) return { call: running, meeting };
+        }
+      }
       if (!call) throw new WorkspaceError("not_found", "This call is unavailable to you.");
       if (call.origin.type !== MEETING_CALLS) return { call };
       return { call, meeting: await repository.meeting(context.workspace, call.origin.id) };
@@ -450,7 +496,10 @@ export function meetAgent(options: MeetAgentOptions) {
     if (wasListening && beforePlace) {
       await publish(actor, "meet.listening.changed", call, { on: false, participant: beforePlace.participant.id, by: delegation.endedBy ?? by?.actor.id ?? delegation.appointedBy, notes: false });
     }
-    if (row) {
+    if (row && delegation.ended && delegation.ended !== "place_ended" && delegation.ended !== "expired") {
+      await options.onRevoked?.(delegation.workspace, row.meeting, call, row.host, delegation.ended);
+    }
+    if (row || (delegation.role === "attendee" && beforePlace)) {
       await publish(actor, "meet.agent.stopped", call,
         { delegation: delegation.id, account: delegation.agent.id, ...((delegation.endedBy ?? by?.actor.id) && { by: delegation.endedBy ?? by?.actor.id }), reason: delegation.ended ?? "stopped" });
     }
@@ -471,7 +520,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const face = (await options.feed?.()?.identity?.(as.workspace, meeting.host).catch(() => undefined))?.face;
     try {
       // The roster reads "Mochi · Ada's agent": a client that knows no kind still sees whose agent it is (AGH-100).
-      await agents.join(as, call.id, delegation, { id: account.id, name: account.label, of: meeting.host, hosting: true, ...(face && { face }) });
+      await agents.join(as, call.id, delegation, { id: account.id, name: account.label, of: meeting.host, hosting: true, role: "host", appointedBy: meeting.host, ...(face && { face }) });
     } catch (error) {
       // An appointment whose agent could not join is none: it is taken back, and nothing stays that could act.
       if (before?.delegation !== delegation.id) await delegations.end(as, delegation.id, "stopped").catch((failure) => log(failure, "Taking back an appointment whose agent could not join failed"));
@@ -480,6 +529,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const current = await repository.agentAppointment(as.workspace, meeting.id);
     await repository.putAgentAppointment({ workspace: as.workspace, meeting: meeting.id, host: meeting.host, state: "appointed", call: call.id, delegation: delegation.id,
       series: chosen.series, settings: chosen.settings, revision: (current?.revision ?? 0) + 1, updatedAt: now() });
+    await options.onAppointed?.(as.workspace, call.id);
     if (before?.delegation !== delegation.id) {
       await publish(as, "meet.agent.appointed", call.id, { delegation: delegation.id, account: account.id, by: meeting.host, ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }) });
       // Apply attendance rule and process anyone already waiting when the agent joins (AGH-172, AGH-174).
@@ -499,11 +549,70 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!personInPerson(context)) throw refused("not_in_person");
   }
 
+  /** Appoints the caller's own Workspace Agent as an attending agent in a running call (AGH-025). */
+  async function appointAttending(context: ExecutionContext, meeting: MeetingRecord | undefined, call: CallView | undefined): Promise<Answer> {
+    if (!meeting) throw refused("not_meeting");
+    if (!call || callOver(call.state)) throw new WorkspaceError("conflict", "An attending agent joins a running call.");
+    if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot send an attending agent to a meeting.");
+    const participant = await calls.participant(context, call.id);
+    const invited = meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id) || meeting.invitees.includes(context.actor.id);
+    if (!invited && participant?.admission !== "admitted") {
+      throw new WorkspaceError("forbidden", "Only invited members or admitted participants can send an attending agent.");
+    }
+    const policy = await options.policy(context.workspace);
+    if (!policy.hosting) throw refused("organization");
+    const agents = needs(options.agents()), delegations = needs(options.delegations());
+    const allowedByPolicy = await delegations.mayAppoint?.(context, "attendee");
+    if (allowedByPolicy && !allowedByPolicy.allowed) throw refused("organization", allowedByPolicy.because);
+    const ready = await agents.ready(context.workspace);
+    if (!ready.ready) throw refused("no_media", ready.reason);
+    const account = await ownAgent(context.workspace, context.actor.id);
+    if (typeof account === "string") throw refused(account);
+    const inForceCall = await delegations.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id });
+    // The same agent account cannot both host and attend the same call (AGH-025).
+    if (inForceCall.some((each) => each.agent.id === account.id && each.role !== "attendee")) {
+      throw new WorkspaceError("conflict", "Your agent is already hosting this call.");
+    }
+    const existing = inForceCall.find((each) => each.role === "attendee" && each.agent.id === account.id);
+    const attendeeActs = options.hostActs?.()?.of("attendee");
+    const lists = startingLists(attendeeActs?.length ? attendeeActs : CALL_ROLE_ACTS.attendee);
+    const delegation = await delegations.appoint(context, {
+      place: { type: CALL_RESOURCE, id: call.id }, role: "attendee", appointedBy: context.actor.id, source: "consent",
+      ...lists,
+      agent: { kind: "personal", id: account.id, name: account.name, person: context.actor.id },
+      expiresAt: now() + policy.minutes * 60_000,
+    });
+    const face = (await options.feed?.()?.identity?.(context.workspace, context.actor.id).catch(() => undefined))?.face;
+    try {
+      await agents.join(context, call.id, delegation, {
+        id: account.id, name: account.label, of: context.actor.id, hosting: false, role: "attending", appointedBy: context.actor.id, ...(face && { face }),
+      });
+    } catch (error) {
+      if (existing?.id !== delegation.id) await delegations.end(context, delegation.id, "stopped").catch((failure) => log(failure, "Taking back an attending appointment whose agent could not join failed"));
+      throw error;
+    }
+    if (existing?.id !== delegation.id) {
+      await publish(context, "meet.agent.appointed", call.id, { delegation: delegation.id, account: account.id, by: context.actor.id, ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }) });
+    }
+    return { delegation, waiting: false };
+  }
+
   async function appoint(context: ExecutionContext, input: Appoint): Promise<Answer> {
     inPerson(context);
     const { meeting, call } = await place(context, input);
+    if (input.role === "attending") return appointAttending(context, meeting, call);
     if (!meeting) throw refused("not_meeting");
     if (meeting.host !== context.actor.id) throw refused("not_host");
+    // Enforce at most one hosting agent per call and no dual role for the same agent account (AGH-025).
+    if (call && !callOver(call.state)) {
+      const activeInCall = await options.delegations()?.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id }) ?? [];
+      const activeHost = activeInCall.find((each) => each.role === "host");
+      if (activeHost && activeHost.appointedBy !== context.actor.id) throw refused("another_agent");
+      const own = await ownAgent(context.workspace, context.actor.id);
+      if (typeof own !== "string" && activeInCall.some((each) => each.agent.id === own.id && each.role !== "host")) {
+        throw new WorkspaceError("conflict", "Your agent is already attending this call. Stop its attending appointment before appointing it to host.");
+      }
+    }
     if (!(await options.policy(context.workspace)).hosting) throw refused("organization");
     if (input.hear) await requireHearing(context);
     if (input.lists) {
@@ -511,10 +620,25 @@ export function meetAgent(options: MeetAgentOptions) {
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
     const existing = await repository.agentAppointment(context.workspace, meeting.id);
+    const chosenSkill = await validateSkill(context.workspace, input.skill);
+    const chosenInstructions = input.instructions !== undefined ? input.instructions.trim() : undefined;
     const settings: AgentAppointmentRecord["settings"] = {
       ...existing?.settings, ...(input.lists && { lists: input.lists }), ...(input.hear !== undefined && { hear: input.hear }), ...(input.notes !== undefined && { notes: input.notes }),
       ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }),
+      ...(chosenSkill !== undefined ? { skill: chosenSkill || undefined } : {}),
+      ...(chosenInstructions !== undefined ? { instructions: chosenInstructions || undefined } : {}),
     };
+    if (!settings.skill) delete settings.skill;
+    if (!settings.instructions) delete settings.instructions;
+    if (input.reviewBeforePost !== undefined || input.minutesShare !== undefined) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
+    }
     const series = input.series ?? existing?.series ?? false;
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
     if (call && !callOver(call.state)) {
@@ -535,24 +659,40 @@ export function meetAgent(options: MeetAgentOptions) {
           throw error;
         }
       }
-      return { delegation, settings: settingsOf(await repository.agentAppointment(context.workspace, meeting.id)), waiting: false };
+      const saved = await repository.agentAppointment(context.workspace, meeting.id);
+      return { delegation, settings: settingsOf(saved), skill: await resolvedSkillRef(context.workspace, saved?.settings.skill), waiting: false };
     }
     if (input.call) throw new WorkspaceError("conflict", "This call has ended.");
     // Before the call: checked now as far as it can be, so that the host learns here what would stop the agent then.
     const allowed = await mayAppoint(context, meeting, undefined);
     if (!allowed.allowed) throw refused(allowed.reason!, allowed.message);
     await repository.putAgentAppointment({ workspace: context.workspace, meeting: meeting.id, host: meeting.host, state: "waiting", series, settings, revision: (existing?.revision ?? 0) + 1, updatedAt: now() });
-    return { settings: settingsOf(await repository.agentAppointment(context.workspace, meeting.id)), waiting: true };
+    const saved = await repository.agentAppointment(context.workspace, meeting.id);
+    return { settings: settingsOf(saved), skill: await resolvedSkillRef(context.workspace, saved?.settings.skill), waiting: true };
   }
 
   async function get(context: ExecutionContext, which: Which): Promise<Answer> {
     const { meeting, call } = await place(context, which);
     const appoint = await mayAppoint(context, meeting, call);
-    if (!meeting) return { listening: call?.listening ?? [], appoint };
+    const liveCall = call && !callOver(call.state) ? call : undefined;
+    const [allAgents, activeFloor] = liveCall
+      ? await Promise.all([
+        options.agents()?.list?.(context.workspace, liveCall.id).catch(() => undefined),
+        options.agents()?.floor?.(context.workspace, liveCall.id).catch(() => undefined),
+      ])
+      : [undefined, undefined];
+    const agentsList: CallAgentSummary[] | undefined = allAgents?.map(({ delegation, role, appointedBy, participant, state, held, hasFloor }) => ({
+      delegation, role, appointedBy, participant, state, held, ...(hasFloor ? { hasFloor } : {}),
+    }));
+    if (!meeting) return { listening: call?.listening ?? [], ...(agentsList ? { agents: agentsList } : {}), ...(activeFloor ? { floor: activeFloor } : {}), appoint };
     const row = await repository.agentAppointment(context.workspace, meeting.id);
-    const current = call && !callOver(call.state) ? await inForce(context.workspace, call.id) : undefined;
-    const there = current && await options.agents()?.get(context.workspace, call!.id, current.delegation.id);
+    const current = liveCall ? await inForce(context.workspace, liveCall.id) : undefined;
+    const there = current && await options.agents()?.get(context.workspace, liveCall!.id, current.delegation.id);
     const isHost = meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id);
+    const activeSkill = current || row?.state === "waiting" ? await resolvedSkillRef(context.workspace, row?.settings.skill) : undefined;
+    const availableSkills = isHost && options.skills?.()?.roleOptions
+      ? await options.skills()!.roleOptions!(context.workspace, "host").catch(() => undefined)
+      : undefined;
     // Pending confirmation requests for this call's appointment, visible to the appointer (AGH-171).
     let pending: CallPendingConfirmation[] | undefined;
     if (current && current.delegation.appointedBy === context.actor.id) {
@@ -586,7 +726,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const policyPort = options.delegationPolicy?.();
     if (current && isHost && policyPort) {
       const found: NonNullable<Answer["actPolicies"]> = {};
-      for (const act of offer) {
+      for (const act of currentOffer()) {
         const ceiling = await policyPort.most(context.workspace, current.delegation.appointedBy, "host", act.capability).catch(() => undefined);
         if (ceiling) found[act.capability] = ceiling;
       }
@@ -594,8 +734,12 @@ export function meetAgent(options: MeetAgentOptions) {
     }
     return {
       ...(current && { delegation: current.delegation }), ...(there && { participant: there.participant, state: there.state }), listening: call?.listening ?? [],
-      // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts and how it stands.
-      ...(row && isHost && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint,
+      ...(agentsList ? { agents: agentsList } : {}), ...(activeFloor ? { floor: activeFloor } : {}),
+      // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts, its skill and how it stands.
+      ...(row && isHost && { settings: settingsOf(row) }),
+      ...(activeSkill && { skill: activeSkill }),
+      ...(availableSkills && { availableSkills }),
+      waiting: row?.state === "waiting", appoint,
       ...(pending ? { pending } : {}), ...(activity ? { activity } : {}), ...(actPolicies ? { actPolicies } : {}),
     };
   }
@@ -634,16 +778,33 @@ export function meetAgent(options: MeetAgentOptions) {
       const problems = delegationListProblems(input.lists, currentOffer());
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
+    const chosenSkill = await validateSkill(context.workspace, input.skill);
+    const chosenInstructions = input.instructions !== undefined ? input.instructions.trim() : undefined;
     // The delegation's revision is the appointment's: the keeper compares it, and raises it for whatever changed.
     const lists = input.lists ?? { free: current.delegation.free, ask: current.delegation.ask, never: current.delegation.never };
     const delegation = await needs(options.delegations()).update(context, current.delegation.id, input.revision, lists);
-    const settings = { ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
+    const settings: AgentAppointmentRecord["settings"] = {
+      ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
       ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }),
-      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }) };
+      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }),
+      ...(chosenSkill !== undefined ? { skill: chosenSkill || undefined } : {}),
+      ...(chosenInstructions !== undefined ? { instructions: chosenInstructions || undefined } : {}),
+    };
+    if (!settings.skill) delete settings.skill;
+    if (!settings.instructions) delete settings.instructions;
     const row = { ...current.row, settings, revision: current.row.revision + 1, updatedAt: now() };
     await repository.putAgentAppointment(row);
     if (input.attendance === true && call && !callOver(call.state)) {
       await enableAttendanceIfConfigured(context.workspace, input.call, current.row.meeting, delegation);
+    }
+    if (meeting && (input.reviewBeforePost !== undefined || input.minutesShare !== undefined)) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
     }
     // If the agent is already listening, changing `notes` updates the live listening notice and kept transcript immediately (AGH-114).
     if (input.notes !== undefined && call && !callOver(call.state)) {
@@ -656,7 +817,7 @@ export function meetAgent(options: MeetAgentOptions) {
       }
     }
     await publish(context, "meet.agent.updated", input.call, { delegation: delegation.id, account: delegation.agent.id, revision: delegation.revision });
-    return { delegation, settings: settingsOf(row), waiting: false };
+    return { delegation, settings: settingsOf(row), skill: await resolvedSkillRef(context.workspace, row.settings.skill), waiting: false };
   }
 
   /** Turns the hosting agent's hearing of the room on or off (AGH-110, AGH-111). */
@@ -707,11 +868,28 @@ export function meetAgent(options: MeetAgentOptions) {
     return { state: (await agents.get(context.workspace, call, current.delegation.id))?.state ?? (held ? "held" : "idle") };
   }
 
-  async function stop(context: ExecutionContext, which: Which): Promise<Answer> {
+  async function stop(context: ExecutionContext, which: StopInput): Promise<Answer> {
     inPerson(context);
     const { meeting, call } = await place(context, which);
     if (!meeting) throw none();
     const administrator = context.role === "owner" || context.role === "admin";
+    const activeDelegations = call && !callOver(call.state)
+      ? await options.delegations()?.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id }) ?? []
+      : [];
+    // Stopping an attending agent explicitly by delegation id or role: "attending" (AGH-025).
+    if (which.role === "attending" || (which.delegation && activeDelegations.some((d) => d.id === which.delegation && d.role === "attendee"))) {
+      if (!call || callOver(call.state)) throw none();
+      const target = which.delegation
+        ? activeDelegations.find((d) => d.id === which.delegation && d.role === "attendee")
+        : activeDelegations.find((d) => d.role === "attendee" && d.appointedBy === context.actor.id);
+      if (!target) throw none();
+      if (target.appointedBy !== context.actor.id && !administrator && !await runs(context, meeting, call.id)) {
+        throw new WorkspaceError("forbidden", "Only the person who sent the attending agent, a host of the call or an administrator stops it.");
+      }
+      const ended = await needs(options.delegations()).end(context, target.id, "stopped");
+      await finished(ended, context);
+      return { delegation: ended, waiting: false };
+    }
     const current = call && !callOver(call.state) ? await inForce(context.workspace, call.id) : undefined;
     if (!current) {
       // Nothing is in force: an appointment that waits for the meeting's next call is taken back by its host.
@@ -731,6 +909,45 @@ export function meetAgent(options: MeetAgentOptions) {
     await finished(ended, context, { keepSeries });
     const after = await repository.agentAppointment(context.workspace, meeting.id);
     return { delegation: ended, waiting: after?.state === "waiting" };
+  }
+
+  /** Grants or releases the speaking floor among agents in a call (AGH-025). */
+  async function setFloor(context: ExecutionContext, input: FloorInput): Promise<{ floor?: CallAgentFloor }> {
+    const { meeting, call } = await place(context, { call: input.call });
+    if (!call || callOver(call.state)) throw new WorkspaceError("conflict", "This call has ended.");
+    const agents = needs(options.agents());
+    const current = await inForce(context.workspace, input.call);
+    const isMarkedHostingAgent = Boolean(
+      current
+      && appointmentMark(context) === current.delegation.id
+      && context.actor.agent?.id === current.delegation.agent.id
+      && context.actor.id === current.delegation.appointedBy,
+    );
+    if (isMarkedHostingAgent) {
+      const hostPlace = await agents.get(context.workspace, input.call, current!.delegation.id);
+      if (!hostPlace || hostPlace.held) {
+        throw new WorkspaceError("forbidden", "A host took over from this agent, so it cannot manage the speaking floor.");
+      }
+    } else {
+      inPerson(context);
+      if (!await runs(context, meeting, input.call)) {
+        throw new WorkspaceError("forbidden", "Only a host, co-host or the hosting agent can manage the speaking floor.");
+      }
+    }
+    let nextFloor: CallAgentFloor | undefined;
+    if (input.release || !input.delegation) {
+      nextFloor = await agents.releaseFloor?.(context.workspace, input.call, input.delegation);
+    } else {
+      const inForceAll = await needs(options.delegations()).inForce(context.workspace, { type: CALL_RESOURCE, id: input.call });
+      const target = inForceAll.find((d) => d.id === input.delegation);
+      if (!target) throw new WorkspaceError("not_found", "There is no active agent appointment with that id in this call.");
+      nextFloor = await agents.grantFloor?.(context.workspace, input.call, target.id, context.actor.id);
+    }
+    await publish(context, "meet.agent.floor.changed", input.call, {
+      ...(nextFloor ? { delegation: nextFloor.delegation, participant: nextFloor.participant, role: nextFloor.role } : {}),
+      by: context.actor.id,
+    });
+    return { ...(nextFloor ? { floor: nextFloor } : {}) };
   }
 
   /** A meeting's call started: an appointment that waited becomes this call's, in the host's name, whoever started the call. */
@@ -764,11 +981,20 @@ export function meetAgent(options: MeetAgentOptions) {
     }
   }
 
-  /** Ends the appointment of a call for a reason that is not a person's stop. */
+  /** Ends the appointment(s) of a call for a reason that is not a person's stop. */
   async function ends(workspace: string, call: string, reason: "place_ended" | "appointer_left") {
-    const row = await repository.agentAppointmentOfCall(workspace, call);
     const delegations = options.delegations();
-    if (!row?.delegation || !delegations) return;
+    if (!delegations) return;
+    if (reason === "place_ended") {
+      const all = await delegations.inForce(workspace, { type: CALL_RESOURCE, id: call });
+      for (const each of all) {
+        const ended = await delegations.end(system(workspace), each.id, reason).catch(() => undefined);
+        if (ended) await finished(ended);
+      }
+      return;
+    }
+    const row = await repository.agentAppointmentOfCall(workspace, call);
+    if (!row?.delegation) return;
     const ended = await delegations.end(system(workspace), row.delegation, reason);
     await finished(ended);
   }
@@ -823,12 +1049,13 @@ export function meetAgent(options: MeetAgentOptions) {
     { definition: definitions.update, run: (input, context) => update(context, input as Update) },
     { definition: definitions.hold, run: (input, context) => hold(context, (input as { call: string }).call, true) },
     { definition: definitions.resume, run: (input, context) => hold(context, (input as { call: string }).call, false) },
-    { definition: definitions.stop, run: (input, context) => stop(context, input as Which) },
+    { definition: definitions.stop, run: (input, context) => stop(context, input as StopInput) },
+    { definition: definitions.floor, run: (input, context) => setFloor(context, input as FloorInput) },
     { definition: definitions.listen, availability: hearingAvailability, run: (input, context) => listen(context, (input as { call: string; on: boolean }).call, (input as { call: string; on: boolean }).on) },
   ];
 
   return {
-    capabilities, observe, recordPrivateRestriction, finished, appoint, get, update, hold, stop, listen, admitGuard,
+    capabilities, observe, recordPrivateRestriction, finished, appoint, get, update, hold, stop, setFloor, listen, admitGuard,
     async activeAppointment(workspace: string, call: string) {
       const current = await inForce(workspace, call);
       if (!current) return undefined;
@@ -843,6 +1070,10 @@ export function meetAgent(options: MeetAgentOptions) {
         return Boolean(there?.held);
       },
       async ended(delegation: AgentDelegation) {
+        if (delegation.role === "attendee") {
+          const there = await options.agents()?.get(delegation.workspace, delegation.place.id, delegation.id).catch(() => undefined);
+          return there ? undefined : "place_ended" as const;
+        }
         const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);
         if (!row || row.delegation !== delegation.id) return undefined;
         const meeting = await repository.meeting(delegation.workspace, row.meeting);
@@ -852,8 +1083,13 @@ export function meetAgent(options: MeetAgentOptions) {
       },
       async mayStop(context: ExecutionContext, delegation: AgentDelegation) {
         const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);
-        if (!row) return false;
-        return runs(context, await repository.meeting(delegation.workspace, row.meeting), delegation.place.id).catch((error) => { if (isWorkspaceError(error)) return false; throw error; });
+        if (row) {
+          return runs(context, await repository.meeting(delegation.workspace, row.meeting), delegation.place.id).catch((error) => { if (isWorkspaceError(error)) return false; throw error; });
+        }
+        if (delegation.role === "attendee") {
+          return runs(context, undefined, delegation.place.id).catch((error) => { if (isWorkspaceError(error)) return false; throw error; });
+        }
+        return false;
       },
       async name(delegation: AgentDelegation, reader: ExecutionContext) {
         const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);

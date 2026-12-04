@@ -222,6 +222,12 @@ const sessions = (big: string) => `
   CREATE INDEX rtc_voice_sessions_open ON rtc_voice_sessions (updated_at, workspace_id, call_id) WHERE state <> 'ended';
 `;
 
+const floorGrant = (big: string) => `
+  ALTER TABLE rtc_voice_sessions ADD COLUMN floor_delegation TEXT;
+  ALTER TABLE rtc_voice_sessions ADD COLUMN floor_granted_by TEXT;
+  ALTER TABLE rtc_voice_sessions ADD COLUMN floor_granted_at ${big};
+`;
+
 export const rtcMigrations: Migration[] = [
   { id: 287, name: "organizer-enabled attendance in one meeting call", sqlite: attendance("INTEGER"), postgres: attendance("BIGINT") },
   { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -229,6 +235,8 @@ export const rtcMigrations: Migration[] = [
   { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
   { id: 330, name: "a participant's kind, an agent's place in a call, and the call's voice session with its holder and state",
     sqlite: agents("INTEGER") + sessions("INTEGER"), postgres: agents("BIGINT") + sessions("BIGINT") },
+  { id: 415, name: "persisted speaking floor grant per call voice session",
+    sqlite: floorGrant("INTEGER"), postgres: floorGrant("BIGINT") },
   ...rtcHearingMigrations,
 ];
 export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals", "rtc_call_agents", "rtc_voice_sessions", ...rtcHearingTables] as const;
@@ -309,13 +317,18 @@ export const callAgentRow = (row: CallAgentRow): CallAgentRecord => ({
 
 export interface VoiceSessionRow {
   workspace_id: string; call_id: string; state: string; holder: string | null; fence: number | string; taken_at: number | string | null; updated_at: number | string;
+  floor_delegation: string | null; floor_granted_by: string | null; floor_granted_at: number | string | null;
 }
-export const voiceSessionColumns = "workspace_id, call_id, state, holder, fence, taken_at, updated_at";
-export const voiceSessionUpdate = "state = excluded.state, holder = excluded.holder, fence = excluded.fence, taken_at = excluded.taken_at, updated_at = excluded.updated_at";
-export const voiceSessionValues = (entry: VoiceSessionRecord) => [entry.workspace, entry.call, entry.state, entry.holder ?? null, entry.fence, entry.takenAt ?? null, entry.updatedAt];
+export const voiceSessionColumns = "workspace_id, call_id, state, holder, fence, taken_at, updated_at, floor_delegation, floor_granted_by, floor_granted_at";
+export const voiceSessionUpdate = "state = excluded.state, holder = excluded.holder, fence = excluded.fence, taken_at = excluded.taken_at, updated_at = excluded.updated_at, floor_delegation = excluded.floor_delegation, floor_granted_by = excluded.floor_granted_by, floor_granted_at = excluded.floor_granted_at";
+export const voiceSessionValues = (entry: VoiceSessionRecord) => [
+  entry.workspace, entry.call, entry.state, entry.holder ?? null, entry.fence, entry.takenAt ?? null, entry.updatedAt,
+  entry.floorDelegation ?? null, entry.floorGrantedBy ?? null, entry.floorGrantedAt ?? null,
+];
 export const voiceSessionRow = (row: VoiceSessionRow): VoiceSessionRecord => ({
   workspace: row.workspace_id, call: row.call_id, state: row.state as VoiceSessionRecord["state"], ...set("holder", optional(row.holder)), fence: Number(row.fence),
   ...set("takenAt", number(row.taken_at)), updatedAt: Number(row.updated_at),
+  ...set("floorDelegation", optional(row.floor_delegation)), ...set("floorGrantedBy", optional(row.floor_granted_by)), ...set("floorGrantedAt", number(row.floor_granted_at)),
 });
 
 export interface EndpointRow {

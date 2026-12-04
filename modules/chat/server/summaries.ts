@@ -518,6 +518,7 @@ export function spaceSummaries(deps: SummaryDeps) {
 
   /** A reply in a thread: the thread is looked at again once it has been quiet for the set days (AGH-242). */
   async function replied(event: EventEnvelope) {
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { conversation, message } = event.data as { conversation: string; message: string };
     const stored = await repository.message(event.workspace, message);
     if (!stored?.thread || stored.app || stored.notice) return;

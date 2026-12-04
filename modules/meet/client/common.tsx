@@ -11,6 +11,8 @@ export const MEET_EVENTS = {
   messagePosted: dotted("meet", "message", "posted"),
   answerPosted: dotted("meet", "answer", "posted"),
   openQuestionNoted: dotted("meet", "openquestion", "noted"),
+  minutesPosted: dotted("meet", "minutes", "posted"),
+  minutesReviewRequested: dotted("meet", "minutes", "held"),
 };
 export const CALL_ORIGIN = dotted("meet", "call");
 /** The service Meet's calls are held on, as the session names it among the organization's services turned off. */
@@ -26,6 +28,9 @@ export interface MeetingView {
   startAt?: string; endAt?: string; local?: { start: string; end?: string }; occurrence?: { start: string; end?: string; local: string };
   /** G7: the languages of its captions and transcript, each its own. */
   languages?: { caption?: string; transcription?: string };
+  /** MA9: linked Chat conversation/thread and minutes post-back settings. */
+  conversation?: { id: string; thread?: string };
+  postMinutes?: { reviewBeforePost?: boolean; share?: "viewer" | "editor" };
 }
 
 /** Google's avatar colors for an initial, chosen by the name so a person keeps theirs. */

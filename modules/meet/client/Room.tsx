@@ -20,10 +20,12 @@ import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
-import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
+import { CaptionBand, CaptionsButton, CaptionTranslationControl, useCallCaptions } from "./Captions";
+import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
 import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
 import { AgentHostActBanner, AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, PendingHostConfirmations, useHostingAgent } from "./AgentTile";
+import { AfterMeetingControls } from "./AfterMeeting";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
 import { SourcesPanel } from "./SourcesPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
@@ -52,6 +54,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [panel, setPanel] = useState<"people" | "chat" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
   const [sourcesTick, setSourcesTick] = useState(0);
+  const [translationOpen, setTranslationOpen] = useState(false);
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -238,7 +241,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom meeting={meeting} phone={phone} noise={noise} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom meeting={meeting} phone={phone} noise={noise} onMeetingChanged={setMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -308,7 +311,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
   const agentState = (participant: string): AgentState | undefined =>
-    liveAgentStates[participant] ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined);
+    liveAgentStates[participant]
+    ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined)
+    ?? hosting.agent?.agents?.find((entry) => entry.participant.id === participant)?.state;
   const tiles = people.map((person) => {
     // An agent publishes no video: its face is drawn here from its definition (AGH-101).
     if (person.kind === "agent") return <AgentTile key={person.id} person={person} state={agentState(person.id)} phone={phone}/>;
@@ -347,7 +352,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
       <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
     <BreakoutBanner call={snapshot.call.id} breakout={breakout.breakout} host={host} onOpenActivities={() => setPanel("activities")} onChanged={breakout.refresh}/>
-    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} onBlocked={() => setSilenced(true)}/>)}
+    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} volume={captions.interpretation ? LIVE_TRANSLATION_BOUNDS.duckedRemoteVolume : 1} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
       {presenting && <PresentationStage
         key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}`}
@@ -385,13 +390,22 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)}/>}
-      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
+      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} meeting={meeting?.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
+      {panel === "host" && host && kind === "meeting" && meeting && <AfterMeetingControls meeting={meeting} call={snapshot.call.id} delegationRevision={hosting.agent?.delegation?.revision} onMeetingChanged={setMeeting}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
     <ReactionsOverlay reactions={reactions.recent}/>
-    {captions.on && <CaptionBand captions={captions.captions} names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}/>}
+    {(captions.on || captions.interpretation) && <CaptionBand
+      captions={captions.on ? captions.captions : []}
+      names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}
+      targetLanguage={captions.language}
+      interpretation={captions.interpretation}
+      interpretationCount={captions.interpretationCount}
+      interpretationPlaying={captions.interpretationPlaying}
+      onOpenTranslation={() => setTranslationOpen(true)}
+    />}
     <footer className="mc-bar">
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
       <div className="mc-controls">
@@ -408,7 +422,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
             else setPresentDialog(true);
           }}><PresentationIcon size={22}/></button>
         <ReactionsButton reactions={reactions}/>
-        <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
+        <CaptionsButton captions={captions}/>
+        <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
@@ -454,7 +469,7 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
 }
 
 /** A track on the page: a video in its tile, or audio that is only heard. */
-function Track({ track, kind, mirror, attempt, sink, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; onBlocked?(): void }) {
+function Track({ track, kind, mirror, attempt, sink, volume, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; volume?: number; onBlocked?(): void }) {
   const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const blocked = useRef(onBlocked);
   blocked.current = onBlocked;
@@ -464,6 +479,12 @@ function Track({ track, kind, mirror, attempt, sink, onBlocked }: { track: Media
     current.srcObject = new MediaStream([track]);
     return () => { current.srcObject = null; };
   }, [track]);
+  // Duck remote speaker volume while private spoken interpretation plays (AGH-196).
+  useEffect(() => {
+    if (kind === "audio" && element.current && volume !== undefined) {
+      element.current.volume = Math.max(0, Math.min(1, volume));
+    }
+  }, [kind, volume]);
   // The speaker the person chose, where the browser lets a page choose one (RTC-010).
   useEffect(() => {
     const current = element.current as (HTMLAudioElement & { setSinkId?(id: string): Promise<void> }) | null;
@@ -594,8 +615,9 @@ function useTrackState(track?: MediaStreamTrack) {
 }
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
-function GreenRoom({ meeting, phone, onJoin, noise }: {
+function GreenRoom({ meeting, phone, onJoin, noise, onMeetingChanged }: {
   meeting?: MeetingView; phone: boolean; noise: NoisePreference;
+  onMeetingChanged?: (next: MeetingView) => void;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
 }) {
@@ -681,6 +703,7 @@ function GreenRoom({ meeting, phone, onJoin, noise }: {
       {meeting?.title && <p className="mg-title">{meeting.title}</p>}
       <p className="mg-here">{here}</p>
       {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening}/>}
+      {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
       <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
       <p className="mg-other">{t("meet.green.otherWays")}</p>
       <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>

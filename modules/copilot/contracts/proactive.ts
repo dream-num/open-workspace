@@ -1,5 +1,6 @@
 import type { ErrorCode } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ActivitySkillRef } from "@open-workspace/core/skills";
 
 /*
  * The Workspace Agent at work on its own (WA2; WSA-010 to WSA-017, WSA-032, WSA-040, WSA-050 to WSA-057; decisions
@@ -103,6 +104,8 @@ export interface ActivityView {
   resource?: ResourceRef;
   /** What it read to decide, when it decided whether a flow runs (WA4). */
   sources?: ResourceRef[];
+  /** The hosting or managing skill the appointed agent used (AX4; AGH-020). */
+  skill?: ActivitySkillRef;
 }
 
 /** What a failure asks of the person, as a button where there is one (WSA-017). */

@@ -257,12 +257,19 @@ export interface EndpointView {
  */
 export const participantKinds = ["person", "agent"] as const;
 export type ParticipantKind = (typeof participantKinds)[number];
-/** The agent a participant is: whose it is, whether it hosts by an appointment now, and the face it is shown with. */
+/** The role an agent holds in a call: hosting the meeting or attending for an invitee (AGH-025). */
+export const callAgentRoles = ["host", "attending"] as const;
+export type CallAgentRole = (typeof callAgentRoles)[number];
+/** The agent a participant is: whose it is, whether it hosts by an appointment now, its role and the face it is shown with. */
 export interface AgentParticipant {
   /** The person the agent acts for, by user id; its own `user` is its agent account. */
   of: string;
   /** Whether a hosting appointment of this call is in force for it. */
   hosting: boolean;
+  /** Whether this agent hosts the call or attends for an invitee (AGH-025). */
+  role?: CallAgentRole;
+  /** Who appointed this agent to the call, by user id. */
+  appointedBy?: string;
   face?: AgentFace;
 }
 /**
@@ -440,7 +447,10 @@ export const agentParticipantSchema = {
   type: "object", required: ["of", "hosting"], description: "The agent a participant is, when its kind is agent.",
   properties: {
     of: { type: "string", minLength: 1, description: "The person the agent acts for, by user id." },
-    hosting: { type: "boolean", description: "Whether a hosting appointment of this call is in force for it." }, face: agentFaceSchema,
+    hosting: { type: "boolean", description: "Whether a hosting appointment of this call is in force for it." },
+    role: { enum: [...callAgentRoles], description: "Whether this agent hosts the call or attends for an invitee." },
+    appointedBy: { type: "string", minLength: 1, description: "Who appointed this agent to the call, by user id." },
+    face: agentFaceSchema,
   },
 } as const;
 export const participantViewSchema = {

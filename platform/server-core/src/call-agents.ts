@@ -1,7 +1,8 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
-import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
+import type { AgentParticipant, CallAgentRole, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
-import type { AgentBlock, AgentState, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
+import type { AgentBlock, AgentState, CallAgentFloor, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, CaptionTranslation, LiveTranscriptSource, SpokenInterpretation } from "@open-workspace/core/call-agent";
+import type { CallTranslationPreference } from "@open-workspace/core/call-translation";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -53,6 +54,14 @@ export interface CallAgents {
    * a resume changes anything.
    */
   get(workspace: string, call: string, delegation: string): Promise<CallAgentPlace | undefined>;
+  /** All active agents currently in the call (hosting and attending), with their role, state and speaking floor (AGH-025). */
+  list?(workspace: string, call: string): Promise<CallAgentEntry[]>;
+  /** Grants the speaking floor to a specific attending agent for a brief update turn, or releases it back to the host (AGH-025). */
+  grantFloor?(workspace: string, call: string, delegation: string, grantedBy: string): Promise<CallAgentFloor>;
+  /** Releases any attending-agent floor grant back to the hosting agent. */
+  releaseFloor?(workspace: string, call: string, delegation?: string): Promise<CallAgentFloor | undefined>;
+  /** The agent that currently holds the speaking floor in the call, when one does. */
+  floor?(workspace: string, call: string): Promise<CallAgentFloor | undefined>;
   /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared from the calling process (`voice.clear` with `hold`) and the service plays nothing of it until resumed. */
   hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
   /**
@@ -104,10 +113,33 @@ export interface CallAgents {
    * service. Optional: a caller reads an implementation without it as ready.
    */
   speakingAvailable?(context: ExecutionContext): Promise<Availability>;
+  /**
+   * Reads the caller's own live caption translation and spoken interpretation preference in a call they are admitted
+   * to (MA11; AGH-195 to AGH-197). Refuses non-participants, unadmitted callers and cross-workspace callers.
+   */
+  captionPreference?(context: ExecutionContext, call: string): Promise<CallTranslationPreference>;
+  /**
+   * Updates the caller's own live caption translation language (or clears it with `null`) and spoken interpretation
+   * setting in a call they are admitted to, without affecting any other participant (MA11; AGH-195 to AGH-197).
+   */
+  setCaptionPreference?(context: ExecutionContext, call: string, preference: { language?: string | null; interpretation?: boolean }): Promise<{ participant: string; preference: CallTranslationPreference }>;
+  /**
+   * Lists final captions after a position for an admitted participant of the call (since their admission, AGH-011),
+   * usable across HTTP, MCP, CLI and flows for live translation (MA11).
+   */
+  admittedCaptionsAfter?(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
+  /** Reads a single final caption by id for an admitted participant, only if it started at or after their admission (AGH-011). */
+  captionById?(context: ExecutionContext, call: string, captionId: string): Promise<Caption | undefined>;
+  /** Reads a cached per-(call, caption, targetLanguage) translation while the call runs (MA11 deduplication). */
+  cachedCaptionTranslation?(workspace: string, call: string, captionId: string, targetLanguage: string): Promise<CaptionTranslation | undefined>;
+  /** Stores a cached per-(call, caption, targetLanguage) translation while the call runs; forgotten when the call ends. */
+  putCaptionTranslation?(workspace: string, call: string, captionId: string, translation: CaptionTranslation): Promise<void>;
 }
 
 /** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */
 export interface CallAgentPlace { participant: ParticipantView; state: AgentState; held: boolean; blocked?: AgentBlock }
+/** One active agent in a call with its delegation, role and floor status (AGH-025). */
+export interface CallAgentEntry extends CallAgentPlace { delegation: string; role: CallAgentRole; appointedBy: string; hasFloor?: boolean }
 
 /** How an utterance ended: played to its end, or cut by a person's voice, a hold or a stop, with how much was heard. */
 export interface Spoken { utterance: string; playedMs: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }
@@ -214,6 +246,17 @@ export interface CallVoiceNeed {
   on?(workspace: string): Promise<boolean>;
 }
 
+/**
+ * Translates final live captions and optionally synthesizes private spoken interpretation audio for listeners who
+ * enabled them (MA11; AGH-195 to AGH-197). Meet registers it with RTC so RTC never calls models directly.
+ */
+export interface CallCaptionTranslator {
+  /** Translates a final caption into `targetLanguage` (deduplicated per call, caption and target language). */
+  translateCaption(workspace: string, call: string, caption: Caption, targetLanguage: string): Promise<CaptionTranslation | undefined>;
+  /** Synthesizes private spoken interpretation audio for a final caption (deduplicated in memory per call, caption and language). */
+  interpretCaption(workspace: string, call: string, caption: Caption, targetLanguage: string): Promise<SpokenInterpretation | undefined>;
+}
+
 export interface CallVoiceSessions {
   /** Registers a need. A second of the same name is refused. */
   need(need: CallVoiceNeed): void;
@@ -227,6 +270,8 @@ export interface CallVoiceSessions {
   hearing(part: CallHearing): void;
   /** The one loop agents are run by. A second registration is refused. */
   loop(part: CallAgentLoop): void;
+  /** Registers the live caption translator and spoken interpreter used by signaling delivery (MA11). */
+  translator?(part: CallCaptionTranslator): void;
   prompt(source: CallPromptSource): void;
   /** The sources registered, for the loop to follow. */
   prompts(): CallPromptSource[];
@@ -276,6 +321,10 @@ export interface CallAnswerRequest {
   /** Drive file IDs attached to the meeting or explicitly named; strictly audience/pair checked before reading. */
   files: string[];
   language?: string;
+  /** Optional chosen hosting skill id for this meeting (AX4; falls back to org default / shipped). */
+  skill?: string;
+  /** Optional extra host instructions for this meeting (AX4; instructions only, never widens authority). */
+  instructions?: string;
   /** Re-verified right before calling the model and before returning (appointment active, not held, audience check). */
   verify(): Promise<void>;
 }
@@ -307,3 +356,20 @@ export interface CallOpenQuestions {
 }
 
 export const CALL_OPEN_QUESTIONS = token<CallOpenQuestions>("meet.open-questions", "public open questions noted in a call for its meeting minutes", "on-use");
+
+/**
+ * Meeting roster and posted minutes document info for a call (MA9; AGH-181), provided by Meet and consumed optionally
+ * by Copilot so absent invitees' own agents can prepare private recaps from the ONE set of minutes without Copilot
+ * importing Meet. Never exposes private answers (AGH-154).
+ */
+export interface CallMeetingInfo {
+  forCall(workspace: string, call: string): Promise<{
+    meeting: string;
+    title?: string;
+    host: string;
+    invitees: string[];
+    conversation?: { id: string; thread?: string };
+    minutesFile?: string;
+  } | undefined>;
+}
+export const CALL_MEETING_INFO = token<CallMeetingInfo>("meet.call-meeting-info", "meeting roster and linked minutes document for absent-invitee recaps", "on-use");

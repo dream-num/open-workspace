@@ -65,3 +65,32 @@ export interface OrganizationGoals {
 }
 export const ORGANIZATION_GOALS = token<OrganizationGoals>(
   "workspace.organization-goals", "find the organization's approved goal recipients in one Chat space", "on-use");
+
+/**
+ * Posts meeting minutes back into a linked Chat conversation as the hosting agent with a Drive file card whose access
+ * follows conversation membership (MA9; AGH-180, CHAT-040, CHAT-041, Owner Decision #10). Provided by Chat; consumed
+ * optionally by Meet so neither module imports the other.
+ */
+export interface MeetingConversationPosts {
+  /** Checks that the caller is an active non-guest member of `conversation` (and may read `thread` when given). */
+  canLink(context: ExecutionContext, conversation: string, thread?: string): Promise<boolean>;
+  /**
+   * Posts the summary text and Drive file card into `conversation` (or `thread`), labeled as the host's agent,
+   * automatically granting conversation members `share` ("viewer" or "editor") access via Drive sharing. Enforces
+   * AX2 audience safety, CHAT-004 thread visibility, CHAT-064 guest restrictions, and idempotency via `id`.
+   */
+  postMinutes(input: {
+    workspace: string;
+    conversation: string;
+    thread?: string;
+    id: string;
+    host: string;
+    agent: { id: string; name: string; face?: AgentFace };
+    text: string;
+    file: string;
+    share: "viewer" | "editor";
+    meetId?: string;
+  }): Promise<{ messageId: string; conversation: string; thread?: string; file: string; share: "viewer" | "editor" }>;
+}
+export const MEETING_CONVERSATION_POSTS = token<MeetingConversationPosts>(
+  "chat.meeting-conversation-posts", "post meeting minutes cards into linked Chat conversations as the hosting agent", "on-use");

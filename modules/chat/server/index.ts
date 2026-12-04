@@ -5,6 +5,7 @@ import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
+import { PLACE_MEMORY, SPACE_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
@@ -74,6 +75,7 @@ import { systemContext } from "./projection.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatSearch } from "./search.ts";
+import { spacePlaceMemoryPolicy } from "./place-memory.ts";
 import { createChat } from "./service.ts";
 import { chatSettings, chatSettingsOf } from "./settings.ts";
 
@@ -90,9 +92,9 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, PLACE_MEMORY],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -218,6 +220,7 @@ export const chat: ServerModule = {
     // Public answers (CA2): the agent's answer, resolving threads, frequent questions and feedback.
     const answers = spaceAnswers({
       chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
+      placeMemory: () => services.find(PLACE_MEMORY),
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
       // The summaries, to-dos and meetings are made below; asked for by a mention, each handles its duty (CA5, CA4, CA6).
       conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
@@ -452,6 +455,9 @@ export const chat: ServerModule = {
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Audience safety (AX2): who is present in a conversation, and whether one of them reads a message.
+    services.provide(SPACE_MEMORY_POLICY, spacePlaceMemoryPolicy({
+      chat: service, repository, settings, delegations: () => services.find(AGENT_DELEGATIONS),
+    }));
     const audiences = services.find(AUDIENCES);
     if (audiences) {
       const mine = chatAudience(service, repository, services.find(MEMBERSHIPS));
@@ -480,7 +486,12 @@ export const chat: ServerModule = {
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
-          for (const workspace of workspaces) await service.retain(workspace).catch(log);
+          for (const workspace of workspaces) {
+            await service.retain(workspace).catch(log);
+            const { spaceDays } = await settings.retention(workspace).catch(() => ({ spaceDays: 0 }));
+            const before = spaceDays > 0 ? Date.now() - spaceDays * 24 * 60 * 60 * 1000 : undefined;
+            await services.find(PLACE_MEMORY)?.purge(workspace, "space", undefined, before).catch(log);
+          }
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();

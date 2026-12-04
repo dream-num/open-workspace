@@ -10,6 +10,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
+import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, type SharedOutcome, type SharedRun } from "./shared-place.ts";
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -232,6 +233,8 @@ export interface RunsOptions {
   /** The audience service and Knowledge's answers for a place (AX2): what a run that answers in public reads through. */
   audiences?: () => Audiences | undefined;
   audienceAnswers?: () => Pick<AudienceAnswers, "search"> | undefined;
+  /** Place-scoped memory (AX3): loaded ONLY for shared runs of that specific place, never for personal runs. */
+  placeMemory?: PlaceMemoryService;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
   work?: Pick<Work, "halted" | "propose" | "record"> & Partial<Pick<Work, "conversation">>;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
@@ -1690,12 +1693,20 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.answer) tools.push(answerTool(live, input.answer));
         if (live.shared) for (const tool of tools) live.shared.offered.add(tool.capability);
         // What the agent remembers about its person is theirs alone: it is not given to a run that answers in public (AGH-012).
+        // Conversely, place memory is loaded ONLY for shared runs of that specific place, never for personal runs (AGH-015).
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: shared ? [] : await options.agents.remembered(context) } : undefined;
+        const placeNotes = shared?.placeMemory && options.placeMemory
+          ? await options.placeMemory.recall(context.workspace, shared.placeMemory.kind, shared.placeMemory.id)
+          : [];
+        const placeMemoryBlock = shared?.placeMemory && options.placeMemory && placeNotes.length
+          ? options.placeMemory.formatForPrompt(shared.placeMemory.kind, placeNotes)
+          : "";
         const system = [
           ...(shared ? [
             instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: [] }, undefined, false),
             `Now: ${new Date(at).toISOString()}${context.localization?.timeZone ? ` (${context.actor.name}'s time zone is ${context.localization.timeZone})` : ""}.`,
-            sharedRules(shared.turn, context.actor.name, Boolean(sources)),
+            sharedRules(shared.turn, context.actor.name, Boolean(sources), Boolean(placeMemoryBlock)),
+            ...(placeMemoryBlock ? [placeMemoryBlock] : []),
           ] : [
             instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }),
             situation(undefined, undefined, new Date(at), context.localization?.timeZone).replace("The person asked without saying what they have open: you see none of their screen.",

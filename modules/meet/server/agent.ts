@@ -241,6 +241,9 @@ export function meetAgent(options: MeetAgentOptions) {
     if (status.state !== "ready") throw new WorkspaceError(status.state, status.reason ?? "Room hearing is unavailable right now.");
   }
 
+  /** Explicit leave reasons recorded before ending a delegation so `onEnded` observers finalize with the exact reason. */
+  const pendingLeaveReason = new Map<string, AttendeeLeaveReason>();
+
   /**
    * An appointment ended, whoever ended it: the agent leaves the call from this process, now, the meeting's row says so,
    * and everyone is told once. A series keeps waiting for its next call where the call simply ended.
@@ -266,7 +269,9 @@ export function meetAgent(options: MeetAgentOptions) {
       await publish(actor, "meet.listening.changed", call, { on: false, participant: beforePlace.participant.id, by: delegation.endedBy ?? by?.actor.id ?? delegation.appointedBy, notes: false });
     }
     if (delegation.role === "attendee") {
-      const reason: AttendeeLeaveReason = leaveReason ?? (delegation.ended === "place_ended" ? "call_ended" : "stopped");
+      const pending = pendingLeaveReason.get(delegation.id);
+      if (pending) pendingLeaveReason.delete(delegation.id);
+      const reason: AttendeeLeaveReason = leaveReason ?? pending ?? (delegation.ended === "place_ended" ? "call_ended" : "stopped");
       await finalizeAttendeeNotes(delegation.workspace, call, delegation.appointedBy, reason).catch((error) => log(error, "Finalizing private attending notes failed"));
     }
     if (row || (delegation.role === "attendee" && beforePlace)) {
@@ -975,6 +980,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const active = await delegations.inForce(workspace, { type: CALL_RESOURCE, id: callId });
     const ownAttending = active.filter((d) => d.role === "attendee" && d.appointedBy === user && d.agent.id !== user);
     for (const d of ownAttending) {
+      pendingLeaveReason.set(d.id, "person_joined");
       const ended = await delegations.end(system(workspace), d.id, "stopped").catch(() => undefined);
       if (ended) await finished(ended, undefined, "person_joined");
     }
@@ -1020,6 +1026,7 @@ export function meetAgent(options: MeetAgentOptions) {
         const delegations = options.delegations();
         const active = await delegations?.inForce(workspace, { type: CALL_RESOURCE, id: running.id }) ?? [];
         for (const d of active.filter((each) => each.role === "attendee")) {
+          pendingLeaveReason.set(d.id, "disallowed");
           const ended = await delegations!.end(system(workspace), d.id, "stopped").catch(() => undefined);
           if (ended) await finished(ended, undefined, "disallowed");
         }

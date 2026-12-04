@@ -164,6 +164,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
     // The agent that hosts a meeting (MA1) and floor coordination across several agents (AX5): appointed, read, changed, held, resumed, stopped and granted the floor by programs as by the page.
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop", "meet_agent_floor",
+    // Attending agent planning and strictly private post-meeting notes (MA10).
+    "meet_attendee_agent_set", "meet_attendee_notes_get", "meet_attendee_notes_list",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
     // Hosting by the agenda (MA5): reading, updating, advancing, parking, recording decisions/actions, calling hands in order and instructing.

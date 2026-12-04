@@ -85,7 +85,7 @@ export function asksSomething(text: string) {
 }
 
 export interface AnswerDeps {
-  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf" | "appAudience">;
+  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf">;
   repository: ChatRepository;
   agents: Pick<SpaceAgents, "posting" | "post" | "managers">;
   answers(): SharedFileAnswers | undefined;
@@ -126,32 +126,17 @@ export function spaceAnswers(deps: AnswerDeps) {
 
   /**
    * Who is in the space, read once for one answer (design, section 9, "Calling the port"): every candidate source and
-   * the check right before posting are asked of this one reading. With the audience service (AX2) the audience is read
-   * once and each check reads who is present again, so a change of people fails closed; a space of more than 500 people
-   * reads nothing. Without it, a bounded fallback asks each member, for spaces of at most 500 people as well.
+   * the check right before posting are asked of this one reading. The audience is read once and each check reads who
+   * is present again, so a change of people fails closed; a space of more than 500 people reads nothing. The
+   * authorization module always provides the audience service; where it is not there, nothing is readable.
    */
   async function readingOf(workspace: string, conversation: StoredConversation): Promise<(resources: readonly ResourceRef[]) => Promise<boolean[]>> {
     const nothing = async (resources: readonly ResourceRef[]) => resources.map(() => false);
     const audiences = deps.audiences();
-    if (audiences) {
-      const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
-      if (!audience || audience.principals.length > AUDIENCE_DEFAULTS.principals) return nothing;
-      return async (resources) => resources.length ? (await audiences.readable(audience, resources)).map((verdict) => verdict.readable) : [];
-    }
-    const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
-    if (!members.length || members.length > AUDIENCE_DEFAULTS.principals) return nothing;
-    const audience = await chat.appAudience(workspace, conversation);
-    return async (resources) => {
-      const readable: boolean[] = [];
-      for (const resource of resources) {
-        if (resource.type === "drive.file") readable.push(await audience.readable(resource.id).catch(() => false));
-        else if (resource.type === MESSAGE) {
-          const message = await repository.message(workspace, resource.id);
-          readable.push(Boolean(message && message.conversation === conversation.id && !message.app && !message.notice && !message.removedAt && audience.readsMessage(message.position)));
-        } else readable.push(false);
-      }
-      return readable;
-    };
+    if (!audiences) return nothing;
+    const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
+    if (!audience || audience.principals.length > AUDIENCE_DEFAULTS.principals) return nothing;
+    return async (resources) => resources.length ? (await audiences.readable(audience, resources)).map((verdict) => verdict.readable) : [];
   }
 
   /**
@@ -240,7 +225,7 @@ export function spaceAnswers(deps: AnswerDeps) {
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
         if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
         if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
-      });
+      }, true);
       run.posted = true;
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
@@ -304,7 +289,7 @@ export function spaceAnswers(deps: AnswerDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // Resolving a thread, and the frequent questions it proposes (AGH-214, AGH-242).
 
-  const faqView = ({ workspace: _workspace, conversation: _conversation, changedAt: _changedAt, changedBy: _changedBy, ...entry }: StoredFaq): FaqEntry => entry;
+  const faqView = ({ workspace: _workspace, conversation: _conversation, changedAt: _changedAt, changedBy: _changedBy, source: _source, ...entry }: StoredFaq): FaqEntry => entry;
 
   async function resolve(input: Input, context: ExecutionContext) {
     const { workspace } = context;
@@ -357,7 +342,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     const [question, answer] = await Promise.all([text(root.id), text(last.id)]);
     if (!question || !answer) return undefined;
     const at = now();
-    return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1 };
+    return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1, source: last.id };
   }
 
   /**
@@ -394,7 +379,9 @@ export function spaceAnswers(deps: AnswerDeps) {
       }
       const question = typeof input.question === "string" && input.question.trim() ? input.question.trim() : entry.question;
       const answer = typeof input.answer === "string" && input.answer.trim() ? input.answer.trim() : entry.answer;
-      const next: StoredFaq = { ...entry, state: action === "accept" ? "accepted" : entry.state, question, answer, changedAt: now(), changedBy: context.actor.id, version: entry.version + 1 };
+      // An answer a manager rewrote is theirs: it no longer goes with the reply it was copied from.
+      const { source, ...kept } = entry;
+      const next: StoredFaq = { ...kept, ...(source !== undefined && answer === entry.answer ? { source } : {}), state: action === "accept" ? "accepted" : entry.state, question, answer, changedAt: now(), changedBy: context.actor.id, version: entry.version + 1 };
       await store.putFaq(next);
       await events?.publish(context, "chat.faq.changed", { conversation: conversation.id, faq: entry.id, state: next.state }, { subject: conversation.id });
       return next;

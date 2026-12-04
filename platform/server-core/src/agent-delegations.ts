@@ -72,7 +72,11 @@ export interface DelegationPlaceRules {
  * is always named: it is the caller, or, where a rule makes the delegation, the person in whose name it is made, as a
  * series' appointment is made when someone else starts the call.
  */
-export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & { startsAt?: number; expiresAt?: number };
+export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & {
+  startsAt?: number;
+  /** Absent: the place's default end, a day for a call and 90 days for a space. `null`: until revoked, where the organization allows it. */
+  expiresAt?: number | null;
+};
 
 /** How a capability names the place it acts on, so that a delegation of that place can cover its calls. */
 export interface DelegatedPlaceOf {
@@ -124,6 +128,11 @@ export interface AgentDelegations {
   rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<DelegationAnswer | undefined>;
   /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
   of(workspace: string, agent: string): Promise<AgentDelegation[]>;
+  /**
+   * One delegation of the organization by its id, as it is now, ended or not; `undefined` where it has none. A place's
+   * module reads it to tell an appointment that ended, and how, from one that has not begun.
+   */
+  get(workspace: string, delegation: string): Promise<AgentDelegation | undefined>;
 }
 
 export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");

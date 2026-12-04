@@ -218,6 +218,7 @@ export { MicOff } from "./MicOff";
 export { VideoOff } from "./VideoOff";
 export { ScreenShare } from "./ScreenShare";
 export { Hand } from "./Hand";
+export { ClosedCaption } from "./ClosedCaption";
 export { Mic } from "./Mic";
 export { Stop } from "./Stop";
 export { CirclePause } from "./CirclePause";

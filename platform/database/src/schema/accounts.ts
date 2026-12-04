@@ -300,13 +300,25 @@ const signInTimes = (big: string) => `
 `;
 accountsMigrations.push({ id: 343, name: "when a device code was approved and a WebView session issued", sqlite: signInTimes("INTEGER"), postgres: signInTimes("BIGINT") });
 
+/*
+ * Sign-in requirements (BP18, ADP-010 and ADP-011). A session remembers how its person signed in, so that an
+ * organization that requires a second step or a security key can tell whether this session presented one; a session
+ * begun before this step says nothing and satisfies no requirement. A passkey remembers whether its authenticator
+ * said, when it was made, that the key may be backed up and synced: one that said so is not a security key.
+ */
+const signInRequirements = `
+  ALTER TABLE sessions ADD COLUMN method TEXT;
+  ALTER TABLE account_passkeys ADD COLUMN backup_eligible INTEGER;
+`;
+accountsMigrations.push({ id: 342, name: "how a session signed in and whether a passkey may be synced", sqlite: signInRequirements, postgres: signInRequirements });
+
 /** The columns of a session an administrator is shown, the same on both databases. */
-export const sessionColumns = "id, workspace_id, created_at, expires_at, user_agent, seen_at";
-export interface SessionDbRow { id: string; workspace_id: string | null; created_at: number | string; expires_at: number | string; user_agent: string | null; seen_at: number | string | null }
+export const sessionColumns = "id, workspace_id, created_at, expires_at, user_agent, seen_at, method";
+export interface SessionDbRow { id: string; workspace_id: string | null; created_at: number | string; expires_at: number | string; user_agent: string | null; seen_at: number | string | null; method: string | null }
 export const sessionRow = (row: SessionDbRow) => ({
   id: row.id, createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
   ...(row.workspace_id ? { workspace: row.workspace_id } : {}), ...(row.user_agent ? { userAgent: row.user_agent } : {}),
-  ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }),
+  ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }), ...(row.method ? { method: row.method } : {}),
 });
 
 export interface BrowserKeyDbRow {

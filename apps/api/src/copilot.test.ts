@@ -672,6 +672,56 @@ copilotScenario("a delegated run waits for its person's decision on what its rul
   assert.equal((await asked()).length, before + 1, "the run made no further model call");
 });
 
+copilotScenario("a delegated run begun before its person was signed out of the organization stays ended when the app signs in again (ADP-003)", async (context, db) => {
+  const { capability, person, app, database } = await accountsServer(context, {
+    ...db, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const ada = await person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const grace = await person("grace", "member");
+  const browser = await app("Writing companion", grace, { items: [kindGrant("copilot.run", "run_once"), kindGrant("models.use", "spend"), kindGrant("drive.folder", "create")] });
+  const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local test", address: stub.url, key: KEY }, ada);
+  await capability("models.connection.test", { id: made.body.id }, ada);
+  await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
+  await turnOnWithDefaults((id, input) => capability(id, input, ada));
+  for (const [key, value] of [["copilot.agentAutonomy", "forMeAndOthers"], ["copilot.agentWriteActions", "allowed"]]) {
+    assert.equal((await capability("copilot.policy.update", { key, value, expectedVersion: 0 }, grace)).status, 200);
+  }
+  // Sign Grace out of the organization after the provider receives the request and before the run sees its tool call,
+  // then sign her and her app in again: the run stood on the sign-in that ended.
+  const request = globalThis.fetch;
+  let arrived!: () => void;
+  let release!: () => void;
+  const received = new Promise<void>(resolve => { arrived = resolve; });
+  const signedOut = new Promise<void>(resolve => { release = resolve; });
+  context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await request(...args);
+    if (response.url === stub.url + "/chat/completions") {
+      arrived();
+      await signedOut;
+    }
+    return response;
+  });
+  await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Draft" } }] }, { text: "Done." }]);
+  const started = await capability("copilot.run.start", { prompt: "Create a Drive folder named Draft." }, browser.headers);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  let back!: Awaited<ReturnType<typeof person>>;
+  try {
+    await received;
+    assert.equal((await capability("identity.session.end", { user: "grace", all: true }, ada)).status, 200);
+    await new Promise((done) => setTimeout(done, 5));
+    back = await person("grace", "member");
+    const again = await app("Writing companion", back, { items: [kindGrant("copilot.run", "run_once"), kindGrant("models.use", "spend"), kindGrant("drive.folder", "create")] }, undefined, browser.client);
+    assert.notEqual((await capability("drive.file.list", {}, again.headers)).status, 401, "the app is signed in again");
+  } finally { release(); }
+  const stopped = await until({ capability: (id: string, input: object = {}) => capability(id, input, back) }, started.body.id as string, ended);
+  assert.equal(stopped.steps[0].outcome, "refused");
+  assert.match((stopped.steps[0] as { reason?: string }).reason ?? "", /no longer has permission/);
+  const folders = (await capability("drive.file.list", {}, back)).body as { name: string }[];
+  assert.ok(!JSON.stringify(folders).includes("\"Draft\""), "no folder was made");
+});
+
 copilotScenario("an administrator's own agent asks once for a whole plan of administration acts, which runs as a whole once approved (section 13.1)", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);

@@ -183,6 +183,16 @@ export interface AppsOptions {
   audit?: AuditRepository;
   /** The person a request's session is, for the page's own steps. */
   holderOf(request: IncomingMessage): Promise<SessionHolder | undefined>;
+  /**
+   * Whether the session owes `organization` a second step or a security key it did not give (BP18, ADP-010): the
+   * session counts where it works, but an app is approved for the organization the request names. Absent: nothing owed.
+   */
+  owes?(holder: SessionHolder, organization: string): Promise<boolean>;
+  /**
+   * Whether the person's account itself has nothing that meets what `organization` requires, as at a refresh, where no
+   * session is at hand: an app approved before the requirement, or in an enrollment period, stops then (BP18).
+   */
+  accountOwes?(user: string, organization: string): Promise<boolean>;
   /** Where the private halves of the keys that sign ID tokens are sealed (K8). */
   secrets?: SecretStore;
   /** Ends the session of a request's browser, for signing out from a tool, and answers the cookie that forgets it (K8). */
@@ -339,6 +349,8 @@ export function appsServer(options: AppsOptions) {
     return out !== undefined && signedInAt <= out;
   }
   const SIGN_IN_AGAIN = () => new OAuthError("login_required", "Sign in again to continue.", 401);
+  const STRONGER_SIGN_IN = (organization: string) =>
+    new OAuthError("login_required", `${organization} requires 2-Step Verification or a security key that this session did not give. Sign in to ${organization} with it first.`, 401);
 
   /** Refuses to mint tokens that would be dead at once: from a sign-in an administrator ended since, or past its length. */
   async function exchangeable(grant: AppGrant, signedInAt: number, now: number) {
@@ -383,6 +395,8 @@ export function appsServer(options: AppsOptions) {
     if (!workspace) throw new OAuthError("access_denied", "You are not an active member of that organization.", 403);
     // A session older than an administrator's sign-out from that organization gives nothing in it, wherever it works.
     if (await signedOutOf(workspace.id, holder.user.id, holder.signedInAt)) throw SIGN_IN_AGAIN();
+    // A session that has not given what that organization requires approves nothing for it, wherever it works.
+    if (await options.owes?.(holder, workspace.id)) throw STRONGER_SIGN_IN(workspace.name);
     const admission = await admitted(workspace.id, client.id);
     // Administration can be given only by someone who administers the organization.
     const scopes = asked.scopes.filter((scope) => scope !== "administer" || administers(workspace.role) || false);
@@ -405,6 +419,7 @@ export function appsServer(options: AppsOptions) {
     const membership = workspaces.find((entry) => entry.id === app.workspace);
     const workspace: WorkspaceSummary = membership ?? { id: app.workspace, name: app.workspaceName, role: "guest" };
     if (membership && await signedOutOf(app.workspace, holder.user.id, holder.signedInAt)) throw SIGN_IN_AGAIN();
+    if (membership && await options.owes?.(holder, app.workspace)) throw STRONGER_SIGN_IN(membership.name);
     const scopes = asked.filter((scope) => scope === OPENID_SCOPE || app.claims.includes(scope));
     const grant = await repository.grantOf(app.workspace, holder.user.id, app.id);
     const granted = Boolean(grant && !grant.revokedAt && scopes.every((scope) => grant.scopes.includes(scope)))
@@ -546,6 +561,10 @@ export function appsServer(options: AppsOptions) {
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
     if (refusal || held.signedInAt === undefined) throw new OAuthError("invalid_grant", refusal ?? "Sign in again.");
+    // The person now owes the organization a second step or a security key their account does not have (ADP-010).
+    if (await options.accountOwes?.(held.grant.userId, held.grant.workspace).catch(() => true)) {
+      throw new OAuthError("invalid_grant", "The organization requires 2-Step Verification or a security key that this account does not have yet. Sign in to the workspace and set it up, then sign this app in again.");
+    }
     await repository.revokeToken(hash(body.refresh_token!), now);
     return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }
@@ -890,6 +909,10 @@ export function appsServer(options: AppsOptions) {
     const holder = await options.holderOf(raw);
     if (!holder || !checked.app) return answer({ error: "login_required" });
     if (await signedOutOf(checked.app.workspace, holder.user.id, holder.signedInAt)) return answer({ error: "login_required" });
+    // A session that owes the app's organization a second step or a security key signs in to nothing there silently.
+    if ((await memberships.of(holder.user.id)).some((entry) => entry.id === checked.app!.workspace) && await options.owes?.(holder, checked.app.workspace)) {
+      return answer({ error: "login_required" });
+    }
     const found = await describedSignIn(holder, checked.client, checked.app, checked.scopes, checked.parameters);
     if (found.reauthenticate) return answer({ error: "login_required" });
     if (found.refusal) return answer({ error: "access_denied" });

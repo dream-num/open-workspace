@@ -117,6 +117,8 @@ interface AuthenticatorData {
   rpIdHash: Buffer;
   userPresent: boolean;
   userVerified: boolean;
+  /** WebAuthn's BE flag: the authenticator says the key may be backed up and synced to other devices. */
+  backupEligible: boolean;
   signCount: number;
   credential?: { id: Buffer; publicKey: Map<Cbor, Cbor> };
 }
@@ -125,7 +127,7 @@ export function readAuthenticatorData(data: Buffer): AuthenticatorData {
   if (data.length < 37) throw refuse("The authenticator's data is too short.");
   const flags = data[32];
   const result: AuthenticatorData = {
-    rpIdHash: data.subarray(0, 32), userPresent: Boolean(flags & 0x01), userVerified: Boolean(flags & 0x04), signCount: data.readUInt32BE(33),
+    rpIdHash: data.subarray(0, 32), userPresent: Boolean(flags & 0x01), userVerified: Boolean(flags & 0x04), backupEligible: Boolean(flags & 0x08), signCount: data.readUInt32BE(33),
   };
   if (flags & 0x40) {
     if (data.length < 55) throw refuse("The authenticator's data is too short.");
@@ -186,7 +188,7 @@ function checkFlags(data: AuthenticatorData, expected: Expected) {
 }
 
 /** A registered passkey, as it is kept. */
-export interface RegisteredPasskey { id: string; publicKey: string; algorithm: number; signCount: number; transports: string[] }
+export interface RegisteredPasskey { id: string; publicKey: string; algorithm: number; signCount: number; transports: string[]; backupEligible: boolean }
 
 /** Verifies a new passkey (section 7.1) against the challenge given. Answers what is kept of it. */
 export function verifyRegistration(answer: PasskeyAttestation, challenge: string, expected: Expected): RegisteredPasskey {
@@ -210,11 +212,11 @@ export function verifyRegistration(answer: PasskeyAttestation, challenge: string
   const { jwk, algorithm } = coseToJwk(data.credential.publicKey);
   const transports = Array.isArray(answer.response.transports)
     ? answer.response.transports.filter((entry): entry is string => typeof entry === "string" && /^[a-z-]{1,20}$/.test(entry)).slice(0, 8) : [];
-  return { id, publicKey: JSON.stringify(jwk), algorithm, signCount: data.signCount, transports };
+  return { id, publicKey: JSON.stringify(jwk), algorithm, signCount: data.signCount, transports, backupEligible: data.backupEligible };
 }
 
-/** Verifies signing in with a passkey (section 7.2). Answers its new signature counter. */
-export function verifyAssertion(answer: PasskeyAssertion, challenge: string, stored: { id: string; publicKey: string; algorithm: number; signCount: number }, expected: Expected): { signCount: number } {
+/** Verifies signing in with a passkey (section 7.2). Answers its new signature counter and whether it says, this time, that it may be synced. */
+export function verifyAssertion(answer: PasskeyAssertion, challenge: string, stored: { id: string; publicKey: string; algorithm: number; signCount: number }, expected: Expected): { signCount: number; backupEligible: boolean } {
   if (answer?.type !== "public-key" || typeof answer.response !== "object" || !answer.response) throw refuse("That is not a passkey's answer.");
   if (answer.id !== stored.id) throw refuse("The passkey is not the one asked for.");
   const client = clientDataOf(answer.response.clientDataJSON, "webauthn.get", expected);
@@ -241,5 +243,5 @@ export function verifyAssertion(answer: PasskeyAssertion, challenge: string, sto
   if ((data.signCount !== 0 || stored.signCount !== 0) && data.signCount <= stored.signCount) {
     throw refuse("The passkey's counter went back: it may have been copied. Remove it and create another.");
   }
-  return { signCount: data.signCount };
+  return { signCount: data.signCount, backupEligible: data.backupEligible };
 }

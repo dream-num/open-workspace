@@ -16,8 +16,8 @@ export const meet: AppManifest = {
   color: "#00897b",
   icon: Video,
   description: "Video meetings with screen sharing, captions and recordings.",
+  // One shared page adapts through useFormFactor so resizing across 600px keeps an active call mounted (RTC-058).
   Page: lazy(() => import("./Meet")),
-  mobile: { Page: lazy(() => import("./Meet").then((module) => ({ default: module.MeetPhone }))) },
   // A meeting's recording saved in Drive, as Google Meet saves one in its organizer's Meet Recordings (R5); the recording module makes it.
   kinds: [{
     id: "recording", label: "Recording", plural: "Recordings", title: "Recording", color: "#d93025", icon: FileVideo, creatable: false, frame: "slide",

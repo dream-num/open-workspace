@@ -30,8 +30,13 @@ interface Answer { id: string; clientDataJSON: string; attestationObject?: strin
 
 export interface Device { answer(asked: Asked): Answer }
 
-/** A security key of one person's, with one passkey it makes the first time it is asked. */
-export function securityKey(): Device {
+/**
+ * A security key of one person's, with one passkey it makes the first time it is asked. `synced` makes it a passkey a
+ * phone or a computer backs up and syncs instead: it says so with WebAuthn's backup-eligible and backup-state flags,
+ * and an organization that requires security keys does not take it (BP18).
+ */
+export function securityKey(options: { synced?: boolean } = {}): Device {
+  const backup = options.synced ? 0x08 | 0x10 : 0;
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
   const cose = new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, "base64url")], [-3, Buffer.from(jwk.y, "base64url")]]);
@@ -46,7 +51,7 @@ export function securityKey(): Device {
         const length = Buffer.alloc(2);
         length.writeUInt16BE(credential.length);
         // User present, user verified, attested credential data.
-        const authData = Buffer.concat([sha256(asked.rpId), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), length, credential, cbor(cose)]);
+        const authData = Buffer.concat([sha256(asked.rpId), Buffer.from([0x45 | backup]), Buffer.alloc(4), Buffer.alloc(16), length, credential, cbor(cose)]);
         return {
           id: credential.toString("base64url"), clientDataJSON: clientData("webauthn.create", asked).toString("base64url"),
           attestationObject: cbor(new Map<string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", authData]])).toString("base64url"),
@@ -55,7 +60,7 @@ export function securityKey(): Device {
       counter++;
       const count = Buffer.alloc(4);
       count.writeUInt32BE(counter);
-      const authData = Buffer.concat([sha256(asked.rpId), Buffer.from([0x05]), count]);
+      const authData = Buffer.concat([sha256(asked.rpId), Buffer.from([0x05 | backup]), count]);
       const client = clientData("webauthn.get", asked);
       return {
         id: credential.toString("base64url"), clientDataJSON: client.toString("base64url"), authenticatorData: authData.toString("base64url"),

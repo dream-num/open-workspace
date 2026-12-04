@@ -31,6 +31,10 @@ import { spaceAnswers } from "./answers.ts";
 import { managedWake, type ManagedTask } from "./managed.ts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Audiences } from "@open-workspace/server-core/audiences";
+import { AUDIENCE_DEFAULTS, type AudienceVerdict } from "@open-workspace/core/audience";
+import { MESSAGE } from "@open-workspace/chat-contracts";
+import { callerOf } from "@open-workspace/server-core/documents";
+import { chatAudience } from "./audience.ts";
 import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import { standInAccounts, standInDelegations, standInRuns } from "./space-agent.testing.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -225,8 +229,36 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     answerNotices.push(request);
     return { told: request.recipients };
   };
+  // The audience service as the authorization module provides it (AX2), over Chat's own source and reader: Drive
+  // files read through the fake Drive, one principal at a time. `audienceReads` counts how often an audience is read.
+  const audienceReads = { of: 0 };
+  const audiences: Audiences = options.audiences ?? (() => {
+    const mine = chatAudience(chat, repository, memberships);
+    const contextOf = (workspace: string, principal: { id: string; role: WorkspaceRole }): ExecutionContext =>
+      ({ workspace, role: principal.role, actor: { id: principal.id, name: principal.id, kind: "person" }, scopes: ["read"], channel: "automation", requestId: `audience-${principal.id}` });
+    return {
+      register() {}, registerReader() {},
+      async of(place) { audienceReads.of++; return mine.source.present(place.workspace, place.id); },
+      async readable(audience, resources) {
+        const now = await mine.source.present(audience.workspace, audience.place.id);
+        const same = now?.revision === audience.revision && now.principals.length <= AUDIENCE_DEFAULTS.principals;
+        const verdicts: AudienceVerdict[] = [];
+        for (const resource of resources) {
+          let readable = same && audience.principals.length > 0;
+          for (const principal of same ? audience.principals : []) {
+            if (!readable) break;
+            const context = contextOf(audience.workspace, principal);
+            readable = resource.type === "drive.file" ? await drive.documents.allowed(callerOf(context), resource.id, "read")
+              : resource.type === MESSAGE ? (await mine.reader.reads(context, [resource]))[0] === true : false;
+          }
+          verdicts.push({ resource, readable, ...(readable ? {} : { reason: "unreadable" as const }) });
+        }
+        return verdicts;
+      },
+    };
+  })();
   const answers = agents && spaceAnswers({
-    chat, repository, agents, answers: () => options.answers, audiences: () => options.audiences, documents: drive.documents, events,
+    chat, repository, agents, answers: () => options.answers, audiences: () => audiences, documents: drive.documents, events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
   });
   if (answers) registry.register(answers.capabilities);
@@ -261,7 +293,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, audienceReads,
     /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
     async due(at = Infinity, together = false) {
       const ready = waiting.filter((entry) => entry.runAfter <= at);

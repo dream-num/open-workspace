@@ -389,6 +389,20 @@ The built console uses the workspace’s mobile form factor (compact width below
 
 The Connections list and details use a single column with 16px content insets, and wide tables scroll inside their section. The full-page task has a 56px bar and 48px back target on a phone. These compact layouts follow the [design standard for phones](../decisions/0062-phone-layouts-follow-the-design-standard.md). Google’s list, details and access task were measured at desktop width only.
 
+## Authentication (BP18)
+
+Security › Authentication ([Authentication.tsx](../../modules/identity/client/Authentication.tsx)) takes the console's placeholder of the same name and holds what Google's console keeps under Security › Authentication › 2-step verification, with the security-key policy beside it. It uses the console's own sections, buttons and dialogs and the identity pages' form ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.
+
+| Part | Here |
+| --- | --- |
+| 2-Step Verification | "Enforcement" (Off, On), "On from" as a date, "New user enrollment period" (None, 1 day, 7, 14, 30, 90 and 180 days, Google's choices); each saves when changed and says it holds from each person's next call |
+| Security keys | "Require a security key" (Off, On) for the organization, with what counts as a key |
+| Groups | A select of the organization's groups; for the chosen one, "2-Step Verification for {group}" and "Security key for {group}", each "As the organization" or "On", and "Exempt {group} from 2-Step Verification", as Google's group setting overrides the organization's |
+| Help a member who is locked out | A select of members and "Turn off 2-Step Verification", which opens a dialog that says what it does; disabled until a member is chosen, with a line that says so. Under it the member's passkeys, each "Security key" or "Passkey" with "Remove", which opens a dialog that says what follows |
+| Security keys for everyone | Choosing "On" for the organization names the administrators who have no security key in a dialog, "Require anyway" or "Cancel", before anything is saved |
+
+Not measured: Google's 2-step verification page was not captured, and its help page could not be opened from where this was built. What differs, from memory of Google's help rather than a measure: Google sets the policy by organizational unit and group, offers "Allow users to turn on 2-Step Verification", the methods (any, any except text and phone, security key only), trusted devices, a suspension grace period for security keys and backup codes an administrator can show; here enforcement is on or off, methods are an authenticator app or a passkey, a security key is its own requirement, and an administrator turns the second step off rather than showing codes.
+
 ## Session control (BP18)
 
 Security › Session control ([SessionControl.tsx](../../modules/identity/client/SessionControl.tsx)) holds what the console keeps on two pages under Security › Access and data control, "Google session control" and "Google Cloud session control", and adds what the console keeps on a user's and a device's page: where a member is signed in, with "Sign out" for one browser and "Sign out of this organization". It uses the console's own sections, table, buttons and status lines ([admin.css](../../modules/admin/client/admin.css)) and the form of the identity pages' dialogs ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.

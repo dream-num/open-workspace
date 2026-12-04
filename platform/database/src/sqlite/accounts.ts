@@ -1,5 +1,5 @@
 import type { User } from "@open-workspace/core/api";
-import type { AccountsRepository, SessionHolder, SignInAttempt, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
+import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
 import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -7,10 +7,11 @@ interface UserRow { id: string; name: string; email: string | null; picture: str
 const person = (row: UserRow | undefined): User | undefined =>
   row && { id: row.id, name: row.name, email: row.email ?? undefined, picture: row.picture ?? undefined };
 
-interface PasskeyRow { id: string; user_id: string; name: string; public_key: string; algorithm: number; sign_count: number; transports: string; created_at: number; used_at: number | null }
+interface PasskeyRow { id: string; user_id: string; name: string; public_key: string; algorithm: number; sign_count: number; transports: string; created_at: number; used_at: number | null; backup_eligible: number | null }
 export const passkeyOf = (row: PasskeyRow): StoredPasskey => ({
   id: row.id, userId: row.user_id, name: row.name, publicKey: row.public_key, algorithm: Number(row.algorithm), signCount: Number(row.sign_count),
   transports: JSON.parse(row.transports) as string[], createdAt: Number(row.created_at), ...(row.used_at === null ? {} : { usedAt: Number(row.used_at) }),
+  ...(row.backup_eligible === null || row.backup_eligible === undefined ? {} : { backupEligible: Boolean(Number(row.backup_eligible)) }),
 });
 interface LinkRow { id: string; kind: string; user_id: string | null; email: string | null; issued_by: string; created_at: number; expires_at: number; used_at: number | null }
 export const linkOf = (row: LinkRow): StoredLink => ({
@@ -32,14 +33,15 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
   `);
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
-  const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at, method) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const setSessionMethod = database.prepare("UPDATE sessions SET method = ? WHERE id = ?");
   const touchSession = database.prepare("UPDATE sessions SET seen_at = ? WHERE id = ?");
   const signOut = database.prepare(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES (?, ?, ?)
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = MAX(signed_out_at, excluded.signed_out_at)`);
   const signedOutAt = database.prepare("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = ? AND user_id = ?");
   const sessionsOf = database.prepare(`SELECT ${sessionColumns} FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, id`);
   const session = database.prepare(`
-    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at FROM sessions
+    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method FROM sessions
     JOIN users ON users.id = sessions.user_id WHERE sessions.id = ? AND sessions.expires_at > ?
   `);
   const setSessionWorkspace = database.prepare("UPDATE sessions SET workspace_id = ? WHERE id = ?");
@@ -66,7 +68,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
 
   // Accounts of the workspace's own (K7).
   const ownAccount = database.prepare("SELECT user_id, email FROM account_logins WHERE email = ?");
-  const ownAccountOf = database.prepare("SELECT email FROM account_logins WHERE user_id = ?");
+  const ownAccountOf = database.prepare("SELECT email, created_at FROM account_logins WHERE user_id = ?");
   const createOwnAccount = database.prepare("INSERT INTO account_logins (email, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
   const readdressOwnAccount = database.prepare("UPDATE account_logins SET email = ? WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM account_logins WHERE email = ?)");
   const removeAdministrator = database.prepare("DELETE FROM administrators WHERE email = ?");
@@ -82,7 +84,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const passkeysOf = database.prepare("SELECT * FROM account_passkeys WHERE user_id = ? ORDER BY created_at, id");
   const passkeyById = database.prepare("SELECT * FROM account_passkeys WHERE id = ?");
   const putPasskey = database.prepare(`
-    INSERT INTO account_passkeys (id, user_id, name, public_key, algorithm, sign_count, transports, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO account_passkeys (id, user_id, name, public_key, algorithm, sign_count, transports, created_at, used_at, backup_eligible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const renamePasskey = database.prepare("UPDATE account_passkeys SET name = ? WHERE user_id = ? AND id = ?");
   const removePasskey = database.prepare("DELETE FROM account_passkeys WHERE user_id = ? AND id = ?");
@@ -112,6 +114,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       return row && { userId: row.user_id, email: row.email };
     },
     ownAccountOf: (userId) => (ownAccountOf.get(userId) as { email: string } | undefined)?.email,
+    ownAccountSince(userId) { const row = ownAccountOf.get(userId) as { created_at: number } | undefined; return row && Number(row.created_at); },
     createOwnAccount: (email, userId, now) => createOwnAccount.run(email.trim().toLowerCase(), userId, now).changes > 0,
     readdressOwnAccount: (userId, email) => readdressOwnAccount.run(email.trim().toLowerCase(), userId, email.trim().toLowerCase()).changes > 0,
     removeAdministrator: (email) => void removeAdministrator.run(email.toLowerCase()),
@@ -129,7 +132,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       const row = passkeyById.get(id) as PasskeyRow | undefined;
       return row && passkeyOf(row);
     },
-    putPasskey: (entry) => void putPasskey.run(entry.id, entry.userId, entry.name, entry.publicKey, entry.algorithm, entry.signCount, JSON.stringify(entry.transports), entry.createdAt, entry.usedAt ?? null),
+    putPasskey: (entry) => void putPasskey.run(entry.id, entry.userId, entry.name, entry.publicKey, entry.algorithm, entry.signCount, JSON.stringify(entry.transports), entry.createdAt, entry.usedAt ?? null, entry.backupEligible === undefined ? null : Number(entry.backupEligible)),
     renamePasskey: (userId, id, name) => renamePasskey.run(name, userId, id).changes > 0,
     removePasskey: (userId, id) => removePasskey.run(userId, id).changes > 0,
     usePasskey: (id, signCount, now) => void usePasskey.run(signCount, now, id),
@@ -174,15 +177,16 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       return found;
     },
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
-    putSession: (id, userId, now, expiresAt, userAgent) => void putSession.run(id, userId, now, expiresAt, userAgent ?? null, now),
+    putSession: (id, userId, now, expiresAt, userAgent, method) => void putSession.run(id, userId, now, expiresAt, userAgent ?? null, now, method ?? null),
+    setSessionMethod: (id, method) => void setSessionMethod.run(method, id),
     touchSession: (id, now) => void touchSession.run(now, id),
     signOut: (workspace, userId, at) => void signOut.run(workspace, userId, at),
     signedOutAt(workspace, userId) { const row = signedOutAt.get(workspace, userId) as { signed_out_at: number } | undefined; return row && Number(row.signed_out_at); },
     sessionsOf: (userId, now) => (sessionsOf.all(userId, now) as unknown as SessionDbRow[]).map(sessionRow),
     session(id, now): SessionHolder | undefined {
-      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | null }) | undefined;
+      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | null; method: string | null }) | undefined;
       return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
-        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }) };
+        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }), ...(row.method ? { method: row.method as SignInWay } : {}) };
     },
     setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),

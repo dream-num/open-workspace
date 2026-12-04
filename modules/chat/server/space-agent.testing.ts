@@ -143,6 +143,7 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
       return undefined;
     },
     of: async (workspace, agent) => [...kept.values()].filter((entry) => entry.workspace === workspace && entry.agent.id === agent && live(entry)),
+    get: async (workspace, id) => { const found = kept.get(id); return found?.workspace === workspace ? found : undefined; },
   };
   return {
     port, hostActs,

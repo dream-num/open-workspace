@@ -60,6 +60,9 @@ export async function onLatest<Result>(change: () => Promise<Result>): Promise<R
   }
 }
 
+/** Why a protected file was not changed: programs, agents and models never change one (decision 0044, point 5). */
+export const protectedEdit = (name: string) => `${name} is protected: it changes only from an approved browser of a person who may edit it, never through a program or an agent.`;
+
 /** Missing and inaccessible workspace files have the same capability refusal. */
 export async function visibleFile(documents: Documents, context: ExecutionContext, id: string) {
   const file = await documents.find(callerOf(context), id);
@@ -85,7 +88,8 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
       if (expectedRevision !== undefined && revision !== expectedRevision) throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new suggestion.");
     };
     if (capability && !await documents.allowed(owner, file.id, "edit")) {
-      throw new WorkspaceError("forbidden", "Editing this document requires edit access.");
+      // A protected file changes only from a person's approved browser (decision 0044): say so, not that the role is missing.
+      throw new WorkspaceError("forbidden", file.protected ? protectedEdit(file.name) : "Editing this document requires edit access.", file.protected ? { detail: { protected: true } } : {});
     }
     if (collaboration) return withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);

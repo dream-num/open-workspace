@@ -138,7 +138,7 @@ An appointment is an **agent delegation**: a grant bound to one place (decision 
 
 A **guard** is a function the act's module registers with the act. It sees the call's input, which a list of ids cannot, and answers free, ask or never within the act's most. An act declared guarded never starts as free, and is never free without its guard's answer, whatever list it is on: until MA8 registers the guard, admitting asks even where the host put it on free. Putting a guarded act on free only lets its guard decide, so never is the appointer's one way to tighten it. Every answer is held to the act's most as the organization's policy has it at that call, so an act tightened during an appointment is obeyed at its next call (HAT-16).
 
-An asked act is a confirmation of the request service (AGP-031), of the appointment's own: its key names the delegation, so it neither answers nor is answered by a request the same agent's ordinary rules made for the same act. A host's goes to the appointer, in the call; a space agent's is a proposal any one manager of the space decides (AGH-227), for which the place's module registers who manages its places with the request service. The delegation is read again, by the request's binding, when the approved act runs, so an approval given before the appointment ended lets nothing through after it. A waiting request lapses by its own life; cancelling it when the call ends is not built (Open).
+An asked act is a confirmation of the request service (AGP-031), of the appointment's own: its key names the delegation, so it neither answers nor is answered by a request the same agent's ordinary rules made for the same act. A host's goes to the appointer, in the call; a space agent's is a proposal any one manager of the space decides (AGH-227), for which the place's module registers who manages its places with the request service. The delegation is read again, by the request's binding, when the approved act runs, so an approval given before the appointment ended lets nothing through after it. When the appointment ends, what it asked that still waits is withdrawn with the reason, and whoever it waited on is told (the lead's reading, 2026-12-04).
 
 | Alternative | Why not |
 | --- | --- |
@@ -325,6 +325,8 @@ MA1 and CA1 share nothing but AX1's port. MA2 needs MA1's session; MA3 needs MA2
 
 The lead's readings of 2026-12-04, which this design follows until the owner changes them:
 
+- **What an ended appointment asked is withdrawn**, with the reason, so that nobody is left asked about something that can no longer happen (section 5).
+- **A space's appointment asked for a later end** than the organization's longest grant is cut to it, and the answer gives the end it got.
 - **A source's name is shown only to those who may open it.** Managers see a space agent's source list; a member sees a restricted entry for a source they cannot open (section 9).
 - **Minutes posted as a card give the conversation's members access**, as the owner decided; what was answered to one person in private is never in them (section 15).
 - **AGH-300's own share** is the turn less the engines' time and the larger of the pause and the recognition (section 4).
@@ -332,8 +334,6 @@ The lead's readings of 2026-12-04, which this design follows until the owner cha
 
 Not settled:
 
-- **An asked act's request when its appointment ends.** It waits out its own life, and its approval lets nothing through once the appointment ended. Ending it with the call, as section 5 first said, needs the request service to end a request for the workspace.
-- **A space's appointment asked without an end** lasts until revoked where `identity.grantUntilRevoked` allows that, and otherwise 90 days within `identity.grantMaximum`: the keeper cuts a longer end instead of refusing it.
 
 - **A spoken yes.** AGH-171 lets the host answer an asked act by a spoken yes from their own microphone. The track tells which endpoint spoke; MA8 builds it, and MA3 leaves asked acts to a tap.
 - **Large spaces.** The audience check asks once per person, so a space of thousands is not checked and its agent uses no source. A source shared with the conversation itself ([decision 0026](../decisions/0026-chat-files-and-guests.md)) could be answered by that one grant, where no guest's ceiling narrows it.

@@ -19,6 +19,8 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatCalls } from "./calls.ts";
 import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { catchUp } from "./catch-up.ts";
+import { createTimeService } from "@open-workspace/intl/time";
+import { DIGEST_TASK, spaceSummaries, type DigestTask, type QuietTask } from "./summaries.ts";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
@@ -149,6 +151,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
   /** Knowledge's answers, and the audience service, where a test gives them (CA2). */
   answers?: SharedFileAnswers; audiences?: Audiences;
+  /** The organization's language and time zone, for the digest's time and words (CA5). */
+  localization?: { uiLocale: string; timeZone: string };
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -220,9 +224,19 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     answerNotices.push(request);
     return { told: request.recipients };
   };
+  /** The digests and quiet threads queued, as the task queue would keep them; a test runs them when it says they are due (CA5). */
+  const queued: { kind: string; task: object; runAfter: number; key: string }[] = [];
+  const summaries = agents && spaceSummaries({
+    chat, repository, settings, agents, models: () => options.models, audiences: () => options.audiences, registry: () => registry, time: createTimeService(), events,
+    notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+    localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" },
+    async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+  });
+  if (summaries) registry.register(summaries.capabilities(chatAvailability(settings)));
   const answers = agents && spaceAnswers({
     chat, repository, agents, answers: () => options.answers, audiences: () => options.audiences, documents: drive.documents, events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+    ...(summaries ? { conclusion: summaries.conclusionOf } : {}),
   });
   if (answers) registry.register(answers.capabilities);
   // A reader's catch-up (CA5), against the models a test gives.
@@ -248,7 +262,11 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       const event = published[handed++]!;
       if (event.type === "chat.mention.created") await agents?.mentioned(event);
       if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
-      if (event.type === "chat.message.created") await managed?.created(event);
+      if (event.type === "chat.message.created") { await managed?.created(event); await summaries?.replied(event); }
+      if (event.type === "chat.thread.resolved") {
+        const data = event.data as { conversation: string; thread: string };
+        await summaries?.closed(event.workspace, data.conversation, data.thread, { id: event.id, correlationid: event.id });
+      }
       if (event.type === "chat.message.removed" && !(event.data as { thread: string | null }).thread) {
         await answers?.threadGone(event.workspace, (event.data as { conversation: string }).conversation, (event.data as { message: string }).message);
       }
@@ -257,7 +275,19 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, queued, summaries,
+    /** Runs the digests and quiet threads due by a time, in the order they were queued, as the task queue would (CA5). */
+    async summariesDue(at: number) {
+      const ready = queued.filter((entry) => entry.runAfter <= at);
+      for (const entry of ready) queued.splice(queued.indexOf(entry), 1);
+      const results = [];
+      for (const entry of ready) {
+        results.push(entry.kind === DIGEST_TASK ? await summaries!.due("acme", entry.task as DigestTask, { id: entry.key, correlationid: entry.key })
+          : await summaries!.quiet("acme", entry.task as QuietTask, { id: entry.key, correlationid: entry.key }));
+      }
+      await deliver();
+      return results;
+    },
     /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
     async due(at = Infinity) {
       const ready = waiting.filter((entry) => entry.runAfter <= at);

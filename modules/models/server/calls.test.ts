@@ -8,13 +8,14 @@ import { after, before, beforeEach, test } from "node:test";
 import { OPUS_SILENCE } from "@open-workspace/core/call-voice-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { writeOggOpus } from "@open-workspace/core/ogg-opus";
+import { readOggOpus, writeOggOpus } from "@open-workspace/core/ogg-opus";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { createCalls, type CallsOptions, type DeclaredUse } from "./calls.ts";
+import { synthesisEngineFor } from "./engines/speak.ts";
 import { memoryModels } from "./memory.ts";
 import type { ModelConnection } from "./repository.ts";
 
@@ -689,4 +690,56 @@ test("a text model cannot receive a private transcript after its source was with
   await assert.rejects(service.generate({ use: "minutes.summary", messages: [{ role: "user", content: "Private meeting contents." }],
     authorize: async () => { throw new WorkspaceError("forbidden", "Transcript access was withdrawn."); } }, context), { code: "forbidden" });
   assert.deepEqual(await asked(model), before);
+});
+
+test("speakStream streams speech synthesis chunks in the preferred format, respects authorize and abort, and records usage (MA3)", async () => {
+  const { startSpeechStub } = await import(new URL("../../../tests/support/speech-stub.mjs", import.meta.url).href);
+  const speechStub = await startSpeechStub();
+  try {
+    const setup = await setUp(patient, undefined, {
+      synthesisFor: (endpoint) => synthesisEngineFor({ ...endpoint, address: speechStub.url, key: speechStub.key }),
+    });
+    await setup.repository.putModel({ connection: "c1", model: "tts-1", name: "TTS", capabilities: ["speech"], corrected: false, enabled: true });
+    await setup.repository.putUse({ workspace: "default", use: "copilot.speech", enabled: true, model: { connection: "c1", model: "tts-1" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+
+    // Refuses authorize failure before reaching the provider.
+    await assert.rejects(setup.service.speakStream!({
+      use: "copilot.speech", text: "Hello everyone.", formats: ["opus", "pcm"],
+      authorize: async () => { throw new WorkspaceError("forbidden", "Audience changed."); },
+    }, context), { code: "forbidden" });
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${speechStub.port}/stub/requests`)).json(), []);
+
+    // Streams Ogg Opus when requested first.
+    const opusStream = await setup.service.speakStream!({ use: "copilot.speech", text: "Hello everyone.", voice: "nova", language: "zh-CN", formats: ["opus", "pcm"] }, context);
+    assert.equal(opusStream.format, "opus");
+    assert.equal(opusStream.sampleRate, undefined);
+    const opusChunks: Uint8Array[] = [];
+    for await (const chunk of opusStream.audio) opusChunks.push(chunk);
+    const opusDone = await opusStream.done;
+    assert.deepEqual(opusDone, { characters: "Hello everyone.".length, complete: true });
+    const parsed = readOggOpus(Buffer.concat(opusChunks));
+    assert.ok(!("problem" in parsed), "streamed opus is a valid Ogg Opus stream");
+    assert.ok(parsed.packets.length >= 5);
+
+    // Streams 24 kHz PCM when requested alone.
+    const pcmStream = await setup.service.speakStream!({ use: "copilot.speech", text: "Short.", formats: ["pcm"] }, context);
+    assert.equal(pcmStream.format, "pcm");
+    assert.equal(pcmStream.sampleRate, 24_000);
+    let pcmBytes = 0;
+    for await (const chunk of pcmStream.audio) pcmBytes += chunk.byteLength;
+    await pcmStream.done;
+    assert.ok(pcmBytes >= 960 && pcmBytes % 2 === 0);
+
+    const requests = (await (await fetch(`http://127.0.0.1:${speechStub.port}/stub/requests`)).json()) as { path: string; voice?: string; language?: string; response_format?: string }[];
+    assert.deepEqual(requests.map((r) => [r.path, r.voice, r.language, r.response_format]), [
+      ["/v1/audio/speech", "nova", "zh-CN", "opus"],
+      ["/v1/audio/speech", "alloy", undefined, "pcm"],
+    ]);
+    const usage = await setup.repository.usage("default", { use: "copilot.speech", limit: 10 });
+    assert.equal(usage.length, 2);
+    assert.ok(usage.every((u) => u.operation === "speak" && u.outcome === "done"));
+    assert.doesNotMatch(JSON.stringify(usage), /Hello everyone/);
+  } finally {
+    await speechStub.close();
+  }
 });

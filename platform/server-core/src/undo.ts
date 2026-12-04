@@ -10,7 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
  */
 
 /** Acts whose result is a new resource: only the output names it. */
-const makes = ["create", "copy", "translate", "publish"];
+const makes = ["create", "copy", "translate", "publish", "post", "reply"];
 /** Acts that change a resource in place, and whose inverse acts on the same one. */
 const inPlace = ["trash", "restore", "enable", "disable"];
 

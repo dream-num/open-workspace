@@ -167,6 +167,8 @@ export interface ActivityTask {
   startedBy: { id: string; name: string; kind: string };
   for: "person" | "organization";
   from: ActivitySource;
+  /** The meeting or Chat space an appointed agent acted in, when the task ran under an appointment (AGH-033). */
+  place?: { type: "rtc.call" | "chat.conversation"; id: string; name?: string; delegation?: string; appointedBy?: { id: string; name: string } };
   /** What was asked, when the agent's module knows it. */
   title?: string;
   startedAt: number;
@@ -230,6 +232,14 @@ export const activityTaskSchema: JsonSchema = {
     startedBy: { type: "object", required: ["id", "name", "kind"], properties: { id: text, name: text, kind: text } },
     for: { enum: ["person", "organization"] },
     from: { type: "object", required: ["kind"], properties: { kind: { enum: [...activitySources] }, name: text } },
+    place: {
+      type: "object", required: ["type", "id"],
+      properties: {
+        type: { enum: ["rtc.call", "chat.conversation"] }, id: text, name: text, delegation: text,
+        appointedBy: { type: "object", required: ["id", "name"], properties: { id: text, name: text } },
+      },
+      description: "The meeting or Chat space an appointed agent acted in, with its delegation id and appointer (AGH-033).",
+    },
     title: text, startedAt: time, endedAt: time, state: { enum: [...activityStates] },
     steps: { type: "array", items: activityStepSchema },
   },

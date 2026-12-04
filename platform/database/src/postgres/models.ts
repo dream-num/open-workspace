@@ -15,7 +15,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       return row && budgetOfRow(row);
     },
     async putHold(on, hold) {
-      await on.query(`INSERT INTO models_budget_reservations (${budgetColumns}) VALUES (${placeholders(8)})`, budgetValues(hold));
+      await on.query(`INSERT INTO models_budget_reservations (${budgetColumns}) VALUES (${placeholders(10)})`, budgetValues(hold));
     },
     async totals(on, hold) { return totalsOfRow((await on.query<TotalsRow>(totals, totalsArguments(hold))).rows[0]); },
     async receipt(on, _period, id) {
@@ -23,7 +23,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       return row && usageRow(row);
     },
     async charge(on, id, usage) {
-      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${placeholders(21)})`, [...usageValues(usage), id]);
+      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${placeholders(23)})`, [...usageValues(usage), id]);
     },
     async removeHold(on, _period, id) { await on.query("DELETE FROM models_budget_reservations WHERE id = $1", [id]); },
     connections: async (on) => (await on.query<ConnectionRow>("SELECT * FROM models_connections ORDER BY created_at, id")).rows.map(connectionRow),
@@ -68,14 +68,16 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
           changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
     },
     async addUsage(on, entry) {
-      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${placeholders(20)})`, usageValues(entry));
+      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${placeholders(22)})`, usageValues(entry));
     },
-    usage: async (on, workspace, { use: useId, outcome, meter, before, limit }) => {
+    usage: async (on, workspace, { use: useId, outcome, meter, placeType, placeId, before, limit }) => {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (useId) { values.push(useId); where.push(`use_id = $${values.length}`); }
       if (outcome) { values.push(outcome); where.push(`outcome = $${values.length}`); }
       if (meter) { values.push(meter); where.push(`meter = $${values.length}`); }
+      if (placeType) { values.push(placeType); where.push(`place_type = $${values.length}`); }
+      if (placeId) { values.push(placeId); where.push(`place_id = $${values.length}`); }
       if (typeof before === "number") where.push(`at < $${values.push(before)}`);
       else if (before) {
         const time = values.push(before.at);
@@ -104,11 +106,15 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     pendingMoves: async (on) => (await on.query<{ workspace_id: string }>("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id")).rows.map((row) => row.workspace_id),
     async moved(on, workspace) { await on.query("DELETE FROM models_feature_moves WHERE workspace_id = $1", [workspace]); },
-    async spent(on, workspace, since, actor, meter) {
+    async spent(on, workspace, since, actor, meter, place) {
       const predicates = ["workspace_id = $1", "at >= $2"];
       const values: (string | number)[] = [workspace, since];
       if (actor !== undefined) predicates.push(`(actor::json->>'id') = $${values.push(actor)}`);
       if (meter !== undefined) predicates.push(`meter = $${values.push(meter)}`);
+      if (place !== undefined) {
+        predicates.push(`place_type = $${values.push(place.type)}`);
+        predicates.push(`place_id = $${values.push(place.id)}`);
+      }
       return Number((await on.query<{ micros: string | number }>(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE ${predicates.join(" AND ")}`, values)).rows[0].micros);
     },
     spentByMeter: async (on, workspace, since) => Object.fromEntries((await on.query<{ meter: string; micros: number | string }>(

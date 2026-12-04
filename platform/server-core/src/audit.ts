@@ -51,8 +51,10 @@ export interface AuditRecord {
     /** Duration and terminal state of a measured operation. */
     seconds?: number;
     ending?: string;
-    /** For a call of a model: whose cost it is, an inside agent's line or a workspace service (modules/models; AGP-073). */
-    meter?: "conversation" | "onItsOwn" | "organizationAgent" | "service";
+    /** For a call of a model: whose cost it is, an inside agent's line or a workspace service (modules/models; AGP-073, AGH-031). */
+    meter?: "conversation" | "onItsOwn" | "meetingHost" | "spaceAgent" | "organizationAgent" | "service";
+    /** For a model call or agent action under a meeting or space appointment: the place it ran for (AGH-031, AGH-033). */
+    place?: { type: "rtc.call" | "chat.conversation"; id: string };
     /** For a residency check that refused: what was about to be done with the data, and where (region.ts). */
     residency?: { action: "store" | "process" | "send"; organizationRegion: string; region?: string; destination?: string };
     /** For something handed from one owner to another (ENT-014): whose it was and whose it became, by their ids. */

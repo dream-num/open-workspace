@@ -42,23 +42,27 @@ import { token } from "./module.ts";
  */
 
 const appointed = Symbol("the appointment a run was started under");
-type Marked = ExecutionContext & { [appointed]?: string };
+const appointedPlace = Symbol("the place a run was started for under an appointment");
+type Marked = ExecutionContext & { [appointed]?: string; [appointedPlace]?: DelegationPlace };
 /**
  * The context of the run a place's module starts for a delegation. Only that module calls it, for a delegation it just
  * read as in force. The names say appointment, since `context.delegation` is another thing: an app's grant.
  */
-export function withAppointment(context: ExecutionContext, delegation: Pick<AgentDelegation, "id">): ExecutionContext {
-  return Object.assign({ ...context }, { [appointed]: delegation.id });
+export function withAppointment(context: ExecutionContext, delegation: Pick<AgentDelegation, "id"> & Partial<Pick<AgentDelegation, "place">>): ExecutionContext {
+  return Object.assign({ ...context }, { [appointed]: delegation.id, ...(delegation.place ? { [appointedPlace]: delegation.place } : {}) });
 }
 /** The delegation a context is marked with, or `undefined`: the mark is under a symbol, so no caller's input and no queue's copy carries it. */
 export const appointmentMark = (context: ExecutionContext): string | undefined => (context as Marked)[appointed];
+/** The place (`rtc.call` or `chat.conversation`) an appointed run's context was marked with, for per-place metering and budgets (AGH-031). */
+export const appointmentPlace = (context: ExecutionContext): DelegationPlace | undefined => (context as Marked)[appointedPlace];
 /**
  * A call's context with the mark of the run it belongs to: for the module that runs an agent and builds each call's
  * context field by field. `run` is the context the run was started with; a run that has no mark gives none.
  */
 export function carryAppointment(run: ExecutionContext, call: ExecutionContext): ExecutionContext {
   const mark = appointmentMark(run);
-  return mark === undefined ? call : Object.assign({ ...call }, { [appointed]: mark });
+  const place = appointmentPlace(run);
+  return mark === undefined && place === undefined ? call : Object.assign({ ...call }, { ...(mark !== undefined ? { [appointed]: mark } : {}), ...(place !== undefined ? { [appointedPlace]: place } : {}) });
 }
 
 /** What the module that owns a kind of place says about its places, for the delegations bound to them. */
@@ -72,6 +76,8 @@ export interface DelegationPlaceRules {
   ended(delegation: AgentDelegation): Promise<Extract<DelegationEnd, "place_ended" | "appointer_left"> | undefined>;
   /** Whether this person may stop a delegation of the place besides its appointer and an administrator: a call's co-hosts, a space's managers. */
   mayStop(context: ExecutionContext, delegation: AgentDelegation): Promise<boolean>;
+  /** Whether this person may read the appointed agent's activity in this place (AGH-033): defaults to `mayStop`. */
+  mayReadActivity?(context: ExecutionContext, delegation: AgentDelegation): Promise<boolean>;
   /** The place's name as this reader may see it, for My agents; `undefined` where they may not, and the place is shown by its kind. */
   name?(delegation: AgentDelegation, reader: ExecutionContext): Promise<string | undefined>;
 }
@@ -191,12 +197,30 @@ export interface DelegationPolicy {
    * The laxest the organization lets an appointed agent's act be now for this appointer, with the rule that says so
    * and the level that set it; `undefined` where no rule narrows the act below its `most`.
    */
-  most(workspace: string, appointer: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: string } } | undefined>;
+  most(workspace: string, appointer: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: string }; locked?: { level: string; reason: string } } | undefined>;
   /**
    * The rule that forbids this person to have an agent appointed in the role now, with the level that set it and why
    * in words, or `undefined` where none does: an organization may forbid hosting agents for a group (AGH-030, HAT-04).
    */
   appointing?(workspace: string, appointer: string, role: DelegationRole): Promise<{ rule: { key: string; level: string }; because: string } | undefined>;
+  /** Four-level room hearing policy for this person's hosting agent (AGH-030): whether hearing is allowed, and whether with guests present. */
+  hearing?(workspace: string, appointer: string): Promise<{
+    allowed: boolean;
+    withGuests: boolean;
+    rule?: { key: string; level: string; locked?: { level: string; reason: string } };
+    because?: string;
+    guestsRule?: { key: string; level: string; locked?: { level: string; reason: string } };
+    guestsBecause?: string;
+  }>;
+  /** Four-level space-agent policy for this person (AGH-030): whether managed mode and organization-agent appointments are allowed. */
+  space?(workspace: string, appointer: string): Promise<{
+    managedMode: boolean;
+    organizationAgent: boolean;
+    managedModeRule?: { key: string; level: string; locked?: { level: string; reason: string } };
+    managedBecause?: string;
+    organizationAgentRule?: { key: string; level: string; locked?: { level: string; reason: string } };
+    organizationBecause?: string;
+  }>;
 }
 /** Looked up when asked: the module that provides it starts after the keeper. */
 export const DELEGATION_POLICY = token<DelegationPolicy>("workspace.delegation-policy", "the organization's rules for agents appointed to a place", "on-use");
@@ -317,15 +341,15 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   if (!place) return unappointed();
   const listed = delegationRules(delegation, { capability: definition.id, place, agent, marked: delegation.id, now });
   if (listed === "outside") return unappointed();
-  if (listed === "never") return { ruling: "never", delegation, because: "list" };
+  const held = await reads.policy?.()?.most(delegation.workspace, delegation.appointedBy, delegation.role, definition.id);
+  if (listed === "never") return { ruling: "never", delegation, because: "list", ...(held?.ruling === "never" && { policy: held.rule }) };
   let guard: ListedRuling | undefined;
   // A guard that cannot answer lets nothing through unasked.
   if (act.guard) { try { guard = await act.guard(input, context, delegation); } catch { guard = "ask"; } }
-  const held = await reads.policy?.()?.most(delegation.workspace, delegation.appointedBy, delegation.role, definition.id);
   const own = roleActRuling(act, { listed, appointed: true, ...(guard && { guard }) })!;
   const ruling = roleActRuling(act, { listed, appointed: true, ...(guard && { guard }), ...(held && { policy: held.ruling }) })!;
   return {
     ruling, delegation, because: guard === undefined ? "list" : "guard", ...(ruling === "ask" && { asks: delegation.role === "spaceAgent" ? "managers" as const : "appointer" as const }),
-    ...(held && ruling !== own && { policy: held.rule }),
+    ...(held && (ruling !== own || held.ruling === "never") && { policy: held.rule }),
   };
 }

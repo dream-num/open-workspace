@@ -7,7 +7,7 @@ import type { VoiceCodec } from "./codec.ts";
 import { pcmLevel } from "./rtp.ts";
 import { createCallVoice, type CallVoiceOptions } from "./registry.ts";
 import { serveCallVoice } from "./server.ts";
-import { EXIT_SSRC, RpcRefused, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
+import { EXIT_SSRC, RpcRefused, exitParameters, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
 
 /*
  * The service with a stand-in for each side of it (HAT-29 to HAT-32 on the service's side): the workspace as a
@@ -445,4 +445,12 @@ test("one packet never ends the service: one longer than any Opus packet is drop
   // A second track goes on whatever the first does.
   const second = await workspace.track("s1", "t2");
   assert.notEqual(second.target.port, target.port);
+});
+
+test("a service that binds an address others reach is not reached at a loopback address, and in the clear only where both are the loopback", async (context) => {
+  assert.throws(() => createCallVoice({ nodeId: "a", receiveIp: "127.0.0.1", listenIp: "0.0.0.0", ports: [40000, 40001], capacity: { sessions: 1, tracks: 1 } }), /binds an address others can reach/);
+  const { workspace, open } = await running(context, { receiveIp: "192.0.2.10", listenIp: "0.0.0.0" });
+  await open("s1");
+  await workspace.call("track.add", { operationId: randomUUID(), sessionId: "s1", trackId: "t1", participant: "ada", format: "opus" });
+  await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters: exitParameters() }), refused("invalid_request"));
 });

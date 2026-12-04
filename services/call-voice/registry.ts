@@ -99,6 +99,11 @@ export function createCallVoice(options: CallVoiceOptions) {
   const voiceLevel = options.voiceLevel ?? 50, hangoverMs = options.hangoverMs ?? 200, sessionIdleMs = (options.sessionIdleSeconds ?? 60) * 1000;
   const listenIp = options.listenIp ?? options.receiveIp;
   if (!isIP(options.receiveIp) || !isIP(listenIp)) throw new Error("The call voice service receives at an IP address.");
+  // Packets in the clear are taken only where nothing off this host can send them: both addresses on the loopback.
+  if (loopbackAddress(options.receiveIp) && !loopbackAddress(listenIp)) {
+    throw new Error("The call voice service binds an address others can reach but is reached at a loopback address: set the receiving address to the one the media service sends to.");
+  }
+  const onlyLoopback = loopbackAddress(options.receiveIp) && loopbackAddress(listenIp);
   const hears: VoiceFormat[] = options.codec ? [...voiceFormats] : ["opus"];
   const sessions = new Map<string, Session>();
   const ports = new Set<number>();
@@ -415,8 +420,8 @@ export function createCallVoice(options: CallVoiceOptions) {
         const given = recordOf(request.srtp, "srtp");
         if (!(mediaSrtpSuites as readonly unknown[]).includes(given.cryptoSuite) || typeof given.keyBase64 !== "string") throw invalid("srtp is a crypto suite of " + mediaSrtpSuites.join(", ") + " and its key in base64.");
         try { srtp = srtpContext(given as unknown as MediaSrtpParameters); } catch (error) { if (error instanceof SrtpKeyError) throw invalid(error.message); throw error; }
-      } else if (!loopbackAddress(options.receiveIp)) {
-        throw invalid("A track that reaches this service from another host is sent with SRTP only.");
+      } else if (!onlyLoopback) {
+        throw invalid("A track that may reach this service from another host is sent with SRTP only.");
       }
       track.started = { payloadType, ssrc, ...(levelId === undefined ? {} : { levelId }), ...(srtp ? { srtp } : {}) };
       if (track.format === "pcm16") track.decoder ??= options.codec!.decoder();

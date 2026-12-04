@@ -1290,8 +1290,11 @@ export function createChat(deps: ChatDeps) {
       if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
       if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
       const mentions = await draftMentions(context, conversation, id, text, (input.mentions ?? []).filter(({ ref }) => ref.kind === "person"));
+      // The agent reads the space as the member it reads it as (AGH-204): a file goes as a card where that member may open it.
+      const role = (await rolesOf(context.workspace, [agent.reader])).get(agent.reader);
+      const reading: ExecutionContext = { workspace: context.workspace, ...(role ? { role } : {}), actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
       for (const file of files) {
-        if (!documents || !await documents.allowed(callerOf(context), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files it can open.");
+        if (!role || !documents || !await documents.allowed(callerOf(reading), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files the member it reads the space as can open.");
       }
       let root: StoredMessage | undefined;
       if (input.thread) {

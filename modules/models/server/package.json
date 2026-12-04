@@ -20,7 +20,15 @@
     "server": [
       {
         "export": "models",
-        "order": 147
+        "order": 147,
+        "display": {
+          "name": "Models",
+          "translations": {
+            "zh-CN": {
+              "name": "模型"
+            }
+          }
+        }
       },
       {
         "export": "modelsFixture",

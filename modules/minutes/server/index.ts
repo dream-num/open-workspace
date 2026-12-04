@@ -1,3 +1,4 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef } from "@open-workspace/core/files";
 import { confirmedSpeechType, expertiseSetting, speakerRelation } from "@open-workspace/core/knowledge";
@@ -27,6 +28,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { MEETING_SUMMARIES } from "./repository.ts";
 import { kind, meetingMinutes, use } from "./service.ts";
 import { actionProposals } from "./action-todos.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 const id = { type: "string", minLength: 1, maxLength: 256 } as const;
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object" as const, properties, required, additionalProperties: false });
@@ -35,8 +37,8 @@ const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWor
 
 export const minutes: ServerModule = {
   manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS, DOCUMENTS, AUTHORIZATION, { ...CALL_AGENDA_NOTES, lookup: "on-use" }, { ...CALL_OPEN_QUESTIONS, lookup: "on-use" }], provides: [MEETING_MINUTES_SOURCE],
-    configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
-      label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
+    configuration: translateSettings([{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
+      label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }], { "zh-CN": settingsZhCN }),
     knowledge: { types: [{ id: confirmedSpeechType, description: "A statement cited in meeting minutes with a human-confirmed transcript speaker." }],
       relations: [{ id: speakerRelation, description: "The person was confirmed as the speaker of the cited meeting statement.", from: ["Person"], to: [confirmedSpeechType] }] },
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],

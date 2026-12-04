@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ServiceDisplay } from "@open-workspace/core/configuration";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { DescribedRelation, DescribedType, OntologyDescription } from "@open-workspace/core/knowledge";
 import { coreRelations, coreTypes, type FactDeclaration, type FactEnd, type OntologyRelation, type OntologyType } from "@open-workspace/core/ontology";
@@ -42,7 +43,7 @@ export interface Ontology {
   facts(event: EventEnvelope): StatedFacts[];
 }
 
-export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "knowledge">[]): Ontology {
+export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "knowledge">[], labels?: Readonly<Record<string, ServiceDisplay>>): Ontology {
   const declaring = manifests.filter(manifest => manifest.knowledge);
   const byEvent = new Map<string, { module: string; fact: FactDeclaration }[]>();
   for (const { id, knowledge } of declaring) {
@@ -105,12 +106,12 @@ export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "know
         }
       }
       const type = (module: string, entry: OntologyType): DescribedType => ({
-        id: entry.id, module, description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
+        id: entry.id, module, ...(labels?.[module] ? { moduleDisplay: labels[module] } : {}), description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
         properties: (entry.properties ?? []).map(property => ({ id: property.id, description: property.description, ...(property.sameAs ? { sameAs: property.sameAs } : {}) })),
         resources: [...resources.get(entry.id) ?? []].sort(),
       });
       const relation = (module: string, entry: OntologyRelation): DescribedRelation => ({
-        id: entry.id, module, description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.inverseOf ? { inverseOf: entry.inverseOf } : {}),
+        id: entry.id, module, ...(labels?.[module] ? { moduleDisplay: labels[module] } : {}), description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.inverseOf ? { inverseOf: entry.inverseOf } : {}),
         ...(entry.from ? { from: [...entry.from] } : {}), ...(entry.to ? { to: [...entry.to] } : {}), events: [...events.get(entry.id) ?? []].sort(),
       });
       return {

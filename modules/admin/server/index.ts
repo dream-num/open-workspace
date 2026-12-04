@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import { envName, groupSettingIdSchema, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
+import { envName, groupSettingIdSchema, translateSettings, type ConfigDefinition, type EffectiveSetting, type ServiceDisplay, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
@@ -11,7 +11,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
@@ -32,6 +32,7 @@ import { setupService } from "./setup.ts";
 import { dataExportService, dataExportSettings } from "./data-export.ts";
 import { reportCapabilities } from "./reports.ts";
 import { securityAlertService } from "./alerts.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Admin (ADM-01 to ADM-06): the settings of every module, as the configuration service resolves them, for the
@@ -48,6 +49,8 @@ import { securityAlertService } from "./alerts.ts";
 /** A setting as Admin shows it: its definition, the value in effect, and what the organization keeps of its own. */
 export interface AdminSetting extends Omit<ConfigDefinition, "default"> {
   module: string;
+  /** The module's declared display name and translations, from its own package/module metadata. */
+  moduleDisplay?: ServiceDisplay;
   /** The deployment's variable for it. */
   variable: string;
   /** Not given for a secret. */
@@ -67,12 +70,22 @@ const ownSchema: JsonSchema = {
   type: "object", required: ["version"],
   properties: { value: anything, set: { type: "boolean" }, version: { type: "integer" }, lock: { type: "string" }, changedBy: { type: "string" }, changedAt: { type: "number" } },
 };
+const serviceDisplaySchema: JsonSchema = {
+  type: "object", required: ["name"],
+  properties: { name: { type: "string" }, translations: { type: "object", additionalProperties: { type: "string" } } },
+};
+const settingTranslationSchema: JsonSchema = {
+  type: "object",
+  properties: { label: { type: "string" }, description: { type: "string" }, options: { type: "object", additionalProperties: { type: "string" } } },
+};
 const settingSchema: JsonSchema = {
   type: "object", required: ["key", "module", "label", "description", "type", "scopes", "effect", "variable", "effective"],
   properties: {
-    key: { type: "string" }, module: { type: "string" }, label: { type: "string" }, description: { type: "string" }, type: { type: "string" },
+    key: { type: "string" }, module: { type: "string" }, moduleDisplay: serviceDisplaySchema, label: { type: "string" }, description: { type: "string" }, type: { type: "string" },
     variable: { type: "string" }, scopes: { type: "array", items: { type: "string" } }, effect: { type: "string" }, narrows: { type: "boolean" },
-    options: { type: "array", items: { type: "string" } }, minimum: { type: "number" }, maximum: { type: "number" }, default: anything, version: { type: "integer" },
+    options: { type: "array", items: { type: "string" } }, optionLabels: { type: "object", additionalProperties: { type: "string" } },
+    translations: { type: "object", additionalProperties: settingTranslationSchema },
+    minimum: { type: "number" }, maximum: { type: "number" }, default: anything, version: { type: "integer" },
     repeatInterval: { type: "object", properties: { fallbackMinutes: { type: "string" } }, required: ["fallbackMinutes"] },
     effective: effectiveSchema, own: ownSchema,
   },
@@ -113,10 +126,12 @@ const definitions: CapabilityDefinition[] = [{
   output: { type: "array", items: ownSchema },
 }];
 
-function describe(configuration: ConfigurationService, definition: ConfigDefinition, effective: EffectiveSetting, own?: StoredSettingState): AdminSetting {
+function describe(configuration: ConfigurationService, definition: ConfigDefinition, effective: EffectiveSetting, own?: StoredSettingState, labels?: Readonly<Record<string, ServiceDisplay>>): AdminSetting {
   const { default: fallback, ...rest } = definition;
+  const module = definition.key.split(".")[0];
+  const moduleDisplay = labels?.[module];
   return {
-    ...rest, module: definition.key.split(".")[0], variable: envName(definition),
+    ...rest, module, ...(moduleDisplay ? { moduleDisplay } : {}), variable: envName(definition),
     ...(definition.type === "secret" || fallback === undefined ? {} : { default: fallback }),
     effective, ...(own ? { own } : {}),
   };
@@ -136,7 +151,7 @@ const groupSettingChanged = {
     properties: { groupId: groupSettingIdSchema, key: { type: "string" }, version: { type: "integer" } } },
 };
 
-export function adminCapabilities(configuration: ConfigurationService, localization?: LocalizationService, memberships?: Memberships, events?: Events): Capability[] {
+export function adminCapabilities(configuration: ConfigurationService, localization?: LocalizationService, memberships?: Memberships, events?: Events, labels?: Readonly<Record<string, ServiceDisplay>>): Capability[] {
   const organization = (context: ExecutionContext, expectedWorkspace?: string) => {
     allowed(context, "organization");
     if (expectedWorkspace !== undefined && expectedWorkspace !== context.workspace) {
@@ -186,7 +201,7 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
         ? definition.scopes.includes("group") : context.scopes.includes("admin") || definition.scopes.includes("organization"));
       return Promise.all(shown.map(async (definition) => describe(configuration, definition, await effective(definition.key, at),
         (scope === "organization" || scope === "group") && definition.scopes.includes(scope)
-          ? await configuration.stored(definition.key, scope, at) : undefined)));
+          ? await configuration.stored(definition.key, scope, at) : undefined, labels)));
     },
     "admin.setting.preview": async (input: Change, context: ExecutionContext) => {
       const { scope, at } = await target(input, context);
@@ -221,8 +236,8 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY],
-    configuration: dataExportSettings,
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, SERVICE_LABELS],
+    configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents)],
   },
   start(context, services) {
@@ -263,7 +278,8 @@ export const admin: ServerModule = {
       memberships: services.find(MEMBERSHIPS),
       now: context.now,
     });
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
+    const labels = services.find(SERVICE_LABELS);
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

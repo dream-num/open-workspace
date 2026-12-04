@@ -1,3 +1,4 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { HOST_ACTS, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -25,6 +26,7 @@ import { recordingResidency } from "./residency.ts";
 import { RECORDING_REPOSITORY } from "./repository.ts";
 import { createRecordings, FINALIZE_KIND, RECORDING_QUEUE, RECORDING_TYPE, SWEEP_MS } from "./service.ts";
 import { recordingSettings } from "./settings.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /** How often recordings past their organization's retention are removed, in milliseconds. */
 const RETENTION_MS = 60 * 60_000;
@@ -42,7 +44,7 @@ const notificationTexts = {
 const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unauthenticated: 401, conflict: 409, not_configured: 503, unavailable: 503 };
 
 export const recording: ServerModule = {
-  manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
+  manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: translateSettings(recordingSettings, { "zh-CN": settingsZhCN }), events: recordingEvents,
     requires: [CAPABILITIES, RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
     optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY, { ...HOST_ACTS, lookup: "on-use" }], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
   start(server, services) {

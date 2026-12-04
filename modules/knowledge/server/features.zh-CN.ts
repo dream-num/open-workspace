@@ -1,0 +1,13 @@
+// AI feature names and descriptions in Simplified Chinese.
+import type { FeatureTranslation } from "@open-workspace/server-core/models";
+
+export default {
+  "knowledge.answers": {
+    name: "来自工作区的回答",
+    description: "根据用户可以阅读的段落回答其问题，会发送问题和这些段落。",
+  },
+  "knowledge.index": {
+    name: "按含义搜索",
+    description: "在文件和消息变化时使用嵌入模型为其段落建立索引，使搜索能按含义找到它们。",
+  },
+} satisfies Record<string, FeatureTranslation>;

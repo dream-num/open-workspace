@@ -1,6 +1,6 @@
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import type { ConfigValue } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -14,6 +14,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { sealedAccounts } from "./accounts.ts";
 import { nextcloudDrive } from "./drive.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Nextcloud as a source of files (W11; NC-01, NC-04, CON-01 to CON-04): a module that hands Drive a read-only
@@ -66,7 +67,7 @@ const accountSchema = {
 export const nextcloud: ServerModule = {
   manifest: {
     id: "nextcloud", version: "0.1.0", platform: 1, requires: [DRIVE_SOURCES, CONFIGURATION, SECRETS], optional: [EVENTS, SERVER_SKILLS],
-    configuration: settings, events,
+    configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

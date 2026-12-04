@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { getLocale, useT } from "@open-workspace/client-core/i18n";
+import { getLocale, pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Typed, type SetupStepProps } from "@open-workspace/client-core/setup";
 import { setupCapabilities } from "@open-workspace/core/setup";
 
@@ -15,7 +15,7 @@ interface Preset { id: string; name: string; address?: string; key: "required" |
 interface Ref { connection: string; model: string }
 interface Model { connection: string; connectionName: string; model: string; name: string; capabilities: string[]; enabled: boolean }
 interface Connected { connection: { id: string; name: string }; greeting: string; proposal: { main: Ref; fast?: Ref; vision?: Ref; speech?: Ref } }
-interface Feature { id: string; name: string; description: string; sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; withheld: boolean; uses: { model?: Ref; proposal?: Ref }[] }
+interface Feature { id: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>; sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; withheld: boolean; uses: { model?: Ref; proposal?: Ref }[] }
 
 const key = (ref?: Ref) => ref ? `${ref.connection}/${ref.model}` : "";
 const refOf = (value: string): Ref | undefined => {
@@ -169,6 +169,13 @@ export function Speech({ done, later }: SetupStepProps) {
 /** The few features that matter (models.features): only what is ticked is turned on. */
 export function Features({ done, later }: SetupStepProps) {
   const t = useT();
+  const locale = useLocale();
+  const fieldOf = (feature: Feature, field: "name" | "description") => {
+    if (!feature.translations) return undefined;
+    const map: Record<string, string> = {};
+    for (const [tag, entry] of Object.entries(feature.translations)) if (entry[field] !== undefined) map[tag] = entry[field]!;
+    return map;
+  };
   const [features, setFeatures] = useState<Feature[]>();
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [all, setAll] = useState(false);
@@ -197,9 +204,9 @@ export function Features({ done, later }: SetupStepProps) {
       {shown.map((feature) => <li key={feature.id}>
         <label>
           <input type="checkbox" checked={ticked.has(feature.id)} onChange={() => toggle(feature.id)}/>
-          <span>{feature.name}</span>
+          <span>{pickLocalized(feature.name, fieldOf(feature, "name"), locale, `models.feature.${feature.id}.name`)}</span>
         </label>
-        <small>{feature.description}</small>
+        <small>{pickLocalized(feature.description, fieldOf(feature, "description"), locale, `models.feature.${feature.id}.description`)}</small>
         <small>{modelOf(feature) ? t("models.setup.features.model", { model: modelOf(feature)! }) : t("models.setup.features.noModel")}</small>
         {feature.runs === "itself" && <small>{t("models.setup.features.itself", { sends: feature.sends.join(", ") })}</small>}
       </li>)}

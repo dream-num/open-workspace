@@ -24,10 +24,10 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 type Effect = PolicyExplanation["effect"];
 const scopes = ["organization", "group", "user"] as ServerConfigDefinition["scopes"];
 const act = (key: string, label: string, description: string, fallback: ActDecision): ServerConfigDefinition => ({
-  key, version: 1, type: "enum", options: [...actDecisions], label, description, default: fallback, scopes, narrows: true, effect: "live",
+  key, version: 1, type: "enum", options: [...actDecisions], optionLabels: { forbidden: "Forbidden", ask: "Ask first", allowed: "Allowed" }, label, description, default: fallback, scopes, narrows: true, effect: "live",
 });
-const roleAct = (key: string, label: string, description: string, fallback: DelegationPolicyRuling = "free"): ServerConfigDefinition => ({
-  key, version: 1, type: "enum", options: [...delegationRulings], label, description, default: fallback, scopes, narrows: true, effect: "live",
+const roleAct = (key: string, label: string, description: string, freeLabel: string, fallback: DelegationPolicyRuling = "free"): ServerConfigDefinition => ({
+  key, version: 1, type: "enum", options: [...delegationRulings], optionLabels: { never: "Never", ask: "Ask first", free: freeLabel }, label, description, default: fallback, scopes, narrows: true, effect: "live",
 });
 const appNames: Record<string, string> = {
   drive: "Drive", office: "Docs, Sheets and Slides", chat: "Chat", mail: "Mail", calendar: "Calendar", contacts: "Contacts", meet: "Meet",
@@ -71,25 +71,25 @@ export const policySettings: ServerConfigDefinition[] = [
     label: "Agents hear meetings (rule)", description: "Whether an appointed agent may hear a live call. On unless a level above turns it off." },
   { key: MEETING_POLICY_RULES.hearWithGuests, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
     label: "Agents hear meetings with guests (rule)", description: "Whether an appointed agent may hear a live call while a guest is present. Turned off, hearing refuses guests and stops if a guest joins." },
-  roleAct(MEETING_POLICY_RULES.removeParticipant, "Hosting agent: remove participant", "The most a hosting agent may do for removing a participant from a call: never, ask the host first, or free (if the host allows)."),
-  roleAct(MEETING_POLICY_RULES.endCall, "Hosting agent: end call", "The most a hosting agent may do for ending a call: never, ask the host first, or free (if the host allows)."),
-  roleAct(MEETING_POLICY_RULES.record, "Hosting agent: start or stop recording", "The most a hosting agent may do for starting or stopping a meeting recording: never, ask the host first, or free."),
-  roleAct(MEETING_POLICY_RULES.admit, "Hosting agent: admit from waiting room", "The most a hosting agent may do for admitting participants from the waiting room: never, ask the host first, or free."),
-  roleAct(MEETING_POLICY_RULES.mute, "Hosting agent: mute and manage hands", "The most a hosting agent may do for muting participants and lowering raised hands: never, ask the host first, or free."),
-  roleAct(MEETING_POLICY_RULES.lock, "Hosting agent: lock meeting", "The most a hosting agent may do for locking a meeting or changing publish rules: never, ask the host first, or free."),
-  roleAct(MEETING_POLICY_RULES.message, "Hosting agent: speak and post in call chat", "The most a hosting agent may do for speaking aloud and posting messages in the call chat: never, ask first, or free."),
-  roleAct(MEETING_POLICY_RULES.agenda, "Hosting agent: manage agenda and notes", "The most a hosting agent may do for advancing the agenda, parking topics, recording decisions and open questions: never, ask first, or free."),
+  roleAct(MEETING_POLICY_RULES.removeParticipant, "Hosting agent: remove participant", "The most a hosting agent may do for removing a participant from a call: never, ask the host first, or free (if the host allows).", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.endCall, "Hosting agent: end call", "The most a hosting agent may do for ending a call: never, ask the host first, or free (if the host allows).", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.record, "Hosting agent: start or stop recording", "The most a hosting agent may do for starting or stopping a meeting recording: never, ask the host first, or free.", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.admit, "Hosting agent: admit from waiting room", "The most a hosting agent may do for admitting participants from the waiting room: never, ask the host first, or free.", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.mute, "Hosting agent: mute and manage hands", "The most a hosting agent may do for muting participants and lowering raised hands: never, ask the host first, or free.", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.lock, "Hosting agent: lock meeting", "The most a hosting agent may do for locking a meeting or changing publish rules: never, ask the host first, or free.", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.message, "Hosting agent: speak and post in call chat", "The most a hosting agent may do for speaking aloud and posting messages in the call chat: never, ask first, or free.", "Free (if host allows)"),
+  roleAct(MEETING_POLICY_RULES.agenda, "Hosting agent: manage agenda and notes", "The most a hosting agent may do for advancing the agenda, parking topics, recording decisions and open questions: never, ask first, or free.", "Free (if host allows)"),
   // Space managing rules at four narrowing levels (AGH-030, HAT-16, decision 0042).
   { key: SPACE_POLICY_RULES.managedMode, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
     label: "Space agents: managed mode", description: "Whether a space manager may turn managed mode on so the space's agent acts without being mentioned. Turned off, space agents act only when mentioned." },
   { key: SPACE_POLICY_RULES.organizationAgent, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
     label: "Space agents: organization agents in spaces", description: "Whether a space manager may appoint the organization's agent to a space it was given. Turned off, only personal agents may be appointed." },
-  roleAct(SPACE_POLICY_RULES.pin, "Space agent: pin and unpin messages", "The most a space agent may do for pinning or unpinning messages: never, ask a manager first, or free."),
-  roleAct(SPACE_POLICY_RULES.decisionLog, "Space agent: write to decision log", "The most a space agent may do for recording decisions into the space's decision log: never, ask a manager first, or free."),
-  roleAct(SPACE_POLICY_RULES.admit, "Space agent: admit join requests and propose members", "The most a space agent may do for admitting join requests or proposing members: never, ask a manager first, or free (within the space's admission rules)."),
-  roleAct(SPACE_POLICY_RULES.todos, "Space agent: propose and remind to-dos", "The most a space agent may do for proposing personal to-dos and posting reminders: never, ask first, or free."),
-  roleAct(SPACE_POLICY_RULES.summaries, "Space agent: post digests and conclusions", "The most a space agent may do for posting space digests and thread conclusions: never, ask first, or free."),
-  roleAct(SPACE_POLICY_RULES.answer, "Space agent: answer questions and welcome members", "The most a space agent may do for answering questions and welcoming new members in a space: never, ask first, or free."),
+  roleAct(SPACE_POLICY_RULES.pin, "Space agent: pin and unpin messages", "The most a space agent may do for pinning or unpinning messages: never, ask a manager first, or free.", "Free (if manager allows)"),
+  roleAct(SPACE_POLICY_RULES.decisionLog, "Space agent: write to decision log", "The most a space agent may do for recording decisions into the space's decision log: never, ask a manager first, or free.", "Free (if manager allows)"),
+  roleAct(SPACE_POLICY_RULES.admit, "Space agent: admit join requests and propose members", "The most a space agent may do for admitting join requests or proposing members: never, ask a manager first, or free (within the space's admission rules).", "Free (if manager allows)"),
+  roleAct(SPACE_POLICY_RULES.todos, "Space agent: propose and remind to-dos", "The most a space agent may do for proposing personal to-dos and posting reminders: never, ask first, or free.", "Free (if manager allows)"),
+  roleAct(SPACE_POLICY_RULES.summaries, "Space agent: post digests and conclusions", "The most a space agent may do for posting space digests and thread conclusions: never, ask first, or free.", "Free (if manager allows)"),
+  roleAct(SPACE_POLICY_RULES.answer, "Space agent: answer questions and welcome members", "The most a space agent may do for answering questions and welcoming new members in a space: never, ask first, or free.", "Free (if manager allows)"),
   {
     key: NAMES_SETTING, version: 1, type: "list", scopes: ["organization"], effect: "live",
     label: "Names offered to agents", description: "The names a new agent is offered, in place of the workspace's lists by language. A member's name is never offered.",

@@ -14,7 +14,7 @@ const organization = { scopes: ["organization"] as ConfigScope[], version: 1, ef
 export const screenSharing = ["hosts", "everyone"] as const;
 
 export const rtcSettings: ServerConfigDefinition[] = [
-  { ...deployment, key: "rtc.provider", type: "enum", options: rtcProviders.map((provider) => provider.id), default: "mediasoup", effect: "restart", label: "Media provider",
+  { ...deployment, key: "rtc.provider", type: "enum", options: rtcProviders.map((provider) => provider.id), optionLabels: Object.fromEntries(rtcProviders.map((provider) => [provider.id, provider.name])), default: "mediasoup", effect: "restart", label: "Media provider",
     description: "The registered implementation that carries calls' media, reached at the media service's address over the workspace's media protocol." },
   { ...deployment, key: "rtc.mediaUrl", type: "url", label: "Media service address",
     description: "Private HTTP or HTTPS address of the workspace's optional media service." },
@@ -68,6 +68,6 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "Signing key shared by workspace instances that issue or verify join grants." },
   { ...deployment, key: "rtc.joinGrantSeconds", type: "integer", default: 60, minimum: 10, maximum: 600, label: "Join grant lifetime",
     description: "How long a join grant remains valid, in seconds." },
-  { ...organization, key: "rtc.screenSharing", type: "enum", options: [...screenSharing], default: "everyone", label: "Screen sharing in new calls",
+  { ...organization, key: "rtc.screenSharing", type: "enum", options: [...screenSharing], optionLabels: { hosts: "Only hosts", everyone: "Everyone" }, default: "everyone", label: "Screen sharing in new calls",
     description: "Who may share a screen in a call that starts: everyone in it, Google Meet's default, or only its hosts. A call's hosts change it for their call." },
 ];

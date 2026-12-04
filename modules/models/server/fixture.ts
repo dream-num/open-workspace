@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import featuresZhCN from "./features.zh-CN.ts";
 
 /*
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. No module declares
@@ -37,7 +38,7 @@ export const modelsFixture: ServerModule = {
       { id: "modelsfixture.picture", kind: "image", label: "Test pictures", description: "Draws a picture from a description. Declared by the models module's test fixture.", sends: ["typed"] },
     ],
     // One feature proposed ticked, one that runs by itself and one that is not proposed: what the quick set-up shows (AI-01).
-    aiFeatures: [
+    aiFeatures: translateFeatures([
       { id: "modelsfixture.summaries", name: "Test summaries", uses: ["modelsfixture.summary"], runs: "asked", proposed: true,
         description: "Summarizes a text a person gives. Declared by the models module's test fixture." },
       { id: "modelsfixture.indexing", name: "Test indexing", uses: ["modelsfixture.index"], runs: "itself",
@@ -48,7 +49,7 @@ export const modelsFixture: ServerModule = {
         description: "Summarizes a document a person gives. Declared by the models module's test fixture." },
       { id: "modelsfixture.pictures", name: "Test pictures", uses: ["modelsfixture.picture"], runs: "asked",
         description: "Draws a picture a person describes. Declared by the models module's test fixture." },
-    ],
+    ], { "zh-CN": featuresZhCN }),
   },
   start(_context, services) {
     const models = services.get(MODELS);

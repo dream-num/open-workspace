@@ -1,6 +1,6 @@
 import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import { hkdfSync } from "node:crypto";
@@ -27,6 +27,7 @@ import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Authorization (W5; AUTH-01 to AUTH-13, docs/design/permissions.md): roles and grants, the settings of a resource
@@ -105,7 +106,7 @@ const grantList: CapabilityDefinition = {
 export const authorization: ServerModule = {
   manifest: {
     id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
-    provides: [AUTHORIZATION, AUDIENCES], configuration: settings,
+    provides: [AUTHORIZATION, AUDIENCES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
       data: { type: "object", required: ["type", "resource"], properties: {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { fileRef } from "@open-workspace/core/files";
 import type { IndexingModule, IndexingState, IndexingTarget } from "@open-workspace/core/knowledge";
@@ -93,6 +93,7 @@ function Places({ load, field, find, none, choose }: { load(words: string, after
 
 export default function Indexing({ workspace }: { workspace: string }) {
   const t = useT();
+  const locale = useLocale();
   const [modules, setModules] = useState<IndexingModule[]>([]), [source, setSource] = useState("");
   const [generation, setGeneration] = useState(0);
   const [folder, setFolder] = useState<{ name: string; place: NonNullable<IndexingTarget["place"]> }>();
@@ -105,7 +106,10 @@ export default function Indexing({ workspace }: { workspace: string }) {
     }, error => { if (current) setFailure(errorText(error)); });
     return () => { current = false; };
   }, []);
-  const name = (id: string) => translateText(`admin.module.${id}`, id);
+  const name = (id: string) => {
+    const display = modules.find((item) => item.module === id)?.display;
+    return pickLocalized(display?.name ?? id, display?.translations, locale, `admin.module.${id}`);
+  };
   return <section aria-label={t("admin.indexing.title")}>
     <h2>{t("admin.indexing.title")}</h2>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}

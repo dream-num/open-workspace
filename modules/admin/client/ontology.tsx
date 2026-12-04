@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { DescribedRelation, DescribedType, EntityNeighbourhood, EntitySearchResult, OntologyDescription } from "@open-workspace/core/knowledge";
 
@@ -58,6 +58,7 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
 
 export default function Ontology({ revision }: { revision: number }) {
   const t = useT();
+  const locale = useLocale();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [chosen, setChosen] = useState("");
   const [failure, setFailure] = useState("");
@@ -82,7 +83,7 @@ export default function Ontology({ revision }: { revision: number }) {
       </select></label>
       {entry && <>
         <p>{entry.description}</p>
-        <p>{t("admin.ontology.declared", { module: translateText(`admin.module.${entry.module}`, entry.module) })}</p>
+        <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale) })}</p>
         {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
         {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
         <Examples key={entry.id} entry={entry}/>

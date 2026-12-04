@@ -78,6 +78,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [stopping, setStopping] = useState(false);
   const [contacts, setContacts] = useState<SpaceAgentContact[]>([]);
   const [faqs, setFaqs] = useState<FaqEntry[]>([]);
+  // The frequent question a manager is editing, with its words as they type them (AGH-214).
+  const [editing, setEditing] = useState<{ id: string; question: string; answer: string }>();
   const [busy, setBusy] = useState(false);
   // The switch shows what was asked at once, and goes back if the server refuses it.
   const [mode, setMode] = useState<SpaceAgentView["mode"]>();
@@ -123,8 +125,20 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   </section>;
   const faqList = <section className="ch-agent-faq" aria-label={t("chat.faq.title")}>
     <h3>{t("chat.faq.title")}</h3>
-    {faqs.length ? <ul>{faqs.map((entry) => <li key={entry.id} data-state={entry.state}>
+    {faqs.length ? <ul>{faqs.map((entry) => editing?.id === entry.id ? <li key={entry.id} data-state={entry.state} className="ch-agent-faq-edit">
+      <label className="ch-label">{t("chat.faq.question")}<input value={editing.question} maxLength={1000} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, question: event.target.value })}/></label>
+      <label className="ch-label">{t("chat.faq.answer")}<textarea value={editing.answer} maxLength={4000} rows={3} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, answer: event.target.value })}/></label>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(undefined)}>{t("chat.faq.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy || !editing.question.trim() || !editing.answer.trim()}
+          onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "edit", { question: editing.question.trim(), answer: editing.answer.trim() })).then((done) => { if (done) setEditing(undefined); })}>{t("chat.faq.save")}</button>
+      </div>
+    </li> : <li key={entry.id} data-state={entry.state}>
       <span><strong>{entry.question}</strong><small>{entry.answer}</small>{entry.state === "proposed" && <small className="ch-chip">{t("chat.faq.proposed")}</small>}</span>
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => setEditing({ id: entry.id, question: entry.question, answer: entry.answer })}>{t("chat.faq.edit")}</button>}
       {manages && entry.state === "proposed" && <button type="button" className="text-button" disabled={busy}
         onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "accept"))}>{t("chat.faq.accept")}</button>}
       {manages && <button type="button" className="text-button" disabled={busy}

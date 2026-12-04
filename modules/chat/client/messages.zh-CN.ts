@@ -545,4 +545,9 @@ export default {
   "chat.faq.proposed": "已提议",
   "chat.faq.accept": "接受",
   "chat.faq.remove": "移除",
+  "chat.faq.edit": "编辑",
+  "chat.faq.save": "保存",
+  "chat.faq.cancel": "取消",
+  "chat.faq.question": "问题",
+  "chat.faq.answer": "回答",
 } satisfies Record<string, string>;

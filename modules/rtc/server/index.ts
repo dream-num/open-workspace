@@ -11,6 +11,9 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { createCallAgents } from "./agent.ts";
 import { createAttendance } from "./attendance.ts";
 import { createVoiceSessions } from "./voice-session.ts";
+import { createCaptions } from "./captions.ts";
+import { createHearing } from "./hearing.ts";
+import { BUS } from "@open-workspace/server-core/bus";
 import { CALL_ATTENDANCE, CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -39,7 +42,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS],
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -78,18 +81,29 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The agent in a call (MA1): its participant and endpoint, and the call's voice session a worker holds by a lease
       // of its own length. A stop is done by the process asked; the holder and every process's sweep are the net beneath.
       const log = (error: unknown, message: string) => app.log.error(error, message);
+      // Hearing a call (MA2): captions people read and agents that hear, carried by the call's voice session while
+      // anything needs it. Each is told of the other late, since each needs the other's answer.
+      const captions = createCaptions({ repository, bus: services.find(BUS), log, admit: (ctx, id) => hearing.admit(ctx, id), heard: (store, ws, id) => hearing.needed(store, ws, id),
+        wake: (ws, id) => voice.registry.wake(ws, id) });
+      const hearing = createHearing({ repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, onChange: running.onChange, log });
       // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
       const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call) });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
       const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,
-        delegations: () => services.find(AGENT_DELEGATIONS) });
+        delegations: () => services.find(AGENT_DELEGATIONS), carry: hearing.carry });
+      // Hearing keeps the call's session while someone reads captions or an agent hears, with no agent in the call too.
+      voice.registry.need({ name: "rtc.hearing", wanted: (ws, id) => hearing.needed(repository, ws, id) });
       keeper?.add(voice.source);
-      services.provide(CALL_AGENTS, agents);
+      services.provide(CALL_AGENTS, {
+        ...agents,
+        captions: (ctx, id, on) => captions.set(ctx, id, on),
+        captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
+      });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;
       const voiceTimer = setInterval(() => {
-        voiceSweep ??= voice.sweep().catch(err => app.log.error(err, "Looking at calls' voice sessions failed")).finally(() => { voiceSweep = undefined; });
+        voiceSweep ??= voice.sweep().then(() => captions.sweep()).catch(err => app.log.error(err, "Looking at calls' voice sessions failed")).finally(() => { voiceSweep = undefined; });
       }, Math.floor(voiceLeaseMs / 3));
       voiceTimer.unref();
       // Removing an agent's participant is its stop (AGH-004): its part in the call ends here, at once, and its
@@ -106,7 +120,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       };
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
-      const signaling = serveSignaling(server, { media: running, permissions, configuration,
+      const signaling = serveSignaling(server, { media: running, permissions, configuration, captions,
         dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
       // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
       const unlisten = bus.listen((event) => {
@@ -189,6 +203,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);
           unlisten();
+          captions.close();
           await signaling.close();
           await running.close();
           await Promise.all([sweep, mediaSweep, renewing, voiceSweep]);

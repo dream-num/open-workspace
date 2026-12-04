@@ -22,7 +22,7 @@ const input = { type: "object" as const, required: ["room"], properties: { room:
 const definition = (id: string, effect: CapabilityDefinition["effect"] = "write"): CapabilityDefinition => ({
   acts: [{ act: "edit", resource: "test.fixture" }],
   id, version: 1, module: "place", kind: "command", description: `Does ${id}.`, input, output: { type: "object", properties: { done: { type: "string" } } },
-  channels: ["http", "mcp"], requires: { scopes: ["write"] }, effect, execution: "inline", idempotent: false,
+  channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] }, effect, execution: "inline", idempotent: false,
 });
 
 /** The stand-in place's acts: what a call's host does, by the lists AGH-170 and AGH-171 name. */
@@ -308,18 +308,31 @@ test("an approved act run again from storage is its appointment's by the binding
   assert.equal(done.length, 1);
 });
 
-test("a restored run is its appointment's by the binding of its run, which no other agent's run takes", async () => {
-  const { registry, appoint, ordinary, refused, bindings, done } = stand();
+test("a run's chain is no appointment's: what the run causes downstream gets the ordinary rules, and a restored run is marked again by its engine (the review's B2)", async () => {
+  const { registry, appoint, ordinary, refused, bindings, done, end } = stand();
   const delegation = appoint();
-  bindings.set(`default:${appointmentBindingKey({ run: "copilot.run:hosting" })}`, delegation.id);
-  // No mark: the run's id is bound, so the free act runs unasked and the never list holds.
-  assert.deepEqual(await registry.execute("place.message.post", { room: CALL }, ordinary("copilot.run:hosting")), { done: "place.message.post" });
-  assert.equal((await refused(registry.execute("place.room.update", { room: CALL }, ordinary("copilot.run:hosting")))).detail.appointment?.because, "list");
-  // Another agent whose run carries that id is not the delegation's: its own rules decide, as for any run.
-  const other: ExecutionContext = { ...ordinary("copilot.run:hosting"), actor: { id: "bob", name: "Bob", kind: "person", agent: { id: "agent-bob", name: "Pip" } } };
-  assert.equal((await refused(registry.execute("place.message.post", { room: CALL }, other))).detail.request?.state, "waiting", "asked by its own rule");
-  assert.deepEqual(await registry.execute("place.room.update", { room: CALL }, other), { done: "place.room.update" });
-  assert.equal(done.length, 2);
+  bindings.set(`default:${appointmentBindingKey({ run: "engine-run-1" })}`, delegation.id);
+  // An event, a queued task and a flow's step the run caused carry its correlationId, and are ruled as any run of the agent.
+  const chain = "copilot.run:hosting";
+  const downstream: ExecutionContext[] = [
+    { ...ordinary(chain), channel: "automation", causationId: "event-1" },
+    { ...ordinary(chain), taskId: "task-1" },
+    { ...ordinary(chain), channel: "automation", flowStep: { file: "flow-1" } },
+  ];
+  for (const context of downstream) {
+    const told = await refused(registry.execute("place.message.post", { room: CALL }, context));
+    assert.equal(told.detail?.request?.state, "waiting", `asked by the agent's own rule, not let through: ${JSON.stringify(told)}`);
+    assert.deepEqual(await registry.execute("place.room.update", { room: CALL }, context), { done: "place.room.update" }, "never on the list is the appointment's run's alone");
+  }
+  // The engine restores its run by its own id and marks it again: then it is the appointment's.
+  const restored = withAppointment(ordinary("copilot.run:restored"), { id: bindings.get(`default:${appointmentBindingKey({ run: "engine-run-1" })}`)! });
+  assert.deepEqual(await registry.execute("place.message.post", { room: CALL }, restored), { done: "place.message.post" });
+  assert.equal((await refused(registry.execute("place.room.update", { room: CALL }, restored))).detail.appointment?.because, "list");
+  // After the end, downstream work is still ruled as before, not refused for an appointment it never had.
+  end(delegation);
+  assert.deepEqual(await registry.execute("place.member.mute", { room: CALL }, downstream[2]), { done: "place.member.mute" });
+  assert.equal((await refused(registry.execute("place.member.mute", { room: CALL }, restored))).detail.appointment?.ended, "stopped");
+  assert.equal(done.filter((each) => each.id === "place.room.update").length, 3);
 });
 
 test("a mark nobody reads is refused, and an input that is not the capability's reaches no keeper", async () => {

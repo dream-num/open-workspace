@@ -28,6 +28,7 @@ import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-wor
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
+import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
 import { composing, UserText } from "@open-workspace/client-core/text";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
@@ -40,11 +41,16 @@ import { uploadInParts } from "./resumable.ts";
 import "./drive.css";
 
 
-const navigation = [
-  [{ page: "", icon: House }, { page: "projects", icon: FolderKanban }],
-  [{ page: "files", icon: HardDrive }],
-  [{ page: "shared", icon: Users }, { page: "recent", icon: Clock3 }, { page: "starred", icon: Star }],
-  [{ page: "trash", icon: Trash2 }, { page: "storage", icon: Cloud }],
+/** The views Drive offers to its side navigation; their order and groups are arranged by the interface pack. */
+const views = [
+  { id: "view:home", page: "", icon: House },
+  { id: "view:projects", page: "projects", icon: FolderKanban },
+  { id: "view:files", page: "files", icon: HardDrive },
+  { id: "view:shared", page: "shared", icon: Users },
+  { id: "view:recent", page: "recent", icon: Clock3 },
+  { id: "view:starred", page: "starred", icon: Star },
+  { id: "view:trash", page: "trash", icon: Trash2 },
+  { id: "view:storage", page: "storage", icon: Cloud },
 ] as const;
 
 const DAY = 86_400_000;
@@ -494,16 +500,19 @@ export function Drive({ route, files }: AppPageProps) {
       { id: "trash", label: t("drive.moveToTrash"), icon: <Trash2 size={20}/>, shortcut: "Delete", ...denied(all(targets, "canTrash")), run: () => moveToTrash(targets) },
     ];
   }
-  const newEntries = (): Entry[] => [
-    { id: "folder", label: t("drive.newFolder"), icon: <FolderPlus size={20}/>, run: () => setAction({ type: "folder" }) },
-    "separator",
-    { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, run: () => fileInput.current?.click() },
-    { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, run: () => folderInput.current?.click() },
-    "separator",
-    ...(mayCreateDrive ? [{ id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) }, "separator"] as const : []),
-    ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }): Item => (
-      { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) })),
-  ];
+  const newEntries = (): Entry[] => {
+    const offered: (NavigationEntry & { item: Item })[] = [
+      { id: "action:folder", type: "action", item: { id: "folder", label: t("drive.newFolder"), icon: <FolderPlus size={20}/>, run: () => setAction({ type: "folder" }) } },
+      { id: "action:upload", type: "action", item: { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, run: () => fileInput.current?.click() } },
+      { id: "action:upload-folder", type: "action", item: { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, run: () => folderInput.current?.click() } },
+      ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) } }] : []),
+      ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }) => ({
+        id: `kind:${id}`, type: "kind" as const,
+        item: { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) },
+      })),
+    ];
+    return arrangeNavigation("create", offered).map((entry): Entry => entry === NAVIGATION_SEPARATOR ? "separator" : entry.item);
+  };
   const driveTitleMenu = (file: WorkspaceFile): Entry[] => {
     const actions = fileEntries([file]).filter((entry): entry is Item =>
       entry !== "separator" && ["rename", "details", "trash"].includes(entry.id));
@@ -695,33 +704,41 @@ export function Drive({ route, files }: AppPageProps) {
     setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
   }
 
+  // What Drive's side navigation offers; the installed interface pack decides order and grouping (navigation.ts).
+  const sideEntries: (NavigationEntry & { node: ReactNode })[] = [
+    ...views.map(({ id, page: target, icon: Icon }) => {
+      const current = !searching && (page === target && !inside || target === "files" && inside && !project);
+      const tree = target === "projects" && projects.length > 0;
+      return {
+        id, type: "view" as const,
+        node: <>
+          <div className="dr-nav-item">
+            {/* The expander sits over the left edge of the link, as the tree arrows of the reference product do. */}
+            {tree && <button type="button" className="dr-expander" aria-label={t(collapsed ? "drive.expand" : "drive.collapse")}
+              aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14} className="ow-mirror"/></button>}
+            <a href={`#/${target}`} aria-current={current ? "page" : undefined}
+              {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
+              <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
+          </div>
+          {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
+            aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
+            {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
+            <i/><FolderKanban size={20}/><span><UserText>{entry.name}</UserText></span></a>)}
+        </>,
+      };
+    }),
+    ...extensions.flatMap((extension) => (extension.navigation ?? []).map((link, index) => ({
+      id: `link:${extension.id}:${index}`, type: "link" as const, group: extension.id,
+      node: <a href={link.href}><i/><Link size={20}/><span>{extensionText(link.label, locales)}</span></a>,
+    }))),
+  ];
+
   const sidebar = <aside className="dr-side">
       {!phone && <button type="button" className="dr-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
         <NewMark size={24}/><span>{t("drive.new")}</span></button>}
       <nav aria-label={t("drive.drive")} onClick={(event) => { if (navOpen && (event.target as HTMLElement).closest("a")) closeDrawer(); }}>
-        {navigation.map((group, index) => <div key={index} className="dr-nav-group">
-          {group.map(({ page: target, icon: Icon }) => {
-            const current = !searching && (page === target && !inside || target === "files" && inside && !project);
-            const tree = target === "projects" && projects.length > 0;
-            return <Fragment key={target}>
-              <div className="dr-nav-item">
-                {/* The expander sits over the left edge of the link, as the tree arrows of the reference product do. */}
-                {tree && <button type="button" className="dr-expander" aria-label={t(collapsed ? "drive.expand" : "drive.collapse")}
-                  aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14} className="ow-mirror"/></button>}
-                <a href={`#/${target}`} aria-current={current ? "page" : undefined}
-                  {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
-                  <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
-              </div>
-              {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
-                aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
-                {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
-                <i/><FolderKanban size={20}/><span><UserText>{entry.name}</UserText></span></a>)}
-            </Fragment>;
-          })}
-        </div>)}
-        {extensions.map(extension => extension.navigation?.length ? <div key={extension.id} className="dr-nav-group">
-          {extension.navigation.map((link, index) => <a key={index} href={link.href}><i/><Link size={20}/>
-            <span>{extensionText(link.label, locales)}</span></a>)}
+        {navigationGroups(arrangeNavigation("files", sideEntries)).map((group, index) => group.length ? <div key={index} className="dr-nav-group">
+          {group.map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>)}
         </div> : null)}
       </nav>
       {estimate && <a className="dr-storage" href="#/storage">

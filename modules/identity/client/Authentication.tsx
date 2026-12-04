@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { secondStepReset, signInRequirementKeys } from "@open-workspace/core/accounts";
+import { memberPasskeys, secondStepReset, signInRequirementKeys } from "@open-workspace/core/accounts";
 import "./apps.css";
 
 /*
@@ -17,7 +17,8 @@ import "./apps.css";
 
 interface Setting { key: string; effective: { value?: unknown; source?: string; locked?: { by: string; reason: string } }; own?: { value?: unknown; version: number } }
 interface Group { id: string; name: string }
-interface Member { userId: string; name: string; email?: string; state?: string }
+interface Member { userId: string; name: string; email?: string; state?: string; role?: string }
+interface MemberPasskey { id: string; name: string; createdAt: number; lastUsedAt?: number; securityKey: boolean }
 
 export const authenticationKeys = signInRequirementKeys;
 /** Google's "New user enrollment period": none, a day, a week, two weeks, one, three and six months. */
@@ -36,6 +37,10 @@ export default function Authentication() {
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passkeys, setPasskeys] = useState<MemberPasskey[]>();
+  const [removing, setRemoving] = useState<MemberPasskey>();
+  /** The administrators without a security key, asked about before the whole organization must have one. */
+  const [keyless, setKeyless] = useState<string[]>();
 
   const read = useCallback(async (groupId?: string) => {
     const listed = await callCapability<Setting[]>("admin.setting.list", groupId ? { scope: "group", groupId } : { scope: "organization" });
@@ -46,13 +51,51 @@ export default function Authentication() {
     callCapability<Group[]>("organization.group.list").then(setGroups, () => setGroups([]));
     callCapability<Member[]>("organization.member.list").then((listed) => setMembers(listed.filter((entry) => entry.state === undefined || entry.state === "active")), () => setMembers([]));
   }, [read]);
+  const readPasskeys = useCallback(async (userId: string) => {
+    setPasskeys(undefined);
+    if (!userId) return;
+    try {
+      setPasskeys((await callCapability<{ passkeys: MemberPasskey[] }>(memberPasskeys.list.id, { userId })).passkeys);
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  }, []);
+  useEffect(() => { void readPasskeys(member); }, [member, readPasskeys]);
+  async function removePasskey(passkey: MemberPasskey) {
+    setBusy(true);
+    setFailure("");
+    setSaved("");
+    try {
+      await callCapability(memberPasskeys.remove.id, { userId: member, id: passkey.id });
+      setSaved(t("identity.auth.passkeyRemoved", { name: passkey.name, member: members.find((entry) => entry.userId === member)?.name ?? member }));
+      setRemoving(undefined);
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+    await readPasskeys(member);
+  }
+  /** Before the whole organization must use security keys: whether its administrators would still get in. */
+  async function requireKeys() {
+    setFailure("");
+    const administrators = members.filter((entry) => entry.role === "owner" || entry.role === "admin");
+    const without: string[] = [];
+    for (const administrator of administrators) {
+      const theirs = await callCapability<{ passkeys: MemberPasskey[] }>(memberPasskeys.list.id, { userId: administrator.userId }).catch(() => undefined);
+      // One who signs in with the company's service is not asked; one whose keys cannot be read is named, to be safe.
+      if (!theirs?.passkeys.some((passkey) => passkey.securityKey)) without.push(administrator.name);
+    }
+    if (without.length) setKeyless(without);
+    else await change(authenticationKeys.securityKey, "required");
+  }
   useEffect(() => {
     setGroupSettings(undefined);
     if (group) read(group).then(setGroupSettings, (error: unknown) => setFailure(errorText(error)));
   }, [group, read]);
 
   /** Saves one value, the organization's or the chosen group's; `undefined` takes the place's own value away. */
-  async function change(key: string, value: string | number | undefined, groupId?: string) {
+  async function change(key: string, value: string | number | boolean | undefined, groupId?: string) {
     setFailure("");
     setSaved("");
     const place = groupId ? groupSettings : settings;
@@ -94,7 +137,11 @@ export default function Authentication() {
     return <>
       <label htmlFor={`${id}-${groupId ?? "org"}-${key}`}>{label}</label>
       <select id={`${id}-${groupId ?? "org"}-${key}`} className="ad-input" disabled={!place || Boolean(place[key]?.effective.locked)} value={value}
-        onChange={(event) => void change(key, event.target.value === "inherit" ? undefined : event.target.value, groupId)}>
+        onChange={(event) => {
+          const chosenValue = event.target.value === "inherit" ? undefined : event.target.value;
+          if (!groupId && key === authenticationKeys.securityKey && chosenValue === "required") void requireKeys();
+          else void change(key, chosenValue, groupId);
+        }}>
         {groupId && <option value="inherit">{t("identity.auth.asOrganization")}</option>}
         {!groupId && <option value="optional">{t("identity.auth.off")}</option>}
         <option value="required">{t("identity.auth.required")}</option>
@@ -147,6 +194,12 @@ export default function Authentication() {
         {chosenGroup && groupSettings && <>
           {requirement(authenticationKeys.secondStep, t("identity.auth.groupTwoStep", { group: chosenGroup.name }), groupSettings, group)}
           {requirement(authenticationKeys.securityKey, t("identity.auth.groupKey", { group: chosenGroup.name }), groupSettings, group)}
+          <label className="id-check">
+            <input type="checkbox" checked={groupSettings[authenticationKeys.secondStepApplies]?.own?.value === false}
+              disabled={Boolean(groupSettings[authenticationKeys.secondStepApplies]?.effective.locked)}
+              onChange={(event) => void change(authenticationKeys.secondStepApplies, event.target.checked ? false : undefined, group)}/>
+            <span>{t("identity.auth.exempt", { group: chosenGroup.name })}<small>{t("identity.auth.exemptNote")}</small></span>
+          </label>
         </>}
       </div>
     </section>
@@ -164,6 +217,31 @@ export default function Authentication() {
         <button type="button" className="ad-button" disabled={!member || busy} aria-describedby={member ? undefined : `${id}-pick`} onClick={() => setConfirming(true)}>{t("identity.auth.reset")}</button>
       </div>
       {!member && <p id={`${id}-pick`} className="id-note">{t("identity.auth.pickMember")}</p>}
+      {member && passkeys && <>
+        <h3>{t("identity.auth.passkeys")}</h3>
+        {!passkeys.length && <p className="id-note">{t("identity.auth.noPasskeys")}</p>}
+        {passkeys.length > 0 && <table className="ad-table" aria-label={t("identity.auth.passkeys")}>
+          <tbody>{passkeys.map((passkey) => <tr key={passkey.id}>
+            <td>{passkey.name}</td>
+            <td>{t(passkey.securityKey ? "identity.auth.isKey" : "identity.auth.isPasskey")}</td>
+            <td><button type="button" className="ad-button" disabled={busy} onClick={() => setRemoving(passkey)}>{t("identity.auth.removePasskey")}</button></td>
+          </tr>)}</tbody>
+        </table>}
+      </>}
+      {removing && <Dialog title={t("identity.auth.removeTitle", { name: removing.name })} className="id-dialog" onClose={() => { if (!busy) setRemoving(undefined); }}>
+        <p>{t("identity.auth.removeNotice")}</p>
+        <div className="ad-actions">
+          <button type="button" className="ad-button" disabled={busy} onClick={() => setRemoving(undefined)}>{t("identity.sa.cancel")}</button>
+          <button type="button" className="ad-button primary" disabled={busy} onClick={() => void removePasskey(removing)}>{t("identity.auth.removePasskey")}</button>
+        </div>
+      </Dialog>}
+      {keyless && <Dialog title={t("identity.auth.keylessTitle")} className="id-dialog" onClose={() => setKeyless(undefined)}>
+        <p>{t("identity.auth.keylessNotice", { names: keyless.join(", "), count: keyless.length })}</p>
+        <div className="ad-actions">
+          <button type="button" className="ad-button" onClick={() => setKeyless(undefined)}>{t("identity.sa.cancel")}</button>
+          <button type="button" className="ad-button primary" onClick={() => { setKeyless(undefined); void change(authenticationKeys.securityKey, "required"); }}>{t("identity.auth.requireAnyway")}</button>
+        </div>
+      </Dialog>}
       {confirming && member && <Dialog title={t("identity.auth.resetTitle", { name: members.find((entry) => entry.userId === member)?.name ?? member })} className="id-dialog" onClose={() => { if (!busy) setConfirming(false); }}>
         <p>{t("identity.auth.resetNotice")}</p>
         <div className="ad-actions">

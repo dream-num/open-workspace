@@ -329,4 +329,100 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     assert.equal(most, 1, "never two holdings at once");
     assert.deepEqual(events, ["open", "closed", "open"]);
   });
+  test(`${name}: a source with a lease of its own is renewed and taken over by its own lengths, beside the keeper's`, async () => {
+    const { leases } = await store();
+    // The keeper's lease lasts a minute and its rounds are a minute apart; the short source's lease is 300 ms, renewed every 60.
+    const make = (holder: string) => keptConnections({ leases, holder, leaseMs: 60_000, intervalMs: 60_000, backoff: () => 5 });
+    const short = (wanted: string[]) => { const made = source(wanted); made.entry.name = "short"; made.entry.lease = { leaseMs, intervalMs: 60 }; return made; };
+    const one = make("one"), two = make("two");
+    const slow = source(["s"]), quick = short(["q"]), second = short(["q"]);
+    one.add(slow.entry);
+    one.add(quick.entry);
+    assert.throws(() => make("three").add({ ...short([]).entry, lease: { leaseMs: 100, intervalMs: 80 } }), /at least two of its rounds/);
+    await one.round();
+    await until(() => slow.open.has("s") && quick.open.has("q"), "both are held by the first");
+    const first = await one.leaseOf("short", "q"), long = await one.leaseOf("test", "s");
+    assert.ok(first && long && first.until - first.fence <= 2 * leaseMs && long.until - long.fence >= 59_000, "each lease has its source's length");
+    // The first is not renewed again, as a process that died: the short holding closes by its own deadline, the other stands.
+    await wait(leaseMs + 20);
+    assert.ok(!quick.open.has("q") && slow.open.has("s"), "the short lease lapsed by its own length, the keeper's did not");
+    two.add(second.entry);
+    await until(async () => { await two.round(); return second.open.has("q"); }, "another process takes the short connection over");
+    assert.ok(second.fences.get("q")![0] > first.fence, "under a later fence");
+    assert.equal((await two.leaseOf("test", "s"))?.holder, "one", "the keeper's own lease is still the first's");
+    await one.stop();
+    await two.stop();
+
+    // Started, the source is renewed by a timer of its own interval, long before the keeper's next round a minute away.
+    const three = make("three"), timed = short(["t"]);
+    three.add(timed.entry);
+    three.start();
+    await until(() => timed.open.has("t"), "held once started");
+    const taken = await three.leaseOf("short", "t");
+    await wait(2 * leaseMs);
+    const renewed = await three.leaseOf("short", "t");
+    assert.equal(renewed?.holder, "three");
+    assert.equal(renewed?.fence, taken?.fence, "the same holding, renewed past its first length");
+    assert.ok(timed.open.has("t") && timed.holds() === 1, "never closed and opened again");
+    // A source added after the start gets its rounds too.
+    const late = source(["l"]);
+    late.entry.name = "late";
+    late.entry.lease = { leaseMs, intervalMs: 50 };
+    three.add(late.entry);
+    await until(() => late.open.has("l"), "a source added after the start is held");
+    await three.stop();
+  });
+  test(`${name}: a process that dies holding more than a share is replaced on every connection within a lease and two rounds`, async () => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f"], interval = 60;
+    // The keeper's own lengths are a minute; the source's lease is short, and the process's own lease follows it.
+    const make = (holder: string) => keptConnections({ leases, holder, leaseMs: 60_000, intervalMs: 60_000, backoff: () => 5 });
+    const short = () => { const made = source(keys); made.entry.name = "short"; made.entry.lease = { leaseMs, intervalMs: interval }; return made; };
+    const one = make("one"), two = make("two"), first = short(), second = short();
+    one.add(first.entry);
+    two.add(second.entry);
+    // Alone, the first takes every connection: more than a share of two.
+    await until(async () => { await one.round(); return first.open.size === keys.length; }, "the first holds every connection");
+    await two.round();
+    assert.equal(second.open.size, 0, "the second takes none that another holds");
+    const own = await leases.lease("kept-process:two");
+    assert.ok(own && own.expiresAt - await leases.now() <= leaseMs, "a process's own lease is the shortest a source names");
+    // The first dies without letting anything go, and is still counted as a process for a minute, as one whose lease
+    // was taken at the keeper's length would be: the second's share is half the connections, and it takes all.
+    const at = await leases.now();
+    await leases.takeLease("kept-process:one", "one", at, at + 60_000);
+    const died = Date.now();
+    two.start();
+    await until(() => second.open.size === keys.length, "the second holds every connection the first left");
+    const took = Date.now() - died;
+    assert.ok(took <= leaseMs + 2 * interval + 400, `every connection was taken over ${took} ms after its holder died`);
+    assert.deepEqual(two.held("short").sort(), keys);
+    await two.stop();
+  });
+  test(`${name}: connections of a source with the keeper's lengths that a dead process left are divided by the share`, async () => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    const one = keeper(leases, "one"), two = keeper(leases, "two"), three = keeper(leases, "three");
+    const first = source(keys), second = source(keys), third = source(keys);
+    one.add(first.entry); two.add(second.entry); three.add(third.entry);
+    await until(async () => { await one.round(); return first.open.size === keys.length; }, "the first, alone, holds every connection");
+    await two.round();
+    await three.round();
+    assert.equal(second.open.size + third.open.size, 0);
+    // The first dies without letting go. Its leases and its own lapse; the two that are left, whose own leases their
+    // rounds kept renewing meanwhile, share what it held.
+    await wait(leaseMs + 20);
+    const at = await leases.now();
+    for (const alive of ["two", "three"]) await leases.takeLease(`kept-process:${alive}`, alive, at, at + leaseMs);
+    await until(async () => {
+      await two.round();
+      await three.round();
+      return second.open.size + third.open.size === keys.length;
+    }, "every connection is held again");
+    const share = Math.ceil(keys.length / 2) + 1;
+    assert.ok(second.open.size <= share && third.open.size >= keys.length - share, `divided ${second.open.size} and ${third.open.size}, not all by the first to look`);
+    assert.ok(third.open.size > 0);
+    await two.stop();
+    await three.stop();
+  });
 }

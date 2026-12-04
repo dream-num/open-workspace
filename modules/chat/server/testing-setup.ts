@@ -7,6 +7,7 @@ import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { GrantDuration } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
@@ -25,6 +26,15 @@ import { chatRecipients } from "./recipients.ts";
 import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
+import { spaceAgents } from "./space-agent.ts";
+import { spaceAnswers } from "./answers.ts";
+import { managedWake, type ManagedTask } from "./managed.ts";
+import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import type { Audiences } from "@open-workspace/server-core/audiences";
+import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
+import { standInAccounts, standInDelegations, standInRuns } from "./space-agent.testing.ts";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { peopleCapabilities } from "@open-workspace/core/people";
 
 /*
  * What the module's own tests share: the Matrix stand-in of tests/support started as a program of its own, and Chat put
@@ -131,7 +141,17 @@ export function fakeEvents() {
 }
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
-export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets } = {}) {
+export function chatFor(url: string, values: Record<string, unknown> = {}, options: {
+  now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets;
+  /** People's Workspace Agents, by person (CA1): with them a space can be given an agent, against stand-ins of the keeper and the runner. */
+  agents?: Record<string, { id: string; name: string; paused?: boolean }>;
+  /** The organization's service accounts, and the spaces its administrators gave each. */
+  serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
+  /** Knowledge's answers, and the audience service, where a test gives them (CA2). */
+  answers?: SharedFileAnswers; audiences?: Audiences;
+  /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
+  endsLater?: boolean;
+} = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
   const settings = chatSettingsOf({
@@ -148,10 +168,41 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const registry = createRegistry({ checkOutputs: true });
+  // The keeper reads the organization's rule for grants, as Identity's does, from the same settings.
+  const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true,
+    grants: async () => ({ maximum: settingsValues["identity.grantMaximum"] as GrantDuration | undefined, untilRevoked: settingsValues["identity.grantUntilRevoked"] === true }) });
+  const runs = standInRuns();
+  const agentNotices: NotificationRequest[] = [];
+  // The agents of spaces are built on the service that shows them, as in the module's own start.
+  let agents: ReturnType<typeof spaceAgents> | undefined;
   const chat = createChat({
     registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
+    ...(options.agents ? { spaceAgents: {
+      shown: async (context, conversations) => agents!.shown(context, conversations), availability: async (context) => agents!.availability(context),
+      named: async (workspace, conversation) => agents!.named(workspace, conversation),
+      mentionNames: async (workspace, conversation, ids) => agents!.mentionNames(workspace, conversation, ids),
+    } } : {}),
   });
+  if (options.agents) {
+    const named = Object.fromEntries(Object.entries(options.agents).map(([person, agent]) => [person, { ...agent, of: people.find((entry) => entry.id === person)?.name ?? person }]));
+    agents = spaceAgents({
+      chat, repository, settings, events, documents: drive.documents, memberships, delegations: () => delegations.port, hostActs: () => delegations.hostActs,
+      accounts: () => standInAccounts(named), runs: () => runs.port, ...(options.serviceAccounts ? { serviceAccounts: options.serviceAccounts } : {}),
+      ...(options.given ? { given: options.given } : {}),
+      notifications: { async notify(_context, request) { agentNotices.push(request); return { told: request.recipients }; } },
+      ...(options.now ? { now: options.now } : {}), retryDelays: [10, 10],
+    });
+    agents.link();
+    // The directory's cards, as the organization module answers them: members' agents by id, for a mention of one that is no longer a space's.
+    registry.register([{
+      definition: peopleCapabilities.get,
+      async run(input) {
+        const ids = (input as { ids: string[] }).ids;
+        return { people: Object.entries(named).filter(([, agent]) => ids.includes(agent.id)).map(([person, agent]) => ({ kind: "agent", id: agent.id, name: agent.name, of: person, ofName: agent.of })) };
+      },
+    }]);
+  }
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const search = chatSearch(chat, repository, provider);
   const recipients = chatRecipients({ chat, settings, registry, targets: () => options.targets });
@@ -165,8 +216,61 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     },
   });
   const rules = chatForwardRules(chat, forward, events, options.now);
-  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls }));
+  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls, ...(agents ? { agents } : {}) }));
+  if (agents) registry.register(agents.capabilities);
+  const answerNotices: NotificationRequest[] = [];
+  // As the notifications port: each key tells its recipients once.
+  const tell = async (request: NotificationRequest) => {
+    if (answerNotices.some((entry) => entry.key === request.key)) return { told: [] };
+    answerNotices.push(request);
+    return { told: request.recipients };
+  };
+  const answers = agents && spaceAnswers({
+    chat, repository, agents, answers: () => options.answers, audiences: () => options.audiences, documents: drive.documents, events,
+    notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+  });
+  if (answers) registry.register(answers.capabilities);
+  /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
+  const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
+  const managed = agents && managedWake({
+    chat, repository, settings, agents, notifications: { notify: (_context, request) => tell(request) },
+    async schedule(task, runAfter, key) { if (!waiting.some((entry) => entry.key === key)) waiting.push({ task, runAfter, key }); }, ...(options.now ? { now: options.now } : {}),
+  });
+  if (agents) {
+    // The stand-in run answers as Copilot's does: one call, under the appointment, in the run's own chain.
+    runs.state.act = async (context, wake) => {
+      const run = runs.wakes.at(-1)!.run;
+      const call: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
+      await registry.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, carryAppointment(context, call));
+    };
+  }
+  /** Hands the events published since the last call to the agents' subscribers, as the bus does. */
+  let handed = 0;
+  async function deliver() {
+    while (handed < published.length) {
+      const event = published[handed++]!;
+      if (event.type === "chat.mention.created") await agents?.mentioned(event);
+      if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
+      if (event.type === "chat.message.created") await managed?.created(event);
+      if (event.type === "chat.message.removed" || event.type === "chat.conversation.deleted") {
+        const data = event.data as { conversation: string; message?: string };
+        await answers?.gone(event.workspace, data.conversation, event.type === "chat.message.removed" ? data.message : undefined);
+      }
+    }
+  }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed,
+    /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
+    async due(at = Infinity, together = false) {
+      const ready = waiting.filter((entry) => entry.runAfter <= at);
+      for (const entry of ready) waiting.splice(waiting.indexOf(entry), 1);
+      const run = (entry: (typeof ready)[number]) => managed!.due("acme", entry.task, { id: entry.key, correlationid: entry.key });
+      // `together` runs them at once, as a queue with several workers does.
+      const results = together ? await Promise.all(ready.map(run)) : [];
+      if (!together) for (const entry of ready) results.push(await run(entry));
+      await deliver();
+      return results;
+    } };
 }

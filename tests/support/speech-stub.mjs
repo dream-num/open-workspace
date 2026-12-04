@@ -12,7 +12,8 @@
 //   POST /stub/script                    { responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { realtime:
 //                                        "error" | "drop", afterSeconds }] }: what the next calls answer instead
 //   GET  /stub/requests                  what it was asked, in order: the path, the model, the language, the hints,
-//                                        the seconds of audio it received, whether the key was right
+//                                        the seconds of audio it received and, for a recording, whether it came as
+//                                        `wav` or as the `ogg` of a call's live utterance, whether the key was right
 //   POST /stub/reset                     forgets what is said, the scripts and the requests
 //
 // `node tests/support/speech-stub.mjs` starts one on a free port and prints {"port":…} on its first line; the tests
@@ -66,6 +67,26 @@ function wavSeconds(file) {
   return (file.length - 44) / file.readUInt32LE(28);
 }
 
+/**
+ * The seconds of an Ogg Opus stream, as a live utterance of a call comes (MA2): its last page's position, in samples
+ * at 48 kHz, less what its header says is skipped. Nothing is decoded: the stand-in recognizes nothing.
+ */
+function oggSeconds(file) {
+  if (!file || file.length < 47 || file.toString("latin1", 0, 4) !== "OggS" || file.toString("latin1", 28, 36) !== "OpusHead") return 0;
+  // The pages are walked from the first by their own lengths: "OggS" may also be among a packet's bytes.
+  let at = 0, last = -1;
+  while (at + 27 <= file.length && file.toString("latin1", at, at + 4) === "OggS") {
+    const segments = file[at + 26];
+    if (at + 27 + segments > file.length) return 0;
+    let body = 0;
+    for (let index = 0; index < segments; index++) body += file[at + 27 + index];
+    last = at;
+    at += 27 + segments + body;
+  }
+  if (last < 0 || at !== file.length) return 0;
+  return Math.max(0, Number(file.readBigUInt64LE(last + 6)) - file.readUInt16LE(38)) / 48_000;
+}
+
 /** The pieces a text is revealed in: its words, each with the space before it; characters where nothing separates them. */
 const piecesOf = (text) => /\s/.test(text) ? text.match(/\s*\S+/g) ?? [] : [...text];
 
@@ -110,8 +131,9 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
       }
       if (url.pathname === "/v1/audio/transcriptions" && request.method === "POST") {
         const form = formOf(await bytesOf(request), request.headers["content-type"]);
-        const seconds = wavSeconds(form.file);
-        const entry = { path: url.pathname, model: form.model, language: form.language, prompt: form.prompt, seconds, at: Date.now(), keyed };
+        const ogg = oggSeconds(form.file);
+        const seconds = ogg || wavSeconds(form.file);
+        const entry = { path: url.pathname, model: form.model, language: form.language, prompt: form.prompt, seconds, format: ogg ? "ogg" : "wav", at: Date.now(), keyed };
         requests.push(entry);
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
         const scripted = scripts[0]?.status ? scripts.shift() : undefined;

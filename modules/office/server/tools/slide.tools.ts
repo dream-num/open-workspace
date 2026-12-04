@@ -7,7 +7,7 @@ import { addSlides, changeSlide, layouts, openPresentation, previewOf, readPrese
 
 /* The tools for presentations (T1): what a person does in Slides' filmstrip and on a slide's placeholders. */
 
-const presentations: UnitKind<Presentation> = {
+export const presentations: UnitKind<Presentation> = {
   type: kinds.slide,
   open: (api, file, snapshot) => openPresentation(api, file.id, file.name, snapshot),
   save: (presentation) => presentation.save(),

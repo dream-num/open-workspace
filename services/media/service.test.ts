@@ -328,6 +328,52 @@ test("an endpoint whose lease is not renewed loses its media within the lease, a
   assert.equal(media.inspect().find((room) => room.callId === "call-3")!.objects.length, 1);
 });
 
+test("an agent's endpoint is leased for three seconds at most, in every room and whatever a renewal asks (AGH-104, AGH-302)", async (context) => {
+  let clock = 1_000_000;
+  const fake = fakeEngine();
+  const media = createMediaService({ engine: fake.engine, nodeId: "node-a", now: () => clock, leaseCheckMs: 0 });
+  context.after(() => media.close());
+  const call = <Method extends MediaRpcMethod>(method: Method, request: MediaRpc[Method]["request"]) => media.handle(method, request);
+  // One room made with the longest lease a deployment may set, one made with none.
+  await call("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID(), leaseSeconds: 300 });
+  await call("room.create", { callId: "call-2", epoch: 1, workspace: "acme", operationId: randomUUID() });
+  await call("transport.create", { callId: "call-1", epoch: 1, endpointId: "ada", direction: "send", operationId: randomUUID() });
+  const leases = (callId: string) => media.inspect().find((room) => room.callId === callId)!.leases;
+  const renew = (seconds: number, rooms: MediaRpc["lease.renew"]["request"]["rooms"]) => call("lease.renew", { seconds, rooms });
+  assert.deepEqual(await renew(300, [{ callId: "call-1", epoch: 1, endpoints: ["ada"], agents: ["mochi"] }, { callId: "call-2", epoch: 1, endpoints: ["bob"], agents: ["mochi"] }]),
+    { renewed: 3, missing: [] }, "the agent is renewed in both rooms; a person in a room without a lease is not leased");
+  assert.equal(leases("call-1").mochi, clock + 3000, "three seconds, though the renewal asked for 300");
+  assert.equal(leases("call-1").ada, clock + 300_000);
+  assert.deepEqual(leases("call-2"), { mochi: clock + 3000 }, "leased where the room has no lease at all");
+  // Named as an ordinary endpoint by a later renewal, as the call's own renewal might: it is still an agent's.
+  await renew(300, [{ callId: "call-1", epoch: 1, endpoints: ["ada", "mochi"] }]);
+  assert.equal(leases("call-1").mochi, clock + 3000, "no renewal makes an agent's lease longer");
+  await renew(1, [{ callId: "call-1", epoch: 1, endpoints: [], agents: ["mochi"] }]);
+  assert.equal(leases("call-1").mochi, clock + 1000, "a shorter one is taken as asked");
+  // Nobody renews it any more: it is gone once three seconds passed, in both rooms, and the person stays.
+  await renew(300, [{ callId: "call-1", epoch: 1, endpoints: ["ada"], agents: ["mochi"] }]);
+  clock += 2999;
+  assert.equal(media.expire(), 0);
+  clock += 1;
+  assert.equal(media.expire(), 2, "the agent's lease ran out in both rooms");
+  assert.deepEqual(Object.keys(leases("call-1")), ["ada"]);
+  assert.deepEqual(leases("call-2"), {});
+  // Closing the endpoint forgets it: the stop needs no lease to run out.
+  await renew(3, [{ callId: "call-1", epoch: 1, endpoints: [], agents: ["mochi"] }]);
+  assert.deepEqual(await call("endpoint.close", { callId: "call-1", epoch: 1, endpointId: "mochi" }), { closed: 0 });
+  assert.equal(leases("call-1").mochi, undefined);
+  assert.deepEqual(media.inspect().find((room) => room.callId === "call-1")!.agents, []);
+  await assert.rejects(call("lease.renew", { seconds: 3, rooms: [{ callId: "call-1", epoch: 1, endpoints: [], agents: "mochi" as unknown as string[] }] }), refused("invalid_request"));
+  // An agent's first object takes the agent's bound, never the room's lease of 300 seconds (a trap for its entry, MA3).
+  await renew(3, [{ callId: "call-1", epoch: 1, endpoints: [], agents: ["pixel"] }]);
+  clock += 3000;
+  assert.equal(media.expire(), 1, "pixel's lease ran out before it had any object");
+  await call("transport.create", { callId: "call-1", epoch: 1, endpointId: "pixel", direction: "send", operationId: randomUUID() });
+  assert.equal(leases("call-1").pixel, clock + 3000);
+  await call("transport.create", { callId: "call-1", epoch: 1, endpointId: "cho", direction: "send", operationId: randomUUID() });
+  assert.equal(leases("call-1").cho, clock + 300_000, "a person's first object takes the room's lease");
+});
+
 test("an exit sends one producer to an allowed recorder address only, is paused until resumed, leased, and closes with its producer (RAT-19, RTC-038)", async (context) => {
   const fake = fakeEngine();
   let clock = 1_000_000;

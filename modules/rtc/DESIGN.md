@@ -147,8 +147,41 @@ What keeps a call going when the network does not, and stops it when the workspa
 - R5: built, above: a recorder's exits are leased as a device's media is, under the recorder session's own name.
 - R9: the two waits of an ICE restart and the renewal's cost measured under load; the share of TURN measured (RTC-052).
 
+## MA1: the agent in a call
+
+What makes a Workspace Agent a participant of its own ([the agent as a call participant](../../docs/design/agent-host.md), sections 2, 4 and 8; AGH-100, AGH-103 to AGH-105, AGH-302, AGH-305). RTC keeps the agent's place and moves no audio yet; who may appoint is the place's module's, and the appointment itself is the delegations'.
+
+| Part | File | Does |
+| --- | --- | --- |
+| The participant and the endpoint | `server/agent.ts`, `server/repository.ts` | `CALL_AGENTS.join` makes a participant whose user is the agent's account, `kind: "agent"` with whose agent it is and its face, co-host for a hosting agent, and an endpoint of the client kind `agent` in the mode `publish`. One row per appointment (`rtc_call_agents`, migration 330) names both, the agent's state and whether a host took over. Joining twice joins once; a second hosting agent is a `conflict`; a meeting that is full refuses the agent as it would a person. Without a media service the join is `not_configured` with the reason (AGH-105) |
+| What a join never does | `server/call-service.ts` | A join takes `clientKinds`, checked in the service too, so no device and no program is an `agent` endpoint; nobody joins with the agent's endpoint, and a join in the agent account's name makes or revives nothing. The call's origin is not asked about an agent, at a join, at the lease's look or when the origin says its rules changed: its standing is its appointment's |
+| Whose authority | `server/call-service.ts` | A host act and a read whose actor names an agent are answered by the agent's own participant where it is admitted to this call and is its actor's; in any other call the agent's call is its person's, as before. An agent moderates neither itself nor is it admitted or denied; a host removes it though it is a co-host, and that removal is its stop: its part ends at once and its appointment is ended with `removed` |
+| The voice session | `server/voice-session.ts` | One per call an agent is in (`rtc_voice_sessions`, migration 330), a source of the keeper of kept connections with a lease of its own (`rtc.voiceLeaseSeconds`, renewed three times a lease). The holding takes the session under its lease's fence, which makes the agents' endpoints `connected`; a later holder's fence is greater, and a holding that finds one writes nothing. At every renewal it reads the session, the call and, where a module provides them, the appointments in force again, and an agent whose appointment ended leaves. It renews the agents' media lease every second. The session is kept while any registered need wants it (`CALL_VOICE_SESSIONS.need`): the agents in the call are RTC's own, and captions a person turned on will be another (MA2). The needs are asked outside any transaction at each renewal, when an agent leaves and on the sweep, and the session ends when none says yes; a need that fails counts as yes. A need that became true asks for the session with `wake`, which a session ending at that moment sees by its row's time. The parts that hear and run the agent (MA2, MA3) register on `CALL_VOICE_SESSIONS` |
+| Reconnecting and the takeover | `server/voice-session.ts`, `server/index.ts` | Every process sweeps the open sessions three times a lease: a held session whose lease no process holds is `lost` and its agents' endpoints `reconnecting` (`rtc.endpoint.changed`, `holder_lost`); the next holding makes them `connected` (`held`). The participant, the endpoint and the appointment's row are the same throughout. A worker that stops cleanly says `lost` itself. An agent's endpoint is exempt from `rtc.reconnectGraceSeconds`: it has no signaling connection to come back |
+| The stop and the hold | `server/agent.ts`, `server/media.ts` | `leave` writes the rows and then closes the endpoint at the media service (`endpoint.close`) from the calling process; `hold` writes the hold, which the next read of anyone sees. Neither waits for a worker (AGH-302). Out of reach, the media service ends the endpoint itself: the holder renews it under `agents` for three seconds, the service holds it to that whatever is asked, and the call's own renewal never names it |
+| An empty call | `server/call-service.ts` | People keep a call open; an agent's endpoint does not. A call left by its last person ends after its ordinary empty time, and its agents leave with it |
+| What devices are told | `server/signaling.ts`, `server/media.ts` | The watcher reads the agents of its call with the call's state and sends each session a `live` message with every agent state it was not told (`agent.state`): a hint read from the rows, so it reaches the sessions of every machine within a look. A hold raises the call's revision too, so a client that knows no live message reads the call again |
+| Attendance | `server/attendance.ts` | The report lists agents under `agents`, apart from `attendees`, and counts only people toward the two a report needs |
+
+### Settings added
+
+| Setting | Scope | Default | Source |
+| --- | --- | --- | --- |
+| `rtc.voiceLeaseSeconds` | The deployment's, read at start | 6, from 3 to 7 | Ours, sized for AGH-305: a takeover takes a lease and a renewal at the worst, 8 seconds, and 7 keeps it under 10 |
+
+### What it costs
+
+Each call an agent is in is one write to `cluster_leases` per renewal, every 2 seconds at the default, by the worker that holds it, and one request to the media service per second; each process reads the open sessions and their leases three times a lease. A hundred such calls are 50 small writes a second, on SQLite through its single writer.
+
+### Left for the packages that follow
+
+- MA2: the call voice service (`rtc.callVoiceUrl`), its client and stream, exits for what is heard, the listening state and captions. `CALL_AGENTS.join` will refuse where that service is missing, as the design says; today it asks for the media service alone, and `listening`, `captions`, `say`, `clear` and `captionsAfter` are refused with the reason. A hold will also clear the voice there (`voice.clear` with `hold`).
+- MA3: the entry for the agent's voice, which belongs to the agent's endpoint and so falls under its three-second lease, and the loop's session with its acting context.
+
 ## Open
 
+- **The agent's states before it hears.** Without MA2 an agent in a call is `idle`, `held` or `blocked`; `listening` and the others are set by the parts that follow.
+- **A voice session's lease is read at start.** The keeper takes a source's lease when the source is added, so a change of `rtc.voiceLeaseSeconds` holds from the next start.
 - **The waits of an ICE restart are ours.** Two seconds disconnected before a restart and ten seconds for a restart to connect are not a published default; they are constants of the page, to be measured and made settings with R9.
 - **Whether a TURN credential should be shorter.** The REST draft recommends a day; a credential made per endpoint and refreshed with every ICE restart could live minutes. The setting allows it from 60 seconds.
 - **A service principal in a call other than a recorder** is not leased: endpoints and, since R5, a recorder session's exits are.

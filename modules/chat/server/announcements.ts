@@ -18,6 +18,7 @@ const unavailable = () => new WorkspaceError("not_found", "This space is unavail
 export function organizationAnnouncements(options: {
   repository: ChatRepository; provider: ChatProvider; authorization?: Authorization; accounts?: ServiceAccounts; memberships?: Memberships;
   chat: Pick<ReturnType<typeof createChat>, "projectSent">; available(workspace: string): Promise<boolean>;
+  withdrawn?(workspace: string, conversation: string, account: string): Promise<void>;
 }) {
   const { repository, authorization, accounts, memberships } = options;
   authorization?.register({ type, async resolve(workspace, ids, context) {
@@ -52,10 +53,25 @@ export function organizationAnnouncements(options: {
       if (!holder || holder.workspace !== context.workspace || (enabled && !holder.active)) throw unavailable();
       const subject = { kind: "user" as const, id: account };
       if (enabled) await authorization.grant(context, ref, subject, "editor");
-      else await authorization.revoke(context, ref, subject);
+      else {
+        await authorization.revoke(context, ref, subject);
+        // The space taken back from the organization's agent, it no longer acts there as the space's agent either.
+        await options.withdrawn?.(context.workspace, conversation, account);
+      }
       return { enabled };
     },
   };
+  /**
+   * Whether the organization's administrators gave this space to this service account: the grant above, held now by
+   * an account of the organization that is not disabled. A space's manager may appoint the organization's agent only
+   * where this holds (AGH-002, WSA-005).
+   */
+  async function given(workspace: string, conversation: string, account: string) {
+    const holder = await accounts?.of(account);
+    if (!authorization || !holder?.active || holder.workspace !== workspace) return false;
+    const context: ExecutionContext = { workspace, actor: { id: holder.id, name: holder.name, kind: "service" }, scopes: ["read", "write"], channel: "automation", requestId: createHash("sha256").update(`${workspace}\u0000${conversation}\u0000${account}`).digest("hex") };
+    return authorization.check(context, { workspace, type, id: conversation }, "edit").then(() => true, () => false);
+  }
   const destination: ChatAnnouncements["destination"] = async (context, conversation) => {
     if (context.actor.kind !== "service" || !authorization || !memberships?.roles || !await options.available(context.workspace)) throw unavailable();
     await authorization.check(context, { workspace: context.workspace, type, id: conversation }, "edit");
@@ -102,5 +118,5 @@ export function organizationAnnouncements(options: {
     await options.chat.projectSent(context, space, sent);
     return id;
   } };
-  return { grant, port };
+  return { grant, port, given };
 }

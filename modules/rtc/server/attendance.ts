@@ -55,8 +55,10 @@ export function createAttendance(repository: RtcRepository, events: Pick<Events,
       const base = { meeting: input.meeting, call: c.id, ...setting };
       if (!setting.version) return { ...base, state: "untracked", attendees: [] };
       if (!callOver(c.state)) return { ...base, state: "in_progress", attendees: [] };
-      const rows = summarize(await store.attendanceIntervals(ctx.workspace, c.id));
-      return rows.length >= 2 ? { ...base, state: "ready", attendees: rows } : { ...base, state: "insufficient", attendees: [] };
+      // People and agents are counted apart: an agent beside one person is not the two people a report needs (AGH-100).
+      const intervals = await store.attendanceIntervals(ctx.workspace, c.id);
+      const rows = summarize(intervals.filter(interval => !interval.agent)), agents = summarize(intervals.filter(interval => interval.agent));
+      return rows.length >= 2 ? { ...base, state: "ready", attendees: rows, ...(agents.length && { agents }) } : { ...base, state: "insufficient", attendees: [] };
     });
   return { get: (ctx, input) => report(ctx, input), change: (ctx, input) => report(ctx, input, input) };
 }

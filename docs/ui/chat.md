@@ -216,3 +216,24 @@ Google Chat's app target shows the two provider scopes, explains why Google requ
 ## Sources in a shared space
 
 An employee enters a question for the space's named organization agent and can choose **Find shared sources** before asking it to answer. Source links and excerpts remain visible while the answer is generated. The search uses that space's shared files and any eligible shared messages. Both the source list and the cited answer check current membership, sharing and the agent's permission. [Shared-space acceptance](../../apps/api/src/organization-goals.test.ts)
+
+## A space's agent
+
+CA1 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-200 to AGH-204). Google Chat has no agent that a space's manager appoints to the space, so nothing of this was measured in Google Chat; what is drawn is made of what this page already measured, and the reviewer compares it with those measures.
+
+| Part | Built from | Not measured |
+| --- | --- | --- |
+| The "AI" mark | The "App" label beside an app sender's name ([Apps in the mention picker and thread](#apps-in-the-mention-picker-and-thread-ap6)): 500 12px/12px `#444746` on `#e1e3e1`, radius 4px, 0 4px padding. It says "AI" in every language, with "An AI agent, not a person" as its title for screen readers and on hover | Google's own marking of an AI participant |
+| The header's entry | The subtitle under the space's name, beside the member count ([A space](#a-space-and-its-threads-measured-on-2026-11-23)): a 20px face, the agent's name, the mark, and its mode after a middle dot, 12px like the count. Pressed, it opens "About this agent". At 600px and narrower the mode gives way and stays in the entry's label | Where Google would put such an entry: its header puts Members with its count at the right |
+| The member list | A member's row (32px picture, name 14px, a second line 12px), listed first and apart from the people as "This space's agent", its second line whose agent it is and the mode | — |
+| "Agent for this space" and "About this agent" | Chat's dialogs: a title, the fields, text buttons at the right. Managed mode is a switch with what it means under it; duties are check boxes, those no package built yet disabled with "Not available yet"; sources are rows with a remove button, a restricted one with a lock and no name, and for managers how many members cannot open each | Google's Gemini settings in a space |
+| The menu's entry | "Agent for this space" (or "About this agent" once there is one) under More options, after Space settings. In an encrypted space it is disabled with the reason as its title; a group conversation and a direct message have none | — |
+| The notices | The timeline's notices of membership ("Mei was added…"): centered, 12px, `ch-notice`. One when the agent is appointed, one each time managed mode is turned on or off, one when its appointment ends with why | — |
+| The agent's messages | An app sender's message, with the "AI" mark and "Ada Lovelace's agent" after its name in 12px `on-surface-variant` | — |
+
+The browser scenario `tests/chat-space-agent.spec.ts` keeps a screenshot of the header, the reply in its thread and the next manager's appointment at 1440 × 900 and 390 × 844 for the review.
+
+### Public answers
+
+CA2. Google Chat's Gemini answers each asker in private, so a space agent's answer in a thread was not measured there either. It is an app sender's message as above, with the "AI" mark and whose agent it is; its cited files are Chat's file cards ([Drive cards](#a-space-and-its-threads-measured-on-2026-11-23)); under it Helpful and Wrong are text buttons 12px, the pressed one on the tonal surface, and Disputed is the External chip's error colors. A thread's starter or a manager has Resolve in the thread's header beside Follow, which becomes a Resolved chip. "About this agent" lists who answers what (a topic field and a member select per row) and the frequent questions, a proposed one with a Proposed chip and Accept and Remove; a manager's Edit turns an entry into a Question field and an Answer area, Chat's labeled fields, with Cancel and Save as the dialog's text buttons. Helpful and Wrong are under a real answer only, never under "I cannot answer", "I don't know" or a handover. The browser scenario `tests/chat-space-answers.spec.ts` keeps a screenshot of the answer and of the frequent questions at 1440 × 900 and 390 × 844.
+

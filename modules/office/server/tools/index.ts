@@ -5,6 +5,7 @@ import { summarySource, writeSummary } from "./doc-summary.ts";
 import type { IDocumentData } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { selectCapabilityActs } from "@open-workspace/core/capability";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { contentDigest } from "@open-workspace/server-core/requests";
@@ -18,7 +19,9 @@ import { firstDayTools } from "./first-day.ts";
 import { initialContent } from "./initial-content.ts";
 import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MODELS } from "@open-workspace/server-core/models";
 import type { ServerModule } from "@open-workspace/server-core/module";
+import { generationFeatures, generationSettings, generationTools, generationUses } from "../generate/tools.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
 import { COLLABORATION } from "../collaboration.ts";
 import { baseTools } from "./base.tools.ts";
@@ -99,7 +102,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: generationSettings, models: generationUses, aiFeatures: generationFeatures, events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -304,10 +307,14 @@ export const office: ServerModule = {
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
+    // What a model writes (BP19), where the models module runs: not queued with the tools above, since a call of a
+    // model waits on its connection's queue and would hold a place of the headless one meanwhile.
+    const models = services.find(MODELS);
+    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration }) : [];
     // A tool that changes a document's content asks `edit` of it, or `write_worktree` where the caller's change is
     // held for review and goes to its worktree (AP5, AGP-025): an app is granted the one or the other.
     if (reviews) {
-      for (const tool of tools) {
+      for (const tool of [...tools, ...generated]) {
         const acts = tool.definition.acts ?? [];
         const edits = acts.find((act) => act.act === "edit" && act.resource === "drive.file" && act.target === "id");
         if (tool.definition.kind !== "command" || tool.definition.execution === "task" || !edits) continue;
@@ -316,14 +323,15 @@ export const office: ServerModule = {
         const [declaredEdit, declaredBranch] = [tool.definition.acts!.find((act) => act === edits)!, tool.definition.acts!.at(-1)!];
         tool.acts = async (input, context) => {
           const held = typeof input.id === "string" && await reviews.holds(context, input.id);
-          return tool.definition.acts!.filter((act) => act !== (held ? declaredEdit : declaredBranch));
+          return selectCapabilityActs(tool.definition.acts, input).filter((act) => act !== (held ? declaredEdit : declaredBranch));
         };
       }
     }
-    for (const tool of tools) {
+    for (const tool of [...tools, ...generated]) {
       if (tool.definition.kind !== "command" || tool.definition.execution === "task") continue;
       tool.authorizeResult = async (input, context, result) => {
-        const id = tool.definition.id === "office.document.create" ? (result as { id: string }).id : input.id;
+        const id = tool.definition.id === "office.document.create" ? (result as { id: string }).id
+          : tool.definition.id === "office.presentation.generate" ? (result as { file: { id: string } }).file.id : input.id;
         if (typeof id !== "string" || !await documents.find(callerOf(context), id)) throw new WorkspaceError("not_found", "There is no such file.");
       };
     }
@@ -340,6 +348,6 @@ export const office: ServerModule = {
     const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
-    return { capabilities: [...queued, ...own, ...review, ...samples, ...meetingDocuments] };
+    return { capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments] };
   },
 };

@@ -2,7 +2,9 @@ import type { JsonSchema } from "@open-workspace/core/capability";
 import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
+import type { DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { EventDefinition } from "@open-workspace/core/event";
+import type { SpaceAgentDuty, SpaceAgentMode } from "@open-workspace/core/space-agent";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import { snippet, type Mention } from "./text.ts";
@@ -59,12 +61,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; face?: AgentFace; platform?: string };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; /** Whose agent a personal agent is, by name (WSA-031). */ of?: string; face?: AgentFace; platform?: string };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, of: { type: "string", description: "Whose agent a personal agent is, by name." }, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -166,6 +168,8 @@ export interface ThreadState {
   repliers: ChatPerson[];
   lastAt?: number;
   following: boolean;
+  /** Taken as done, by whoever started it or a manager (AGH-242). */
+  resolved?: { at: number; by: string };
 }
 
 /** Something that happened to the conversation, shown in its timeline: "Mei was added and can see the last 50 messages". */
@@ -177,7 +181,24 @@ export type Notice =
   | { kind: "renamed"; by: string; name: string }
   | { kind: "space"; by: string; name: string }
   | { kind: "guests_off"; by: string }
+  | AgentNotice
   | CallNotice;
+
+/**
+ * What happened to the space's agent, told to everyone in the space (AGH-203, AGH-005): it was appointed, managed
+ * mode was turned on (`managed`) or off (`mentioned`), or its appointment ended, with why. `by` is who did it, absent
+ * where the workspace ended the appointment by itself; `people` are the ids the page draws names for: who did it and
+ * whose agent it is.
+ */
+export interface AgentNotice {
+  kind: "agent";
+  change: "appointed" | "managed" | "mentioned" | "stopped";
+  by?: string;
+  people: string[];
+  agent: { kind: "personal" | "organization"; id: string; name: string; of?: string };
+  /** Why the appointment ended, for `stopped`. */
+  reason?: DelegationEnd;
+}
 
 /**
  * A call started from the conversation, as its card (RTC-014): a projection of the call's state, kept with the
@@ -250,6 +271,8 @@ export interface ChatMessage {
   notice?: Notice;
   /** The provider could not give its text just now. */
   unavailable?: boolean;
+  /** For a message the space's agent posted: whether it is disputed and what this reader said of it (AGH-215). */
+  agentAnswer?: AgentAnswerState;
 }
 
 /**
@@ -278,6 +301,38 @@ export interface ConversationPermissions {
   call: Permission;
   /** Sending a voice message, which the organization may turn off apart from voice input (VOI-033). */
   voiceMessage: Permission;
+  /**
+   * Appointing an agent to the space, changing its settings or its mode (AGH-200): a manager's, in a space that is
+   * not encrypted. A group conversation has none (`notSpace`), and the page offers nothing there.
+   */
+  appointAgent: Permission;
+}
+
+/**
+ * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
+ * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
+ */
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering"];
+
+/** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
+export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
+
+/** What a reader is told of an answer the space's agent posted (AGH-215): whether it is disputed, and what they said of it. */
+export interface AgentAnswerState { disputed?: true; mine?: "helpful" | "wrong" | "corrected" }
+
+/**
+ * The agent appointed to a space, as its header and its member list show it (AGH-203): which agent, whose it is, and
+ * whether it acts only when mentioned or also by itself. It is no member: it reads the space as its person does.
+ */
+export interface ConversationAgent {
+  kind: "personal" | "organization";
+  /** The agent's account: what a mention of it names. */
+  id: string;
+  name: string;
+  /** Whose agent it is; absent for the organization's. */
+  of?: ChatPerson;
+  face?: AgentFace;
+  mode: SpaceAgentMode;
 }
 
 /** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
@@ -306,6 +361,8 @@ export interface ConversationView {
   /** Empty when connector tasks are unavailable. */
   mentionableConnectors: ChatConnector[];
   mentionableOrganizationAgents?: { id: string; name: string; face?: AgentFace }[];
+  /** The space's agent while one is appointed (CA1). */
+  agent?: ConversationAgent;
   memberCount: number;
   role: ConversationRole;
   /** Whether a guest is a member: the list and the conversation's top say so (CHAT-063). */
@@ -437,6 +494,11 @@ export const chatEvents: EventDefinition[] = [
   ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",
     { conversation, message, thread, emoji: id("The exact emoji."), reactor: id("The person whose reaction changed.") })),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
+  conversationEvent("chat.thread.resolved", "A thread was taken as done by whoever started it or a manager. Its root is the thread.", { conversation, thread: id("The thread's root message.") }),
+  conversationEvent("chat.faq.changed", "A frequent question of a space was proposed by its agent, accepted, edited or removed by a manager. Read it with chat.faq.list.",
+    { conversation, faq: id("The entry."), state: { type: "string", enum: ["proposed", "accepted", "removed"] } }),
+  conversationEvent("chat.agent.disputed", "A member marked an answer of the space's agent wrong, or a manager marked it corrected. The managers are told.",
+    { conversation, message, disputed: { type: "boolean" } }),
   conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),
   inboxEvent("chat.read.changed", "The person read a conversation's main timeline or a thread up to a message, on one of their devices.",

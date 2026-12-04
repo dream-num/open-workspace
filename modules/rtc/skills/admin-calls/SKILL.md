@@ -69,6 +69,7 @@ Leave them as they are unless a check or the administrator's measurements say ot
 - `setting:rtc.signalingBurst` (120) and `setting:rtc.signalingPerSecond` (20): how many signaling requests one device may send at once and then each second. Joining a call of sixteen takes about sixty: raise the burst only for larger calls.
 - `setting:rtc.mediaLeaseSeconds` (5): how long the media service lets a device's media go on without the workspace renewing it, the longest a removal takes to stop media when the workspace cannot reach the service.
 - `setting:rtc.reconnectGraceSeconds` (30): how long a device whose connection dropped keeps its place in a call.
+- `setting:rtc.voiceLeaseSeconds` (6, from 3 to 7): how long the worker that holds an agent in a call keeps it without renewing; it renews three times a lease. Another worker takes the agent over within a lease and a renewal, 8 seconds at the default, and the agent's tile shows reconnecting meanwhile. Each call an agent is in costs one small write to the database per renewal. It takes effect at the next start.
 - `setting:rtc.joinGrantSeconds` (60): how long a join grant stays valid.
 
 ### The organization's own choices

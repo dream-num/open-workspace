@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CALL_DEFAULTS, actionsOf, callAllows, callOver, defaultCallPolicy, hosts,
-  type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
+  CALL_DEFAULTS, actionsOf, callAllows, callOver, clientKinds, defaultCallPolicy, hosts,
+  type AdmissionDecision, type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
 } from "@open-workspace/core/call";
 import type { JoinCall, RaisedHand } from "@open-workspace/core/call-invitations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallAuthority } from "@open-workspace/server-core/call-permissions";
+import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import type { CallOriginRules, Calls, StartCall } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -16,6 +17,10 @@ import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord, R
 const hidden = () => new WorkspaceError("not_found", "This call is unavailable to you.");
 const conflict = (message: string) => new WorkspaceError("conflict", message);
 const live = (e: EndpointRecord) => e.state !== "left";
+/** The endpoint the server holds for an agent: it has no signaling connection, and its presence is its voice session's lease (AGH-104). */
+const agents = (e: EndpointRecord) => e.clientKind === "agent";
+/** An agent is in a call by its appointment, which its place's module checked: the call's origin is not asked about it (AGH-100). */
+const appointed = (p: ParticipantRecord): AdmissionDecision => ({ outcome: "admit", role: p.role, source: "agent.delegation", reason: "Appointed to the call" });
 const media: JoinAnswer["media"] = { state: "not_configured", reason: "Audio and video require a connected media service." };
 const currentRole = (c: CallRecord, user: string, role: ParticipantRole): ParticipantRole =>
   c.mode !== "meeting" && c.createdBy === user ? "host" : role;
@@ -31,8 +36,9 @@ function invitationView(i: InvitationRecord): InvitationView {
   return { call: i.call, invitee: { id: i.invitee, name: i.inviteeName }, invitedBy: i.invitedBy, state: i.state, offeredAt: i.offeredAt,
     expiresAt: i.expiresAt, ...(i.answeredAt !== undefined && { answeredAt: i.answeredAt }), ...(i.answeredEndpoint && { answeredEndpoint: i.answeredEndpoint }) };
 }
-function participantView(p: ParticipantRecord, endpoints: EndpointRecord[]): ParticipantView {
+export function participantView(p: ParticipantRecord, endpoints: EndpointRecord[]): ParticipantView {
   return { id: p.id, user: { id: p.user, name: p.name }, role: p.role, admission: p.admission, stopped: p.stopped,
+    ...(p.kind === "agent" && p.agent && { kind: "agent" as const, agent: { of: p.agent.of, hosting: p.agent.role === "host" && p.admission === "admitted", ...(p.agent.face && { face: p.agent.face }) } }),
     ...(p.joinedAt !== undefined && { joinedAt: p.joinedAt }), ...(p.hand !== undefined && { hand: p.hand, handRevision: p.revision }),
     endpoints: endpoints.filter(e => e.participant === p.id && live(e)).map(({ id, clientKind, mode, state }): EndpointView => ({ id, clientKind, mode, state })) };
 }
@@ -87,6 +93,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     return store.readRules(() => source.admit(ctx, { type: c.originType, id: c.originId }, callView(c), admission));
   }
   async function participantDecision(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord) {
+    if (p.kind === "agent") return appointed(p);
     const member = await store.readRules(async () => (await directory.of(p.user)).find(w => w.id === ctx.workspace));
     const target: ExecutionContext = { workspace: ctx.workspace, actor: { id: p.user, name: p.name, kind: "person" },
       role: member?.role, scopes: [], requestId: ctx.requestId, channel: "page" };
@@ -94,17 +101,35 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   }
   const maySeeRoster = (c: CallRecord, p: ParticipantRecord) => p.admission === "admitted" ||
     (callOver(c.state) && (p.joinedAt !== undefined || (c.mode !== "meeting" && c.createdBy === p.user)));
-  async function visibleParticipant(store: RtcRepository, ctx: ExecutionContext, c: CallRecord) {
+  /**
+   * The caller's participant. With `acting`, a call made by a person's agent is answered by the agent's own
+   * participant where it is in this call by an appointment and is its actor's: the person need not be in the call
+   * (docs/design/agent-host.md, section 2). In any other call the agent's call is its person's, as it was.
+   */
+  async function visibleParticipant(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, acting = false) {
+    // A run its place's module started under an appointment acts through that appointment's own participant, in its
+    // own call, and through no other: never as its person, and never in another call, though the person hosts it
+    // (AGH-103, HAT-28). The pipeline refuses such a call too (AX1); this holds where it is not asked.
+    const appointment = appointmentMark(ctx);
+    if (appointment !== undefined || (acting && ctx.actor.agent)) {
+      const own = ctx.actor.agent && await store.participantOf(ctx.workspace, c.id, ctx.actor.agent.id);
+      const mine = own?.kind === "agent" && own.agent?.of === ctx.actor.id && own.admission === "admitted" ? own : undefined;
+      // A marked run has no other way in: not as its person, and not by what only a person does, leaving or a hand.
+      if (appointment !== undefined) return acting && mine?.agent?.delegation === appointment ? mine : undefined;
+      if (mine) return mine;
+    }
     const p = await store.participantOf(ctx.workspace, c.id, ctx.actor.id);
-    if (!p || p.admission === "removed" || p.admission === "denied") return undefined;
+    // An agent's participant is answered for its person's acting run alone: a caller in its account's own name, or
+    // anyone else, never leaves, raises a hand or reads the call as it.
+    if (!p || p.kind === "agent" || p.admission === "removed" || p.admission === "denied") return undefined;
     const decision = await decide(store, ctx, c, p.admission);
     if (decision.outcome === "deny") return undefined;
     return { ...p, role: currentRole(c, p.user, decision.role) };
   }
-  async function current(store: RtcRepository, ctx: ExecutionContext, id: string) {
+  async function current(store: RtcRepository, ctx: ExecutionContext, id: string, acting = false) {
     const c = await store.call(ctx.workspace, id);
     if (!c) throw hidden();
-    const p = await visibleParticipant(store, ctx, c);
+    const p = await visibleParticipant(store, ctx, c, acting);
     if (!p) throw hidden();
     return { c, p };
   }
@@ -207,8 +232,12 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
 
   async function takeSeat(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord, options: JoinCall) {
     const at = now();
+    // The kind `agent` is the server's own: no device and no program joins as one, whichever way the request came (AGH-100).
+    if (options.clientKind !== undefined && !(clientKinds as readonly string[]).includes(options.clientKind)) {
+      throw new WorkspaceError("invalid_input", "A device joins as page, phone-page, ios or android.");
+    }
     let endpoint = options.endpoint ? await store.endpoint(c.workspace, options.endpoint) : undefined;
-    if (options.endpoint && (!endpoint || endpoint.call !== c.id || endpoint.participant !== p.id || !live(endpoint))) throw hidden();
+    if (options.endpoint && (!endpoint || endpoint.call !== c.id || endpoint.participant !== p.id || !live(endpoint) || agents(endpoint))) throw hidden();
     const mode = options.mode ?? endpoint?.mode ?? "publish";
     const endpoints = await store.endpoints(c.workspace, c.id);
     await checkMeetingCapacity(store, c, p.id, endpoints);
@@ -229,6 +258,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
 
   async function enter(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, options: JoinCall, answer: boolean): Promise<JoinAnswer> {
     const old = await store.participantOf(c.workspace, c.id, ctx.actor.id);
+    // An agent's participant is made by its appointment alone, never by a join in its account's name.
+    if (old?.kind === "agent") throw hidden();
     const decision = await decide(store, ctx, c, old?.admission);
     if (decision.outcome === "deny") throw hidden();
     // A direct call has its two people and nobody else. A group call admits whoever its origin admits now, rung or not:
@@ -267,7 +298,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   }
   async function trackEmptyRoom(store: RtcRepository, c: CallRecord) {
     if (c.state !== "active") return;
-    if ((await store.endpoints(c.workspace, c.id)).some(live)) delete c.emptySince;
+    // People keep a call open. An agent alone does not: it leaves with the call once the empty time has passed (section 2).
+    if ((await store.endpoints(c.workspace, c.id)).some(e => live(e) && !agents(e))) delete c.emptySince;
     else c.emptySince ??= now();
   }
   async function leave(ctx: ExecutionContext, id: string, endpointId?: string) {
@@ -294,7 +326,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     });
   }
   async function host(store: RtcRepository, ctx: ExecutionContext, id: string) {
-    const { c, p } = await current(store, ctx, id);
+    const { c, p } = await current(store, ctx, id, true);
     if (callOver(c.state)) throw conflict("This call has ended.");
     if (!hosts(p.role) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "An admitted host can manage this call.");
     return c;
@@ -307,7 +339,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const decision = await participantDecision(store, ctx, c, p);
       if (action === "admit" && decision.outcome === "deny") throw hidden();
       const role = currentRole(c, p.user, decision.role);
-      if (p.user === ctx.actor.id || (decision.outcome !== "deny" && hosts(role))) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
+      // An agent is a co-host by its appointment and still a host's to stop or remove: removing it is its stop (AGH-004).
+      // It never moderates itself, and nobody admits or denies it: its appointment did.
+      const agent = p.kind === "agent";
+      if (agent && (ctx.actor.agent?.id === p.user || action === "admit" || action === "deny")) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
+      if (p.user === ctx.actor.id || (!agent && decision.outcome !== "deny" && hosts(role))) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
       const endpoints = await store.endpoints(ctx.workspace, id);
       const next = { ...p, role, stopped: { ...p.stopped }, revision: p.revision + 1 };
       if (action === "admit" || action === "deny") {
@@ -415,8 +451,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       return { lowered: raised.length };
     }),
+    // Ending a call for everyone is a host's act, which an appointed agent may be given in its own call.
     end: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const { c, p } = await current(store, ctx, id);
+      const { c, p } = await current(store, ctx, id, true);
       if (!hosts(p.role) || (p.admission !== "admitted" && ctx.actor.id !== c.createdBy)) throw new WorkspaceError("forbidden", "A host can end this call for everyone.");
       return callView(await finish(store, ctx, c, "ended"));
     }),
@@ -427,7 +464,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(callView),
     get: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
-      return c && await visibleParticipant(store, ctx, c) ? callView(c) : undefined;
+      return c && await visibleParticipant(store, ctx, c, true) ? callView(c) : undefined;
     }),
     list: (ctx, limit) => repository.atomically(ctx.workspace, async store => {
       const result: CallView[] = [];
@@ -445,7 +482,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     }),
     participant: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
-      const p = c && await visibleParticipant(store, ctx, c);
+      const p = c && await visibleParticipant(store, ctx, c, true);
       return p && participantView(p, await store.endpoints(ctx.workspace, id));
     }),
     invitations: (ctx, id) => repository.atomically(ctx.workspace, async store => {
@@ -454,7 +491,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView);
     }),
     snapshot: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const { c, p } = await current(store, ctx, id);
+      const { c, p } = await current(store, ctx, id, true);
       const endpoints = await store.endpoints(ctx.workspace, id);
       const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
       const invitations = await store.invitations(ctx.workspace, id);
@@ -468,7 +505,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         if (!c || callOver(c.state)) return;
         let policyChanged = false;
         for (const p of await store.participants(ctx.workspace, c.id)) {
-          if (p.admission === "removed") continue;
+          // An agent stands by its appointment, which its place's module ends: the origin's rules say nothing of it.
+          if (p.admission === "removed" || p.kind === "agent") continue;
           const decision = await participantDecision(store, ctx, c, p);
           if (decision.outcome !== "deny") {
             const role = currentRole(c, p.user, decision.role);
@@ -520,7 +558,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const keep = new Set<string>();
       let removed = false;
       for (const p of await store.participants(workspace, id)) {
-        if (p.admission !== "admitted") continue;
+        // An agent's endpoint is not renewed with the call's: it has a short lease of its own, renewed by whoever holds its session (AGH-302).
+        if (p.admission !== "admitted" || p.kind === "agent") continue;
         const member = await store.readRules(async () => (await directory.of(p.user)).find(w => w.id === workspace));
         const decision = options.membership && !member ? undefined : await participantDecision(store, ctx, c, p);
         if (decision && decision.outcome !== "deny") { keep.add(p.id); continue; }
@@ -549,7 +588,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       if (!c || callOver(c.state)) return 0;
       let gone = 0;
       for (const e of await store.endpoints(workspace, id)) {
-        if (e.state !== "reconnecting" || e.seenAt > now() - graceMs || callOver(c.state)) continue;
+        // An agent's endpoint has no signaling connection to come back: it is reconnecting until a worker holds its session again (AGH-104).
+        if (e.state !== "reconnecting" || agents(e) || e.seenAt > now() - graceMs || callOver(c.state)) continue;
         c = await endpointLeaves(store, systemContext(workspace), c, e, "grace_ended");
         gone++;
       }

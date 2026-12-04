@@ -83,7 +83,7 @@ What Gemini makes in Slides and Docs, with the model a company chose: a presenta
 | GEN-009 | P0 | A person describes a picture and receives an illustration for a slide or an image for a document through a use of the kind `image`. They see it before it is inserted. |
 | GEN-010 | P0 | The models module serves image generation as a kind of its own: an administrator chooses its model per use, a call waits its turn on the connection's queue, and each image is recorded as usage. |
 | GEN-011 | P0 | Every generation is a proposal a person reviews and accepts. An accepted proposal is one change at the revision it was made for, which the editor's history takes back. A proposal for an older revision is refused and asks for a new one. An agent's change follows "Agent changes need review" (AGP-050 to AGP-053). |
-| GEN-012 | P0 | A source is read as the caller. A file the caller may not read is refused by name before any model is called, and access is checked again when the call's turn comes. |
+| GEN-012 | P0 | A source is read as the caller. A file the caller may not read is refused by the id they gave, without its name, before any model is called, and access is checked again when the call's turn comes. |
 | GEN-013 | P0 | Each allowance Google lists for these features is an organization setting with Google's number as its default. It is held against the usage the models module records, and a person who reaches it is told which allowance, its number and when it starts again. |
 | GEN-014 | P0 | Each action is a capability over HTTP, MCP, the command line and flows, and each change is a declared event. |
 | GEN-015 | P1 | What the installed Univer SDK cannot do is shown disabled with the reason. |

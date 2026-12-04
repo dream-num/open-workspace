@@ -17,7 +17,7 @@ import { createFeatures, declaredFeatures, featureEvents, featureSettings } from
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { reading } from "./speech.ts";
 import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
-import { readingChoices, voicePolicy, voiceSettings } from "./voice-settings.ts";
+import { LIVE_MAX_SECONDS, readingChoices, voiceKeys, voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
 
 /*
@@ -66,6 +66,7 @@ export const models: ServerModule = {
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit,
       budgetLimits: (context, meter, priority) => limitsForCall(configuration, context, meter, priority),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
+      liveMaxSeconds: async () => await configuration.value<number>(voiceKeys.liveMaxSeconds) ?? LIVE_MAX_SECONDS,
       async personal(context) {
         const ref = refOfKey(await configuration.value<string>(policyKeys.personalModel, placesOf(context.workspace, context.actor.id)) ?? "");
         if (!ref) return undefined;

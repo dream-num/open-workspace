@@ -9,6 +9,7 @@ import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-work
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
+import { DELEGATION_POLICY } from "@open-workspace/server-core/agent-delegations";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
@@ -137,7 +138,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, DELEGATION_POLICY],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -244,6 +245,9 @@ export const copilot: ServerModule = {
     const policy = createPolicy(configuration, (capability) => registry.definitions().find((entry) => entry.id === capability)?.effect);
     const memberships = services.find(MEMBERSHIPS);
     registry.registerAgentPolicy(policy);
+    // The organization's rules for agents appointed to a place (AX1): whether a person's agent may be appointed in a
+    // role. Which acts an appointed agent does directly, asks about or never does, by policy, is AX6's (`most`).
+    services.provide(DELEGATION_POLICY, { most: async () => undefined, appointing: (workspace, person, role) => policy.appointing(workspace, person, role) });
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);

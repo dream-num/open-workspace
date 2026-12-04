@@ -124,9 +124,8 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(actsOf("mailfixture.provider.point"), [{ act: "edit", resource: "test.fixture" }]);
   const conditions = (id: string) => actsOf(id)
     .filter(entry => entry.when !== undefined).map(({ act, when }) => [act, when]);
-  for (const id of ["chat.message.send", "chat.voice.send"]) {
-    assert.deepEqual(conditions(id), [["read", "quote"], ["reply", "thread"]], id);
-  }
+  assert.deepEqual(conditions("chat.message.send"), [["read", "quote"], ["reply", "thread"], ["share", "share"]]);
+  assert.deepEqual(conditions("chat.voice.send"), [["read", "quote"], ["reply", "thread"]]);
   assert.deepEqual(conditions("chat.message.list"), [["read", "thread"]]);
   assert.deepEqual(actsOf("chat.message.list").filter(entry => entry.unless !== undefined).map(({ act, resource, unless }) => [act, resource, unless]),
     [["read", "chat.conversation", "thread"]]);
@@ -172,8 +171,9 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["reply chat.thread thread"]);
   assert.deepEqual(grain("chat.conversation.create", { kind: "space" }), ["create chat.conversation"]);
   assert.deepEqual(grain("chat.member.add"), ["add_member chat.conversation conversation"]);
-  // Posting a file's link and giving the chat access to the file are two capabilities with two acts (AGP-024).
-  assert.ok(!actsOf("chat.message.send").some(act => act.act === "share" || act.resource === "drive.file"));
+  // Posting a file's link asks only to post; sharing the file with the conversation asks share on drive.file apart (AGP-024, CHAT-041).
+  assert.deepEqual(grain("chat.message.send", { files: ["f1"] }), ["post chat.conversation conversation"]);
+  assert.deepEqual(grain("chat.message.send", { files: ["f1"], share: "viewer" }), ["post chat.conversation conversation", "share drive.file"]);
   assert.deepEqual(grain("chat.file.grant"), ["share drive.file"]);
   // To-dos: a given list, and assigning apart from changing.
   assert.deepEqual(grain("todos.list.update"), ["edit todos.list list"]);

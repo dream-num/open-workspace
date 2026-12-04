@@ -100,7 +100,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const start = (use: string, actor: Headers, extra: object = {}) => call("POST", VOICE_SESSIONS_ROUTE, { use, ...extra }, actor);
 
     // Chat declares its two uses of speech recognition; until voice input is turned on, the microphone says why (VOI-006, VOI-010).
-    const declared = (await ok<{ uses: { id: string; label: string }[] }>("models.use.list", {})).uses.filter((entry) => entry.id.startsWith("chat."));
+    const declared = (await ok<{ uses: { id: string; label: string; kind: string }[] }>("models.use.list", {})).uses
+      .filter((entry) => entry.id.startsWith("chat.") && entry.kind === "transcription");
     assert.deepEqual(declared.map((entry) => [entry.id, entry.label]), [["chat.voice", "Chat voice input"], ["chat.voiceMessage", "Chat voice message transcripts"]]);
     assert.deepEqual([(await voice("chat.voice", grace)).state, (await voice("chat.voice", grace)).refusal], ["unavailable", "off"]);
     const connection = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Own speech server", address: speech.url, key: SPEECH_KEY });

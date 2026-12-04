@@ -41,6 +41,7 @@ import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
+import { sqliteDelegations } from "../sqlite/delegations.ts";
 import { sqliteAutomation } from "../sqlite/automation.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
 import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
@@ -133,6 +134,11 @@ async function seeded() {
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);
   assert.equal(await apps.approveTaskOnce("default", "mention-task"), true);
+  // Ada appointed her agent to host one call, and a request made under the appointment is bound to it (AX1).
+  const delegations = sqliteDelegations(database);
+  assert.equal(await delegations.add({ id: "delegation", workspace: "default", place: { type: "rtc.call", id: "call" }, role: "host", agent: { kind: "personal", id: "agent-ada", name: "Mochi", person: "u-ada" },
+    appointedBy: "u-ada", free: ["rtc.hand.lower"], ask: ["rtc.participant.remove"], never: [], source: "consent", startsAt: now, expiresAt: now + 1000, revision: 1 }, now), true);
+  assert.equal(await delegations.bind("default", "request:q1", "delegation", now), "delegation");
   await sqliteAutomation(database).addMentionTask({ id: "mention-task", workspace: "default", conversation: "room", thread: "root", message: "root",
     author: "u-ada", connector: "agent", files: [], state: "queued", sequence: 0, createdAt: now, grantExpiresAt: now + 1000,
     reach: { capability: "automation.mentiontask.dispatch", channel: "automation", items: [], targets: [], uses: [] } });
@@ -338,7 +344,7 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
@@ -348,7 +354,7 @@ function expectedTables() {
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
-    { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
+    { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
@@ -371,12 +377,13 @@ function expectedTables() {
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
     { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 },
-    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
+    { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },

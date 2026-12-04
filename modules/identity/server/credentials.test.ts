@@ -27,7 +27,10 @@ test("a password is kept as a versioned scrypt hash, checked in constant time, a
 });
 
 test("a password is long rather than complicated, and a common or personal one is refused with the reason", () => {
-  assert.equal(passwordProblem("short one"), "short");
+  assert.equal(passwordProblem("short"), "short");
+  // Where an organization turned the strength check off, only the lengths hold.
+  assert.equal(passwordProblem("password1234", {}, false), undefined);
+  assert.equal(passwordProblem("short", {}, false), "short");
   assert.equal(passwordProblem("x".repeat(129) + "yz"), "long");
   assert.equal(passwordProblem("password1234"), "common");
   assert.equal(passwordProblem("Password1234!"), "common");

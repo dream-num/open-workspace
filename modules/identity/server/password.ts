@@ -96,14 +96,15 @@ function trivial(text: string) {
 }
 
 /**
- * Why a password is not taken, or `undefined`. Long rather than complicated: 12 to 128 characters and no rules about
+ * Why a password is not taken, or `undefined`. Long rather than complicated: 8 to 128 characters and no rules about
  * kinds of characters (NIST SP 800-63B, section 3.1.1.2), refused when it is commonly used, trivial, or the person's
- * own address or name.
+ * own address or name, unless `strong` is false, where an organization's policy turned Google's strength check off.
  */
-export function passwordProblem(password: string, person: { email?: string; name?: string } = {}): PasswordProblem | undefined {
+export function passwordProblem(password: string, person: { email?: string; name?: string } = {}, strong = true): PasswordProblem | undefined {
   const length = [...password].length;
   if (length < PASSWORD_MIN) return "short";
   if (length > PASSWORD_MAX) return "long";
+  if (!strong) return undefined;
   const plain = password.toLowerCase().normalize("NFKC");
   if (COMMON.has(plain) || COMMON.has(plain.replace(/[\s!.?]+$/u, "")) || trivial(plain)) return "common";
   const squeezed = plain.replace(/[^\p{L}\p{N}]/gu, "");

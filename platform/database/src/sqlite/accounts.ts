@@ -1,6 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
-import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, PASSWORD_HISTORY, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -75,11 +75,17 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const identitiesOf = database.prepare("SELECT issuer, subject FROM user_identities WHERE user_id = ? ORDER BY issuer, subject");
   const removeUser = database.prepare("DELETE FROM users WHERE id = ?");
   const removeSessionsOf = database.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?");
-  const passwordOf = database.prepare("SELECT hash, changed_at FROM account_passwords WHERE user_id = ?");
+  const passwordOf = database.prepare("SELECT hash, changed_at, length FROM account_passwords WHERE user_id = ?");
   const putPassword = database.prepare(`
-    INSERT INTO account_passwords (user_id, hash, changed_at) VALUES (?, ?, ?)
-    ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at
+    INSERT INTO account_passwords (user_id, hash, changed_at, length) VALUES (?, ?, ?, ?)
+    ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at, length = COALESCE(excluded.length, account_passwords.length)
   `);
+  const retirePassword = database.prepare("INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, ? FROM account_passwords WHERE user_id = ? AND changed_at <> ?");
+  const retireRemovedPassword = database.prepare("INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, ? FROM account_passwords WHERE user_id = ?");
+  const prunePasswords = database.prepare(`DELETE FROM account_password_history WHERE user_id = ?1 AND rowid NOT IN
+    (SELECT rowid FROM account_password_history WHERE user_id = ?1 ORDER BY retired_at DESC, rowid DESC LIMIT ${PASSWORD_HISTORY})`);
+  const passwordHistory = database.prepare(`SELECT hash FROM account_password_history WHERE user_id = ? ORDER BY retired_at DESC, rowid DESC LIMIT ${PASSWORD_HISTORY}`);
+  const notePasswordLength = database.prepare("UPDATE account_passwords SET length = ? WHERE user_id = ?");
   const removePassword = database.prepare("DELETE FROM account_passwords WHERE user_id = ?");
   const passkeysOf = database.prepare("SELECT * FROM account_passkeys WHERE user_id = ? ORDER BY created_at, id");
   const passkeyById = database.prepare("SELECT * FROM account_passkeys WHERE id = ?");
@@ -122,11 +128,21 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     removeUser: (id) => void removeUser.run(id),
     removeSessionsOf: (userId, except = "") => void removeSessionsOf.run(userId, except),
     password(userId) {
-      const row = passwordOf.get(userId) as { hash: string; changed_at: number } | undefined;
-      return row && { hash: row.hash, changedAt: row.changed_at };
+      const row = passwordOf.get(userId) as { hash: string; changed_at: number; length: number | null } | undefined;
+      return row && { hash: row.hash, changedAt: Number(row.changed_at), ...(row.length === null ? {} : { length: Number(row.length) }) };
     },
-    putPassword: (userId, hash, now) => void putPassword.run(userId, hash, now),
-    removePassword: (userId) => void removePassword.run(userId),
+    putPassword(userId, hash, now, length) {
+      retirePassword.run(now, userId, now);
+      putPassword.run(userId, hash, now, length ?? null);
+      prunePasswords.run(userId);
+    },
+    notePasswordLength: (userId, length) => void notePasswordLength.run(length, userId),
+    passwordHistory: (userId) => (passwordHistory.all(userId) as { hash: string }[]).map((row) => row.hash),
+    removePassword(userId, now = Date.now()) {
+      retireRemovedPassword.run(now, userId);
+      removePassword.run(userId);
+      prunePasswords.run(userId);
+    },
     passkeys: (userId) => (passkeysOf.all(userId) as PasskeyRow[]).map(passkeyOf),
     passkey(id) {
       const row = passkeyById.get(id) as PasskeyRow | undefined;
@@ -191,6 +207,10 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),
     putAttempt: (entry) => void putAttempt.run(entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt),
+    attempt(state) {
+      const row = attempt.get(state) as { state: string; method: string; memo: string; return_to: string; created_at: number } | undefined;
+      return row && { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at } satisfies SignInAttempt;
+    },
     // Read and removed within one turn, so the attempt cannot be handed out a second time in between.
     takeAttempt(state) {
       const row = attempt.get(state) as { state: string; method: string; memo: string; return_to: string; created_at: number } | undefined;

@@ -14,6 +14,8 @@
     "./chat-targets-repository": "./chat-targets-repository.ts",
     "./chat-targets-testing": "./chat-targets-testing.ts",
     "./apps-repository": "./apps-repository.ts",
+    "./delegations-repository": "./delegations-repository.ts",
+    "./delegations-testing": "./delegations-testing.ts",
     "./testing": "./testing.ts",
     "./chat-platform-task-page": "./chat-platform-task-page.ts",
     "./chat-platform-testing": "./chat-platform-testing.ts",

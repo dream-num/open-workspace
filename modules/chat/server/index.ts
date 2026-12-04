@@ -19,7 +19,14 @@ import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
-import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_CATCH_UP_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { catchUp } from "./catch-up.ts";
+import { DECISION_TASK, decisionEvents, decisionLog, type DecisionTask } from "./decision-log.ts";
+import { DOCUMENT_REVIEW } from "@open-workspace/server-core/document-review";
+import { DIGEST_TASK, QUIET_TASK, spaceSummaries, summaryEvents, summaryMessages, type DigestTask, type QuietTask } from "./summaries.ts";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { TIME } from "@open-workspace/server-core/time";
+import { createTimeService } from "@open-workspace/intl/time";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -71,8 +78,8 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
-    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, mentionCreatedEvent("chat", CONVERSATION)],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
+    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -87,6 +94,13 @@ export const chat: ServerModule = {
     }, {
       id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts", sends: ["recordings"],
       description: "Writes down what is said in a voice message, in the background after it is sent. The transcript becomes the message's text, which its readers open and search finds.",
+    }, {
+      // A space agent's summaries (CA5): a reader's private catch-up, asked by the reader and metered as theirs.
+      id: CHAT_CATCH_UP_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Chat catch-up", sends: ["messages"],
+      description: "Summarizes the messages one reader has not read in a space, for that reader alone, from what they may read; each point names the messages it rests on.",
+    }, {
+      id: CHAT_SPACE_SUMMARIES_USE, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Space agent summaries", sends: ["messages"],
+      description: "Writes a space agent's daily or weekly digest and the conclusion of a resolved thread from the space's messages, posted only from what every member may read, or a member's own digest from what they may read.",
     }],
     aiFeatures: [{
       id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], runs: "asked",
@@ -94,6 +108,12 @@ export const chat: ServerModule = {
     }, {
       id: "chat.voiceTranscripts", name: "Transcripts of voice messages", uses: [CHAT_VOICE_MESSAGE_USE], runs: "itself",
       description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
+    }, {
+      id: "chat.catchUp", name: "Catch-up in Chat", uses: [CHAT_CATCH_UP_USE], runs: "asked",
+      description: "In a space whose agent makes summaries, summarizes a reader's unread messages for them alone when they ask, sending those messages to a chat model.",
+    }, {
+      id: "chat.spaceSummaries", name: "Space agent summaries", uses: [CHAT_SPACE_SUMMARIES_USE], runs: "itself", meter: "onItsOwn",
+      description: "A space's agent writes its daily or weekly digest and a resolved thread's conclusion by itself, sending the space's messages to a chat model; metered on its appointer's agent.",
     }],
   },
   async start({ config, app, isOn }, services) {
@@ -176,6 +196,8 @@ export const chat: ServerModule = {
     const answers = spaceAnswers({
       chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
+      // The summaries are made below; asked for by a mention, a thread's conclusion is the answer (CA5).
+      conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
     });
     events?.subscribe({
       name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
@@ -202,6 +224,47 @@ export const chat: ServerModule = {
       name: "chat.spaceAgent.managed", types: ["chat.message.created"],
       async handle(event) { if (queue && await isOn(event.workspace)) await managed.created(event); },
     });
+    // Summaries (CA5): the digest at its time, and a thread's conclusion when it is resolved or goes quiet.
+    const time = services.find(TIME) ?? createTimeService();
+    const localization = async (workspace: string) => await services.find(LOCALIZATION)?.resolve({ workspace }) ?? { uiLocale: "en-US", timeZone: "UTC" };
+    const scheduleTask = async (kind: string, task: object, runAfter: number, key: string, workspace: string) => {
+      await queue?.enqueue(kind, task, systemContext(workspace), { runAfter, idempotencyKey: key });
+    };
+    // The decision log (CA5): a conclusion's decision is added as the agent's act, a proposal to the managers by default.
+    const decisions = decisionLog({
+      chat: service, repository, agents: spaceAgent, registry: () => services.find(CAPABILITIES), documents: services.find(DOCUMENTS), review: () => services.find(DOCUMENT_REVIEW),
+      time, events, log, localization, schedule: scheduleTask,
+    });
+    queue?.define({ kind: DECISION_TASK, queue: "chat.agents", description: "Add a decision to a space's decision log as its agent, once its managers allow it.", maxAttempts: 3,
+      async run(input: DecisionTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { added: false };
+        return decisions.due(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    const summaries = spaceSummaries({
+      chat: service, repository, settings, agents: spaceAgent, models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES), registry: () => services.find(CAPABILITIES),
+      time, events, notifications: services.find(NOTIFICATIONS), log, localization, schedule: scheduleTask, decided: decisions.decided,
+    });
+    queue?.define({ kind: DIGEST_TASK, queue: "chat.agents", description: "Make a space agent's digest at the time its managers set.", maxAttempts: 3,
+      async run(input: DigestTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { made: false };
+        return summaries.due(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    queue?.define({ kind: QUIET_TASK, queue: "chat.agents", description: "Close a long thread that went quiet, so that the space's agent posts its conclusion.", maxAttempts: 3,
+      async run(input: QuietTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { closed: false };
+        return { closed: await summaries.quiet(context.workspace, input, { id: task.id, correlationid: task.id }) };
+      } });
+    events?.subscribe({
+      name: "chat.spaceAgent.concluded", types: ["chat.thread.resolved"],
+      async handle(event) {
+        const { conversation, thread } = event.data as { conversation: string; thread: string };
+        if (await isOn(event.workspace)) await summaries.closed(event.workspace, conversation, thread, event);
+      },
+    });
+    events?.subscribe({
+      name: "chat.spaceAgent.quiet", types: ["chat.message.created"],
+      async handle(event) { if (queue && await isOn(event.workspace)) await summaries.replied(event); },
+    });
     events?.subscribe({
       name: "chat.spaceAgent.place", types: ["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"],
       async handle(event) { await spaceAgent.placeChanged(event); },
@@ -216,8 +279,8 @@ export const chat: ServerModule = {
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", {
-      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"] },
-      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"] },
+      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"] },
+      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"], ...summaryMessages["zh-CN"] },
     });
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
@@ -319,7 +382,10 @@ export const chat: ServerModule = {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
-        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
+        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
+        // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
+        catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
+        ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

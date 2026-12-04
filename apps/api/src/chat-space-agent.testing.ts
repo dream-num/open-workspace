@@ -1,20 +1,23 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
-import { standInDelegations, standInRuns } from "@open-workspace/chat-server/space-agent-testing";
+import { standInRuns } from "@open-workspace/chat-server/space-agent-testing";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { AGENT_DELEGATIONS, HOST_ACTS, carryAppointment } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, carryAppointment, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SPACE_AGENT_RUNS, type SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 import { SHARED_FILE_ANSWERS, type SharedFileAccess, type SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import { MODELS, type ModelService } from "@open-workspace/server-core/models";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import type { KnowledgeAnswer, KnowledgePassage } from "@open-workspace/core/knowledge";
 
 /*
  * What the space agent's scenarios need beside the server (CA1): the Matrix stand-in as the organization's homeserver,
  * and a module made for the tests that provides what Chat is built against, the keeper of appointments (AX1) and the
- * module that runs an agent, as the stand-ins of the chat module. The stand-in agent answers through the capability
- * registry, so every post it makes passes the pipeline as a real run's does.
+ * module that runs an agent, as the stand-ins of the chat module, and where a test asks the models module's stand-in.
+ * The stand-in agent answers through the capability registry, so every post it makes passes the pipeline as a real
+ * run's does.
  */
 
 export const MATRIX_KEY = "chat-space-agent-test-key";
@@ -37,18 +40,24 @@ export async function homeserver(context: TestContext) {
  * The fixture module. `answers` is what the stand-in agent replies to a wake, or nothing to stay silent; `restored`
  * makes its calls as a run restored from storage makes them, with no mark and known by its binding alone.
  */
-export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {}) {
-  // Ends are told after the call that made them, as on a machine other than the one that ended them.
-  const delegations = standInDelegations({ later: true });
+export function spaceAgentFixture(options: {
+  answers?: SharedFileAnswers; models?: ModelService;
+  /** Holds people's agents to a rule that lets them change files in Drive, as Copilot's rules do, for a server without Copilot (CA5's decision log). */
+  agentsChangeFiles?: boolean;
+} = {}) {
+  let delegations!: AgentDelegations;
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {
     manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true,
-      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
+      requires: [AGENT_DELEGATIONS],
+      provides: [SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }, AUTHORIZATION] },
     start(_host, services) {
+      delegations = services.get(AGENT_DELEGATIONS);
       if (options.answers) services.provide(SHARED_FILE_ANSWERS, options.answers);
-      services.provide(AGENT_DELEGATIONS, delegations.port);
-      services.provide(HOST_ACTS, delegations.hostActs);
+      // The models module's stand-in, for the space agent's summaries (CA5), where the test runs without the models module.
+      if (options.models) services.provide(MODELS, options.models);
+      if (options.agentsChangeFiles) services.find(AUTHORIZATION)?.registerAgentLimits?.({ limit: async () => ({ access: "change", rule: "copilot.agentAppDrive", level: "default" }) });
       services.provide(SPACE_AGENT_RUNS, runs.port);
       runs.state.act = async (context, wake) => {
         const text = state.answers?.(wake);
@@ -56,7 +65,8 @@ export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {})
         const run = runs.wakes.at(-1)!.run;
         // As Copilot's runs do: each call's context is built field by field, in the run's chain.
         const built: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
-        const call = state.restored ? built : carryAppointment(context, built);
+        const restored = state.restored ? await delegations.runAppointment(context.workspace, run) : undefined;
+        const call = state.restored ? (restored ? withAppointment(built, { id: restored }) : built) : carryAppointment(context, built);
         // With answers given, the run gives the public answer as Copilot's does (CA2); else it posts what the test says.
         await (options.answers ? services.find(CAPABILITIES)!.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, call)
           : services.find(CAPABILITIES)!.execute("chat.message.send", { conversation: wake.space.conversation, thread: wake.thread, text }, call))
@@ -65,7 +75,7 @@ export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {})
       return {};
     },
   };
-  return { module, delegations, runs, state };
+  return { module, delegations: () => delegations, runs, state };
 }
 
 /** Knowledge as far as these answers need it: the refund file answers "refund", the board file "margin". */

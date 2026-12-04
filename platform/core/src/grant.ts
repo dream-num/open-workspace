@@ -195,6 +195,7 @@ const resourceKindFlags = {
   "identity.grant.item": true, // One independently revocable act and resource item in an app grant.
   "identity.agent": true, // One of a person's agents as My agents lists it, with its pause.
   "identity.activity": true, // What a person's agents did for them, by task, and its undo.
+  "identity.delegation": true, // An agent's appointment to one call or space, with its lists and its end (AX1).
   "organization.organization": true, // An organization whose directory, membership and settings have a common scope.
   "organization.member": true, // A membership and role in an organization.
   "organization.group": true, // A directory group, its members and its administrators.

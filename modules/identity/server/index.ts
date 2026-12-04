@@ -1,5 +1,6 @@
+import { personInPerson, startingLists } from "@open-workspace/core/agent-delegation";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
 import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
@@ -10,7 +11,10 @@ import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/aud
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
-import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
+import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, hostActs } from "@open-workspace/server-core/agent-delegations";
+import { agentDelegations, delegationEvents, noDelegations } from "./delegations.ts";
+import { delegationCapabilities } from "./delegation-capabilities.ts";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { chatPlatformEvents, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
@@ -50,7 +54,7 @@ import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
 import { ACCOUNT_ADDRESSES, chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
-import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
+import { SettingError, type RunningModule, type ServerContext, type ServerModule, type Services } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
 import { endTrustsWhenOff, trustCapabilities, trustEvents, trustSettings } from "./trust.ts";
@@ -82,6 +86,7 @@ import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from ".
 import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
 import { isSecurityKey, requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
+import { passwordPolicySettings } from "./password-policy.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -142,11 +147,11 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...browserSettings],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, AGENT_DELEGATIONS, HOST_ACTS],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...browserSettings],
       setup: [administratorStep],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -190,6 +195,10 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const agents = agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
       services.provide(AGENT_ACCOUNTS, agents);
       const running = signIn.serve(context);
+      // Agents appointed to one place (AX1): kept beside the grants, ruled on in the pipeline, ended by what ends them.
+      const kept = keepDelegations(context, services, { apps, agents, serviceAccounts: signIn.serviceAccounts });
+      running.close = kept.close;
+      running.capabilities = [...running.capabilities ?? [], ...kept.capabilities];
       // My agents (AGP-040): each person's agents, what each may do and what each did, from the grants and the audit
       // record kept here. Whoever runs the inside agent adds to it when asked, and is looked up only then.
       if (catalog) {
@@ -265,6 +274,58 @@ export function accountModule(installation?: InstallationSessions): ServerModule
   };
 }
 
+/** How often the keeper of delegations ends what ran out of time and asks the places of the rest, on the machines that do the workspace's own work. */
+const DELEGATION_SWEEP_MS = 60_000;
+
+/**
+ * Provides `HOST_ACTS` and `AGENT_DELEGATIONS`, registers the rule with the pipeline, and has the keeper hear what
+ * ends an appointment: at once on the machine where it was committed, and again by the worker's delivery, which no
+ * restart loses. Answers what stops it.
+ */
+function keepDelegations(context: ServerContext, services: Services, own: { apps?: AppsRepository; agents: AgentAccounts; serviceAccounts: ServiceAccounts }): { close(): void; capabilities: Capability[] } {
+  const acts = hostActs();
+  services.provide(HOST_ACTS, acts);
+  const store = own.apps?.delegations;
+  const events = services.find(EVENTS);
+  const keeper = store && agentDelegations({
+    repository: store, acts, agents: own.agents, serviceAccounts: own.serviceAccounts, memberships: services.find(MEMBERSHIPS), events, configuration: services.find(CONFIGURATION),
+    policy: () => services.find(DELEGATION_POLICY), requests: () => services.find(REQUESTS),
+  });
+  const { port, rules } = keeper ?? noDelegations(acts);
+  services.provide(AGENT_DELEGATIONS, port);
+  services.find(CAPABILITIES)?.registerAgentDelegations(rules);
+  if (!keeper) return { close: () => {}, capabilities: [] };
+  const catalog = services.find(CAPABILITIES);
+  // My agents lists a person's appointments and revokes one (AGH-005, AGP-041).
+  const capabilities = catalog ? delegationCapabilities({ port, repository: store!, registry: catalog, placeName: keeper.placeName }) : [];
+  const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined));
+  events?.subscribe({
+    name: "identity.delegations", types: ["organization.member.changed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
+    async handle(event) {
+      await keeper.onEvent(event);
+      await keeper.onEnded(event);
+    },
+  });
+  // The browser tests read and revoke an appointment before any place's module makes one (MA1, CA1): the route exists
+  // only when the server runs for the tests, and appoints the caller's own agent, in person, with empty lists.
+  if (context.config.testing) {
+    context.app.post("/workspace-api/testing/delegations", { preHandler: context.allow("write"), schema: { hide: true } }, async (request, reply) => {
+      const principal = await context.identify(request.raw);
+      if (!principal) return reply.code(401).send();
+      const caller = contextFor(principal, "page");
+      if (!personInPerson(caller)) throw new WorkspaceError("forbidden", "A person appoints an agent in person, signed in to the workspace: not through an app acting for them.", { detail: { resolution: "sign_in" }, retryable: false });
+      const body = (request.body ?? {}) as { place?: { type: "rtc.call" | "chat.conversation"; id: string }; role?: "host" | "spaceAgent" };
+      const agent = await own.agents.open(caller.workspace, { id: caller.actor.id, name: caller.actor.name }, `Agent ${caller.actor.id.slice(0, 8)}`);
+      const role = body.role ?? "host";
+      return reply.send(await port.appoint(caller, { place: body.place ?? { type: "rtc.call", id: "call" }, role, appointedBy: caller.actor.id, source: "consent",
+        agent: { kind: "personal", id: agent.id, name: agent.name, person: agent.person }, ...startingLists(acts.of(role)) }));
+    });
+  }
+  const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);
+  sweeping?.unref();
+  return { capabilities, close: () => { stopListening?.(); if (sweeping) clearInterval(sweeping); } };
+}
+
 export const identity = accountModule();
 
 // Copilot consumes Identity. Start the platform's consumers after any optional run provider.
@@ -289,9 +350,15 @@ const platformWork: ServerModule = {
  * when a module runs one, and reads and undoes what it did. The server entry loads this in its place.
  */
 export const localAgents: ServerModule = {
-  manifest: { id: "identity", version: "0.1.0", platform: 1, essential: true, optional: [CAPABILITIES, MEMBERSHIPS, EVENTS, AUDIT_LOG, TASKS, INSIDE_AGENT_FEED], events: myAgentEvents },
+  manifest: { id: "identity", version: "0.1.0", platform: 1, essential: true, optional: [CAPABILITIES, MEMBERSHIPS, EVENTS, AUDIT_LOG, TASKS, INSIDE_AGENT_FEED], provides: [AGENT_DELEGATIONS, HOST_ACTS], events: myAgentEvents },
   start(_context, services) {
     const catalog = services.find(CAPABILITIES);
+    // No account is kept of an agent here, so none is appointed anywhere; what only an appointed agent does is still refused.
+    const acts = hostActs();
+    const none = noDelegations(acts);
+    services.provide(HOST_ACTS, acts);
+    services.provide(AGENT_DELEGATIONS, none.port);
+    catalog?.registerAgentDelegations(none.rules);
     if (!catalog) return {};
     return { capabilities: myAgents({
       registry: catalog, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, tasks: services.find(TASKS), events: services.find(EVENTS),
@@ -442,9 +509,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
     if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
     const accountSince = await repository.ownAccountSince(holder.user.id);
     if (accountSince === undefined) return undefined;
+    const organizations = await memberships.of(holder.user.id);
     // The organization the session works in, or the one an app is approved for from it (B1 of #1055's review).
-    const workspace = organization ?? chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
-    return workspace ? requirements.owed(holder, { organization: workspace, user: holder.user.id, accountSince }, now) : undefined;
+    const workspaceId = organization ?? chosen(organizations, holder.workspace)?.id;
+    if (!workspaceId) return undefined;
+    // The organization's sign-in requirements first; then, for a session that gave the password, its policy (ADP-020).
+    return await requirements.owed(holder, { organization: workspaceId, user: holder.user.id, accountSince }, now)
+      ?? await selfKept?.passwordOwed(holder, organizations.map((entry) => entry.id), now);
   }
   /** The person a request's session is, with the organization it works in, once the session owes nothing. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {

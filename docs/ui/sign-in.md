@@ -24,7 +24,7 @@ Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, li
 
 ## A step the organization requires (BP18)
 
-When the organization a session works in requires a second step or a security key the session did not give, the page shows one step on the same card as signing in ([SignInOwed.tsx](../../platform/client-core/src/SignInOwed.tsx)), with the account's chip, after Google's "Your organization requires 2-Step Verification" step: "Turn on 2-Step Verification" with "Add a passkey" and "Use an authenticator app", the setup key with its code, then the backup codes and Continue; "Add a security key" with the note that a synced passkey does not count; the code of a second step the account already has; or, where the account has a stronger way in than the session used, "Sign in again". "Sign out" is on each. It uses the sign-in card's own fields and buttons and adds no class. Not compared on screen with Google's step, which needs a managed account to see.
+When the organization a session works in requires a second step or a security key the session did not give, the page shows one step on the same card as signing in ([SignInOwed.tsx](../../platform/client-core/src/SignInOwed.tsx)), with the account's chip, after Google's "Your organization requires 2-Step Verification" step: "Turn on 2-Step Verification" with "Add a passkey" and "Use an authenticator app", the setup key with its code, then the backup codes and Continue; "Add a security key" with the note that a synced passkey does not count; the code of a second step the account already has; or, where the account has a stronger way in than the session used, "Sign in again". When the organization's password policy asks for a new password, the same card shows "Change your password" with the current password, a new one and "Show password", or the new one alone after a recovery link, after Google's "Change password for your account" step at sign-in. "Sign out" is on each. It uses the sign-in card's own fields and buttons and adds no class. Not compared on screen with Google's step, which needs a managed account to see.
 
 ## An app asking for access
 
@@ -81,6 +81,7 @@ The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client
 | An agent | A card: the icon, the name 22/28 px, "Your Workspace Agent" or "Connected app" with its organization, and a state chip (Active, Paused, Suspended) 12/16 px with radius 8 px | The account pages' card |
 | A permission | A row 16 × 24 px: what it allows in 14/20 px medium, then toward whom, who granted it, when it ends and when it was last used in the variant color; "Narrow" and "Take back" as text buttons, which stack under the text on a phone | AGP-041 |
 | A trusted terminal | On an app's card, under its scopes: "Trusted until {date and time}" 14/20 px medium, what that means in the variant color, and "Stop trusting" as a secondary button | Section 11, item 23; the pause button's measures |
+| Appointments | A card, shown only where the person has one, before the rules: a row per appointment in force, "Hosts {the meeting}" or "Manages {the space}" 14/20 px medium, who appointed it and when it ends in the variant color, then a line each for what it does without asking, asks first and never does; "Revoke" as a text button, stacking under the text on a phone. Ended ones are folded under "{n} appointments ended", with why | AGH-005, AGP-041; the permission row's measures |
 | Rules | A card of rows: the rule, its value and who set it, and a lock with "Locked by your organization" where a level above fixed it | Decision 0042, item 5 |
 | A task | A row with one or two sentences ("Today at 10:32, OpenClaw did this for you: Edit Quote A. It is done.") and a state chip; opened, who started it, who did it, for whom, from where and the task's id, then its steps | AGP-042 |
 | A step | What it was, its state chip (Done, Waiting, Refused, Failed, Decided, Undone), why it was refused, the capability, the operation and the grant in a monospace 13/20 px, "Open" where the result lives and "Undo" where its capability declares one; otherwise that it stands as done | AGP-042, AGP-044 |
@@ -91,6 +92,7 @@ The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client
 | Each permission on its own, with Narrow and Take back | Grants are bound to an act on a resource and taken back one at a time (AGP-021); Google removes a connection whole |
 | Ids of the task, the operation and the grant on the page | So that a person and an administrator speak of the same record (AGP-044) |
 | In a workspace without accounts the page shows the person's own agent alone, with a note | Nothing signs in there, so no app is told apart from the person |
+| An agent's appointments to a meeting or a space, with their lists | Google has no agent appointed to a place; the requirements ask that the appointment show in My agents with when it ends (AGH-005) |
 
 
 ### Invited account welcome

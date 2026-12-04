@@ -188,3 +188,32 @@ test("an administrator reads what a service account did from where service accou
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test("Grace sees where her agent is appointed, with what it does there and when it ends, and revokes it (AX1; AGH-005, AGP-041)", async () => {
+  const [, grace] = accounts;
+  const stamp = Date.now();
+  // A place's module appoints in MA1 and CA1; until then the tests' own route appoints her agent to a meeting, in person.
+  const made = await grace.request.post(api("testing/delegations"), { headers: { origin: PAGE }, data: { place: { type: "rtc.call", id: `call-${stamp}` }, role: "host" } });
+  expect(made.ok(), await made.text()).toBe(true);
+  const appointment = await made.json() as { id: string; agent: { name: string } };
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await grace.setViewportSize(size);
+    await visit(grace, "#/agents");
+    const card = grace.getByRole("region", { name: "Appointments" });
+    await expect(card).toBeVisible();
+    const row = card.locator(`[data-appointment="${appointment.id}"]`);
+    await expect(row).toContainText("Hosts a meeting");
+    await expect(row).toContainText("Appointed by you");
+    await expect(row).toContainText("Ends");
+    await test.info().attach(`my-agents-appointments-${size.width}.png`, { body: await card.screenshot(), contentType: "image/png" });
+  }
+  await grace.setViewportSize({ width: 1440, height: 900 });
+  const card = grace.getByRole("region", { name: "Appointments" });
+  await card.getByRole("button", { name: `Revoke ${appointment.agent.name}'s appointment to a meeting` }).click();
+  // Revoked, it is listed among those that ended, with why.
+  await expect(card.locator(`[data-appointment="${appointment.id}"]`).getByRole("button")).toHaveCount(0);
+  await card.getByText(/appointments? ended/).first().click();
+  await expect(card.locator(`[data-appointment="${appointment.id}"]`)).toContainText("revoked");
+  const listed = await call<{ appointments: { id: string; ended?: string }[] }>(grace, "identity.delegation.list", {});
+  expect(listed.appointments.find((each) => each.id === appointment.id)?.ended).toBe("stopped");
+});

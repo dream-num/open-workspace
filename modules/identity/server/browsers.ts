@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PasskeyAssertion, PasskeyAttestation, PasskeyCreation, PasskeyRequest } from "@open-workspace/core/accounts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   BOUND_CREDENTIAL_MS, BROWSER_RESOURCE, browserEvents, browserRoutes, NONCE_MS, PROOF_AGE_MS, PROOF_HEADER, PROOF_NONCE_HEADER, PROOF_SKEW_MS,
   PROOF_TYPE, protectionCapabilities, thumbprintInput, type BrowserApproval, type BrowserProof, type BrowserView, type JsonWebKeyLike,
@@ -16,6 +16,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { TransportRequest } from "@open-workspace/server-core/transport";
 import type { BrowsersRepository, StoredApproval, StoredBrowserKey } from "./browsers-repository.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
 import { ALGORITHMS, challengeOf, PasskeyError, verifyAssertion, verifyRegistration, type Expected } from "./webauthn.ts";
@@ -145,6 +146,7 @@ export interface BrowsersOptions {
   audit?: AuditRepository;
   configuration?: ConfigurationService;
   now?(): number;
+  requireEncrypted?: (workspace: string, request?: TransportRequest) => Promise<void>;
 }
 
 /** The person's context in an organization, for the events and records of their own ceremonies. */
@@ -350,6 +352,18 @@ export function browsersServer(options: BrowsersOptions) {
     async function personOf(request: FastifyRequest, reply: FastifyReply) {
       const holder = await holderOf(request.raw);
       if (!holder) { reply.code(401).send({ code: "unauthenticated", message: "Sign in to use the workspace." }); return undefined; }
+      const workspace = await workspaceOf(holder);
+      if (workspace) {
+        try {
+          await options.requireEncrypted?.(workspace, request.raw);
+        } catch (error) {
+          if (isWorkspaceError(error)) {
+            reply.code(error.code === "unavailable" ? 503 : 403).send(error.toBody());
+            return undefined;
+          }
+          throw error;
+        }
+      }
       return holder;
     }
     const workspaceOf = async (holder: SessionHolder) => {

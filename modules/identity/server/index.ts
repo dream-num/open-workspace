@@ -579,6 +579,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Approved browsers (EN2, decision 0044): keys, WebAuthn, proofs and revoking from another browser (browsers.ts).
   const browserSide = repository.browsers && !installation ? browsersServer({
     page, repository, browsers: repository.browsers, memberships, holderOf: personOf, events: extra.events, audit: extra.audit, configuration: extra.configuration,
+    requireEncrypted,
   }) : undefined;
 
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
@@ -610,8 +611,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
     methods,
     async session(request): Promise<Session> {
       const found = await sessionOf(request);
-      // Signed in, and the organization requires more: the page is told what, and nothing else of the person's.
+      // Signed in, and the organization requires more: enforce encrypted transport before leaking owed-step state.
       if (found?.owed) {
+        const { principal } = await principalOf(found.holder);
+        if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
         const owed = found.owed === "unknown" ? undefined : await selfKept?.owedView(found.holder, found.owed);
         return { principal: null, methods: methods(), ...(owed ? { owed } : {}) };
       }
@@ -715,6 +718,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
         const holder = await holderOf(request.raw);
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         try {
+          const { principal } = await principalOf(holder);
+          if (principal.workspace) await requireEncrypted(principal.workspace.id, request.raw);
+          if (accept) {
+            const target = (await memberships.invitations(holder, Date.now())).find((entry) => entry.id === request.params.id);
+            if (target) await requireEncrypted(target.workspace, request.raw);
+          }
           const accepted = await memberships.answer(holder, request.params.id, accept, Date.now());
           // Someone who accepts goes to work in the organization they joined.
           if (!accepted) return reply.send({ workspace: null });
@@ -733,7 +742,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           }
           return reply.send({ workspace: joined });
         } catch (error) {
-          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
+          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : error.code === "unavailable" ? 503 : 403).send(error.toBody());
           throw error;
         }
       };

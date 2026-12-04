@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
+import { signInServiceRoutes, ssoAppCapabilities, type SsoAppIssue } from "@open-workspace/core/sign-in-service";
 import { ENCRYPTED_CONNECTION_REQUIRED, transportCapabilities, transportSettingKeys, type TransportPosture } from "@open-workspace/core/transport";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
@@ -68,6 +69,7 @@ async function on(context: TestContext, engine: Engine) {
   const createdBob = await server.call("POST", accountRoutes.create, { token: tokenIn(invited.body.link as string), name: "Bob Kahn", password: bobPassword }, page);
   assert.equal(createdBob.status, 200, JSON.stringify(createdBob.body));
   const bob = sessionOf(createdBob);
+  const bobId = ((await server.call("GET", "/workspace-api/session", undefined, bob)).body as { principal: { user: { id: string } } }).principal.user.id;
 
   // Open administration over MCP and connect an app for Ada.
   const listed = (await server.capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; own?: { version: number } }[];
@@ -75,13 +77,13 @@ async function on(context: TestContext, engine: Engine) {
   assert.equal((await server.capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: mcpVersion }, ada)).status, 200);
   const connected = await server.app("Admin CLI", ada, "read write administer");
 
-  return { server, ada, bob, bobPassword, connected, inject, cap, mcpCall };
+  return { server, ada, bob, bobId, bobPassword, connected, inject, cap, mcpCall, sessionOf };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
   test(`ADT-07 on ${where}: unencrypted calls and untrusted forwarded headers are refused, while trusted proxy HTTPS passes on HTTP and MCP`, async (context) => {
-    const { server, ada, bob, bobPassword, connected, inject, cap, mcpCall } = await on(context, engine);
+    const { server, ada, bob, bobId, bobPassword, connected, inject, cap, mcpCall, sessionOf } = await on(context, engine);
 
     // Before turning it on: plain HTTP works and posture reports not encrypted + configured trusted proxy.
     const before = await cap(transportCapabilities.get.id, {}, ada);
@@ -172,6 +174,85 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const okRefresh = await inject("POST", "/workspace-api/oauth/token", refreshBody, { "content-type": "application/x-www-form-urlencoded", "x-forwarded-proto": "https" }, TRUSTED_PROXY);
     assert.equal(okRefresh.status, 200, JSON.stringify(okRefresh.body));
+
+    // Account security mutation routes (password change, second-step enrollment, recovery link sign-in) refuse plain HTTP.
+    const bobHttps = sessionOf(okSignIn);
+    const plainSetPassword = await inject("PUT", accountRoutes.setPassword, { current: bobPassword, password: madePassword() }, bobHttps);
+    assert.equal(plainSetPassword.status, 403);
+    assert.equal(plainSetPassword.body.message, ENCRYPTED_CONNECTION_REQUIRED);
+
+    const plainSecondStep = await inject("POST", accountRoutes.secondStep, {}, bobHttps);
+    assert.equal(plainSecondStep.status, 403);
+    assert.equal(plainSecondStep.body.message, ENCRYPTED_CONNECTION_REQUIRED);
+
+    const recoveryIssued = await cap("identity.account.recoverylink", { userId: bobId }, httpsHeaders(ada), TRUSTED_PROXY);
+    assert.equal(recoveryIssued.status, 200, JSON.stringify(recoveryIssued.body));
+    const recoveryToken = /#\/recover\/([\w-]+)/.exec(recoveryIssued.body.link as string)![1];
+    const plainLinkSignIn = await inject("POST", accountRoutes.linkSignIn, { token: recoveryToken }, page);
+    assert.equal(plainLinkSignIn.status, 403);
+    assert.equal(plainLinkSignIn.body.message, ENCRYPTED_CONNECTION_REQUIRED);
+    // The plain-HTTP refusal did not consume the one-time recovery link: it still works over trusted-proxy HTTPS.
+    const okLinkSignIn = await inject("POST", accountRoutes.linkSignIn, { token: recoveryToken }, httpsHeaders(page), TRUSTED_PROXY);
+    assert.equal(okLinkSignIn.status, 200, JSON.stringify(okLinkSignIn.body));
+
+    // OIDC sign-in app: prompt=none and /oauth/userinfo refuse plain HTTP and succeed over trusted-proxy HTTPS.
+    const wikiUrl = "https://wiki.partner.example";
+    const ssoMade = await cap(ssoAppCapabilities.create.id, {
+      name: "Partner Wiki", uri: wikiUrl, redirectUris: [`${wikiUrl}/callback`], logoutUris: [`${wikiUrl}/logout`], claims: ["profile", "email"],
+    }, httpsHeaders(ada), TRUSTED_PROXY);
+    assert.equal(ssoMade.status, 200, JSON.stringify(ssoMade.body));
+    const sso = ssoMade.body as SsoAppIssue;
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const authParams = {
+      response_type: "code", client_id: sso.app.id, redirect_uri: `${wikiUrl}/callback`,
+      scope: "openid profile email", state: "st1", code_challenge: challenge, code_challenge_method: "S256",
+    };
+    const asked = await inject("POST", "/workspace-api/oauth/request", authParams, httpsHeaders(ada), TRUSTED_PROXY);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    const consented = await inject("POST", "/workspace-api/oauth/consent", {
+      ...authParams, approve: true, account: asked.body.person.id, workspace: asked.body.workspace.id,
+    }, httpsHeaders(ada), TRUSTED_PROXY);
+    assert.equal(consented.status, 200, JSON.stringify(consented.body));
+    const authCode = new URL(consented.body.redirect as string).searchParams.get("code")!;
+    const ssoTokenBody = new URLSearchParams({
+      grant_type: "authorization_code", client_id: sso.app.id, client_secret: sso.secret!,
+      code: authCode, redirect_uri: `${wikiUrl}/callback`, code_verifier: verifier,
+    }).toString();
+    const ssoToken = await inject("POST", "/workspace-api/oauth/token", ssoTokenBody, { "content-type": "application/x-www-form-urlencoded", "x-forwarded-proto": "https" }, TRUSTED_PROXY);
+    assert.equal(ssoToken.status, 200, JSON.stringify(ssoToken.body));
+
+    const plainUserinfo = await inject("GET", signInServiceRoutes.userinfo, undefined, { authorization: `Bearer ${ssoToken.body.access_token}` });
+    assert.equal(plainUserinfo.status, 403);
+    assert.equal(plainUserinfo.body.error, "access_denied");
+    assert.equal(plainUserinfo.body.error_description, ENCRYPTED_CONNECTION_REQUIRED);
+
+    const okUserinfo = await inject("GET", signInServiceRoutes.userinfo, undefined, { authorization: `Bearer ${ssoToken.body.access_token}`, "x-forwarded-proto": "https" }, TRUSTED_PROXY);
+    assert.equal(okUserinfo.status, 200, JSON.stringify(okUserinfo.body));
+    assert.equal(okUserinfo.body.email, "ada@example.com");
+
+    const silentQuery = new URLSearchParams({ ...authParams, prompt: "none", state: "silent-1" }).toString();
+    const plainSilent = await inject("GET", `/workspace-api/oauth/authorize?${silentQuery}`, undefined, ada);
+    assert.equal(plainSilent.status, 302);
+    const plainSilentLocation = new URL(plainSilent.headers.location as string);
+    assert.equal(plainSilentLocation.searchParams.get("error"), "access_denied");
+    assert.equal(plainSilentLocation.searchParams.get("error_description"), ENCRYPTED_CONNECTION_REQUIRED);
+
+    const okSilent = await inject("GET", `/workspace-api/oauth/authorize?${silentQuery}`, undefined, httpsHeaders(ada), TRUSTED_PROXY);
+    assert.equal(okSilent.status, 302);
+    assert.ok(new URL(okSilent.headers.location as string).searchParams.get("code"));
+
+    // GET /workspace-api/session refuses plain HTTP even when the session owes a second step.
+    assert.equal((await cap("admin.setting.change", { key: "identity.secondStep", value: "required", expectedVersion: 0 }, httpsHeaders(ada), TRUSTED_PROXY)).status, 200);
+    const bobRecovered = sessionOf(okLinkSignIn);
+    const plainOwingSession = await inject("GET", "/workspace-api/session", undefined, bobRecovered);
+    assert.equal(plainOwingSession.status, 403);
+    assert.equal(plainOwingSession.body.message, ENCRYPTED_CONNECTION_REQUIRED);
+    const okOwingSession = await inject("GET", "/workspace-api/session", undefined, httpsHeaders(bobRecovered), TRUSTED_PROXY);
+    assert.equal(okOwingSession.status, 200, JSON.stringify(okOwingSession.body));
+    assert.equal(okOwingSession.body.principal, null);
+    assert.ok(okOwingSession.body.owed);
+    assert.equal((await cap("admin.setting.change", { key: "identity.secondStep", expectedVersion: 1 }, httpsHeaders(ada), TRUSTED_PROXY)).status, 200);
 
     // A second organization without the policy still works over plain HTTP.
     const second = await cap("organization.organization.create", { name: "Plain Org" }, httpsHeaders(ada), TRUSTED_PROXY);

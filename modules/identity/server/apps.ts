@@ -7,7 +7,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { authorizationDetailType, isScopeWide, scopeWideDetail, validAuthorizationDetails, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { developerCapabilities, organizationGrantRevoked } from "@open-workspace/core/developer";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { OPENID_SCOPE, ssoClaims } from "@open-workspace/core/sign-in-service";
@@ -253,6 +253,7 @@ export function appsServer(options: AppsOptions) {
   // The workspace as a sign-in service for tools (K8, openid.ts).
   const sso = signInService({
     page, repository, memberships, configuration, secrets: options.secrets, events: options.events, audit: options.audit, holderOf: options.holderOf, endSession: options.endSession,
+    requireEncrypted: options.requireEncrypted,
   });
   /** The sign-in app a client is, when an organization's administrators registered it. */
   const ssoApp = async (id: string | undefined) => id ? repository.ssoApp(id) : undefined;
@@ -489,7 +490,7 @@ export function appsServer(options: AppsOptions) {
   const tasks = taskTokens(repository, standing, consent.current, async organization =>
     await configuration?.value<number>(taskCredentialLifetime.key, { organization }) ?? taskCredentialLifetime.default, options.taskKey);
 
-  async function exchangeTask(body: Record<string, string | undefined>) {
+  async function exchangeTask(body: Record<string, string | undefined>, raw?: IncomingMessage) {
     if (!body.subject_token || body.subject_token_type !== TASK_REFERENCE_TOKEN_TYPE) {
       throw new OAuthError("invalid_request", "A subject_token and its task reference type are required.");
     }
@@ -500,7 +501,9 @@ export function appsServer(options: AppsOptions) {
     if (!body.client_id) throw new OAuthError("invalid_request", "client_id is needed: the connector's client, as the task's message names it.");
     if ((body.resource && body.resource !== issuer && body.resource !== issuer + routes.mcp)
       || (body.audience && body.audience !== issuer)) throw new OAuthError("invalid_target", "This token is for this workspace.");
-    const access = await tasks.exchange(body.subject_token, body.client_id, body.scope);
+    const access = await tasks.exchange(body.subject_token, body.client_id, body.scope, async workspace => {
+      await options.requireEncrypted?.(workspace, raw);
+    });
     if (access === "invalid_scope") throw new OAuthError("invalid_scope", "The requested scopes exceed this task's grant.");
     if (!access) throw new OAuthError("invalid_grant", "The task reference is no longer valid.");
     return { access_token: access.access, token_type: "Bearer", issued_token_type: ACCESS_TOKEN_TYPE,
@@ -717,7 +720,7 @@ export function appsServer(options: AppsOptions) {
           if (basic && body.client_id && basic.id !== body.client_id) throw new OAuthError("invalid_client", "client_id does not match the credential.", 401);
           if (basic) body.client_id = basic.id;
           if (body.grant_type === TASK_TOKEN_EXCHANGE) {
-            return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(await exchangeTask(body));
+            return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(await exchangeTask(body, request.raw));
           }
           if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
           const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id, raw: request.raw };
@@ -920,6 +923,14 @@ export function appsServer(options: AppsOptions) {
     const answer = (values: Record<string, string>) => back(checked.redirectUri, { ...values, state, iss: issuer });
     const holder = await options.holderOf(raw);
     if (!holder || !checked.app) return answer({ error: "login_required" });
+    try {
+      await options.requireEncrypted?.(checked.app.workspace, raw);
+    } catch (error) {
+      if (isWorkspaceError(error)) {
+        return answer({ error: error.code === "unavailable" ? "temporarily_unavailable" : "access_denied", error_description: error.message });
+      }
+      throw error;
+    }
     if (await signedOutOf(checked.app.workspace, holder.user.id, holder.signedInAt)) return answer({ error: "login_required" });
     // A session that owes the app's organization a second step or a security key signs in to nothing there silently.
     if ((await memberships.of(holder.user.id)).some((entry) => entry.id === checked.app!.workspace) && await options.owes?.(holder, checked.app.workspace)) {

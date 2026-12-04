@@ -262,6 +262,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const forDan = await ws.http<AppointmentView>("meet.agent.get", { call }, "dan");
     assert.equal((forDan.activity ?? []).some((act) => act.action === "mute" && act.target?.user === "cho"), false, "private mute notice is hidden from unrelated participant Dan");
 
+    // Privacy invariant: call-wide SSE/business events (`rtc.call.changed`, `meet.agent.acted`) must NEVER leak Cho's private mute reason.
+    const changedEvents = await ws.events("rtc.call.changed");
+    assert.equal(changedEvents.some((e) => JSON.stringify(e.data).includes("Background noise") || "reason" in e.data || "targetUser" in e.data), false,
+      "rtc.call.changed never leaks private mute reason or targetUser");
+    const actedEvents = await ws.events("meet.agent.acted");
+    assert.equal(actedEvents.some((e) => e.data.action === "mute" || JSON.stringify(e.data).includes("Background noise")), false,
+      "meet.agent.acted never broadcasts private mute notices call-wide");
+
     // Cho receives a private notification explaining why and that they can unmute anytime.
     const choNotifs = await ws.eventually(
       () => ws.http<{ notifications: { title: string }[] }>("notifications.notification.list", { limit: 20 }, "cho"),
@@ -387,6 +395,29 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(attendance.enabled, true);
 
+    // Security invariant (B2): an unmarked agent (no appointmentMark) and a held appointed agent are BOTH refused
+    // from recording.recording.start / recording.recording.stop even while Ada is admitted in the call.
+    const unmarkedAgent: ExecutionContext = {
+      workspace: "default",
+      role: "member",
+      actor: { id: "ada", name: "ada", kind: "person", agent: { id: ws.mochi.id, name: ws.mochi.label, onItsOwn: true } },
+      scopes: ["read", "write"],
+      channel: "mcp",
+      requestId: randomUUID(),
+    };
+    await assert.rejects(
+      ws.registry().execute("recording.recording.start", { call }, unmarkedAgent),
+      (err: unknown) => err instanceof WorkspaceError && (err.code === "forbidden" || err.code === "not_found"),
+      "unmarked agent cannot inherit Ada's host membership to start recording",
+    );
+    await ws.http("meet.agent.hold", { call }, "ada");
+    await assert.rejects(
+      ws.registry().execute("recording.recording.start", { call }, agent),
+      (err: unknown) => err instanceof WorkspaceError && (err.code === "forbidden" || err.code === "not_found"),
+      "held agent cannot fall through to Ada's host membership to start recording",
+    );
+    await ws.http("meet.agent.resume", { call }, "ada");
+
     // Starting recording by agent asks Ada first.
     const startRecReq = await ws.expectConfirmation(
       ws.registry().execute("recording.recording.start", { call }, agent),
@@ -402,6 +433,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(status.recording?.startedByAgent?.id, ws.mochi.id);
     assert.equal(status.recording?.startedByAgent?.delegation, delegation.id);
+
+    // Security invariant (B2): neither an unmarked agent nor a held agent can stop an active recording via human fallthrough.
+    await assert.rejects(
+      ws.registry().execute("recording.recording.stop", { call }, unmarkedAgent),
+      (err: unknown) => err instanceof WorkspaceError && (err.code === "forbidden" || err.code === "not_found"),
+      "unmarked agent cannot inherit Ada's host membership to stop recording",
+    );
+    await ws.http("meet.agent.hold", { call }, "ada");
+    await assert.rejects(
+      ws.registry().execute("recording.recording.stop", { call }, agent),
+      (err: unknown) => err instanceof WorkspaceError && (err.code === "forbidden" || err.code === "not_found"),
+      "held agent cannot fall through to Ada's host membership to stop recording",
+    );
+    await ws.http("meet.agent.resume", { call }, "ada");
 
     // Stopping a recording the agent itself started runs WITHOUT asking (guard returns "free").
     await ws.registry().execute("recording.recording.stop", { call }, agent);

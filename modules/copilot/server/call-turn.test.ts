@@ -171,4 +171,62 @@ describe("call turn-taking rules", () => {
       { capability: "meet.agent.stop", input: { call: "call-1" }, actorId: "ada" },
     ]);
   });
+
+  it("ignores spoken commands from non-admitted co-hosts and skips spoken approval when multiple requests are pending", async () => {
+    const executed: { capability: string; input: Record<string, unknown>; actorId: string }[] = [];
+    const controller = new AbortController();
+    const loop = callAgentLoop({
+      runs: { background: async () => ({ id: "run-2", said: "" }) } as any,
+      registry: {
+        execute: async (capability: string, input: Record<string, unknown>, context: { actor: { id: string } }) => {
+          executed.push({ capability, input, actorId: context.actor.id });
+          if (capability === "meet.agent.get") {
+            return {
+              pending: [
+                { id: "req-a", capability: "rtc.participant.remove" },
+                { id: "req-b", capability: "rtc.call.update" },
+              ],
+              settings: { quiet: true },
+            };
+          }
+          return {};
+        },
+      } as any,
+      models: { available: async () => false, generate: async () => ({ text: "" }) } as any,
+      configuration: { value: async () => undefined } as any,
+      log: () => {},
+    });
+
+    const session = {
+      workspace: "default",
+      call: { id: "call-2" },
+      delegation: { id: "dlg-2", appointedBy: "ada", agent: { id: "agent-1", name: "Mochi" } },
+      participant: { id: "p-agent" },
+      signal: controller.signal,
+      held: () => false,
+      acting: async () => ({ workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r-0" }),
+      roster: async () => [
+        { id: "p-ada", user: { id: "ada", name: "Ada" }, role: "host", admission: "admitted" },
+        { id: "p-bob-left", user: { id: "bob", name: "Bob" }, role: "cohost", admission: "left" },
+        { id: "p-eve-wait", user: { id: "eve", name: "Eve" }, role: "cohost", admission: "waiting" },
+      ],
+      state: () => {},
+      started: () => {},
+      timed: () => {},
+      voices: async function* () {},
+      spoken: async function* () {},
+      captionsAfter: async () => [],
+      captions: async function* () {
+        yield { id: "c-1", participant: "p-bob-left", text: "Mochi, take over", final: true, startAt: 100 };
+        yield { id: "c-2", participant: "p-eve-wait", text: "Mochi, stop hosting", final: true, startAt: 200 };
+        yield { id: "c-3", participant: "p-ada", text: "Yes, go ahead", final: true, startAt: 300 };
+        yield { id: "c-4", participant: "p-ada", text: "No, cancel", final: true, startAt: 400 };
+      },
+    } as any;
+
+    await loop.run(session);
+
+    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get");
+    assert.deepEqual(commands, [], "neither non-admitted co-hosts nor ambiguous multi-pending approvals execute");
+  });
 });

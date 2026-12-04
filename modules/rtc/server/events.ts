@@ -23,8 +23,8 @@ export const rtcEvents: EventDefinition[] = [
   }),
   event("rtc.call.attendance", "The organizer changed attendance tracking in this call.", { enabled: { type: "boolean" }, version: { type: "integer" }, byAgent }),
   event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", {
-    policyRevision: { type: "integer" }, locked: { type: "boolean" }, target: participant, targetUser: user, targetName: { type: "string" },
-    stopped: { type: "array", items: { type: "string", enum: ["audio", "video", "screen"] } }, reason: { type: "string" }, byAgent,
+    policyRevision: { type: "integer" }, locked: { type: "boolean" }, target: participant,
+    stopped: { type: "array", items: { type: "string", enum: ["audio", "video", "screen"] } }, byAgent,
   }),
   event("rtc.call.media", "A call's media was placed at a media service, or placed again under a new epoch after its room there was lost: every device in the call sets its audio and video up again.", {
     mediaEpoch: { type: "integer", description: "The epoch the call's media is at now; rtc.call.get answers the same number." },

@@ -9,7 +9,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallAuthority } from "@open-workspace/server-core/call-permissions";
 import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
-import type { CallOriginRules, Calls, StartCall } from "@open-workspace/server-core/calls";
+import type { CallOriginRules, CallRestrictionNotice, Calls, StartCall } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { putTimedEndpoint } from "./attendance.ts";
@@ -104,6 +104,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
   options: { membership?: boolean; meetingLimit?(): Promise<number>; presenting?(workspace: string, call: string): CallPresentation | undefined } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
+  const restrictListeners = new Set<(notice: CallRestrictionNotice) => void | Promise<void>>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
   const agentMeta = (ctx: ExecutionContext) => ctx.actor.agent
@@ -366,7 +367,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     return c;
   }
   async function moderate(ctx: ExecutionContext, id: string, participantId: string, action: "admit" | "deny" | "remove" | "restrict", stop: ("audio" | "video" | "screen")[] = [], reason?: string) {
-    return repository.atomically(ctx.workspace, async store => {
+    let restrictionNotice: CallRestrictionNotice | undefined;
+    const view = await repository.atomically(ctx.workspace, async store => {
       const c = await host(store, ctx, id);
       const p = await store.participant(ctx.workspace, participantId);
       if (!p || p.call !== id) throw hidden();
@@ -402,16 +404,26 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const byAgent = agentMeta(ctx);
       if (action === "restrict") {
         const trimmedReason = reason?.trim() ? reason.trim().slice(0, 300) : undefined;
+        // Never leak private mute explanations or target user identity on the call-wide SSE stream (AGH-173, HAT-57).
         await emit(ctx, "rtc.call.changed", c.id, {
-          policyRevision: changed.policyRevision, target: p.id, targetUser: p.user, targetName: p.name, stopped: stop,
-          ...(trimmedReason ? { reason: trimmedReason } : {}), ...(byAgent ? { byAgent } : {}),
+          policyRevision: changed.policyRevision, target: p.id, stopped: stop,
         });
+        restrictionNotice = {
+          workspace: ctx.workspace, call: c.id, target: p.id, targetUser: p.user, targetName: p.name, stopped: stop,
+          ...(trimmedReason ? { reason: trimmedReason } : {}), ...(byAgent ? { byAgent } : {}),
+        };
       } else {
         await emit(ctx, action === "remove" ? "rtc.participant.removed" : action === "admit" ? "rtc.participant.admitted" : "rtc.participant.denied", id,
           { participant: p.id, user: p.user, name: p.name, ...(action === "admit" && { role: next.role }), ...(byAgent ? { byAgent } : {}) });
       }
       return participantView(next, await store.endpoints(ctx.workspace, id));
     });
+    if (restrictionNotice) {
+      for (const listener of restrictListeners) {
+        await Promise.resolve(listener(restrictionNotice)).catch(() => undefined);
+      }
+    }
+    return view;
   }
   const answerInvitation = (ctx: ExecutionContext, id: string, accept: boolean, options: JoinCall) => repository.atomically(ctx.workspace, async store => {
     const c = await readCall(store, ctx, id);
@@ -433,6 +445,10 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     origin(source) {
       if (rules.has(source.type)) throw new Error(`Call admission rules already exist for ${source.type}.`);
       rules.set(source.type, source);
+    },
+    onRestrict(listener) {
+      restrictListeners.add(listener);
+      return () => { restrictListeners.delete(listener); };
     },
     start, leave,
     admit: (ctx, id, participant, admit) => moderate(ctx, id, participant, admit ? "admit" : "deny"),
@@ -650,24 +666,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       membership: (workspace, id, user, context) => repository.atomically(workspace, async store => {
         const c = await store.call(workspace, id);
         if (!c || callOver(c.state)) return undefined;
-        // When an appointed agent acts (e.g. starting/stopping a recording, AGH-174), resolve its own co-host participant
-        // even if its human host's tab is closed, and enforce appointment match and !held.
+        // When an agent acts (or a call carries an appointment mark), strictly resolve only the active, non-held
+        // appointed agent participant for that exact user and appointment — NEVER fall through to the human row.
         const appointment = context ? appointmentMark(context) : undefined;
         if (context && (appointment !== undefined || context.actor.agent)) {
-          const own = context.actor.agent && await store.participantOf(workspace, id, context.actor.agent.id);
-          const mine = own?.kind === "agent" && own.agent?.of === user && own.admission === "admitted" ? own : undefined;
-          if (appointment !== undefined) {
-            if (!mine || mine.agent?.delegation !== appointment) return undefined;
-            const place = await store.callAgent(workspace, id, appointment);
-            if (!place || place.leftAt !== undefined || place.held) return undefined;
-            return { workspace, call: id, user, participant: mine.id, role: mine.role, stopped: mine.stopped, admission: mine.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
-          }
-          if (mine) {
-            const place = await store.callAgent(workspace, id, mine.agent!.delegation);
-            if (place && place.leftAt === undefined && !place.held) {
-              return { workspace, call: id, user, participant: mine.id, role: mine.role, stopped: mine.stopped, admission: mine.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
-            }
-          }
+          if (appointment === undefined || context.actor.id !== user || !context.actor.agent) return undefined;
+          const own = await store.participantOf(workspace, id, context.actor.agent.id);
+          const mine = own?.kind === "agent" && own.agent?.of === user && own.agent.delegation === appointment && own.admission === "admitted" ? own : undefined;
+          if (!mine) return undefined;
+          const place = await store.callAgent(workspace, id, appointment);
+          if (!place || place.leftAt !== undefined || place.held) return undefined;
+          return { workspace, call: id, user, participant: mine.id, role: mine.role, stopped: mine.stopped, admission: mine.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
         }
         const p = await store.participantOf(workspace, id, user);
         if (!p || p.admission !== "admitted") return undefined;

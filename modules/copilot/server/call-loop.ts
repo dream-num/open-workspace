@@ -321,7 +321,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const roster = await session.roster().catch(() => [] as ParticipantView[]);
         for (const p of roster) nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
         const speaker = roster.find((p) => p.id === caption.participant);
-        if (!speaker || speaker.kind === "agent") return false;
+        if (!speaker || speaker.kind === "agent" || speaker.admission !== "admitted") return false;
         const isAppointer = speaker.user.id === session.delegation.appointedBy;
         const isHostOrCohost = isAppointer || hosts(speaker.role);
         const personContext: ExecutionContext = {
@@ -362,8 +362,10 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
         if ((command === "approve" || command === "decline") && isAppointer && !session.held()) {
           const info = await registry.execute("meet.agent.get", { call: session.call.id }, personContext, session.signal).catch(() => undefined) as { pending?: CallPendingConfirmation[] } | undefined;
-          const waiting = info?.pending?.[0];
-          if (!waiting) return false;
+          const pendingList = info?.pending ?? [];
+          // Only answer unambiguously when exactly one confirmation awaits the appointer (AGH-171).
+          if (pendingList.length !== 1) return false;
+          const waiting = pendingList[0]!;
           clearPause();
           pending = undefined;
           await registry.execute("workspace.request.decide", {

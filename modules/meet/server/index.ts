@@ -219,6 +219,9 @@ export const meet: ServerModule = {
     });
     delegations();
     const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
+    const unrestrict = calls.onRestrict?.((notice) => {
+      void agent.recordPrivateRestriction(notice).catch((error) => context.app.log.error(error, "Recording private restriction notice failed"));
+    });
     // Captions a person reads for themselves (MA2), and speech by the hosting agent (MA3).
     const speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
@@ -228,7 +231,7 @@ export const meet: ServerModule = {
     });
     return {
       capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech, ...presentation.capabilities],
-      async close() { unlisten?.(); unheard?.(); presentation.close(); },
+      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); },
     };
   },
 };

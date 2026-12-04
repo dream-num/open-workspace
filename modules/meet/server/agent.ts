@@ -9,7 +9,7 @@ import { withAppointment, type AgentDelegations, type DelegationPolicy, type Hos
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
-import type { Calls } from "@open-workspace/server-core/calls";
+import type { CallRestrictionNotice, Calls } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { Events } from "@open-workspace/server-core/events";
@@ -245,14 +245,51 @@ export function meetAgent(options: MeetAgentOptions) {
     await agents.state(workspace, callId, delegationId, listens ? "listening" : "idle").catch(() => undefined);
   }
 
-  /** Persists and broadcasts an agent-attributed host-act notice (AGH-173, AGH-176, HAT-57, HAT-60). */
+  /**
+   * Persists a private agent restriction notice (mute/restrict) and sends a private notification to the affected
+   * participant without publishing private details on call-wide SSE events (AGH-173, AGH-176, HAT-57).
+   */
+  async function recordPrivateRestriction(notice: CallRestrictionNotice) {
+    if (!notice.byAgent || !notice.stopped.length) return;
+    const current = await repository.agentAppointmentOfCall(notice.workspace, notice.call);
+    const delegationId = notice.byAgent.delegation ?? current?.delegation ?? "";
+    if (!delegationId) return;
+    const action: HostActKind = notice.stopped.includes("audio") ? "mute" : "restrict";
+    const record: AgentActRecord = {
+      id: `act-${randomUUID()}`,
+      workspace: notice.workspace,
+      call: notice.call,
+      delegation: delegationId,
+      action,
+      capability: "rtc.participant.restrict",
+      agent: { id: notice.byAgent.id, name: notice.byAgent.name, of: notice.byAgent.of, ofName: notice.byAgent.ofName },
+      target: { participant: notice.target, user: notice.targetUser, name: notice.targetName },
+      ...(notice.reason ? { reason: notice.reason } : {}),
+      private: true,
+      recipient: notice.targetUser,
+      at: now(),
+    };
+    await repository.putAgentAct(record);
+    if (action === "mute") {
+      const meeting = current ? await repository.meeting(notice.workspace, current.meeting).catch(() => undefined) : undefined;
+      await options.notifications?.notify(system(notice.workspace), {
+        recipients: [notice.targetUser], includeActor: true, app: "meet", category: "reminder",
+        key: `meet.agent.muted:${record.id}`,
+        link: meeting ? `/meet/${meeting.code}` : `/meet/call/${notice.call}`,
+        title: notice.reason
+          ? { id: "meet.notify.agentMuted", params: { agent: record.agent.name, reason: notice.reason } }
+          : { id: "meet.notify.agentMutedDefault", params: { agent: record.agent.name } },
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Persists and broadcasts a non-private agent-attributed host-act notice (AGH-176, HAT-60). */
   async function recordHostAct(event: EventEnvelope) {
     const data = (event.data ?? {}) as {
       call?: string;
       byAgent?: { id: string; name: string; of: string; ofName: string; delegation?: string };
       participant?: string; user?: string; name?: string;
-      target?: string; targetUser?: string; targetName?: string;
-      stopped?: string[]; reason?: string; locked?: boolean; enabled?: boolean; state?: string;
+      locked?: boolean; enabled?: boolean; state?: string;
     };
     if (!data.call || !data.byAgent) return;
     const callId = data.call;
@@ -262,17 +299,7 @@ export function meetAgent(options: MeetAgentOptions) {
     let action: HostActKind | undefined;
     let capability: string | undefined;
     let target: AgentActRecord["target"];
-    let isPrivate = false;
-    let recipient: string | undefined;
-    let reason: string | undefined;
-    if (event.type === "rtc.call.changed" && data.targetUser && data.stopped?.length) {
-      action = data.stopped.includes("audio") ? "mute" : "restrict";
-      capability = "rtc.participant.restrict";
-      target = { ...(data.target ? { participant: data.target } : {}), user: data.targetUser, ...(data.targetName ? { name: data.targetName } : {}) };
-      reason = data.reason;
-      isPrivate = true;
-      recipient = data.targetUser;
-    } else if (event.type === "rtc.call.changed" && data.locked !== undefined) {
+    if (event.type === "rtc.call.changed" && data.locked !== undefined) {
       action = data.locked ? "lock" : "unlock";
       capability = "rtc.call.update";
     } else if (event.type === "rtc.participant.admitted" && data.user) {
@@ -307,29 +334,13 @@ export function meetAgent(options: MeetAgentOptions) {
       capability,
       agent: { id: data.byAgent.id, name: data.byAgent.name, of: data.byAgent.of, ofName: data.byAgent.ofName },
       ...(target ? { target } : {}),
-      ...(reason ? { reason } : {}),
-      ...(isPrivate ? { private: true } : {}),
-      ...(recipient ? { recipient } : {}),
       at: now(),
     };
-    await repository.putAgentAct?.(record);
+    await repository.putAgentAct(record);
     await publish(system(event.workspace), "meet.agent.acted", callId, {
       id: record.id, delegation: delegationId, action, capability, agent: record.agent.id, agentName: record.agent.name, onBehalfOf: record.agent.of,
       ...(target?.participant ? { target: target.participant } : {}), ...(target?.user ? { targetUser: target.user } : {}),
-      ...(reason ? { reason } : {}), ...(isPrivate ? { private: true } : {}),
     });
-    // Private notice to the muted participant explaining who muted them, why, and that they can unmute (AGH-173, HAT-57).
-    if (isPrivate && recipient && action === "mute") {
-      const meeting = current ? await repository.meeting(event.workspace, current.meeting).catch(() => undefined) : undefined;
-      await options.notifications?.notify(system(event.workspace), {
-        recipients: [recipient], includeActor: true, app: "meet", category: "reminder",
-        key: `meet.agent.muted:${record.id}`,
-        link: meeting ? `/meet/${meeting.code}` : `/meet/call/${callId}`,
-        title: reason
-          ? { id: "meet.notify.agentMuted", params: { agent: record.agent.name, reason } }
-          : { id: "meet.notify.agentMutedDefault", params: { agent: record.agent.name } },
-      }).catch(() => undefined);
-    }
   }
 
   /** The meeting a request is about and its running call, as the caller may see them. */
@@ -812,7 +823,7 @@ export function meetAgent(options: MeetAgentOptions) {
   ];
 
   return {
-    capabilities, observe, finished, appoint, get, update, hold, stop, listen, admitGuard,
+    capabilities, observe, recordPrivateRestriction, finished, appoint, get, update, hold, stop, listen, admitGuard,
     async activeAppointment(workspace: string, call: string) {
       const current = await inForce(workspace, call);
       if (!current) return undefined;

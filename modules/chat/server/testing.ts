@@ -88,6 +88,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.forgetAnswerRecords("default", "c1", ["t1", "m1"]), ["q2"]);
     assert.deepEqual([await store.resolution("default", "t1"), await store.faqs("default", "c1"), (await store.feedback("default", ["m1", "m2"])).map((entry) => entry.message)], [undefined, [], ["m2"]]);
     assert.deepEqual(await store.forgetAnswerRecords("default", "c1", []), []);
+    // An entry copied from a reply goes with that reply, though its thread stays.
+    await store.putFaq(faq("q4", 40, { thread: "t4", source: "r4" }));
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c1", ["r4"]), ["q4"]);
+    assert.deepEqual(await store.faqs("default", "c1"), []);
     assert.deepEqual(await store.forgetAnswerRecords("default", "c2"), ["q3"]);
     assert.deepEqual([await store.resolution("default", "t9"), await store.feedback("default", ["m9"]), await store.faqs("default", "c2")], [undefined, [], []]);
     assert.equal((await store.feedback("default", ["m2"])).length, 1);

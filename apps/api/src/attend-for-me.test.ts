@@ -278,7 +278,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Visible listening notice is active for Pico with notes: false (never creates a host transcript; AGH-100, AGH-191).
     await eventually(async () => {
       const snap = (await ws.http("bob")("rtc.call.get", { call: callId })).body as CallSnapshot;
-      const entry = snap.call.listening.find((l) => l.participant === joinedAgents.pico.participant.id);
+      const entry = snap.call.listening?.find((l) => l.participant === joinedAgents.pico.participant.id);
       return entry && entry.notes === false ? entry : false;
     }, "Pico visible listening notice active with notes=false");
 

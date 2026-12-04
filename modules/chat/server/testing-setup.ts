@@ -248,9 +248,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
         const now = await mine.source.present(audience.workspace, audience.place.id);
         const same = now?.revision === audience.revision && now.principals.length <= AUDIENCE_DEFAULTS.principals;
         const verdicts: AudienceVerdict[] = [];
-        for (const resource of resources) {
-          let readable = same && audience.principals.length > 0;
-          for (const principal of same ? audience.principals : []) {
+        for (const [index, resource] of resources.entries()) {
+          let readable = same && audience.principals.length > 0 && index < AUDIENCE_DEFAULTS.candidates;
+          for (const principal of readable ? audience.principals : []) {
             if (!readable) break;
             const context = contextOf(audience.workspace, principal);
             readable = resource.type === "drive.file" ? await drive.documents.allowed(callerOf(context), resource.id, "read")

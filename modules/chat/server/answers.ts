@@ -29,7 +29,7 @@ import type { SpaceAgents } from "./space-agent.ts";
  * 1. An accepted frequent question that matches, cited by its thread (AGH-214). Words alone decide it: no model.
  * 2. Otherwise Knowledge's answer over the files sent in the space, the files the managers named and the space's
  *    messages, each source let through only where everyone in the space may read it, asked of the audience service
- *    (AX2) when it is installed and of each member otherwise. Its files are cited as cards (AGH-210).
+ *    (AX2). Its files are cited as cards (AGH-210).
  * 3. Nothing found: where something the agent's person may read would answer and not everyone may, "I cannot answer
  *    that here" (AGH-211), found by a keyword search that sends nothing to a model; else the person the managers name
  *    for the topic is mentioned, once in a thread (AGH-213); else it says it does not know. It never guesses.
@@ -129,7 +129,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
   }
 
-  const readingOf = audienceReading({ chat, repository, audiences: deps.audiences });
+  const readingOf = audienceReading({ audiences: deps.audiences });
 
   /**
    * The files the space may answer from: the files the managers named and those sent in its newest 100 messages that

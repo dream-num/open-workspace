@@ -104,10 +104,10 @@ const conclusionOutput = {
 } as const;
 
 export interface SummaryDeps {
-  chat: Pick<Chat, "within" | "messages" | "rolesOf" | "appAudience">;
+  chat: Pick<Chat, "within" | "messages" | "rolesOf">;
   repository: ChatRepository;
   settings: Pick<ChatSettings, "agents">;
-  agents: Pick<SpaceAgents, "posting" | "post" | "underAppointment">;
+  agents: Pick<SpaceAgents, "posting" | "post" | "underAppointment" | "standing">;
   models(): ModelService | undefined;
   audiences(): Audiences | undefined;
   registry(): CapabilityRegistry | undefined;
@@ -173,7 +173,7 @@ const clock = (value: unknown) => typeof value === "string" && /^([01]\d|2[0-3])
 export function spaceSummaries(deps: SummaryDeps) {
   const { chat, repository, events } = deps;
   const now = deps.now ?? Date.now;
-  const readingOf = audienceReading({ chat, repository, audiences: deps.audiences });
+  const readingOf = audienceReading({ audiences: deps.audiences });
   /** Whether everyone in the space may read each resource now, read afresh for each check (AGH-010, AGH-011). */
   const everyoneReads = async (workspace: string, conversation: StoredConversation, resources: ResourceRef[]) =>
     ({ readable: resources.length ? await (await readingOf(workspace, conversation))(resources) : [] });
@@ -333,7 +333,7 @@ export function spaceSummaries(deps: SummaryDeps) {
             const { readable } = await everyoneReads(workspace, (await repository.conversation(workspace, id))!, files.map((file) => fileRef(workspace, file)));
             if (readable.some((each) => !each)) throw new WorkspaceError("forbidden", "Someone in the space can no longer open a file of the digest.");
           }
-        });
+        }, true);
         await repository.putDigest({ workspace, conversation: id, id: randomUUID(), reader: "", period, through, items, files, message: posted.id, at: now() });
         await repository.putUnprompted({ workspace, conversation: id, message: posted.id, thread: "", at: now() });
         result.posted = posted.id;
@@ -421,12 +421,16 @@ export function spaceSummaries(deps: SummaryDeps) {
     if (conversation.kind !== "space" || conversation.encrypted) throw new WorkspaceError("precondition_failed", "Only a space that is not encrypted has an agent's digest.");
     if (member.role !== "manager" || role === "guest") throw new WorkspaceError("forbidden", "Only the space's managers set its digest.");
     const { workspace } = context;
+    const before = await repository.spaceAgent(workspace, conversation.id);
+    if (!appointedAgent(before) || !await deps.agents.standing(workspace, before)) {
+      throw new WorkspaceError("precondition_failed", "This space has no agent. A manager appoints one first.");
+    }
     const frequency = String(input.frequency);
     const limits = await deps.settings.agents(workspace);
     const at = now();
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
-      if (!current) throw new WorkspaceError("precondition_failed", "This space has no agent. A manager appoints one first.");
+      if (!appointedAgent(current)) throw new WorkspaceError("precondition_failed", "This space has no agent. A manager appoints one first.");
       const { digest: _old, ...rest } = current;
       const digest: DigestSettings | undefined = frequency === "off" ? undefined : {
         frequency: frequency as DigestSettings["frequency"], delivery: (input.delivery ?? current.digest?.delivery ?? "private") as DigestSettings["delivery"],

@@ -595,7 +595,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
         const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
           workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
+          ...(current?.digest ? { digest: current.digest } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
           ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
         };
         await store.putSpaceAgent(next);
@@ -734,16 +735,19 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return { record, delegation: answer.delegation };
   }
 
-  /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */
-  /** `answer` is a public answer of `chat.agent.answer`, whose file cards are checked as the member the agent reads as. */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, answer = false) {
+  /**
+   * Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004).
+   * `cardsAsReader` is set for Chat's own public posts (`chat.agent.answer`, `chat.agent.digest`) whose file cards
+   * were already checked for every member of the space and are resolved as the member the agent reads as.
+   */
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
     const reader = record.agent.person ?? record.appointedBy!;
     return chat.sendAsAgent(context, input as never, {
       id: record.agent.id, name: record.agent.name, reader, ...(face ? { face } : {}), ...(record.agent.kind === "organization" ? { organization: true as const } : {}),
-      ...(answer ? { cardsAsReader: true as const } : {}),
+      ...(cardsAsReader ? { cardsAsReader: true as const } : {}),
     }, async () => {
       const current = await repository.spaceAgent(workspace, record.conversation);
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;

@@ -15,7 +15,7 @@ import { token } from "@open-workspace/server-core/module";
  * `streaming-transcription` is a transcription model that gives words while audio arrives (design/voice-input.md,
  * section 2); one without it answers at the end.
  */
-export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "speech", "translation"] as const;
+export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "speech", "translation", "image"] as const;
 export type ModelCapability = (typeof modelCapabilities)[number];
 
 /*
@@ -153,8 +153,11 @@ export interface UsageRecord {
   use: string;
   connection: string;
   model: string;
-  /** `speak` is a text read aloud by a speech model (V5): its attempt, model and outcome, with no count of its own. */
-  operation: "generate" | "embed" | "transcribe" | "translate" | "speak";
+  /**
+   * `speak` is a text read aloud by a speech model (V5): its attempt, model and outcome, with no count of its own.
+   * `draw` is one picture by an image model (GEN-010), counted as the call it is.
+   */
+  operation: "generate" | "embed" | "transcribe" | "translate" | "speak" | "draw";
   inputTokens?: number;
   outputTokens?: number;
   /** The seconds of audio heard, for speech: how speech is counted and priced. */

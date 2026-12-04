@@ -1,7 +1,7 @@
 import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
-  UnpromptedMessage,
+  UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -243,6 +243,38 @@ const unpromptedMessages = (big: string) => `
   CREATE INDEX chat_agent_unprompted_space ON chat_agent_unprompted (workspace_id, conversation_id, at);
 `;
 
+// Public answers (CA2): a thread taken as done, a space's frequent questions, and what members said of an answer.
+const publicAnswers = (big: string) => `
+  CREATE TABLE chat_thread_resolutions (
+    workspace_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    resolved_by TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, thread_id)
+  );
+  CREATE TABLE chat_agent_faq (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    record TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_agent_faq_space ON chat_agent_faq (workspace_id, conversation_id, at);
+  CREATE TABLE chat_agent_feedback (
+    workspace_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, message_id, user_id)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -257,11 +289,12 @@ export const chatMigrations: Migration[] = [
   { id: 298, name: "chat: pair one private platform channel with one standing rule", sqlite: privateChannelRule, postgres: privateChannelRule },
   { id: 336, name: "chat: a space's agent, its mode, duties and sources", sqlite: spaceAgents("INTEGER"), postgres: spaceAgents("BIGINT") },
   { id: 337, name: "chat: the unprompted messages of a space's agent, for its limits", sqlite: unpromptedMessages("INTEGER"), postgres: unpromptedMessages("BIGINT") },
+  { id: 338, name: "chat: resolved threads, a space's frequent questions and feedback on answers", sqlite: publicAnswers("INTEGER"), postgres: publicAnswers("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
-  "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted"] as const;
+  "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -348,6 +381,39 @@ const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r 
 const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
 
 export const chatStatements: ChatStatements = {
+  *resolution(workspace, thread) {
+    const [row] = yield q("SELECT * FROM chat_thread_resolutions WHERE workspace_id = ? AND thread_id = ?", workspace, thread);
+    return row && { workspace: String(row.workspace_id), conversation: String(row.conversation_id), thread: String(row.thread_id), by: String(row.resolved_by), at: Number(row.at) } satisfies ThreadResolution;
+  },
+  *putResolution(entry) {
+    yield q(`INSERT INTO chat_thread_resolutions (workspace_id, thread_id, conversation_id, resolved_by, at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, thread_id) DO UPDATE SET resolved_by = excluded.resolved_by, at = excluded.at`, entry.workspace, entry.thread, entry.conversation, entry.by, entry.at);
+  },
+  *faqs(workspace, conversation) {
+    return (yield q("SELECT record FROM chat_agent_faq WHERE workspace_id = ? AND conversation_id = ? ORDER BY at, id", workspace, conversation)).map((row) => JSON.parse(String(row.record)) as StoredFaq);
+  },
+  *faq(workspace, id) {
+    const [row] = yield q("SELECT record FROM chat_agent_faq WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && JSON.parse(String(row.record)) as StoredFaq;
+  },
+  *putFaq(entry) {
+    yield q(`INSERT INTO chat_agent_faq (workspace_id, id, conversation_id, thread_id, state, record, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, record = excluded.record`, entry.workspace, entry.id, entry.conversation, entry.thread, entry.state, JSON.stringify(entry), entry.at);
+  },
+  *removeFaq(workspace, id) {
+    yield q("DELETE FROM chat_agent_faq WHERE workspace_id = ? AND id = ?", workspace, id);
+  },
+  *feedback(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT * FROM chat_agent_feedback WHERE workspace_id = ? AND message_id IN (${list(messages)}) ORDER BY at, user_id`, workspace, ...messages)).map((row) => ({
+      workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
+      verdict: row.verdict as AnswerFeedback["verdict"], at: Number(row.at),
+    }));
+  },
+  *putFeedback(entry) {
+    yield q(`INSERT INTO chat_agent_feedback (workspace_id, message_id, user_id, conversation_id, verdict, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, message_id, user_id) DO UPDATE SET verdict = excluded.verdict, at = excluded.at`, entry.workspace, entry.message, entry.user, entry.conversation, entry.verdict, entry.at);
+  },
   *spaceAgent(workspace, conversation) {
     const [row] = yield q("SELECT * FROM chat_space_agents WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
     return row && spaceAgentRow(row);

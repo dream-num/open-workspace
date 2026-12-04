@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import { project, systemContext } from "./projection.ts";
 import type { ProviderMessage } from "./provider.ts";
-import type { ChatRepository, StoredConversation, StoredMember, StoredMessage, StoredSpaceAgent } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredFaq, StoredMember, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 
 /*
  * What every store of Chat's does, run against each: memory here (memory.test.ts), SQLite and PostgreSQL in
@@ -55,6 +55,33 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     // Two spaces without an appointment are two rows: the appointment's index holds only those in force.
     await store.putSpaceAgent({ ...ended, conversation: "c3" });
     assert.equal((await store.spaceAgents("default", ["c1", "c3"])).length, 2);
+  });
+
+  test(`${name}: a resolved thread, a space's frequent questions and what members said of an answer are kept`, async () => {
+    const store = await make();
+    await store.putResolution({ workspace: "default", conversation: "c1", thread: "t1", by: "ada", at: 5 });
+    await store.putResolution({ workspace: "default", conversation: "c1", thread: "t1", by: "grace", at: 7 });
+    assert.deepEqual(await store.resolution("default", "t1"), { workspace: "default", conversation: "c1", thread: "t1", by: "grace", at: 7 });
+    assert.equal(await store.resolution("other", "t1"), undefined);
+    const faq = (id: string, at: number, change: Partial<StoredFaq> = {}): StoredFaq => ({
+      workspace: "default", conversation: "c1", id, state: "proposed", thread: "t1", question: "Refund window?", answer: "30 days.", by: "agent-ada", at, changedAt: at, version: 1, ...change,
+    });
+    await store.putFaq(faq("q2", 20));
+    await store.putFaq(faq("q1", 10, { conversation: "c1" }));
+    await store.putFaq(faq("q3", 30, { conversation: "c2" }));
+    await store.putFaq(faq("q2", 20, { state: "accepted", answer: "Thirty days.", changedBy: "ada", version: 2 }));
+    assert.deepEqual((await store.faqs("default", "c1")).map((entry) => [entry.id, entry.state, entry.answer]), [["q1", "proposed", "30 days."], ["q2", "accepted", "Thirty days."]]);
+    assert.deepEqual(await store.faq("default", "q2"), faq("q2", 20, { state: "accepted", answer: "Thirty days.", changedBy: "ada", version: 2 }));
+    await store.removeFaq("default", "q1");
+    assert.deepEqual((await store.faqs("default", "c1")).map((entry) => entry.id), ["q2"]);
+    assert.deepEqual(await store.faqs("other", "c1"), []);
+    await store.putFeedback({ workspace: "default", conversation: "c1", message: "m1", user: "bob", verdict: "helpful", at: 1 });
+    await store.putFeedback({ workspace: "default", conversation: "c1", message: "m1", user: "mei", verdict: "wrong", at: 2 });
+    await store.putFeedback({ workspace: "default", conversation: "c1", message: "m1", user: "bob", verdict: "wrong", at: 3 });
+    await store.putFeedback({ workspace: "default", conversation: "c1", message: "m2", user: "ada", verdict: "corrected", at: 4 });
+    assert.deepEqual((await store.feedback("default", ["m1", "m2"])).map((entry) => [entry.message, entry.user, entry.verdict]), [["m1", "mei", "wrong"], ["m1", "bob", "wrong"], ["m2", "ada", "corrected"]]);
+    assert.deepEqual(await store.feedback("default", []), []);
+    assert.deepEqual(await store.feedback("other", ["m1"]), []);
   });
 
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {

@@ -110,6 +110,19 @@ Needs: App grants, W9 for user delegation and task identity, W14 for tasks, and 
 
 Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run and returns its status to the original thread. Replay, bot output and copied mention text create no additional tasks. A requester without file access cannot send its contents to the agent. Revocation before a retry prevents the agent from reading the file again. A result that the thread's audience cannot read stays in the authorized task view.
 
+## CA1: A space's agent
+
+Needs: M1, WA1, WA5 and AX1's port. Built against stand-ins of the keeper of appointments and of the agent's run (`server/space-agent.testing.ts`), which the identity module and Copilot replace.
+
+- [x] The storage: the space's agent and the agent's unprompted messages on both databases (migrations 336 and 337), held to one contract with the memory store
+- [x] `chat.agent.appoint`, `.get`, `.update`, `.mode.set` and `.stop` with their events; who may, the refusals with their reasons, the organization's three switches
+- [x] The notices, the agent on the conversation's view, a source's name for each reader and its count for managers
+- [x] The wake by a mention through `SPACE_AGENT_RUNS`, the agent's own labeled post, the ends by Chat's events and by the keeper's
+- [ ] The page: the header and the member list with the agent, the "AI" mark, whose it is and the mode; "Agent for this space" in the space's settings; "About this agent"; the notices in the timeline
+- [ ] The scenarios in the browser, on a computer and at a phone's width
+
+Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts` and, over HTTP and MCP on both databases, `apps/api/src/chat-space-agent.test.ts`. HAT-72's last observation, the third question answered after the wait, is the managed wake of CA2.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

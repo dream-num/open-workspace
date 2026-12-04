@@ -78,7 +78,7 @@ interface Heard { packet: RtpPacket; level?: number; voiced: boolean; pcm?: Uint
 interface Track {
   trackId: string; number: number; participant: string; format: VoiceFormat; state: CallVoiceTrack["state"]; reason?: string;
   port: number; socket?: Socket;
-  started?: { payloadType: number; levelId?: number; ssrc?: number; srtp?: SrtpContext };
+  started?: { payloadType: number; ssrc: number; levelId?: number; srtp?: SrtpContext };
   source?: string;
   extender: ReturnType<typeof sequenceExtender>; buffer: ReturnType<typeof reorderBuffer<RtpPacket>>; decoder?: VoiceDecoder;
   firstTimestamp?: number; frames: number; withoutLevel: number; undecoded: number;
@@ -249,9 +249,11 @@ export function createCallVoice(options: CallVoiceOptions) {
     if (!started || !live(track) || isRtcp(datagram)) return;
     // The first sender whose packet is taken is the exit; what comes from elsewhere afterwards is not it.
     if (track.source !== undefined && track.source !== from) return;
+    // The source number is in the clear, also under SRTP: another source's packet is not even opened.
+    if (datagram.byteLength < 12 || datagram.readUInt32BE(8) !== started.ssrc) return;
     const opened = started.srtp ? started.srtp.unprotect(datagram) : datagram;
     const packet = opened && readRtp(opened);
-    if (!packet || packet.payloadType !== started.payloadType || (started.ssrc !== undefined && packet.ssrc !== started.ssrc) || !packet.payload.byteLength) return;
+    if (!packet || packet.payloadType !== started.payloadType || packet.ssrc !== started.ssrc || !packet.payload.byteLength) return;
     // No Opus packet is this long: one that is would not fit a frame of the stream.
     if (packet.payload.byteLength > CALL_VOICE_RPC.frameBytes) return;
     const sequence = track.extender.of(packet.sequence);
@@ -406,6 +408,8 @@ export function createCallVoice(options: CallVoiceOptions) {
       const levelId = typeof extension?.id === "number" && Number.isInteger(extension.id) && extension.id >= 1 && extension.id <= 255 ? extension.id : undefined;
       const encoding = Array.isArray(parameters.encodings) && parameters.encodings.length ? recordOf(parameters.encodings[0], "An encoding") : undefined;
       const ssrc = typeof encoding?.ssrc === "number" && Number.isInteger(encoding.ssrc) && encoding.ssrc >= 0 && encoding.ssrc <= 0xffffffff ? encoding.ssrc : undefined;
+      // A port is used again by later tracks: the source number is what keeps a track to its own exit's packets.
+      if (ssrc === undefined) throw invalid("What the exit sends names its source number (encodings[0].ssrc).");
       let srtp: SrtpContext | undefined;
       if (request.srtp !== undefined) {
         const given = recordOf(request.srtp, "srtp");
@@ -414,7 +418,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       } else if (!loopbackAddress(options.receiveIp)) {
         throw invalid("A track that reaches this service from another host is sent with SRTP only.");
       }
-      track.started = { payloadType, ...(levelId === undefined ? {} : { levelId }), ...(ssrc === undefined ? {} : { ssrc }), ...(srtp ? { srtp } : {}) };
+      track.started = { payloadType, ssrc, ...(levelId === undefined ? {} : { levelId }), ...(srtp ? { srtp } : {}) };
       if (track.format === "pcm16") track.decoder ??= options.codec!.decoder();
       if (track.state === "allocated") track.state = "ready";
       return { ready: true as const };

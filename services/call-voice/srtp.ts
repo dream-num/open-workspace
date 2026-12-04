@@ -85,13 +85,10 @@ export function srtpContext(parameters: MediaSrtpParameters): SrtpContext {
       if (header === undefined || packet.byteLength < header + suite.tag) return undefined;
       const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
       const sequence = view.getUint16(2), ssrc = view.getUint32(8);
-      let source = sources.get(ssrc);
-      if (!source) {
-        // A stranger's packets must not grow this without bound; an exit has one source.
-        if (sources.size >= 4) return undefined;
-        source = { extender: sequenceExtender(), highest: -1, seen: new Set() };
-        sources.set(ssrc, source);
-      }
+      // A source is remembered only once one of its packets authenticated: forged packets under new source numbers
+      // take no place, so they cannot crowd out the sender that holds the key.
+      const known = sources.get(ssrc);
+      const source = known ?? { extender: sequenceExtender(), highest: -1, seen: new Set<number>() };
       const index = source.extender.of(sequence);
       if (index < 0 || index <= source.highest - REPLAY_WINDOW || source.seen.has(index)) return undefined;
       const body = packet.subarray(header, packet.byteLength - suite.tag), tag = packet.subarray(packet.byteLength - suite.tag);
@@ -107,6 +104,11 @@ export function srtpContext(parameters: MediaSrtpParameters): SrtpContext {
         plain = aesCtr(key, counter(ssrc, index), body);
       }
       // Only a packet that authenticated moves the window: a forged number cannot shut the real sender out.
+      if (!known) {
+        // Authenticated, so it holds the key; still, a sender that changes its source number endlessly is bounded.
+        if (sources.size >= 4) return undefined;
+        sources.set(ssrc, source);
+      }
       source.extender.seen(index);
       source.seen.add(index);
       if (index > source.highest) {

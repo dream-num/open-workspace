@@ -59,3 +59,14 @@ test("a key of the wrong length is refused before anything is opened with it", (
   assert.throws(() => srtpContext({ cryptoSuite: "AEAD_AES_256_GCM", keyBase64: randomBytes(30).toString("base64") }), SrtpKeyError);
   assert.throws(() => srtpContext({ cryptoSuite: "none" as never, keyBase64: "" }), SrtpKeyError);
 });
+
+test("packets under new source numbers that do not authenticate take no place: the sender with the key is still heard after many forgeries", () => {
+  const keyBase64 = randomBytes(30).toString("base64");
+  const parameters = { cryptoSuite: "AES_CM_128_HMAC_SHA1_80" as const, keyBase64 };
+  const sender = srtpContext(parameters), receiver = srtpContext(parameters), forger = srtpContext({ ...parameters, keyBase64: randomBytes(30).toString("base64") });
+  for (let ssrc = 1; ssrc <= 64; ssrc++) {
+    assert.equal(receiver.unprotect(forger.protect(writeRtp({ payloadType: 111, sequence: 1, timestamp: 0, ssrc, payload: randomBytes(3) }))), undefined);
+  }
+  const real = writeRtp({ payloadType: 111, sequence: 7, timestamp: 0, ssrc: 0xabcdef, payload: randomBytes(3) });
+  assert.deepEqual(Buffer.from(receiver.unprotect(sender.protect(real))!), Buffer.from(real), "the real sender is heard");
+});

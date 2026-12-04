@@ -7,7 +7,7 @@ import type { VoiceCodec } from "./codec.ts";
 import { pcmLevel } from "./rtp.ts";
 import { createCallVoice, type CallVoiceOptions } from "./registry.ts";
 import { serveCallVoice } from "./server.ts";
-import { RpcRefused, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
+import { EXIT_SSRC, RpcRefused, loudPacket, silentPacket, standInCodec, standInExit, standInWorkspace } from "./testing.ts";
 
 /*
  * The service with a stand-in for each side of it (HAT-29 to HAT-32 on the service's side): the workspace as a
@@ -262,7 +262,8 @@ test("off its own host a track comes with SRTP only: what does not open with the
   const srtp = { cryptoSuite: "AEAD_AES_256_GCM" as const, keyBase64: randomBytes(44).toString("base64") };
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp: { cryptoSuite: "AEAD_AES_256_GCM", keyBase64: randomBytes(30).toString("base64") } }), refused("invalid_request"));
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp: { cryptoSuite: "NULL" as never, keyBase64: "" } }), refused("invalid_request"));
-  await workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp });
+  await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters, srtp }), refused("invalid_request"), "what an exit sends names its source number");
+  await workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters: { ...rtpParameters, encodings: [{ ssrc: EXIT_SSRC }] }, srtp });
   const stream = await workspace.stream("s1", 1);
   const target = { ip: "127.0.0.1", port: added.target.port };
   const clear = standInExit(target), other = standInExit(target, { srtp: { ...srtp, keyBase64: randomBytes(44).toString("base64") } }), exit = standInExit(target, { srtp });

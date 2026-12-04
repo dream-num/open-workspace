@@ -287,6 +287,14 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
+    async groupNames(workspace, groupIds) {
+      const names = new Map<string, string>();
+      for (const id of new Set(groupIds)) {
+        const group = await repository.group(workspace, id);
+        if (group && group.workspace === workspace) names.set(id, group.name);
+      }
+      return names;
+    },
     async people(workspace, userIds) {
       if (!userIds.length) return [];
       return (await repository.members(workspace, userIds))

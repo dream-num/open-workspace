@@ -47,12 +47,16 @@ const phrases = {
     unknown: "I don't know the answer from this space's sources.",
     handover: (who: string, topic: string) => `I don't know the answer from this space's sources. ${who} can help with ${topic}.`,
     faq: (answer: string, link: string) => `${answer}\n\nFrom this space's frequent questions: ${link}`,
+    duplicate: (link: string) => `This was asked and discussed earlier: ${link}`,
+    offTopic: (spaceName: string, link: string) => `This question may fit better in ${spaceName}: ${link}`,
   },
   zh: {
     cannot: "我无法在这里回答：能回答这个问题的资料并非本聊天室所有人都能读取。",
     unknown: "本聊天室的资料中没有这个问题的答案。",
     handover: (who: string, topic: string) => `本聊天室的资料中没有这个问题的答案。${who} 可以帮忙解答关于“${topic}”的问题。`,
     faq: (answer: string, link: string) => `${answer}\n\n来自本聊天室的常见问题：${link}`,
+    duplicate: (link: string) => `这个问题之前已经讨论过：${link}`,
+    offTopic: (spaceName: string, link: string) => `这个问题可能更适合发到「${spaceName}」：${link}`,
   },
 };
 const phrasesFor = (context: ExecutionContext) => context.localization?.uiLocale?.toLowerCase().startsWith("zh") ? phrases.zh : phrases.en;
@@ -119,7 +123,8 @@ const messageRef = (workspace: string, id: string): ResourceRef => ({ workspace,
  */
 export const ANSWER_PREFIX = "agent-answer-";
 const REPLY_PREFIX = "agent-reply-";
-const replyId = (asked: string, kind: string) => (kind === "answer" || kind === "faq" ? ANSWER_PREFIX : REPLY_PREFIX) + createHash("sha256").update(asked).digest("hex").slice(0, 40);
+const ROUTE_PREFIX = "agent-route-";
+const replyId = (asked: string, kind: string) => (kind === "answer" || kind === "faq" ? ANSWER_PREFIX : kind === "offTopic" ? ROUTE_PREFIX : REPLY_PREFIX) + createHash("sha256").update(asked).digest("hex").slice(0, 40);
 export const isAgentAnswer = (message: Pick<StoredMessage, "id" | "app">) => Boolean(message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(ANSWER_PREFIX));
 
 const appointedAgent = (record: StoredSpaceAgent | undefined): record is StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">> =>
@@ -217,13 +222,14 @@ export function spaceAnswers(deps: AnswerDeps) {
     // Who is in the space, read once for this answer; every source it weighs is checked against it (AGH-010, AGH-011).
     const everyone = await readingOf(workspace, conversation);
     const admitted = new Map<string, ResourceRef>();
-    async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = []) {
+    async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = [], extraCheck?: () => Promise<void>) {
       const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: replyId(stored.id, kind) }, under!, async () => {
         // Checked again right before the answer is posted, against who is in the space now (AGH-011): what it cites
         // and every source that was let through to the model.
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
         if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
         if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
+        await extraCheck?.();
       }, true);
       run.posted = true;
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
@@ -261,6 +267,39 @@ export function spaceAnswers(deps: AnswerDeps) {
       }
     }
 
+    // 1b. Duplicate question asked earlier in this space (AGH-223, HAT-81): strictly AX2 audience-safe so an earlier
+    // thread outside any current member's visible history (CHAT-004) is never linked or revealed.
+    if (question && record.duties.includes("housekeeping")) {
+      const askedWords = meaningfulWords(question);
+      if (askedWords.size >= 2) {
+        const earlierRoots = (await repository.timeline(workspace, id, { thread: "", from: 0, before: stored.position, limit: 100, order: "desc" }))
+          .filter((entry) => !entry.removedAt && !entry.notice && !entry.app && entry.id !== thread);
+        if (earlierRoots.length) {
+          const stats = new Map((await repository.threads(workspace, id, earlierRoots.map((entry) => entry.id), 0)).map((entry) => [entry.root, entry]));
+          const candidates = earlierRoots.filter((entry) => (stats.get(entry.id)?.replies ?? 0) > 0);
+          if (candidates.length) {
+            const readableFlags = await everyone(candidates.map((entry) => messageRef(workspace, entry.id)));
+            for (let index = 0; index < candidates.length; index++) {
+              if (!readableFlags[index]) continue;
+              const candidate = candidates[index];
+              const candidateReplies = await repository.timeline(workspace, id, { thread: candidate.id, from: 0, limit: 20, order: "asc" });
+              const hasAnswer = candidateReplies.some((entry) => !entry.removedAt && !entry.notice && (!entry.app || entry.id.startsWith(ANSWER_PREFIX)));
+              if (!hasAnswer) continue;
+              const candidateView = await chat.message(reader, { conversation: id, message: candidate.id }).catch(() => undefined);
+              if (!candidateView?.text) continue;
+              const priorWords = meaningfulWords(candidateView.text);
+              if (priorWords.size < 2) continue;
+              const shared = [...askedWords].filter((word) => priorWords.has(word)).length;
+              const coverage = shared / Math.min(askedWords.size, priorWords.size);
+              if (shared >= 2 && coverage >= 0.6) {
+                return reply(words.duplicate("#" + chatRoute({ conversation: id, thread: candidate.id })), [], "duplicate", [messageRef(workspace, candidate.id)]);
+              }
+            }
+          }
+        }
+      }
+    }
+
     // 2. Knowledge, over what everyone in the space may read.
     const knowledge = deps.answers();
     const files = await spaceFiles(workspace, id, record);
@@ -286,7 +325,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       const hidden = page.passages.length ? (await everyone(page.passages.map((passage) => passage.resource))).some((readable) => !readable) : false;
       if (hidden) return reply(words.cannot, [], "cannot");
     }
-    // 4. Handed over to whom the managers name for the topic, mentioned once in the thread; it never guesses (AGH-213).
+    // 4. Handed over to whom the managers name for the topic, mentioned once in the thread; it never guesses (AGH-213, AGH-222).
     const asking = meaningfulWords(question);
     const contact = (record.contacts ?? []).find((entry) => [...meaningfulWords(entry.topic)].some((word) => asking.has(word)));
     if (contact) {
@@ -299,6 +338,59 @@ export function spaceAnswers(deps: AnswerDeps) {
         const text = words.handover(who, contact.topic);
         const start = text.indexOf(who);
         return reply(text, [], "handover", [], [{ ref: { kind: "person", id: person.id, resource: { workspace, type: CONVERSATION, id } }, start, length: who.length }]);
+      }
+    }
+
+    // 4b. Off-topic thread suggestion (AGH-223, HAT-81): suggests once per thread the space where an off-topic question
+    // belongs, checking configured related spaces first and then discoverable spaces in the organization.
+    // AX2 / guest isolation: never reveal a private space to non-members or a discoverable org space in a space with guests.
+    if (asking.size > 0 && record.duties.includes("housekeeping")) {
+      const canSuggestSpace = async (targetId: string): Promise<boolean> => {
+        const liveSource = await repository.conversation(workspace, id);
+        if (!liveSource || liveSource.deletedAt) return false;
+        const target = await repository.conversation(workspace, targetId);
+        if (!target || target.deletedAt || target.kind !== "space" || target.id === id) return false;
+        const sourceMembers = await repository.activeMemberIds(workspace, id);
+        if (!sourceMembers.length) return false;
+        const sourceRoles = await chat.rolesOf(workspace, sourceMembers);
+        const hasGuest = Boolean(liveSource.allowsGuests) || sourceMembers.some((u) => sourceRoles.get(u) === "guest");
+        if (target.discoverable && !hasGuest) return true;
+        const targetMembers = new Set(await repository.activeMemberIds(workspace, target.id));
+        return sourceMembers.every((u) => targetMembers.has(u));
+      };
+      const whole = await repository.timeline(workspace, id, { thread, from: 0, limit: 500, order: "asc" });
+      const alreadySuggested = whole.some((entry) => entry.app && entry.sender === record.agent.id && entry.id.startsWith(ROUTE_PREFIX));
+      if (!alreadySuggested) {
+        let best: { id: string; name: string; score: number } | undefined;
+        for (const route of record.relatedSpaces ?? []) {
+          const target = await repository.conversation(workspace, route.conversation);
+          if (!target || target.deletedAt || target.kind !== "space" || target.id === id) continue;
+          if (!await canSuggestSpace(target.id)) continue;
+          const targetWords = meaningfulWords(`${route.topic} ${target.name} ${target.description ?? ""}`);
+          const score = [...targetWords].filter((word) => asking.has(word)).length;
+          if (score > 0 && (!best || score > best.score)) best = { id: target.id, name: target.name, score };
+        }
+        if (!best) {
+          for (const target of await repository.discoverable(workspace)) {
+            if (target.id === id || target.deletedAt) continue;
+            if (!await canSuggestSpace(target.id)) continue;
+            const nameWords = meaningfulWords(target.name);
+            const descWords = meaningfulWords(`${target.name} ${target.description ?? ""}`);
+            const nameHits = [...nameWords].filter((word) => asking.has(word)).length;
+            const totalHits = [...descWords].filter((word) => asking.has(word)).length;
+            if ((nameHits >= 1 && totalHits >= 1) || totalHits >= 2) {
+              if (!best || totalHits > best.score) best = { id: target.id, name: target.name, score: totalHits };
+            }
+          }
+        }
+        if (best) {
+          const chosenId = best.id;
+          return reply(words.offTopic(best.name, "#" + conversationRoute(chosenId)), [], "offTopic", [], [], async () => {
+            if (!await canSuggestSpace(chosenId)) {
+              throw new WorkspaceError("forbidden", "Someone in the space can no longer see the suggested space. Nothing is posted.");
+            }
+          });
+        }
       }
     }
     return reply(words.unknown, [], "unknown");
@@ -467,7 +559,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Mentioned on a commitment, where the agent tracks to-dos, it proposes a pending to-do. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal", "meeting_proposal"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal", "meeting_proposal", "duplicate", "offTopic"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

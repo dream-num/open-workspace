@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { toolName } from "@open-workspace/core/capability";
+import { SPACE_ROLE_ACTS } from "@open-workspace/core/space-agent";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { homeserver, MATRIX_KEY, spaceAgentFixture } from "./chat-space-agent.testing.ts";
 import { installed } from "./server.ts";
@@ -90,7 +91,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const appointed = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation, duties: ["answering"], sources: [{ type: "drive.folder", id: file.id }], tone: "Plain" }, ada);
       assert.deepEqual([appointed.agent.agent, appointed.agent.mode, appointed.agent.duties, appointed.agent.tone, appointed.agent.appointedBy],
         [{ kind: "personal", id: mochi, name: `Mochi${channel}`, person: id("ada") }, "mentioned", ["answering"], "Plain", id("ada")]);
-      assert.deepEqual([appointed.delegation.place, appointed.delegation.role, appointed.delegation.free], [{ type: "chat.conversation", id: conversation }, "spaceAgent", ["chat.message.send", "chat.agent.answer", "chat.agent.digest", "chat.agent.conclude", "chat.agent.todos.propose", "chat.agent.todos.remind", "chat.agent.todos.weekly"]]);
+      assert.deepEqual([appointed.delegation.place, appointed.delegation.role, appointed.delegation.free], [{ type: "chat.conversation", id: conversation }, "spaceAgent", SPACE_ROLE_ACTS.filter((act) => act.starts === "free").map((act) => act.capability)]);
       assert.equal(appointed.delegation.expiresAt! - appointed.delegation.startsAt, 90 * 86_400_000);
       assert.ok(appointed.delegation.never.includes("chat.agent.mode.set") && appointed.delegation.never.includes("chat.member.remove"));
       // Its header and member list: every member reads the agent, whose it is and its mode, a guest included.

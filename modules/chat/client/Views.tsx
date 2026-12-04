@@ -114,6 +114,7 @@ export function MentionsList({ conversations, me }: { conversations: Conversatio
 export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
   const t = useT();
   const [spaces, setSpaces] = useState<Awaited<ReturnType<typeof chatApi.browse>>>();
+  const [requested, setRequested] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState("");
   useEffect(() => { void chatApi.browse().then(setSpaces, (failure) => { setSpaces([]); setError(errorText(failure)); }); }, []);
   return <section className="ch-panel ch-list" aria-label={t("chat.browseSpaces")}>
@@ -124,6 +125,8 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
         <span className="ch-avatar space" aria-hidden>{space.name[0]?.toUpperCase()}</span>
         <span className="ch-row-text"><span className="ch-row-name">{space.name}</span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
         {space.joined ? <a className="text-button" href={`#${chatRoute({ conversation: space.id })}`}>{t("chat.open")}</a>
+          : space.joinApproval ? (requested.has(space.id) ? <span className="ch-chip" role="status">{t("chat.joinRequested")}</span>
+            : <button type="button" className="text-button" onClick={() => void chatApi.requestJoin(space.id).then((res) => res.admitted ? onJoined(space.id) : setRequested((prev) => new Set([...prev, space.id])), (failure) => setError(errorText(failure)))}>{t("chat.requestToJoin")}</button>)
           : <button type="button" className="text-button" onClick={() => void chatApi.join(space.id).then(() => onJoined(space.id), (failure) => setError(errorText(failure)))}>{t("chat.join")}</button>}
       </li>)}</ul>}
   </section>;

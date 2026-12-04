@@ -9,8 +9,6 @@ import type { Caption, SignalingLive } from "@open-workspace/core/call-agent";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { delegationsStandIn } from "@open-workspace/meet-server/fixture";
-import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -52,26 +50,24 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", options:
   const secret = randomBytes(32).toString("hex"), voiceSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44001 }, webRtcServer: true });
   const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
-  const delegations = delegationsStandIn();
   let accounts!: AgentAccounts, registry!: CapabilityRegistry;
-  const fixture: ServerModule = {
-    manifest: { id: "hearingfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS, CAPABILITIES], provides: [AGENT_DELEGATIONS] },
+  const probe: ServerModule = {
+    manifest: { id: "hearingprobe", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS, CAPABILITIES] },
     start(_ctx, services) {
       accounts = services.get(AGENT_ACCOUNTS);
       registry = services.get(CAPABILITIES);
-      services.provide(AGENT_DELEGATIONS, delegations.port);
       return {};
     },
   };
   const app = await accountsServer(t, {
     WORKSPACE_TESTING: "1",
     WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-agent-hearing-tests",
-    WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,recording,models,transcription,minutes,hearingfixture",
+    WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,recording,models,transcription,minutes,hearingprobe",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
     WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret,
     ...(options.voice !== false && { WORKSPACE_RTC_CALL_VOICE_URL: voice.url, WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret }),
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
-  }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  }, [...installed, probe]).finally(() => { if (pg) t.after(() => pg.stop()); });
   await app.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = app.server.app.server.address() as AddressInfo;
 
@@ -330,12 +326,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const call = ada.call;
 
     await ws.http("meet.agent.appoint", { call, notes: true }, "ada");
-    // Only the host turns hearing on/off; co-host and agent callers are refused (AGH-110, AGH-013).
+    // Only the host in person turns hearing on/off; co-host, agent callers and OAuth apps are refused (AGH-110, AGH-013, AGH-026).
     await ws.refused("meet.listening.set", { call, on: true }, "bob", 403, /host/);
     await assert.rejects(
       ws.registry().execute("meet.listening.set", { call, on: true }, ws.acting("ada", ws.mochi)),
       (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden",
     );
+    const helper = await ws.app.app("Helper", ws.who.ada, "read write");
+    const appListen = await ws.app.capability("meet.listening.set", { call, on: true }, helper.headers);
+    assert.equal(appListen.status, 403, `OAuth app must be refused meet.listening.set: ${JSON.stringify(appListen.body)}`);
+    assert.match(JSON.stringify(appListen.body), /in person/);
 
     // Organization disables agent hearing: refused until re-enabled.
     await ws.http("admin.setting.change", { key: "meet.agentHearing", value: false, expectedVersion: 0 }, "ada");

@@ -141,13 +141,14 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   }, [call, endpointId, kind, id, phone]);
   // Captions this person reads for themselves (MA2), plus live listening and agent state notices.
   const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined, setProblem);
+  const captionsLive = captions.live;
   const onLive = useCallback((messages: CallLiveMessage[]) => {
-    captions.live(messages);
+    captionsLive(messages);
     for (const message of messages) {
       if (message.type === "listening") setLiveListening(message.listening);
       else if (message.type === "agent.state") setLiveAgentStates((prev) => ({ ...prev, [message.participant]: message.state }));
     }
-  }, [captions]);
+  }, [captionsLive]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive);
   const currentListening = liveListening ?? snapshot?.call.listening ?? [];
   const listeningKey = JSON.stringify(currentListening);

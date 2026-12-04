@@ -202,7 +202,7 @@ test("every participant sees when the agent listens and takes notes, before join
     await member.getByRole("button", { name: "Enter workspace" }).click();
     await expect(member.getByRole("button", { name: /^Account: Grace Hopper/ })).toBeVisible({ timeout: 30_000 });
 
-    const agent = await call<{ label: string }>(host, server.origin, "meetagentfixture.agent.open", { name: "Mochi" });
+    const agent = await openAgent(host, server.origin, "Mochi");
     const { meeting } = await call<{ meeting: { id: string; code: string; link: string } }>(host, server.origin, "meet.meeting.create", { title: "Hearing notice drill", access: "open" });
     const link = new URL(meeting.link, server.origin).href;
 

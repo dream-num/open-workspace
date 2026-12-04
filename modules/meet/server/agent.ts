@@ -312,7 +312,8 @@ export function meetAgent(options: MeetAgentOptions) {
       const agents = options.agents();
       const there = await agents?.get(context.workspace, input.call, delegation.id);
       if (agents && there && call.listening?.some((entry) => entry.participant === there.participant.id)) {
-        await agents.listening(context, input.call, delegation.id, true, input.notes);
+        const policy = await options.policy(context.workspace);
+        await agents.listening(context, input.call, delegation.id, true, input.notes, { allowGuests: policy.hearingWithGuests !== false });
         await publish(context, "meet.listening.changed", input.call, { on: true, participant: there.participant.id, by: context.actor.id, notes: input.notes });
       }
     }
@@ -322,7 +323,7 @@ export function meetAgent(options: MeetAgentOptions) {
 
   /** Turns the hosting agent's hearing of the room on or off (AGH-110, AGH-111). */
   async function listen(context: ExecutionContext, callId: string, on: boolean): Promise<{ listening: ListeningState[] }> {
-    if (namesAgent(context)) throw refused("agent");
+    inPerson(context);
     const { meeting, call } = await place(context, { call: callId });
     if (!meeting) throw refused("not_meeting");
     if (meeting.host !== context.actor.id) throw new WorkspaceError("forbidden", "Only the meeting's host turns room hearing on or off.");

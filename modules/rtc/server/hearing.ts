@@ -304,7 +304,7 @@ export function createHearing({ repository, exits, configuration, captions, part
         }
       },
       async caption(caption: Caption) {
-        currentKept = await keptSource(repository, workspace, call).catch(() => currentKept);
+        currentKept = await keptSource(repository, workspace, call).catch(() => undefined);
         await captions.publish(workspace, call, fence, caption);
       },
       kept: () => currentKept,

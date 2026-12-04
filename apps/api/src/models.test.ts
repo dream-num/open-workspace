@@ -101,11 +101,11 @@ test("one connection is added and tested, five defaults are chosen and proposed,
   assert.deepEqual([connection.keySet, connection.models, "keyRef" in connection], [true, 0, false]);
 
   const tested = (await capability("models.connection.test", { id: connection.id })).body;
-  assert.deepEqual([tested.ok, tested.models, tested.connection.health.ok], [true, 5, true]);
+  assert.deepEqual([tested.ok, tested.models, tested.connection.health.ok], [true, 6, true]);
   const models = (await capability("models.model.list")).body as { model: string; capabilities: string[] }[];
   assert.deepEqual(Object.fromEntries(models.map((model) => [model.model, model.capabilities])), {
     "gpt-4.1": ["chat", "tools", "structured-output", "images-in"], "gpt-4.1-mini": ["chat", "tools", "structured-output", "images-in"],
-    "text-embedding-3-small": ["embedding"], "tts-1": ["speech"], "whisper-1": ["transcription"],
+    "gpt-image-1": ["image"], "text-embedding-3-small": ["embedding"], "tts-1": ["speech"], "whisper-1": ["transcription"],
   });
   // An administrator corrects the catalog: the mini model reads no images here, and the next test keeps that.
   await capability("models.model.update", { connection: connection.id, model: "gpt-4.1-mini", capabilities: ["chat", "tools", "structured-output"], price: { input: 0.4, output: 1.6 } });
@@ -120,15 +120,15 @@ test("one connection is added and tested, five defaults are chosen and proposed,
     assert.equal(set.status, 200, `${kind}: ${JSON.stringify(set.body)}`);
   }
   const listed = (await capability("models.use.list")).body as { defaults: { kind: string; model?: { model: string } }[]; uses: { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[] };
-  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1", "translation -"]);
+  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1", "translation -", "image -"]);
   // A default is a proposal (decision 0054): no use is served, and none takes a model, until its feature is turned on.
   assert.deepEqual(listed.uses.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
     // The models module's own use comes first: the fast model that tidies what was said, where an organization turns that on (V5).
-    ["models.voiceTidy not_enabled  0", "modelsfixture.document not_enabled  0", "modelsfixture.index not_enabled  0", "modelsfixture.summary not_enabled  0", "modelsfixture.voice not_enabled  0"]);
+    ["models.voiceTidy not_enabled  0", "modelsfixture.document not_enabled  0", "modelsfixture.index not_enabled  0", "modelsfixture.picture not_enabled  0", "modelsfixture.summary not_enabled  0", "modelsfixture.voice not_enabled  0"]);
   for (const feature of ["modelsfixture.summaries", "modelsfixture.indexing"]) assert.equal((await capability("models.feature.enable", { feature, expectedVersion: 0 })).status, 200);
   const served = (await capability("models.use.list")).body.uses as { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[];
   assert.deepEqual(served.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
-    ["models.voiceTidy not_enabled  0", "modelsfixture.document not_enabled  0", "modelsfixture.index ready text-embedding-3-small 1", "modelsfixture.summary ready gpt-4.1 1", "modelsfixture.voice not_enabled  0"]);
+    ["models.voiceTidy not_enabled  0", "modelsfixture.document not_enabled  0", "modelsfixture.index ready text-embedding-3-small 1", "modelsfixture.picture not_enabled  0", "modelsfixture.summary ready gpt-4.1 1", "modelsfixture.voice not_enabled  0"]);
 
   // Neither use was assigned: both work through the model their kind's default proposed, confirmed.
   const summary = await capability("modelsfixture.text.summarize", { text: "The team agreed to ship on Friday." });

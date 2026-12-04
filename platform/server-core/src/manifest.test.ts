@@ -62,7 +62,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
   assert.deepEqual(manifestProblems([
     module({
       id: "minutes",
-      models: [use("minutes.summary"), use("minutes.summary"), use("chat.summary"), use("minutes"), use("minutes.draw", { kind: "image" }),
+      models: [use("minutes.summary"), use("minutes.summary"), use("chat.summary"), use("minutes"), use("minutes.film", { kind: "video" }),
         use("minutes.read", { needs: ["telepathy"] }), use("minutes.blank", { label: " " }), use("minutes.embedding", { kind: "embedding", privateConnectionSetting: "other.private" }),
         use("minutes.leak", { sends: ["documents", "secrets"] })],
     }),
@@ -70,13 +70,13 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes declares the use minutes.summary twice.",
     "minutes declares the use of a model chat.summary, which does not start with its id.",
     "minutes declares the use of a model minutes, which is not <module>.<name>.",
-    "minutes: the use minutes.draw is of the kind image, which is not one of chat, fast, vision, embedding, speech, transcription, translation.",
+    "minutes: the use minutes.film is of the kind video, which is not one of chat, fast, vision, embedding, speech, transcription, translation, image.",
     "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
     "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding or chat use.",
     "minutes: the use minutes.leak sends secrets, which is not one of messages, documents, recordings, typed, files.",
     "minutes: the use minutes.summary belongs to none of its AI features.",
-    "minutes: the use minutes.draw belongs to none of its AI features.",
+    "minutes: the use minutes.film belongs to none of its AI features.",
     "minutes: the use minutes.read belongs to none of its AI features.",
     "minutes: the use minutes.blank belongs to none of its AI features.",
     "minutes: the use minutes.embedding belongs to none of its AI features.",
@@ -144,7 +144,7 @@ test("a module's set-up steps carry its name, say what they decide, name their c
     "models declares the set-up step models.Bad.step, which is not <module>.<name>.",
     "models: the set-up step models.speech says what it decides in its title and its description.",
     "models: the set-up step models.speech names the capabilities that do it.",
-    "models: the set-up step models.speech is shown for uses of the kind hearing, which is not one of chat, fast, vision, embedding, speech, transcription, translation.",
+    "models: the set-up step models.speech is shown for uses of the kind hearing, which is not one of chat, fast, vision, embedding, speech, transcription, translation, image.",
     "models: the set-up step models.main is required, so it waits for no other step.",
     "models: the set-up step models.features waits for copilot.agent, which no module declares.",
   ]);

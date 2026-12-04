@@ -632,7 +632,14 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-governance-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ch-pin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .ch-pin-row > a { flex: 1; min-width: 0; }
+.ch-agent-skill { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--ow-color-outline-variant); }
+.ch-agent-skill h3 { margin: 0; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ch-agent-skill select, .ch-agent-skill textarea {
+  width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: var(--ow-radius-6);
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface); font: inherit;
+}
 @media (max-width: 600px) {
-  .ch-governance-actions .text-button, .ch-act-rule-row select, .ch-pin-row .text-button { min-height: var(--ow-control-height-48); }
+  .ch-governance-actions .text-button, .ch-act-rule-row select, .ch-pin-row .text-button, .ch-agent-skill select { min-height: var(--ow-control-height-48); }
   .ch-act-rule-row { flex-direction: column; align-items: stretch; }
 }

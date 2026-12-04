@@ -4,6 +4,7 @@ import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/mod
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
 import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
+import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
@@ -75,6 +76,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [choice, setChoice] = useState<string>();
   const [duties, setDuties] = useState<SpaceAgentDuty[]>([]);
   const [tone, setTone] = useState("");
+  const [skillId, setSkillId] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
   const [picking, setPicking] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -95,6 +98,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     const agent = found.agent;
     setDuties(agent?.duties ?? []);
     setTone(agent?.tone ?? "");
+    setSkillId(agent?.skillId ?? "");
+    setInstructions(agent?.instructions ?? "");
     setSources(agent?.sources ?? []);
     setContacts(agent?.contacts ?? []);
     setRules(agent?.rules ?? []);
@@ -117,7 +122,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const manages = may.allowed;
   const actRulesList: SpaceAgentActRule[] = Object.entries(actChanges).map(([capability, ruling]) => ({ capability, ruling }));
   const settings = {
-    duties, tone, sources: sources.map(({ type, id }) => ({ type, id })),
+    duties, tone, skill: skillId, instructions, sources: sources.map(({ type, id }) => ({ type, id })),
     contacts: contacts.filter((entry) => entry.topic.trim() && entry.person),
     rules: rules.map((r) => r.trim()).filter(Boolean),
     welcome: { ...(welcomeIntro.trim() ? { intro: welcomeIntro.trim() } : {}), ...(welcomeStart.trim() ? { startHere: welcomeStart.trim() } : {}) },
@@ -234,6 +239,25 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   </section>;
   const toneField = <label className="ch-label">{t("chat.spaceAgent.tone")}
     <input value={tone} maxLength={500} disabled={!manages || busy} placeholder={t("chat.spaceAgent.tonePlaceholder")} onChange={(event) => setTone(event.target.value)}/></label>;
+  const availableSkills = read?.availableSkills ?? [];
+  const skillSection = <section className="ch-agent-skill" aria-label={t("chat.spaceAgent.skill")}>
+    <h3>{t("chat.spaceAgent.skill")}</h3>
+    {agent?.skill && <p className="ch-note">
+      <strong>{agent.skill.name}</strong> · {agent.skill.source === "organization" ? t("chat.spaceAgent.skillOrg") : t("chat.spaceAgent.skillShipped")}
+    </p>}
+    {manages && availableSkills.length > 0 && <label className="ch-label">{t("chat.spaceAgent.skillChoose")}
+      <select aria-label={t("chat.spaceAgent.skillChoose")} value={skillId} disabled={busy} onChange={(event) => setSkillId(event.target.value)}>
+        <option value="">{t("chat.spaceAgent.skillDefault")}</option>
+        {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("chat.spaceAgent.skillDefaultTag")})` : ""}</option>)}
+      </select>
+    </label>}
+    {(manages || instructions) && <label className="ch-label">{t("chat.spaceAgent.instructions")}
+      <textarea rows={2} maxLength={ROLE_INSTRUCTIONS_LIMIT} value={instructions} disabled={!manages || busy}
+        aria-label={t("chat.spaceAgent.instructions")} placeholder={t("chat.spaceAgent.instructionsPlaceholder")}
+        onChange={(event) => setInstructions(event.target.value)}/>
+    </label>}
+    <p className="ch-note">{t("chat.spaceAgent.skillSecurityNote")}</p>
+  </section>;
 
   return <Dialog title={agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")} onClose={onClose} wide className="ch-agent-dialog">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
@@ -252,6 +276,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         <span><strong>{t("chat.spaceAgent.managed")}</strong><small>{t(`chat.spaceAgent.mode.${mode ?? agent.mode}Means`)}</small></span></label>
         : <p className="ch-agent-mode"><strong>{t(`chat.spaceAgent.mode.${agent.mode}`)}</strong> · {t(`chat.spaceAgent.mode.${agent.mode}Means`)}</p>}
       {dutyList}
+      {skillSection}
       {(manages || agent.tone) && toneField}
       {(manages || rules.length > 0 || welcomeIntro || welcomeStart) && rulesSection}
       {actRulesSection}
@@ -275,6 +300,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
             onChange={() => setChoice(entry.id)}/><span>{entry.label}</span></label>)}
         </fieldset> : <p className="ch-note" role="note">{t("chat.spaceAgent.noOwn")}</p>}
         {dutyList}
+        {skillSection}
         {toneField}
         {rulesSection}
         {sourceList}

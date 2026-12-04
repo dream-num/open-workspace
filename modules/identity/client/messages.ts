@@ -618,6 +618,7 @@ export default {
   "identity.agents.from.page": "The workspace page",
   "identity.agents.fromNamed": "{from}: {name}",
   "identity.agents.taskId": "Task",
+  "identity.agents.skill": "Skill",
   "identity.agents.operationId": "Operation",
   "identity.agents.grantId": "Grant",
   "identity.agents.grantItems": "{count, plural, one {# item} other {# items}}",

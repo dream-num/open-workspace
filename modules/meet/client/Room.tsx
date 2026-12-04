@@ -20,7 +20,8 @@ import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
-import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
+import { CaptionBand, CaptionsButton, CaptionTranslationControl, useCallCaptions } from "./Captions";
+import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
 import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
@@ -48,6 +49,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [joining, setJoining] = useState(false);
   const [panel, setPanel] = useState<"people" | "chat" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
+  const [translationOpen, setTranslationOpen] = useState(false);
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -328,7 +330,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <button type="button" className="mc-sound" onClick={() => { setSilenced(false); setHeard((count) => count + 1); }}>{t("meet.call.soundOn")}</button></div>}
     {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
       <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
-    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} onBlocked={() => setSilenced(true)}/>)}
+    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} volume={captions.interpretation ? LIVE_TRANSLATION_BOUNDS.duckedRemoteVolume : 1} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
       {presenting && <PresentationStage
         key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}`}
@@ -358,7 +360,15 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
-    {captions.on && <CaptionBand captions={captions.captions} names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}/>}
+    {(captions.on || captions.interpretation) && <CaptionBand
+      captions={captions.on ? captions.captions : []}
+      names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}
+      targetLanguage={captions.language}
+      interpretation={captions.interpretation}
+      interpretationCount={captions.interpretationCount}
+      interpretationPlaying={captions.interpretationPlaying}
+      onOpenTranslation={() => setTranslationOpen(true)}
+    />}
     <footer className="mc-bar">
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
       <div className="mc-controls">
@@ -374,7 +384,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
             if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
             else setPresentDialog(true);
           }}><PresentationIcon size={22}/></button>
-        <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
+        <CaptionsButton captions={captions}/>
+        <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
@@ -420,7 +431,7 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
 }
 
 /** A track on the page: a video in its tile, or audio that is only heard. */
-function Track({ track, kind, mirror, attempt, sink, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; onBlocked?(): void }) {
+function Track({ track, kind, mirror, attempt, sink, volume, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; volume?: number; onBlocked?(): void }) {
   const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const blocked = useRef(onBlocked);
   blocked.current = onBlocked;
@@ -430,6 +441,12 @@ function Track({ track, kind, mirror, attempt, sink, onBlocked }: { track: Media
     current.srcObject = new MediaStream([track]);
     return () => { current.srcObject = null; };
   }, [track]);
+  // Duck remote speaker volume while private spoken interpretation plays (AGH-196).
+  useEffect(() => {
+    if (kind === "audio" && element.current && volume !== undefined) {
+      element.current.volume = Math.max(0, Math.min(1, volume));
+    }
+  }, [kind, volume]);
   // The speaker the person chose, where the browser lets a page choose one (RTC-010).
   useEffect(() => {
     const current = element.current as (HTMLAudioElement & { setSinkId?(id: string): Promise<void> }) | null;

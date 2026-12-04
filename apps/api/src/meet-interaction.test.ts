@@ -4,9 +4,10 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import type { SignalingLive } from "@open-workspace/core/call-agent";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { MEET_REPOSITORY, type MeetRepository } from "@open-workspace/meet-server/repository";
 import { AGENT_DELEGATIONS, HOST_ACTS, withAppointment, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -27,9 +28,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const secret = randomBytes(32).toString("hex");
     const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44100, last: 44110 }, webRtcServer: true });
     const observedEvents: EventEnvelope[] = [];
+    let meetRepo!: MeetRepository;
     const observer: ServerModule = {
-      manifest: { id: "ma7observer", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [EVENTS] },
+      manifest: { id: "ma7observer", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [EVENTS, MEET_REPOSITORY] },
       start(_ctx, services) {
+        meetRepo = services.get(MEET_REPOSITORY);
         const stop = services.get(EVENTS).listen((ev) => { observedEvents.push(ev); });
         return { close() { stop(); } };
       },
@@ -88,9 +91,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("meet.poll.create", { call: callId, question: "Hi?", options: ["Yes", "No"] }, outsider)).status, 404);
     assert.equal((await app.capability("meet.poll.create", { call: callId, question: "Hi?", options: ["Yes", "No"] }, otherWs)).status, 404);
 
-    const waitForEvent = async (what: string, match: (e: EventEnvelope) => boolean) => {
+    const waitForEvent = async (what: string, match: (e: EventEnvelope) => boolean): Promise<EventEnvelope> => {
       const end = Date.now() + 3000;
-      while (!observedEvents.some(match)) {
+      while (true) {
+        const found = observedEvents.find(match);
+        if (found) return found;
         if (Date.now() > end) assert.fail(`Event ${what} not observed; got: ${JSON.stringify(observedEvents.map((e) => e.type))}`);
         await new Promise((r) => setTimeout(r, 20));
       }
@@ -105,8 +110,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       showResults: true,
     }, ada);
     const anonPollId = anonCreated.poll.id as string;
+    const anonPollCreatedAt = anonCreated.poll.createdAt as number;
     assert.equal(anonCreated.poll.anonymous, true);
     await waitForEvent("meet.poll.opened", (e) => e.type === "meet.poll.opened" && (e.data as { poll?: string }).poll === anonPollId);
+
+    // Wait briefly so voter receipt timestamps strictly differ from poll.createdAt (proves B1a decoupling).
+    await new Promise((r) => setTimeout(r, 15));
+    const voteStartedAt = Date.now();
+    assert.ok(voteStartedAt > anonPollCreatedAt);
 
     // Participant votes once; second vote is refused (409); outsider refused (404).
     const optYes = anonCreated.poll.options[0].id as string;
@@ -115,6 +126,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await mcp("meet_poll_vote", { call: callId, poll: anonPollId, options: [optNo] }, p2);
     assert.equal((await app.capability("meet.poll.vote", { call: callId, poll: anonPollId, options: [optYes] }, p1)).status, 409, "duplicate vote refused");
     assert.equal((await app.capability("meet.poll.vote", { call: callId, poll: anonPollId, options: [optYes] }, outsider)).status, 404);
+
+    // B1a: Verify anonymous ballot rows have NO voterId/voterName AND votedAt === poll.createdAt (decoupled from vote time / meet_poll_voters.voted_at).
+    const rawAnonVotes = await meetRepo.pollVotes("default", anonPollId);
+    const rawAnonVoters = await meetRepo.pollVoters("default", anonPollId);
+    assert.equal(rawAnonVotes.length, 2);
+    assert.deepEqual([...rawAnonVoters].sort(), ["p1", "p2"]);
+    for (const ballot of rawAnonVotes) {
+      assert.equal(ballot.voterId, undefined, "anonymous ballot row must not store voterId");
+      assert.equal(ballot.voterName, undefined, "anonymous ballot row must not store voterName");
+      assert.equal(ballot.votedAt, anonPollCreatedAt, "anonymous ballot votedAt must be constant poll.createdAt");
+      assert.ok(ballot.votedAt < voteStartedAt, "anonymous ballot votedAt is decoupled from actual voting timestamp");
+    }
+
+    // B1b: Verify meet.poll.voted event for anonymous poll strips voter identity (actorid === SYSTEM_ACTOR.id).
+    const anonVotedEvent = await waitForEvent(
+      "meet.poll.voted",
+      (e) => e.type === "meet.poll.voted" && (e.data as { poll?: string }).poll === anonPollId,
+    );
+    assert.equal(anonVotedEvent.actorid, SYSTEM_ACTOR.id, "anonymous poll vote event must not leak voter actorid");
+    assert.equal(anonVotedEvent.actorkind, "system");
 
     // Host closes anonymous poll; ZERO voter identities anywhere in results!
     const anonClosed = await mcp("meet_poll_close", { call: callId, poll: anonPollId }, ada);
@@ -133,7 +164,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const q2 = (await ok("meet.question.submit", { call: callId, text: "Most popular question?" }, p2)).question;
     const q3 = (await ok("meet.question.submit", { call: callId, text: "Anonymous question?", anonymous: true }, p3)).question;
     assert.equal(q3.author, undefined, "anonymous question omits author");
-    await waitForEvent("meet.question.submitted", (e) => e.type === "meet.question.submitted" && (e.data as { question?: string }).question === q2.id);
+    const q2SubmittedEvent = await waitForEvent("meet.question.submitted", (e) => e.type === "meet.question.submitted" && (e.data as { question?: string }).question === q2.id);
+    assert.equal(q2SubmittedEvent.actorid, "p2", "named question event keeps submitter actorid");
+    // B1b: Verify anonymous question event strips submitter actorid!
+    const q3SubmittedEvent = await waitForEvent("meet.question.submitted (anonymous)", (e) => e.type === "meet.question.submitted" && (e.data as { question?: string }).question === q3.id);
+    assert.equal(q3SubmittedEvent.actorid, SYSTEM_ACTOR.id, "anonymous question event must not leak submitter actorid");
+    assert.equal(q3SubmittedEvent.actorkind, "system");
+    // Outsider & cross-workspace caller refused 404 on question list and reaction summary.
+    assert.equal((await app.capability("meet.question.list", { call: callId }, outsider)).status, 404);
+    assert.equal((await app.capability("meet.question.list", { call: callId }, otherWs)).status, 404);
+    assert.equal((await app.capability("meet.reaction.summary", { call: callId }, outsider)).status, 404);
+    assert.equal((await app.capability("meet.reaction.summary", { call: callId }, otherWs)).status, 404);
 
     // Upvote q2 twice (p1, p3) and q1 once (p4).
     await ok("meet.question.vote", { call: callId, question: q2.id, upvote: true }, p1);
@@ -198,17 +239,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(String(blockedReaction.body.message ?? blockedReaction.body.error?.message ?? ""), /off/i);
 
     // ---- HAT-55: Breakout rooms (6 people -> 3 rooms at random, 5-min timer + 30s countdown, help, broadcast, close) + Quick quiz ----
+    // Non-host p1 refused 403 on all host breakout capabilities; outsider & other-workspace refused 404 on get.
+    assert.equal((await app.capability("meet.breakout.create", { call: callId, count: 2 }, p1)).status, 403);
+    assert.equal((await app.capability("meet.breakout.get", { call: callId }, outsider)).status, 404);
+    assert.equal((await app.capability("meet.breakout.get", { call: callId }, otherWs)).status, 404);
+
     const createdBr = await mcp("meet_breakout_create", { call: callId, count: 3, shuffle: true }, ada);
     assert.equal(createdBr.breakout.rooms.length, 3);
     const totalAssigned = createdBr.breakout.rooms.reduce((sum: number, r: { participants: unknown[] }) => sum + r.participants.length, 0);
     assert.equal(totalAssigned, 6, "all 6 non-host participants randomly split across 3 rooms");
     for (const r of createdBr.breakout.rooms) assert.equal(r.participants.length, 2, "even random split: 2 per room");
+    assert.equal((await app.capability("meet.breakout.assign", { call: callId, shuffle: true }, p1)).status, 403);
+    assert.equal((await app.capability("meet.breakout.open", { call: callId }, p1)).status, 403);
 
     const openedBr = await mcp("meet_breakout_open", { call: callId, durationSeconds: 300, countdownSeconds: 30 }, ada);
     assert.equal(openedBr.breakout.state, "open");
     assert.equal(openedBr.breakout.countdownSeconds, 30);
     assert.ok(openedBr.breakout.rooms.every((r: { callId?: string }) => typeof r.callId === "string" && r.callId.length > 0));
     await waitForEvent("meet.breakout.opened", (e) => e.type === "meet.breakout.opened");
+    assert.equal((await app.capability("meet.breakout.broadcast", { call: callId, text: "Nope" }, p1)).status, 403);
+    assert.equal((await app.capability("meet.breakout.close", { call: callId }, p1)).status, 403);
 
     // Assigned participant can join their breakout RTC call; unassigned participant is denied!
     const room0 = openedBr.breakout.rooms[0] as { id: string; callId: string; participants: { id: string }[] };
@@ -243,6 +293,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Breakout room RTC call is ended cleanly!
     const room0After = await ok("rtc.call.get", { call: room0.callId }, memberInRoom0);
     assert.equal(room0After.call.state, "ended");
+
+    // B2c: Reopen closed breakout session WITHOUT durationSeconds — stale endsAt & help alerts must be cleared!
+    const reopenedBr = await ok("meet.breakout.open", { call: callId }, ada);
+    assert.equal(reopenedBr.breakout.state, "open");
+    assert.equal(reopenedBr.breakout.endsAt, undefined, "reopen without durationSeconds must clear stale endsAt");
+    assert.equal(reopenedBr.breakout.inCountdown, false);
+    assert.equal(reopenedBr.breakout.rooms[0].help, undefined, "reopen must clear stale help alerts");
+    const afterReopenGet = await ok("meet.breakout.get", { call: callId }, ada);
+    assert.equal(afterReopenGet.breakout.state, "open", "reopened untimed breakout must stay open on read");
+    assert.equal(afterReopenGet.breakout.endsAt, undefined);
+    await ok("meet.breakout.close", { call: callId }, ada);
 
     // Quick quiz (anonymous & named): verify answer hiding while open, reveal & score summary on close, zero leakage on anonymous!
     const anonQuiz = await mcp("meet_poll_create", {

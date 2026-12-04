@@ -388,11 +388,12 @@ export function createInteractionService(options: InteractionServiceOptions) {
         id: randomUUID(),
         workspace: context.workspace,
         poll: record.id,
-        // CRITICAL: Never store voterId or voterName on anonymous ballots!
+        // CRITICAL: Never store voterId or voterName on anonymous ballots, and decouple votedAt
+        // from meet_poll_voters.voted_at so anonymous ballots cannot be linked to voters by timestamp!
         ...(!record.anonymous ? { voterId: verified.actorId, voterName: verified.actorName } : {}),
         optionIds: uniqueSelected,
         ...(isCorrect !== undefined ? { isCorrect } : {}),
-        votedAt,
+        votedAt: record.anonymous ? record.createdAt : votedAt,
       };
       await store.putPollVote(vote);
       const votes = await store.pollVotes(context.workspace, record.id);
@@ -400,7 +401,13 @@ export function createInteractionService(options: InteractionServiceOptions) {
       return { record, votes, voters };
     });
 
-    await publish(context, "meet.poll.voted", input.call, { poll: result.record.id, totalVotes: result.votes.length });
+    // Strip actor identity from business events on anonymous votes.
+    await publish(
+      result.record.anonymous ? systemContext(context.workspace) : context,
+      "meet.poll.voted",
+      input.call,
+      { poll: result.record.id, totalVotes: result.votes.length },
+    );
     return { poll: buildPollView(result.record, result.votes, result.voters, verified.actorId, verified.isHost) };
   }
 
@@ -512,7 +519,8 @@ export function createInteractionService(options: InteractionServiceOptions) {
       createdAt: now(),
     };
     await repository.putQuestion(record);
-    await publish(context, "meet.question.submitted", input.call, { question: record.id });
+    // Strip actor identity from business events on anonymous questions.
+    await publish(anonymous ? systemContext(context.workspace) : context, "meet.question.submitted", input.call, { question: record.id });
     return { question: buildQuestionView(record, new Set(), verified.actorId) };
   }
 
@@ -852,30 +860,35 @@ export function createInteractionService(options: InteractionServiceOptions) {
     callId: string,
     by: string,
   ): Promise<BreakoutSessionRecord | undefined> {
-    const existing = await repository.breakout(workspace, callId);
-    if (!existing) return undefined;
-    const roomCalls = existing.rooms.map((r) => r.breakoutCallId).filter((id): id is string => Boolean(id));
-    for (const breakoutCallId of roomCalls) {
+    const result = await repository.atomically(async (store) => {
+      const existing = await store.breakout(workspace, callId);
+      if (!existing) return undefined;
+      const roomCalls = existing.rooms.map((r) => r.breakoutCallId).filter((id): id is string => Boolean(id));
+      const alreadyClosed = existing.state === "closed";
+      const { endsAt: _prevEndsAt, ...rest } = existing;
+      const closed: BreakoutSessionRecord = {
+        ...rest,
+        state: "closed",
+        rooms: existing.rooms.map((r) => ({
+          id: r.id,
+          name: r.name,
+          participants: r.participants,
+          ...(r.hostIds ? { hostIds: r.hostIds } : {}),
+        })),
+        closedAt: existing.closedAt ?? now(),
+        updatedAt: now(),
+      };
+      await store.putBreakout(closed);
+      return { closed, roomCalls, alreadyClosed };
+    });
+    if (!result) return undefined;
+    for (const breakoutCallId of result.roomCalls) {
       await calls.closeCall?.(workspace, breakoutCallId, "ended").catch((error) => log(error, "Closing breakout RTC call failed"));
     }
-    const alreadyClosed = existing.state === "closed";
-    const closed: BreakoutSessionRecord = {
-      ...existing,
-      state: "closed",
-      rooms: existing.rooms.map((r) => ({
-        id: r.id,
-        name: r.name,
-        participants: r.participants,
-        ...(r.hostIds ? { hostIds: r.hostIds } : {}),
-      })),
-      closedAt: existing.closedAt ?? now(),
-      updatedAt: now(),
-    };
-    await repository.putBreakout(closed);
-    if (!alreadyClosed) {
-      await publish(context, "meet.breakout.closed", callId, { rooms: closed.rooms.length, by });
+    if (!result.alreadyClosed) {
+      await publish(context, "meet.breakout.closed", callId, { rooms: result.closed.rooms.length, by });
     }
-    return closed;
+    return result.closed;
   }
 
   /** Admission rules for breakout room RTC calls (`origin: { type: "meet.breakout", id: roomId }`). */
@@ -973,47 +986,51 @@ export function createInteractionService(options: InteractionServiceOptions) {
     includeHosts?: boolean;
   }): Promise<{ breakout: BreakoutSessionView }> {
     const verified = await requireHost(context, input.call);
-    const existing = await repository.breakout(context.workspace, input.call);
-    if (!existing || existing.state === "closed" || !existing.rooms.length) {
-      throw new WorkspaceError("conflict", "Create breakout rooms before assigning participants.");
-    }
     const admitted = (await calls.participants?.(context, input.call) ?? [])
       .filter((p) => p.admission === "admitted" && p.kind !== "agent");
     const admittedSet = new Set(admitted.map((p) => p.user.id));
 
-    let nextRooms = existing.rooms.map((r) => ({ ...r, participants: [...r.participants] }));
-    if (input.shuffle) {
-      const eligible = input.includeHosts ? admitted : admitted.filter((p) => !hosts(p.role));
-      nextRooms = shuffleIntoRooms(nextRooms, eligible.map((p) => p.user.id));
-    } else if (input.assignments) {
-      const byId = new Map(nextRooms.map((r) => [r.id, r]));
-      const assignedUsers = new Set<string>();
-      for (const entry of input.assignments) {
-        if (!byId.has(entry.room)) throw new WorkspaceError("not_found", `Breakout room "${entry.room}" was not found.`);
-        for (const uid of entry.users) {
-          if (!admittedSet.has(uid)) {
-            throw new WorkspaceError("invalid_input", `User "${uid}" is not an admitted participant of this call.`);
-          }
-          if (assignedUsers.has(uid)) {
-            throw new WorkspaceError("invalid_input", `User "${uid}" can be assigned to only one breakout room at a time.`);
-          }
-          assignedUsers.add(uid);
-        }
+    const updated = await repository.atomically(async (store) => {
+      const existing = await store.breakout(context.workspace, input.call);
+      if (!existing || existing.state === "closed" || !existing.rooms.length) {
+        throw new WorkspaceError("conflict", "Create breakout rooms before assigning participants.");
       }
-      // Remove any newly assigned users from other rooms, then apply each specified room's list.
-      for (const room of nextRooms) {
-        room.participants = room.participants.filter((uid) => !assignedUsers.has(uid));
-      }
-      for (const entry of input.assignments) {
-        const room = byId.get(entry.room)!;
-        room.participants = [...new Set(entry.users)];
-      }
-    } else {
-      throw new WorkspaceError("invalid_input", "Provide assignments or set shuffle: true.");
-    }
 
-    const updated: BreakoutSessionRecord = { ...existing, rooms: nextRooms, updatedAt: now() };
-    await repository.putBreakout(updated);
+      let nextRooms = existing.rooms.map((r) => ({ ...r, participants: [...r.participants] }));
+      if (input.shuffle) {
+        const eligible = input.includeHosts ? admitted : admitted.filter((p) => !hosts(p.role));
+        nextRooms = shuffleIntoRooms(nextRooms, eligible.map((p) => p.user.id));
+      } else if (input.assignments) {
+        const byId = new Map(nextRooms.map((r) => [r.id, r]));
+        const assignedUsers = new Set<string>();
+        for (const entry of input.assignments) {
+          if (!byId.has(entry.room)) throw new WorkspaceError("not_found", `Breakout room "${entry.room}" was not found.`);
+          for (const uid of entry.users) {
+            if (!admittedSet.has(uid)) {
+              throw new WorkspaceError("invalid_input", `User "${uid}" is not an admitted participant of this call.`);
+            }
+            if (assignedUsers.has(uid)) {
+              throw new WorkspaceError("invalid_input", `User "${uid}" can be assigned to only one breakout room at a time.`);
+            }
+            assignedUsers.add(uid);
+          }
+        }
+        // Remove any newly assigned users from other rooms, then apply each specified room's list.
+        for (const room of nextRooms) {
+          room.participants = room.participants.filter((uid) => !assignedUsers.has(uid));
+        }
+        for (const entry of input.assignments) {
+          const room = byId.get(entry.room)!;
+          room.participants = [...new Set(entry.users)];
+        }
+      } else {
+        throw new WorkspaceError("invalid_input", "Provide assignments or set shuffle: true.");
+      }
+
+      const next: BreakoutSessionRecord = { ...existing, rooms: nextRooms, updatedAt: now() };
+      await store.putBreakout(next);
+      return next;
+    });
     return { breakout: await buildBreakoutView(context, input.call, updated, verified.actorId) };
   }
 
@@ -1023,55 +1040,91 @@ export function createInteractionService(options: InteractionServiceOptions) {
     countdownSeconds?: number;
   }): Promise<{ breakout: BreakoutSessionView }> {
     const verified = await requireHost(context, input.call);
-    const existing = await repository.breakout(context.workspace, input.call);
-    if (!existing || !existing.rooms.length) {
-      throw new WorkspaceError("conflict", "Create breakout rooms before opening them.");
-    }
-    const openedAt = now();
-    const countdownSeconds = input.countdownSeconds ?? INTERACTION_LIMITS.defaultCountdownSeconds;
-    const endsAt = input.durationSeconds !== undefined ? openedAt + input.durationSeconds * 1000 : undefined;
     const mainParticipants = await calls.participants?.(context, input.call).catch(() => []) ?? [];
     const hostIds = [...new Set([
       ...mainParticipants.filter((p) => p.admission === "admitted" && hosts(p.role)).map((p) => p.user.id),
       ...(verified.isAgent ? [] : [verified.actorId]),
     ])];
 
-    // Persist open state BEFORE starting RTC calls so breakoutRules.admit sees each room as open.
-    const opening: BreakoutSessionRecord = {
-      ...existing,
-      state: "open",
-      rooms: existing.rooms.map((r) => ({ ...r, hostIds })),
-      openedAt: existing.openedAt ?? openedAt,
-      ...(endsAt !== undefined ? { endsAt } : {}),
-      countdownSeconds,
-      closedAt: undefined,
-      updatedAt: openedAt,
-    };
-    await repository.putBreakout(opening);
+    const openedAt = now();
+    const countdownSeconds = input.countdownSeconds ?? INTERACTION_LIMITS.defaultCountdownSeconds;
+    const endsAt = input.durationSeconds !== undefined ? openedAt + input.durationSeconds * 1000 : undefined;
+
+    // Persist open state atomically BEFORE starting RTC calls so breakoutRules.admit sees each room as open.
+    // On reopen (from draft/closed), explicitly clear stale endsAt, closedAt, and room help alerts, and reset openedAt.
+    const { previous, opening } = await repository.atomically(async (store) => {
+      const existing = await store.breakout(context.workspace, input.call);
+      if (!existing || !existing.rooms.length) {
+        throw new WorkspaceError("conflict", "Create breakout rooms before opening them.");
+      }
+      const reopening = existing.state !== "open";
+      const { endsAt: _prevEndsAt, closedAt: _prevClosedAt, ...rest } = existing;
+      const next: BreakoutSessionRecord = {
+        ...rest,
+        state: "open",
+        rooms: existing.rooms.map((r) => {
+          if (reopening) {
+            return {
+              id: r.id,
+              name: r.name,
+              participants: [...r.participants],
+              hostIds,
+            };
+          }
+          return { ...r, hostIds };
+        }),
+        openedAt: reopening ? openedAt : (existing.openedAt ?? openedAt),
+        ...(endsAt !== undefined ? { endsAt } : {}),
+        countdownSeconds,
+        updatedAt: openedAt,
+      };
+      await store.putBreakout(next);
+      return { previous: existing, opening: next };
+    });
 
     const sys = systemContext(context.workspace);
-    const roomsWithCalls: BreakoutRoomRecord[] = [];
-    for (const room of opening.rooms) {
-      let breakoutCallId = room.breakoutCallId;
-      if (!breakoutCallId) {
-        const started = await calls.start(sys, {
-          origin: { type: BREAKOUT_ORIGIN, id: room.id },
-          mode: "meeting",
-          title: room.name,
-        });
-        breakoutCallId = started.id;
+    const newlyStartedCallIds: string[] = [];
+    const callByRoom = new Map<string, string>();
+    try {
+      for (const room of opening.rooms) {
+        let breakoutCallId = room.breakoutCallId;
+        if (!breakoutCallId) {
+          const started = await calls.start(sys, {
+            origin: { type: BREAKOUT_ORIGIN, id: room.id },
+            mode: "meeting",
+            title: room.name,
+          });
+          breakoutCallId = started.id;
+          newlyStartedCallIds.push(breakoutCallId);
+        }
+        callByRoom.set(room.id, breakoutCallId);
       }
-      roomsWithCalls.push({ ...room, breakoutCallId });
+      const opened = await repository.atomically(async (store) => {
+        const current = await store.breakout(context.workspace, input.call);
+        const base = current && current.state === "open" ? current : opening;
+        const next: BreakoutSessionRecord = {
+          ...base,
+          rooms: base.rooms.map((r) => ({ ...r, ...(callByRoom.has(r.id) ? { breakoutCallId: callByRoom.get(r.id) } : {}) })),
+          updatedAt: now(),
+        };
+        await store.putBreakout(next);
+        return next;
+      });
+      await publish(context, "meet.breakout.opened", input.call, {
+        rooms: opened.rooms.length,
+        ...(opened.endsAt !== undefined ? { endsAt: opened.endsAt } : {}),
+        countdownSeconds: opened.countdownSeconds,
+        by: verified.actorId,
+      });
+      return { breakout: await buildBreakoutView(context, input.call, opened, verified.actorId) };
+    } catch (error) {
+      // Partial-open cleanup: end any RTC calls already started and restore prior breakout session state.
+      for (const breakoutCallId of newlyStartedCallIds) {
+        await calls.closeCall?.(context.workspace, breakoutCallId, "ended").catch((e) => log(e, "Cleaning up partial breakout RTC call failed"));
+      }
+      await repository.putBreakout(previous).catch((e) => log(e, "Restoring breakout state after open failure failed"));
+      throw error;
     }
-    const opened: BreakoutSessionRecord = { ...opening, rooms: roomsWithCalls, updatedAt: now() };
-    await repository.putBreakout(opened);
-    await publish(context, "meet.breakout.opened", input.call, {
-      rooms: opened.rooms.length,
-      ...(opened.endsAt !== undefined ? { endsAt: opened.endsAt } : {}),
-      countdownSeconds: opened.countdownSeconds,
-      by: verified.actorId,
-    });
-    return { breakout: await buildBreakoutView(context, input.call, opened, verified.actorId) };
   }
 
   async function breakoutBroadcast(context: ExecutionContext, input: {
@@ -1081,18 +1134,21 @@ export function createInteractionService(options: InteractionServiceOptions) {
     const verified = await requireHost(context, input.call);
     const text = input.text.trim();
     if (!text) throw new WorkspaceError("invalid_input", "Broadcast text cannot be blank.");
-    const existing = await repository.breakout(context.workspace, input.call);
-    if (!existing || (existing.state !== "open" && existing.state !== "closing")) {
-      throw new WorkspaceError("conflict", "Open breakout rooms before broadcasting a message.");
-    }
-    const at = now();
-    const record = { id: randomUUID(), text, by: verified.actorId, byName: verified.actorName, at };
-    const updated: BreakoutSessionRecord = {
-      ...existing,
-      broadcasts: [...existing.broadcasts, record].slice(-50),
-      updatedAt: at,
-    };
-    await repository.putBreakout(updated);
+    const { record, updated } = await repository.atomically(async (store) => {
+      const existing = await store.breakout(context.workspace, input.call);
+      if (!existing || (existing.state !== "open" && existing.state !== "closing")) {
+        throw new WorkspaceError("conflict", "Open breakout rooms before broadcasting a message.");
+      }
+      const at = now();
+      const entry = { id: randomUUID(), text, by: verified.actorId, byName: verified.actorName, at };
+      const next: BreakoutSessionRecord = {
+        ...existing,
+        broadcasts: [...existing.broadcasts, entry].slice(-50),
+        updatedAt: at,
+      };
+      await store.putBreakout(next);
+      return { record: entry, updated: next };
+    });
     await publish(context, "meet.breakout.broadcast", input.call, { broadcast: record.id, text, by: verified.actorId });
     return {
       broadcast: { id: record.id, text: record.text, by: { id: record.by, name: record.byName }, at: record.at },
@@ -1106,24 +1162,27 @@ export function createInteractionService(options: InteractionServiceOptions) {
     message?: string;
   }): Promise<{ breakout: BreakoutSessionView }> {
     const verified = await requireAdmittedPerson(context, input.call, "ask for help from a breakout room");
-    const existing = await repository.breakout(context.workspace, input.call);
-    if (!existing || (existing.state !== "open" && existing.state !== "closing")) {
-      throw new WorkspaceError("conflict", "Breakout rooms are not open.");
-    }
-    const target = existing.rooms.find((r) => r.id === input.room);
-    if (!target) throw new WorkspaceError("not_found", "Breakout room not found.");
-    if (!target.participants.includes(verified.actorId) && !verified.isHost) {
-      throw new WorkspaceError("forbidden", "Only a participant assigned to this breakout room can call for help from it.");
-    }
-    const at = now();
     const msg = input.message?.trim() || undefined;
-    const rooms = existing.rooms.map((r) =>
-      r.id === input.room
-        ? { ...r, helpRequestedAt: at, helpRequestedBy: verified.actorId, helpRequestedByName: verified.actorName, ...(msg ? { helpMessage: msg } : {}) }
-        : r,
-    );
-    const updated: BreakoutSessionRecord = { ...existing, rooms, updatedAt: at };
-    await repository.putBreakout(updated);
+    const { target, updated } = await repository.atomically(async (store) => {
+      const existing = await store.breakout(context.workspace, input.call);
+      if (!existing || (existing.state !== "open" && existing.state !== "closing")) {
+        throw new WorkspaceError("conflict", "Breakout rooms are not open.");
+      }
+      const found = existing.rooms.find((r) => r.id === input.room);
+      if (!found) throw new WorkspaceError("not_found", "Breakout room not found.");
+      if (!found.participants.includes(verified.actorId) && !verified.isHost) {
+        throw new WorkspaceError("forbidden", "Only a participant assigned to this breakout room can call for help from it.");
+      }
+      const at = now();
+      const rooms = existing.rooms.map((r) =>
+        r.id === input.room
+          ? { ...r, helpRequestedAt: at, helpRequestedBy: verified.actorId, helpRequestedByName: verified.actorName, ...(msg ? { helpMessage: msg } : {}) }
+          : r,
+      );
+      const next: BreakoutSessionRecord = { ...existing, rooms, updatedAt: at };
+      await store.putBreakout(next);
+      return { target: found, updated: next };
+    });
     await publish(context, "meet.breakout.help", input.call, {
       room: target.id,
       by: verified.actorId,
@@ -1138,21 +1197,30 @@ export function createInteractionService(options: InteractionServiceOptions) {
     countdownSeconds?: number;
   }): Promise<{ breakout: BreakoutSessionView }> {
     const verified = await requireHost(context, input.call);
-    const existing = await repository.breakout(context.workspace, input.call);
-    if (!existing) {
-      return { breakout: await buildBreakoutView(context, input.call, undefined, verified.actorId) };
-    }
-    if (input.countdownSeconds && input.countdownSeconds > 0 && (existing.state === "open" || existing.state === "closing")) {
-      const current = now();
-      const closing: BreakoutSessionRecord = {
-        ...existing,
-        state: "closing",
-        endsAt: current + input.countdownSeconds * 1000,
-        countdownSeconds: input.countdownSeconds,
-        updatedAt: current,
-      };
-      await repository.putBreakout(closing);
-      return { breakout: await buildBreakoutView(context, input.call, closing, verified.actorId) };
+    if (input.countdownSeconds && input.countdownSeconds > 0) {
+      const countdown = await repository.atomically(async (store) => {
+        const existing = await store.breakout(context.workspace, input.call);
+        if (!existing) return { kind: "none" as const };
+        if (existing.state === "open" || existing.state === "closing") {
+          const current = now();
+          const closing: BreakoutSessionRecord = {
+            ...existing,
+            state: "closing",
+            endsAt: current + input.countdownSeconds! * 1000,
+            countdownSeconds: input.countdownSeconds!,
+            updatedAt: current,
+          };
+          await store.putBreakout(closing);
+          return { kind: "closing" as const, record: closing };
+        }
+        return { kind: "finalize" as const };
+      });
+      if (countdown.kind === "none") {
+        return { breakout: await buildBreakoutView(context, input.call, undefined, verified.actorId) };
+      }
+      if (countdown.kind === "closing") {
+        return { breakout: await buildBreakoutView(context, input.call, countdown.record, verified.actorId) };
+      }
     }
     const closed = await finalizeBreakoutClose(context, context.workspace, input.call, verified.actorId);
     return { breakout: await buildBreakoutView(context, input.call, closed, verified.actorId) };
@@ -1182,7 +1250,9 @@ export function createInteractionService(options: InteractionServiceOptions) {
 
   let sweepPending: Promise<void> | undefined;
   const sweepTimer = setInterval(() => {
-    sweepPending ??= sweepBreakouts().finally(() => { sweepPending = undefined; });
+    sweepPending ??= sweepBreakouts()
+      .catch((error) => log(error, "Sweeping expired breakout sessions failed"))
+      .finally(() => { sweepPending = undefined; });
   }, 5000);
   sweepTimer.unref();
 

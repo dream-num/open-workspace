@@ -35,14 +35,19 @@ const task: StoredMentionTask = {
   files: [], reach: mentionReach(context.workspace, "thread", [], [threadItem.id]), deadline: 8,
 };
 
-async function fixture(transport?: OutsideTransport) {
+/** `signedOutAt` plays Identity's sign-out of the author from the organization: work begun before it is no one's. */
+async function fixture(transport?: OutsideTransport, signedOutAt?: number) {
   const repository = memoryAutomation();
   await repository.putConnector(connector);
   const registry = createRegistry({ checkOutputs: true, authorize: async () => {} });
   registry.registerAgentPolicy({ async decide() { return { decision: "allowed", because: "Approved for testing", rule: { level: "organization", key: "external" } }; } });
   const workspace = { id: context.workspace, name: "Example", role: "member" as const };
-  const identity = { ...localIdentity(async () => workspace), delegation: async () => ({ kind: "person" as const, user: context.actor, scopes: context.scopes,
-    workspace, via: { grant: threadItem.grant, client: connector.id, name: connector.name } }) };
+  const since: (number | undefined)[] = [];
+  const identity = { ...localIdentity(async () => workspace), delegation: async (_grant: string, _user: unknown, _trust?: string, begun?: number) => {
+    since.push(begun);
+    if (signedOutAt !== undefined && (begun === undefined || begun <= signedOutAt)) return null;
+    return { kind: "person" as const, user: context.actor, scopes: context.scopes, workspace, via: { grant: threadItem.grant, client: connector.id, name: connector.name } };
+  } };
   const items = [{ ...threadItem }];
   // Independent reads let a test revoke AP2's live grant even when the consent lookup still sees its original item.
   let live = items;
@@ -65,7 +70,7 @@ async function fixture(transport?: OutsideTransport) {
     now: () => 3, timeoutMs: async () => 30_000, origin: () => "https://workspace.test", checkSending: async () => {}, transport,
   });
   registry.register(api.capabilities);
-  return { api, repository, registry, items, consumed, once, current(items: GrantItem[]) { live = items; }, references: () => references };
+  return { api, repository, registry, items, consumed, once, since, current(items: GrantItem[]) { live = items; }, references: () => references };
 }
 
 test("a mention grant cannot replace a revoked item or combine grants from different parents", async () => {
@@ -97,6 +102,15 @@ test("a send without the author's reply item is refused before a credential is i
   items[0].acts = ["read"];
   await assert.rejects(api.rpc(task, context, threadItem.grant, { method: "send", messageId: task.id, text: "Help" }),
     { code: "forbidden", message: "The author's grant no longer covers this thread and its named files." });
+  assert.equal(references(), 0);
+});
+
+test("a task mentioned before its author was signed out of the organization is refused when the author signs in again (ADP-003)", async () => {
+  // The author was signed out at 1; their app may have been signed in again since, but this task was made at 0.
+  const { api, since, references } = await fixture(async () => assert.fail("A task from before the sign-out reached the transport"), 1);
+  await assert.rejects(api.rpc(task, context, threadItem.grant, { method: "send", messageId: task.id, text: "Help" }),
+    { code: "forbidden", message: "The author's grant no longer covers this thread and its named files." });
+  assert.deepEqual(since, [task.createdAt]);
   assert.equal(references(), 0);
 });
 

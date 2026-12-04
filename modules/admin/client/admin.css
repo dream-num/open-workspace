@@ -138,4 +138,7 @@
 .ad-setup-actions { display: flex; align-items: center; gap: 8px; }
 .ad-text-button { height: 36px; padding: 0 12px; border: 0; border-radius: 18px; background: none; color: #0b57d0; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 .ad-text-button:hover { background: rgba(11, 87, 208, 0.08); }
+.ad-detail-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 16px; font-size: 13px; }
+.ad-detail-list dt { color: var(--ow-color-on-surface-variant); font-weight: 500; }
+.ad-detail-list dd { margin: 0; color: var(--ow-color-on-surface); word-break: break-word; }
 @media (max-width: 600px) { .ad-setup { border-radius: 12px; } .ad-setup li { align-items: flex-start; } }

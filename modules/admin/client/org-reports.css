@@ -1,0 +1,30 @@
+/* Reporting › Reports (BP16): uses --ow-color-* tokens from interfaces/google/tokens.css. */
+.rp-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 20px; border-bottom: 1px solid var(--ow-color-divider); max-width: 1040px; }
+.rp-tab { height: 44px; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ow-color-on-surface-variant);
+  font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
+.rp-tab:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.rp-tab[aria-selected="true"] { border-bottom-color: var(--ow-color-primary); color: var(--ow-color-primary); }
+
+.rp-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; max-width: 1040px; margin-bottom: 16px; }
+.rp-toolbar-end { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+
+.rp-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; max-width: 1040px; margin-bottom: 24px; }
+.rp-metric { padding: 14px 16px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); display: flex; flex-direction: column; gap: 4px; }
+.rp-metric-label { font: 500 12px/16px var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.rp-metric-value { font: 500 22px/28px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+
+.rp-scroll { overflow-x: auto; max-width: 1040px; }
+.rp-scroll .ad-table { margin-top: 8px; }
+.rp-bar-cell { min-width: 120px; }
+.rp-bar-wrap { display: flex; align-items: center; gap: 8px; }
+.rp-bar-track { flex: 1; height: 8px; background: var(--ow-color-surface-container); border-radius: var(--ow-radius-pill); overflow: hidden; min-width: 60px; }
+.rp-bar-fill { height: 100%; background: var(--ow-color-primary); border-radius: var(--ow-radius-pill); }
+.rp-pct { font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); min-width: 40px; text-align: right; }
+
+.rp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.rp-chip { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); font: 400 12px/16px var(--ow-font-family-body); }
+.rp-link { color: var(--ow-color-primary); text-decoration: none; font: 500 13px/18px var(--ow-font-family-display); white-space: nowrap; }
+.rp-link:hover { text-decoration: underline; }
+
+:root[data-form-factor="mobile"] .rp-toolbar-end { margin-left: 0; }
+:root[data-form-factor="mobile"] .rp-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

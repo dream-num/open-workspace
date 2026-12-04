@@ -27,7 +27,7 @@ interface GrantRow { id: string; workspace_id: string; user_id: string; client_i
 interface CodeRow {
   authorization_details: string | null;
   id: string; kind: string; client_id: string; scopes: string; user_code: string | null; redirect_uri: string | null; challenge: string | null;
-  state: string; grant_id: string | null; created_at: number; expires_at: number; polled_at: number | null; nonce: string | null; auth_time: number | null;
+  state: string; grant_id: string | null; created_at: number; expires_at: number; polled_at: number | null; nonce: string | null; auth_time: number | null; approved_at?: number | string | null;
 }
 
 export const clientOf = (row: ClientRow): AppClient => ({
@@ -44,6 +44,7 @@ export const codeOf = (row: CodeRow): AppCode => ({
   ...(row.grant_id ? { grantId: row.grant_id } : {}), createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
   ...(row.polled_at !== null ? { polledAt: Number(row.polled_at) } : {}),
   ...(row.nonce !== null && row.nonce !== undefined ? { nonce: row.nonce } : {}), ...(row.auth_time !== null && row.auth_time !== undefined ? { authTime: Number(row.auth_time) } : {}),
+  ...(row.approved_at !== null && row.approved_at !== undefined ? { approvedAt: Number(row.approved_at) } : {}),
 });
 /** A code's columns in the order putCode writes them, the same on both databases. */
 export const codeColumns = (entry: AppCode) => [entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null, entry.redirectUri ?? null,
@@ -248,7 +249,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     nonce, auth_time, authorization_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const code = database.prepare("SELECT * FROM oauth_codes WHERE id = ?");
   const codeByUserCode = database.prepare("SELECT * FROM oauth_codes WHERE user_code = ?");
-  const moveCode = database.prepare("UPDATE oauth_codes SET state = ?, grant_id = COALESCE(?, grant_id) WHERE id = ? AND state = ?");
+  const moveCode = database.prepare("UPDATE oauth_codes SET state = ?, grant_id = COALESCE(?, grant_id), approved_at = COALESCE(?, approved_at) WHERE id = ? AND state = ?");
   const pollCode = database.prepare("UPDATE oauth_codes SET polled_at = ? WHERE id = ?");
   const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id, signed_in_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const token = database.prepare(tokenQuery("?"));
@@ -368,7 +369,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     putCode: (entry) => void putCode.run(...codeColumns(entry)),
     code: (id) => { const row = code.get(id) as CodeRow | undefined; return row && codeOf(row); },
     codeByUserCode: (userCode) => { const row = codeByUserCode.get(userCode) as CodeRow | undefined; return row && codeOf(row); },
-    moveCode: (id, from, to, grantId) => moveCode.run(to, grantId ?? null, id, from).changes > 0,
+    moveCode: (id, from, to, grantId, approvedAt) => moveCode.run(to, grantId ?? null, approvedAt ?? null, id, from).changes > 0,
     pollCode: (id, now) => void pollCode.run(now, id),
     putToken: (id, grantId, kind, now, expiresAt, credentialId, trust, signedInAt) => void putToken.run(id, grantId, kind, now, expiresAt, credentialId ?? null, trust ?? null, signedInAt ?? null),
     taskDecision: (workspace, task) => (decision.get(workspace, task) as { decision: "approved" | "ended" } | undefined)?.decision,

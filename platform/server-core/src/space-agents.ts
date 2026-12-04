@@ -13,6 +13,10 @@ import { token } from "./module.ts";
  * - Chat starts the run for the appointment: it reads the delegation as in force, marks the run's context with it
  *   (`withAppointment`) and binds the run's id, which `started` tells it before the run's first call. The runner
  *   carries the mark onto that run's own calls (`carryAppointment`) and onto no other run's.
+ * - The run's id is the runner's own, made for this run and for no other: never the request's correlation id, nor
+ *   anything the context it was handed carries. Events and tasks copy a correlation id onto whatever they cause, so
+ *   a binding made with one would put work the run never did under the appointment. The calls the run makes name it
+ *   as the keeper of appointments reads it (AX1, `appointmentOf`).
  * - The run acts through capabilities, as every agent does: it answers by `chat.message.send`, which Chat posts as
  *   the agent's while the call is under the appointment. Nothing here posts.
  * - What members wrote, and what the space's files hold, is data for the run: only the space's managers tell the
@@ -47,7 +51,8 @@ export interface SpaceAgentRuns {
   /**
    * Runs the agent once for a message that woke it. `context` is the run's own: the agent's person with the agent
    * named on the actor, or the organization's service account, marked with the appointment. `started` is told the
-   * run's id before its first call. Answers once the run is taken, not when it ended: what takes long waits in the
+   * run's id before its first call: an id the runner made for this run, not `context.correlationId`, which is the
+   * chain of the message that woke it. Answers once the run is taken, not when it ended: what takes long waits in the
    * runner's queue (decision 0016), and a failure is the runner's to record. Chat asks once per message: it wakes
    * nothing for a message the agent already answered in its thread.
    */

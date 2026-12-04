@@ -180,7 +180,12 @@ export interface StoredFaq {
 export interface AnswerFeedback { workspace: string; conversation: string; message: string; user: string; verdict: "helpful" | "wrong" | "corrected"; at: number }
 
 /** A space's digest as its managers set it (AGH-241): kept with the space's agent, so it stays when an appointment ends. */
-export interface DigestSettings { frequency: DigestFrequency; delivery: DigestDelivery; at: string; changedBy: string; changedAt: number }
+export interface DigestSettings {
+  frequency: DigestFrequency; delivery: DigestDelivery; at: string;
+  /** The space's last position when it was set: the first digest covers what came after. */
+  startsAfter: number;
+  changedBy: string; changedAt: number;
+}
 /** A digest made, posted (`reader` empty) or one member's own; one per reader and period. */
 export interface StoredDigest {
   workspace: string; conversation: string; id: string; reader: string; period: string;

@@ -79,8 +79,8 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
   }
 
   async function search(input: KnowledgeSearchInput, reader: ExecutionContext, place: ResourceRef) {
+    if (place.workspace !== reader.workspace || place.source) throw new WorkspaceError("invalid_input", "The place must belong to this organization.");
     await available(reader);
-    if (place.workspace !== reader.workspace) throw new WorkspaceError("invalid_input", "The place must belong to this organization.");
     const { cursor: _cursor, limit = 20, ...query } = input;
     // The index alone: a person's own products answer that person and nobody else (AGH-012).
     const page = await index.search({ ...query, limit: AUDIENCE_DEFAULTS.candidates }, reader);
@@ -103,6 +103,7 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
   return {
     search,
     async answer(input, reader, place, options) {
+      if (place.workspace !== reader.workspace || place.source) throw new WorkspaceError("invalid_input", "The place must belong to this organization.");
       const { question, evidence, limit = PASSAGES, ...filters } = input;
       const most = Math.min(limit, 20);
       // Where no model serves answers, the caller shows why, as for a single reader's answer.

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { ListeningState } from "@open-workspace/core/call";
+import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
 
 /*
  * Names that look like messages and are not: the module's events and the origin of its calls. Written in parts so that
@@ -11,6 +12,8 @@ export const MEET_EVENTS = {
   messagePosted: dotted("meet", "message", "posted"),
   answerPosted: dotted("meet", "answer", "posted"),
   openQuestionNoted: dotted("meet", "openquestion", "noted"),
+  attendeeAgentChanged: dotted("meet", "attendee", "agent", "changed"),
+  attendeeNotesReady: dotted("meet", "attendee", "notes", "ready"),
 };
 export const CALL_ORIGIN = dotted("meet", "call");
 /** The service Meet's calls are held on, as the session names it among the organization's services turned off. */
@@ -21,6 +24,8 @@ export const CALLS_SERVICE = "rtc";
 export interface MeetingView {
   id: string; code: string; link: string; title?: string; host: { id: string; name: string }; cohosts: string[]; invitees: string[];
   start?: number; end?: number; timeZone: string; recurrence?: string; access: "open" | "trusted" | "restricted"; guests: boolean;
+  allowAttendingAgents?: boolean;
+  attendingAgents?: AttendeeAgentView[];
   createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
   /** G7: the schedule as instants, on the meeting's own wall clock, and the occurrence it is held at now or next. */
   startAt?: string; endAt?: string; local?: { start: string; end?: string }; occurrence?: { start: string; end?: string; local: string };

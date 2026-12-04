@@ -1,3 +1,4 @@
+import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 import { CALL_DEFAULTS, kindOfSource, type CallAction, type IceServer, type ProducerView, type TrackSource } from "@open-workspace/core/call";
 import { supportedCodecs, type ConsumerDescription, type SignalingEvent, type SignalingSnapshot, type TransportDescription } from "@open-workspace/core/call-signaling";
 import type { MediaDtlsParameters, MediaIceParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
@@ -91,6 +92,8 @@ export interface CallMediaOptions {
   rejoin(): Promise<{ grant: string; mediaEpoch: number } | undefined>;
   /** The call's people, rules or state changed: the page reads the call again. */
   onCallChanged?(): void;
+  /** The call's live messages, as the server sends them to this device: captions among them (MA2). */
+  onLive?(messages: CallLiveMessage[]): void;
   /** Opens the signaling channel; a test gives its own. */
   signaling?(options: SignalingOptions): Signaling;
   /** Waits between attempts to reconnect; a test does not wait. */
@@ -333,6 +336,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
     const channel = open({
       callId: options.callId, endpointId, mediaEpoch,
       onChanges: (event) => { if (signaling === channel) apply(event); },
+      onLive: (event) => { if (signaling === channel) options.onLive?.(event.messages); },
       onClosed: (error) => { if (signaling === channel) void lost(error); },
     });
     signaling = channel;

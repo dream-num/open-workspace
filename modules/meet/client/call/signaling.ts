@@ -1,3 +1,4 @@
+import type { SignalingLive } from "@open-workspace/core/call-agent";
 import {
   SIGNALING_ROUTE, signalingProtocols, signalingVersionOf,
   type SignalingError, type SignalingEvent, type SignalingMethod, type SignalingPayloads, type SignalingServerMessage,
@@ -45,6 +46,8 @@ export interface SignalingOptions {
   mediaEpoch: number;
   /** What changed in the call, as the server says it, in order. */
   onChanges(event: SignalingEvent): void;
+  /** Live messages of the call: an agent's state, who hears the room, the captions this person reads (MA2). Hints, at most once. */
+  onLive?(event: SignalingLive): void;
   /** The connection ended: with the server's reason when it ended the session, without one when it was lost. */
   onClosed(error?: SignalingError): void;
   /** How long a request waits for its answer, in milliseconds. */
@@ -100,6 +103,7 @@ export function openSignaling(options: SignalingOptions): Signaling {
       if (message.event === "closed") ended = message.error;
       // A message this version does not know is passed over, as the protocol says of additions.
       else if (message.event === "changes" && Array.isArray(message.changes)) options.onChanges(message);
+      else if ((message as { event: string }).event === "live" && Array.isArray((message as unknown as SignalingLive).messages)) options.onLive?.(message as unknown as SignalingLive);
       return;
     }
     const request = waiting.get(message.requestId);

@@ -333,6 +333,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     const key = voiceSessionKey(workspace, call);
     let connection: Connection | undefined;
     let openingConnection: Promise<Connection | undefined> | undefined;
+    let voiceOpening: Promise<OpenedVoice> | undefined;
     let activeSpeech: ActiveSpeech | undefined;
     let bargeTimer: ReturnType<typeof setTimeout> | undefined;
     const speakingHumans = new Set<string>();
@@ -376,6 +377,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     async function closeConnection(reason: string) {
       const conn = connection;
       connection = undefined;
+      voiceOpening = undefined;
       if (!conn) return;
       clearBargeTimer();
       speakingHumans.clear();
@@ -679,7 +681,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       if (conn.openedVoice && conn.openedVoice.delegation !== agent.delegation) {
         throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
       }
-      if (voiceOpening) return voiceOpening;
+      if (voiceOpening && connection === conn) return voiceOpening;
       const opening = (async (): Promise<OpenedVoice> => {
         const opId = idOf("voice-open", workspace, call, String(conn.epoch), agent.delegation);
         const opened = await conn.voice.call("voice.open", { operationId: opId, sessionId: conn.sessionId });
@@ -691,14 +693,16 @@ export function createCallVoice(options: CallVoiceOptions) {
           delegation: agent.delegation, endpoint: agent.endpoint, participant: agent.participant,
           entryHandle: entry.entryHandle, producerId: entry.producerId,
         };
-        conn.openedVoice = result;
+        if (connection === conn) {
+          conn.openedVoice = result;
+        } else {
+          await media.closeEntry(workspace, call, result.endpoint, conn.epoch, result.entryHandle, result.producerId).catch(() => undefined);
+        }
         return result;
       })();
       voiceOpening = opening;
       try { return await opening; } finally { if (voiceOpening === opening) voiceOpening = undefined; }
     }
-
-    let voiceOpening: Promise<OpenedVoice> | undefined;
 
     async function play(delegation: string, utterance: SayInput): Promise<Spoken> {
       const agent = await checkMaySpeak(workspace, call, delegation);
@@ -725,16 +729,24 @@ export function createCallVoice(options: CallVoiceOptions) {
         abort: new AbortController(), playedMs: 0, done, resolveDone,
       };
       activeSpeech = speech;
+      const abortedOut = (): Spoken => ({
+        utterance: utterance.id,
+        playedMs: speech.playedMs,
+        interrupted: speech.interrupted ?? "stopped",
+      });
 
       try {
         const conn = await ensureConnection(true);
+        if (speech.abort.signal.aborted || activeSpeech !== speech) return abortedOut();
         if (!conn) throw new WorkspaceError("not_configured", "This workspace has no call voice service or media room, so an agent cannot speak into the call.");
         if (!conn.node.speaks.includes(utterance.format)) {
           throw new WorkspaceError("unsupported", `The call voice service cannot speak ${utterance.format} audio.`);
         }
         await ensureVoiceOpen(conn, agent);
+        if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn) return abortedOut();
         // Lift any stale hold at the call-voice service now that we verified `!agent.held`.
         await conn.voice.call("voice.clear", { sessionId: conn.sessionId, hold: false }, { timeoutMs: AGENT_REQUEST_MS }).catch(() => undefined);
+        if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn || !conn.stream.open) return abortedOut();
 
         const num = ++conn.nextUtterance;
         speech.num = num;
@@ -837,19 +849,23 @@ export function createCallVoice(options: CallVoiceOptions) {
         createdAt: startedAt, updatedAt: now(),
       }).catch(() => undefined);
 
-      // Return tile state to listening or idle unless the agent was held/left/blocked meanwhile.
-      const after = await repository.callAgent(workspace, call, delegation).catch(() => undefined);
-      if (after && after.leftAt === undefined && !after.held && after.state === "speaking") {
-        const isListening = (await repository.listening(workspace, call).catch(() => [])).some((row) => row.participant === after.participant);
-        await setState(workspace, call, delegation, isListening ? "listening" : "idle").catch(() => undefined);
+      // Return tile state to listening or idle unless another utterance took over or the agent was held/left/blocked.
+      if (!activeSpeech) {
+        const after = await repository.callAgent(workspace, call, delegation).catch(() => undefined);
+        if (after && after.leftAt === undefined && !after.held && after.state === "speaking") {
+          const isListening = (await repository.listening(workspace, call).catch(() => [])).some((row) => row.participant === after.participant);
+          await setState(workspace, call, delegation, isListening ? "listening" : "idle").catch(() => undefined);
+        }
       }
 
       loops.get(delegation)?.spoken.push(spoken);
       return spoken;
       } finally {
-        clearBargeTimer();
+        if (activeSpeech === speech) {
+          clearBargeTimer();
+          activeSpeech = undefined;
+        }
         speech.resolveDone(speech.playedMs);
-        if (activeSpeech === speech) activeSpeech = undefined;
       }
     }
 

@@ -120,6 +120,8 @@ export const initialAgentTargets: import("@open-workspace/server-core/capabiliti
 export interface AudienceReads {
   /** Whether a module registered how resources of this type are placed, so that this service decides who reads them. */
   resolves(type: string): boolean;
+  /** Where each of these resources that exists sits, as the person in `context` finds it: no grant is read. */
+  placementsOf(context: ExecutionContext, type: string, ids: readonly string[]): Promise<Map<string, Placement> | undefined>;
   readableAmong(context: ExecutionContext, type: string, ids: readonly string[]): Promise<{ placements: Map<string, Placement>; readable: Set<string> } | undefined>;
 }
 
@@ -466,6 +468,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       subjectProviders.set(provider.kind, provider);
     },
     resolves: (type) => resolvers.has(type),
+    async placementsOf(context, type, ids) {
+      const found = resolvers.get(type);
+      return found && found.resolve(context.workspace, [...new Set(ids)], context);
+    },
     async readableAmong(context, type, ids) {
       const found = resolvers.get(type);
       if (!found) return undefined;

@@ -11,9 +11,10 @@ import { token } from "./module.ts";
  * them imports another.
  *
  * - `of` reads the people present now. An agent in the place is not among them.
- * - `readable` answers for each resource whether every principal may read it, asking the authorization service or
- *   the registered reader once per principal, and never says who could not. The contexts it checks as are its own:
- *   the port hands out no context of a person present, so nobody acts as someone who merely is in the room.
+ * - `readable` reads who is present again and answers for each resource whether every one of them may read it,
+ *   asking the registered reader or the authorization service once per person, and never says who could not. The
+ *   contexts it checks as are its own: the port hands out no context of a person present, so nobody acts as someone
+ *   who merely is in the room.
  * - The authorization module provides it (AX2).
  */
 
@@ -41,8 +42,10 @@ export interface Audiences {
   /** The audience of a place now, or `undefined` for a place nobody answers for or that is gone. */
   of(place: ResourceRef): Promise<Audience | undefined>;
   /**
-   * For each resource, whether everyone in the audience may read it. Pass the audience read before, so that a whole
-   * answer is checked against one audience; a verdict is `unreadable` for a kind of resource nobody can check.
+   * For each resource, whether everyone present may read it now. Pass the audience just read with `of`: who is present
+   * is read again, and where the people are no longer those of the audience passed, nothing is readable for it and the
+   * caller reads the audience again. Never keep, copy or queue an audience to check for later. A verdict is
+   * `unreadable` for a kind of resource nobody can check; its reason is for the caller and never shown to a person.
    */
   readable(audience: Audience, resources: readonly ResourceRef[], mode?: "candidate"): Promise<AudienceVerdict[]>;
 }

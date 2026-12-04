@@ -43,7 +43,7 @@ interface Checked { revision?: string; verdicts: AudienceVerdict[] }
 interface Answered { chosen: Checked; speaking: Checked; spoke: boolean }
 
 /** A call whose participants the test admits, and the port as a capability: what an answer does, in its two steps. */
-function audienceFixture(): ServerModule {
+function audienceFixture(options: { calls: boolean } = { calls: true }): ServerModule {
   const calls = new Map<string, Set<string>>();
   const place = { type: "object", required: ["type", "id"], additionalProperties: false, properties: { type: { enum: [...audiencePlaces] }, id: { type: "string" } } } as const;
   const checked = { type: "object", required: ["verdicts"], additionalProperties: false, properties: { revision: { type: "string" }, verdicts: { type: "array", items: audienceVerdictSchema } } } as const;
@@ -63,7 +63,7 @@ function audienceFixture(): ServerModule {
     manifest: { id: "audiencefixture", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [AUDIENCES], optional: [MEMBERSHIPS] },
     start(_host, services) {
       const audiences = services.get(AUDIENCES), memberships = services.find(MEMBERSHIPS);
-      audiences.register({ place: "rtc.call", async present(workspace, id) {
+      if (options.calls) audiences.register({ place: "rtc.call", async present(workspace, id) {
         const people = calls.get(id);
         if (!people) return undefined;
         const roles = await memberships?.roles?.(workspace, [...people]);
@@ -212,4 +212,60 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": in a shar
   await call("drive.file.trash", { id: figures.id });
   await call("audiencefixture.call.set", { call: "review", people: ["ada", "bob"] });
   assert.deepEqual(reasons((await answered({ place: { type: "rtc.call", id: "review" }, resources: kept })).speaking), ["unreadable", "unreadable"]);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a real call's rows say who is present, someone admitted later is seen by a held audience, and a suspended member present leaves nothing readable, in a call and in a space (AGH-010, AGH-011)", async t => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const matrix = await homeserver(t);
+  const { database, capability, person } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,chat,audiencefixture", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-audience-tests",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+    WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: KEY,
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  }, [...installed, audienceFixture({ calls: false })]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const ada = await person("ada", "owner"), bob = await person("bob", "member"), sam = await person("sam", "member");
+  const call = async (id: string, input: object, actor: Headers = ada) => {
+    const answer = await capability(id, input, actor);
+    assert.equal(answer.status, 200, id + ": " + JSON.stringify(answer.body));
+    return answer.body;
+  };
+  const reasons = (checked: Checked) => checked.verdicts.map(verdict => verdict.readable ? "readable" : verdict.reason);
+  const check = (place: { type: string; id: string }, resources: ResourceRef[]) =>
+    call("audiencefixture.answer.check", { place, resources }) as Promise<Answered>;
+
+  // A plan Bob may read and Sam may not; a space of the three, where a call is started.
+  const plan = await call("drive.folder.create", { name: "Plan" });
+  await call("drive.access.grant", { id: plan.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+  const sources = [{ workspace: "default", type: "drive.file", id: plan.id }];
+  const space = await call("chat.conversation.create", { kind: "space", name: "Launch", people: ["bob", "sam"] });
+  const note = await call("chat.message.send", { conversation: space.id, text: "Launch is on Monday" });
+  const started = await call("chat.call.start", { conversation: space.id }, ada);
+  const place = { type: "rtc.call", id: started.call.id };
+  await call("rtc.call.join", { call: started.call.id }, ada);
+  await call("rtc.call.join", { call: started.call.id }, bob);
+
+  // Who is admitted is present; Sam, rung and not admitted, is not, and hears nothing.
+  const two = await check(place, sources);
+  assert.deepEqual(reasons(two.speaking), ["readable"]);
+  // Sam joins: the audience the answer was made for is no longer the one present, and the plan is not readable to it.
+  await call("rtc.call.join", { call: started.call.id }, sam);
+  const three = await check(place, sources);
+  assert.notEqual(three.chosen.revision, two.chosen.revision);
+  assert.deepEqual(reasons(three.speaking), ["unreadable"]);
+  // Sam leaves: readable again.
+  await call("rtc.call.leave", { call: started.call.id }, sam);
+  assert.deepEqual(reasons((await check(place, sources)).speaking), ["readable"]);
+
+  // Bob is suspended while he is in the call and in the space: the place still lists him, and nothing is readable
+  // there until he has left it, since someone present who is no member now is answered for by nobody.
+  await database.organization.putMember("default", "bob", "member", "suspended", "test", Date.now());
+  assert.deepEqual(reasons((await check(place, sources)).speaking), ["unreadable"]);
+  const inSpace = await check({ type: "chat.conversation", id: space.id }, [{ workspace: "default", type: "chat.message", id: note.id }]);
+  assert.deepEqual(reasons(inSpace.speaking), ["unreadable"]);
+  await database.organization.putMember("default", "bob", "member", "active", "test", Date.now());
+  assert.deepEqual(reasons((await check(place, sources)).speaking), ["readable"]);
+  // The call's end ends its audience: nothing is used there any more.
+  await call("rtc.call.end", { call: started.call.id }, ada);
+  const ended = await check(place, sources);
+  assert.deepEqual([ended.chosen.revision, ended.spoke], [undefined, false]);
 });

@@ -169,6 +169,14 @@ scenario("GEN-AT-04: a slide is drafted new or as a change of the selected one, 
   assert.equal(guarded.refused, true);
   assert.match(JSON.stringify(guarded.output), /Board pack is protected/);
   assert.equal((await asked()).length, before4);
+  // A program adding to it is told the protection, not a missing role, whether it drafted with a model or not.
+  for (const id of ["office.slide.place", "office.presentation.generate"]) {
+    const input = id === "office.slide.place" ? { id: locked, slide: { title: "Costs" }, mode: "insert", expectedRevision: 0 } : { id: locked, outline: { title: "T", slides: [{ title: "Costs", points: [] }] } };
+    const refused = await tool(id, input);
+    assert.equal(refused.refused, true, id);
+    assert.match(JSON.stringify(refused.output), /Board pack is protected: it changes only from an approved browser/, id);
+  }
+  assert.equal((await asked()).length, before4);
   const usage = await ok("models.usage.list", { use: "office.draft" }) as { operation: string; outcome: string }[];
   assert.equal(usage.filter((entry) => entry.outcome === "done").length, 3);
 });

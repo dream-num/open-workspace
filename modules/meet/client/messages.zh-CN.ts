@@ -376,6 +376,7 @@ export default {
   "meet.hosting.state.blocked": "无法继续",
   "meet.hosting.state.reconnecting": "正在重新连接…",
   "meet.hosting.hosting": "主持中",
+  "meet.hosting.attending": "代为参会",
   "meet.hosting.pill": "{name}正在主持",
   "meet.hosting.title": "主持智能体",
   "meet.hosting.explain": "您的工作区智能体将以联合主持人身份加入并标注为 AI，关闭此页面后它仍会留在会议中。您可以随时接管或停止它。",

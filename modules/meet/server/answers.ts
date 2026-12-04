@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
+import { namesAgent, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE, callOver } from "@open-workspace/core/call";
 import { callAgentCapabilities, type CallAnswerStatus, type CallAnswerView, type CallOpenQuestion, type CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
@@ -190,6 +190,9 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
 
     const call = await calls.get(context, input.call);
     const participant = call && await calls.participant(context, input.call);
+    if (namesAgent(context) || participant?.kind === "agent") {
+      throw new WorkspaceError("forbidden", "An agent cannot ask another agent questions in a call; only human participants may ask (AGH-027).");
+    }
     if (!call || !participant || participant.admission !== "admitted") {
       throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
     }
@@ -442,11 +445,14 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
    * message posting (AGH-105), and never triggers on agent-authored messages (AGH-027).
    */
   function onMessagePosted(context: ExecutionContext, callId: string, message: MessageRecord) {
-    if (message.byAgent || context.actor.agent) return;
+    if (message.byAgent || namesAgent(context)) return;
     void (async () => {
       const current = await options.inForce(context.workspace, callId);
       if (!current) return;
       if (message.author === current.delegation.agent.id) return;
+      // Ignore messages authored by ANY agent participant in the call (hosting or attending; AGH-027).
+      const allAgents = await options.agents()?.list?.(context.workspace, callId).catch(() => []) ?? [];
+      if (allAgents.some((entry) => entry.participant.user.id === message.author)) return;
       const question = addressedInMessage(current.delegation.agent.name, message.text);
       if (!question) return;
       const place = await options.agents()?.get(context.workspace, callId, current.delegation.id);

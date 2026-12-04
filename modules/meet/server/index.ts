@@ -251,6 +251,7 @@ export const meet: ServerModule = {
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
       audiences: () => services.find(AUDIENCES),
+      delegations: () => services.find(AGENT_DELEGATIONS),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       recordAnswer: (caller, record) => answersService!.recordPublicAnswer(caller, record),
     });

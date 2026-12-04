@@ -915,6 +915,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
    * (AGH-027), and a message it already answered is not answered twice when its event is delivered again.
    */
   async function mentioned(event: EventEnvelope) {
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { mention, author } = event.data as MentionCreated;
     if (mention.kind !== "agent" || author.kind !== "person" || mention.anchor?.kind !== "message" || mention.resource.type !== CONVERSATION) return;
     const { workspace } = event;

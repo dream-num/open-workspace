@@ -2,7 +2,7 @@ import { useState } from "react";
 import { accountRoutes, type AccountStep, type PasskeyCreation, type SecondStepSetup, type SignInOwed as Owed, type WaysIn } from "@open-workspace/core/accounts";
 import { routes } from "@open-workspace/core/api";
 import { useT } from "./i18n";
-import { accountStep, createPasskey, failureText, passkeysHere, RESET_TICKET } from "./own-account";
+import { AccountFailure, accountStep, createPasskey, failureText, passkeysHere, RESET_TICKET } from "./own-account";
 import { SignInCard, SignInField } from "./SignInCard";
 import { Checkbox } from "./ui/Checkbox";
 
@@ -25,6 +25,7 @@ export default function SignInOwed({ owed }: { owed: Owed }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [shown, setShown] = useState(false);
+  const [reset, setReset] = useState(() => sessionStorage.getItem(RESET_TICKET) ?? "");
   const key = owed.requirement === "security-key";
   const person = owed.email ?? owed.name;
 
@@ -56,9 +57,16 @@ export default function SignInOwed({ owed }: { owed: Owed }) {
   if (owed.next === "change") {
     // The organization's password policy asks for a new password (BP18, ADP-020), after Google's "Change password" step.
     // Someone who came back through a recovery link has its ticket instead of the password they forgot.
-    const reset = sessionStorage.getItem(RESET_TICKET) ?? "";
     const submit = () => attempt(async () => {
-      await accountStep<WaysIn>(accountRoutes.setPassword, reset ? { reset, password: next } : { current, password: next }, "PUT");
+      try {
+        await accountStep<WaysIn>(accountRoutes.setPassword, reset ? { reset, password: next } : { current, password: next }, "PUT");
+      } catch (failure) {
+        if (reset && failure instanceof AccountFailure && failure.status === 401) {
+          sessionStorage.removeItem(RESET_TICKET);
+          setReset("");
+        }
+        throw failure;
+      }
       sessionStorage.removeItem(RESET_TICKET);
       done();
     });

@@ -4,7 +4,7 @@ import type { AgentFace } from "@open-workspace/core/agent-face";
 import { namesAgent, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { MentionCreated } from "@open-workspace/core/mention";
 import { conversationRoute } from "@open-workspace/core/navigation";
@@ -105,6 +105,10 @@ export interface SpaceAgentDeps {
 type Input = Record<string, unknown>;
 type Source = Pick<SpaceAgentSource, "type" | "id">;
 
+/** The code a program reads for each reason the page names (`appointPermission`); every other reason is `forbidden`. */
+const refusalCodes: Record<string, ErrorCode | undefined> = {
+  notSpace: "precondition_failed", agentEncrypted: "precondition_failed", agentsNotInstalled: "not_enabled", agentsOff: "not_enabled", agentsNoModel: "not_configured", agentsUnavailable: "unavailable",
+};
 const forbidden = (message: string) => new WorkspaceError("forbidden", message);
 const noAgent = () => new WorkspaceError("not_found", "This space has no agent.");
 
@@ -220,14 +224,14 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // Whether a space can have an agent at all, and who may appoint.
 
-  /** Whether an agent can be appointed and run in the organization now, with the reason when not; `false` where appointments are not installed. */
+  /** Whether an agent can be appointed and run in the organization now, with the reason when not; `false` where appointments or the agents' runs are not installed. */
   async function availability(context: Pick<ExecutionContext, "workspace">): Promise<false | Availability> {
     if (!deps.delegations()) return false;
     if (!(await settings.agents(context.workspace)).allowed) {
       return { state: "not_enabled", reason: "Your organization has turned agents for spaces off. An administrator turns them on in Admin › Apps › Chat." };
     }
     const runs = deps.runs();
-    if (!runs) return { state: "not_enabled", reason: "No agent can run here: the Workspace Agent is not installed in this workspace." };
+    if (!runs) return false;
     const personal = await runs.available(context.workspace, "personal");
     if (personal.state === "ready") return personal;
     const organization = await runs.available(context.workspace, "organization");
@@ -239,7 +243,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (namesAgent(context)) throw forbidden("An agent does not appoint an agent, change what it does or turn managed mode on. A manager of the space does that in person.");
     const { conversation, member, role } = await chat.within(context, id);
     const permission = appointPermission(conversation, member, role, await availability(context));
-    if (!permission.allowed) throw new WorkspaceError(permission.why === "agentsOff" ? "not_enabled" : permission.why === "notSpace" || permission.why === "agentEncrypted" ? "precondition_failed" : "forbidden", permission.reason);
+    if (!permission.allowed) throw new WorkspaceError(refusalCodes[permission.why] ?? "forbidden", permission.reason);
     return { conversation, member };
   }
 
@@ -408,7 +412,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       offeredTo = acts;
       for (const act of SPACE_ROLE_ACTS) {
         const guard = guards[act.capability];
-        acts.register({ ...act, role: ROLE, placeOf: conversationOf, ...(guard ? { guard } : {}), when: when[act.capability] ?? "Never: a manager of the space does this in person." });
+        // A registry that refuses an act says why; the act is then not offered, which fails closed, and the server goes on.
+        try { acts.register({ ...act, role: ROLE, placeOf: conversationOf, ...(guard ? { guard } : {}), when: when[act.capability] ?? "Never: a manager of the space does this in person." }); }
+        catch (error) { deps.log?.(error); }
       }
     }
     return found;

@@ -75,8 +75,10 @@ export function appointPermission(conversation: Pick<StoredConversation, "kind" 
     : conversation.encrypted ? refused("agentEncrypted", "An encrypted space has no agent: the workspace cannot read what is written here for one.")
     : role === "guest" ? refused("guest", "Guests can't appoint an agent or change what it does.")
     : member.role !== "manager" ? refused("managers", "Only the space's managers appoint its agent, change what it does or turn managed mode on.")
-    : !agents ? refused("agentsOff", "Agents for spaces are not available in this workspace.")
-    : agents.state !== "ready" ? refused("agentsOff", agents.reason ?? "Agents for spaces are turned off in your organization.") : allowed;
+    : !agents ? refused("agentsNotInstalled", "Agents for spaces are not installed in this workspace.")
+    : agents.state === "ready" ? allowed
+    // Why no agent can run, as a name the page says in the reader's language: turned off, no model chosen, or not answering now.
+    : refused(agents.state === "not_enabled" ? "agentsOff" : agents.state === "not_configured" ? "agentsNoModel" : "agentsUnavailable", agents.reason ?? "Agents for spaces are turned off in your organization.");
 }
 
 /** Whether a guest may be in this conversation at all (CHAT-062): a guest's conversation with themselves is theirs as anyone's is. */

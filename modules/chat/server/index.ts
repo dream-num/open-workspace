@@ -18,7 +18,7 @@ import { agentStoppedMessages, spaceAgents, type SpaceAgents } from "./space-age
 import { answerMessages, spaceAnswers } from "./answers.ts";
 import { MANAGED_TASK, managedWake, type ManagedTask } from "./managed.ts";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
-import { spaceAgentEvents } from "@open-workspace/core/space-agent";
+import { spaceAgentEvents, type SpaceAgentDuty } from "@open-workspace/core/space-agent";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
 import { flowMessages } from "./flow-messages.ts";
@@ -249,8 +249,17 @@ export const chat: ServerModule = {
         if (!await isOn(context.workspace)) return { woken: false };
         return managed.due(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
+    // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
+    // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
+    const managedDuty = async (event: { workspace: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
+      const conversation = (event.data as { conversation?: string } | undefined)?.conversation;
+      if (!conversation) return false;
+      const record = await repository.spaceAgent(event.workspace, conversation);
+      return Boolean(record?.delegation && record.agent && record.mode === "managed" && duties.some((duty) => record.duties.includes(duty)));
+    };
     events?.subscribe({
       name: "chat.spaceAgent.managed", types: ["chat.message.created"],
+      wants: (event) => managedDuty(event, "answering", "housekeeping"),
       async handle(event) { if (queue && await isOn(event.workspace)) await managed.created(event); },
     });
     // Summaries (CA5): the digest at its time, and a thread's conclusion when it is resolved or goes quiet.
@@ -284,14 +293,17 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceAgent.welcome", types: ["chat.member.added"],
+      wants: (event) => managedDuty(event, "welcoming"),
       async handle(event) { if (queue && await isOn(event.workspace)) await management.onMemberAdded(event); },
     });
     events?.subscribe({
       name: "chat.spaceAgent.housekeeping", types: ["chat.message.created"],
+      wants: (event) => managedDuty(event, "housekeeping"),
       async handle(event) { if (await isOn(event.workspace)) await management.onMessageCreated(event); },
     });
     events?.subscribe({
       name: "chat.spaceAgent.resolvedPin", types: ["chat.thread.resolved"],
+      wants: (event) => managedDuty(event, "housekeeping"),
       async handle(event) { if (await isOn(event.workspace)) await management.onThreadResolved(event); },
     });
     events?.subscribe({
@@ -341,6 +353,7 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceAgent.concluded", types: ["chat.thread.resolved"],
+      wants: (event) => managedDuty(event, "summaries"),
       async handle(event) {
         const { conversation, thread } = event.data as { conversation: string; thread: string };
         if (await isOn(event.workspace)) await summaries.closed(event.workspace, conversation, thread, event);
@@ -348,6 +361,7 @@ export const chat: ServerModule = {
     });
     events?.subscribe({
       name: "chat.spaceAgent.quiet", types: ["chat.message.created"],
+      wants: (event) => managedDuty(event, "summaries"),
       async handle(event) { if (queue && await isOn(event.workspace)) await summaries.replied(event); },
     });
     events?.subscribe({
@@ -379,6 +393,15 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceTodos.messages", types: ["chat.message.created"],
+      async wants(event) {
+        const { conversation, thread } = event.data as { conversation?: string; thread?: string };
+        if (!conversation) return false;
+        const record = await repository.spaceAgent(event.workspace, conversation);
+        if (record?.delegation && record.agent && record.duties.includes("todos")) return true;
+        if (!thread) return false;
+        return (await repository.todoRemindersInThread(event.workspace, conversation, thread)).length > 0
+          || Boolean(await repository.todoReminderByMessage(event.workspace, thread));
+      },
       async handle(event) { if (await isOn(event.workspace)) await spaceTodos.messageCreated(event); },
     });
     events?.subscribe({

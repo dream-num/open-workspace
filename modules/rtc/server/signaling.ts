@@ -46,7 +46,7 @@ interface Session extends MediaSession {
   known: Set<string>;
   /** The revision of each agent's state this client was told, by its appointment: a newer one is told as a live message. */
   agents: Map<string, number>;
-  /** Serialized listening state last sent to this client, so changes emit a `listening` live message (AGH-111). */
+  /** Serialized listening state last told to this client: a change is sent as a live message (AGH-111). */
   listening?: string;
 }
 interface Watch {
@@ -137,9 +137,9 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         live.push({ type: "agent.state", participant: agent.participant, state: agent.state, ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) });
       }
       for (const delegation of [...session.agents.keys()]) if (!state.agents.some((agent) => agent.delegation === delegation)) session.agents.delete(delegation);
-      const nextListening = JSON.stringify(state.listening);
-      if (session.listening !== nextListening) {
-        session.listening = nextListening;
+      const listeningKey = JSON.stringify(state.listening);
+      if (session.listening !== listeningKey) {
+        session.listening = listeningKey;
         live.push({ type: "listening", listening: state.listening });
       }
       if (live.length) session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: live } satisfies SignalingLive));

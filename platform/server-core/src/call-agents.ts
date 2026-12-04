@@ -56,8 +56,9 @@ export interface CallAgents {
   /**
    * Turns an agent's hearing of the room on or off; everyone in the call is told (AGH-110, AGH-111). `notes` keeps
    * the live transcript as the host's (AGH-114). An attending agent's hearing is turned on by its own joining (AGH-191).
+   * With `allowGuests: false`, turning hearing on is refused while a guest is admitted to the call (AGH-030).
    */
-  listening(context: ExecutionContext, call: string, delegation: string, on: boolean, notes?: boolean): Promise<ListeningState[]>;
+  listening(context: ExecutionContext, call: string, delegation: string, on: boolean, notes?: boolean, options?: { allowGuests?: boolean }): Promise<ListeningState[]>;
   /** Turns captions on or off for one participant's own devices (AGH-113). The caller is a person in person. */
   captions(context: ExecutionContext, call: string, on: boolean): Promise<boolean>;
   /** Tells the call an agent's state, as its tile shows it. */

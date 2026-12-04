@@ -86,6 +86,7 @@ export function createCallAgents(options: {
       delete done.blocked;
       delete done.utterance;
       await store.putCallAgent(done);
+      // Leaving ends any room hearing held by this agent immediately (AGH-111).
       await store.removeListening(workspace, call, agent.participant);
       const c = await store.call(workspace, call);
       const endpoint = await store.endpoint(workspace, agent.endpoint);
@@ -107,7 +108,7 @@ export function createCallAgents(options: {
     // Closed at the media service and cleared at the call voice service by this process, now and first (AGH-302):
     // nothing else this does may delay it. Out of reach, the endpoint's own three seconds end it.
     await Promise.all([
-      options.clearVoice?.(workspace, call, delegation).catch((error) => log(error, "Clearing an agent's voice at the call voice service failed")),
+      options.clearVoice?.(workspace, call, delegation, true).catch((error) => log(error, "Clearing an agent's voice at the call voice service failed")),
       media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed")),
     ]);
     // The call's voice session ends with what needed it, its last agent or anything else that registered a need: no
@@ -204,8 +205,12 @@ export function createCallAgents(options: {
         if (agent.held === held) return false;
         const at = now();
         const next: CallAgentRecord = { ...agent, held, revision: agent.revision + 1, ...(held ? { heldAt: at } : {}) };
-        // What it was saying is dropped with the hold; resumed, it starts from idle.
-        if (agent.state !== "blocked") { next.state = "idle"; delete next.utterance; }
+        // What it was saying is dropped with the hold; resumed, it returns to listening if hearing is on, else idle (AGH-175).
+        if (agent.state !== "blocked") {
+          const listens = !held && (await store.listening(workspace, call)).some((row) => row.participant === agent.participant);
+          next.state = listens ? "listening" : "idle";
+          delete next.utterance;
+        }
         if (!held) delete next.heldAt;
         await store.putCallAgent(next);
         const c = await store.call(workspace, call);
@@ -214,8 +219,8 @@ export function createCallAgents(options: {
       });
       // The row is the hold, and the calling process clears (or unholds) the voice at the call voice service immediately (AGH-175, AGH-302).
       if (changed) {
-        media.poke(workspace, call);
         await options.clearVoice?.(workspace, call, delegation, held).catch((error) => log(error, "Clearing an agent's voice for hold failed"));
+        media.poke(workspace, call);
       }
     },
 

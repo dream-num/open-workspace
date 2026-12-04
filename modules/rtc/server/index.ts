@@ -91,7 +91,11 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // anything needs it. Each is told of the other late, since each needs the other's answer.
       const captions = createCaptions({ repository, bus: services.find(BUS), log, admit: (ctx, id) => hearing.admit(ctx, id), heard: (store, ws, id) => hearing.needed(store, ws, id),
         wake: (ws, id) => voice.registry.wake(ws, id) });
-      const hearing = createHearing({ repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(), onChange: running.onChange, log });
+      const hearing = createHearing({
+        repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(),
+        onChange: running.onChange, poke: (ws, id) => { running.poke(ws, id); callVoice?.poke(ws, id); },
+        wake: (ws, id) => voice.registry.wake(ws, id), settle: (ws, id) => voice.settle(ws, id), log,
+      });
       // The agents' leaving asks the voice sessions whether anything still needs the call's session, and clears voice directly.
       let callVoice: CallVoice | undefined;
       const agents = createCallAgents({
@@ -119,7 +123,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           return callsReady.state === "ready" ? hearing.available() : callsReady;
         },
         speakingAvailable: (ctx) => callVoice!.speakingAvailable(ctx),
-        listening: (ctx, id, delegation, on, notes) => callVoice!.listening(ctx, id, delegation, on, notes),
+        listening: (ctx, id, delegation, on, notes, options) => hearing.setListening(ctx, id, delegation, on, notes, options),
         say: (ws, id, delegation, utterance) => callVoice!.say(ws, id, delegation, utterance),
         clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),

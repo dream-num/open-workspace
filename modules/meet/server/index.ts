@@ -41,6 +41,10 @@ const settings: ServerConfigDefinition[] = [
     description: "Whether a meeting's host may appoint their own Workspace Agent to host it. Turned off, nobody appoints one, and appointing is shown disabled with this reason." },
   { ...organization, key: "meet.agentHostingMinutes", type: "integer", default: CALL_AGENT_DEFAULTS.hostingMinutes, minimum: 1, maximum: CALL_AGENT_DEFAULTS.hostingMinutes, label: "Longest hosting appointment",
     description: "How long an agent's appointment to host a call lasts at the most, in minutes. It ends with its call; 1440, a day, is Google Meet's longest meeting." },
+  { ...organization, key: "meet.agentHearing", type: "boolean", default: true, narrows: true, label: "Agents hear meetings",
+    description: "Whether a meeting's host may turn on room hearing for an appointed agent. Turned off, no agent hears a call." },
+  { ...organization, key: "meet.agentHearingWithGuests", type: "boolean", default: true, narrows: true, label: "Agents hear meetings with guests",
+    description: "Whether an appointed agent may hear a meeting while a guest is present. Allowed by default; turned off, hearing is refused with guests present and turns off if a guest joins." },
 ];
 
 const events: EventDefinition[] = [
@@ -50,7 +54,7 @@ const events: EventDefinition[] = [
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
-  // The hosting agent's appointment, hold, end and listening events (MA1 to MA3).
+  // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3).
   ...callAgentEvents,
 ];
 
@@ -148,12 +152,14 @@ export const meet: ServerModule = {
     };
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
-      feed: () => services.find(INSIDE_AGENT_FEED), models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {
           hosting: await configuration.value<boolean>("meet.agentHosting", placesOf(workspace)) ?? true,
           minutes: await configuration.value<number>("meet.agentHostingMinutes", placesOf(workspace)) ?? CALL_AGENT_DEFAULTS.hostingMinutes,
+          hearing: await configuration.value<boolean>("meet.agentHearing", placesOf(workspace)) ?? true,
+          hearingWithGuests: await configuration.value<boolean>("meet.agentHearingWithGuests", placesOf(workspace)) ?? true,
         };
       },
     });

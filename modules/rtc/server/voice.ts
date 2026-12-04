@@ -12,7 +12,7 @@ import type { CallAgentLoop, CallAgentSession, CallHearing, CallHearingSession, 
 import type { CallExits, CallTrack } from "@open-workspace/server-core/call-exits";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { callView, listeningOf, participantView } from "./call-service.ts";
+import { callView, listeningViews, participantView } from "./call-service.ts";
 import { CallVoiceError, callVoiceClient, type CallVoiceClient, type VoiceStream } from "./call-voice-client.ts";
 import type { Captions } from "./captions.ts";
 import type { Hearing } from "./hearing.ts";
@@ -596,6 +596,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       });
       hSignal.addEventListener("abort", () => { heardWake?.(); formatChosenResolve?.(); }, { once: true });
 
+      let currentKept = await hearing.keptSource(repository, workspace, call).catch(() => undefined);
       const hearingSession: CallHearingSession = {
         workspace, call: callView(record), fence, signal: hSignal,
         timed(utterance, stage, ms) { emitStage({ call, utterance, stage, ms }); },
@@ -614,8 +615,11 @@ export function createCallVoice(options: CallVoiceOptions) {
             heardWake = undefined;
           }
         },
-        async caption(caption: Caption) { await captions.publish(workspace, call, fence, caption); },
-        kept: () => undefined,
+        async caption(caption: Caption) {
+          currentKept = await hearing.keptSource(repository, workspace, call).catch(() => undefined);
+          await captions.publish(workspace, call, fence, caption);
+        },
+        kept: () => currentKept,
       };
 
       const recognitionLoop = (async () => {
@@ -1059,7 +1063,7 @@ export function createCallVoice(options: CallVoiceOptions) {
         await store.removeListening(context.workspace, call, current.participant);
       }
       await store.putCall({ ...c, revision: c.revision + 1 });
-      return listeningOf(store, context.workspace, call);
+      return listeningViews(store, context.workspace, call);
     });
     if (on) await wake(context.workspace, call);
     media.poke(context.workspace, call);
@@ -1078,6 +1082,7 @@ export function createCallVoice(options: CallVoiceOptions) {
 
   return {
     carry, say, clear, listening, speakingAvailable,
+    poke(workspace: string, call: string) { activeCalls.get(voiceSessionKey(workspace, call))?.poke(); },
     close() { stopUtterances?.(); },
   };
 }

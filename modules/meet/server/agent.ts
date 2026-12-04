@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { delegationListProblems, namesAgent, startingLists, type AgentDelegation, type DelegationLists } from "@open-workspace/core/agent-delegation";
+import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegationLists } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE, callOver, hosts, type CallView, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentSettings, type MayAppoint } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -19,8 +19,9 @@ import type { AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./re
  * AGH-302; docs/design/agent-host.md, sections 2, 5, 8 and 11). Meet is the place's module: it checks who appoints
  * whom, has the delegations keep the appointment, asks RTC for the agent's place in the call, and says what happened.
  *
- * - Only a meeting's host appoints, and only their own Workspace Agent (AGH-002). No caller that names an agent
- *   appoints, changes the lists or lifts a hold (AGH-013).
+ * - Only a meeting's host appoints, and only their own Workspace Agent (AGH-002). Appointing, changing, holding,
+ *   resuming and stopping are a person's acts in person (`personInPerson`): no agent and no app acting for the person
+ *   does any of them (AGH-013; CA1's review).
  * - An appointment is one call's. Made for a meeting, it waits, and the meeting's next call gets an appointment in the
  *   host's name when it starts, whoever starts it; for a series, every occurrence does (AGH-003).
  * - It ends with its call, with the host's standing as host, by a stop, and whenever the delegations say it ended for
@@ -33,6 +34,7 @@ const offer = CALL_ROLE_ACTS.host;
 
 const refusals: Record<AppointRefusal, string> = {
   agent: "An agent appoints no agent: only a person appoints their own.",
+  not_in_person: "Only a person does this, in person: an app acting for you may not appoint your agent, change it, take over from it or stop it.",
   not_meeting: "Only a meeting's call has a hosting agent.",
   not_host: "Only the meeting's host appoints an agent to it, and only their own.",
   organization: "Your organization does not let agents host meetings. An administrator changes that in Admin › Apps › Meet.",
@@ -117,6 +119,7 @@ export function meetAgent(options: MeetAgentOptions) {
   async function mayAppoint(context: ExecutionContext, meeting: MeetingRecord | undefined, call: CallView | undefined): Promise<MayAppoint> {
     const no = (reason: AppointRefusal): MayAppoint => ({ allowed: false, reason, message: refusals[reason] });
     if (namesAgent(context)) return no("agent");
+    if (!personInPerson(context)) return no("not_in_person");
     if (!meeting) return no("not_meeting");
     if (meeting.host !== context.actor.id) return no("not_host");
     if (!(await options.policy(context.workspace)).hosting) return no("organization");
@@ -191,8 +194,14 @@ export function meetAgent(options: MeetAgentOptions) {
     return delegation;
   }
 
-  async function appoint(context: ExecutionContext, input: Appoint): Promise<Answer> {
+  /** A person in person, or the refusal: an agent, or an app acting for the person. */
+  function inPerson(context: ExecutionContext) {
     if (namesAgent(context)) throw refused("agent");
+    if (!personInPerson(context)) throw refused("not_in_person");
+  }
+
+  async function appoint(context: ExecutionContext, input: Appoint): Promise<Answer> {
+    inPerson(context);
     const { meeting, call } = await place(context, input);
     if (!meeting) throw refused("not_meeting");
     if (meeting.host !== context.actor.id) throw refused("not_host");
@@ -233,7 +242,7 @@ export function meetAgent(options: MeetAgentOptions) {
   }
 
   async function update(context: ExecutionContext, input: Update): Promise<Answer> {
-    if (namesAgent(context)) throw refused("agent");
+    inPerson(context);
     await place(context, { call: input.call });
     const current = await inForce(context.workspace, input.call);
     if (!current) throw none();
@@ -261,8 +270,8 @@ export function meetAgent(options: MeetAgentOptions) {
   }
 
   async function hold(context: ExecutionContext, call: string, held: boolean): Promise<{ state: AgentState }> {
-    // Lifting a hold is the appointer's, in person: no agent lets itself, or another, host again (AGH-013, AGH-175).
-    if (!held && namesAgent(context)) throw refused("agent", "An agent lifts no hold: the one who appointed it does.");
+    // Taking over and lifting a hold are a person's, in person: no agent lets itself, or another, host again (AGH-013, AGH-175).
+    inPerson(context);
     const { meeting } = await place(context, { call });
     const current = await inForce(context.workspace, call);
     if (!current) throw none();
@@ -278,6 +287,7 @@ export function meetAgent(options: MeetAgentOptions) {
   }
 
   async function stop(context: ExecutionContext, which: Which): Promise<Answer> {
+    inPerson(context);
     const { meeting, call } = await place(context, which);
     if (!meeting) throw none();
     const administrator = context.role === "owner" || context.role === "admin";

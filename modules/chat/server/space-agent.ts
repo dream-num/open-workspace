@@ -735,13 +735,15 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   }
 
   /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>) {
+  /** `answer` is a public answer of `chat.agent.answer`, whose file cards are checked as the member the agent reads as. */
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, answer = false) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
     const reader = record.agent.person ?? record.appointedBy!;
     return chat.sendAsAgent(context, input as never, {
       id: record.agent.id, name: record.agent.name, reader, ...(face ? { face } : {}), ...(record.agent.kind === "organization" ? { organization: true as const } : {}),
+      ...(answer ? { cardsAsReader: true as const } : {}),
     }, async () => {
       const current = await repository.spaceAgent(workspace, record.conversation);
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;

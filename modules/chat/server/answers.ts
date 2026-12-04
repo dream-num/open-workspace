@@ -240,7 +240,7 @@ export function spaceAnswers(deps: AnswerDeps) {
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
         if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
         if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
-      });
+      }, true);
       run.posted = true;
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
       // keyed by the asked message, which stays; kept here too where nothing reserved it.

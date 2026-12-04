@@ -7,16 +7,25 @@ const participant = { type: "string", description: "The participant's id in the 
 const event = (type: string, description: string, properties: Record<string, unknown>, resource: string = CALL_RESOURCE): EventDefinition =>
   ({ type, version: 1, description, resource, data: { type: "object", properties: { call: ref, ...properties }, required: ["call"] } });
 
+const byAgent = {
+  type: "object",
+  description: "Present when an appointed agent performed this host control act (AGH-176).",
+  properties: { id: { type: "string" }, name: { type: "string" }, of: { type: "string" }, ofName: { type: "string" }, delegation: { type: "string" } },
+} as const;
+
 export const rtcEvents: EventDefinition[] = [
   event("rtc.call.created", "A call was started from a meeting, a conversation or a direct call.", {
     origin: { type: "string", description: "The origin's type, such as meet.meeting." }, originId: { type: "string" }, mode: { type: "string", enum: ["direct", "group", "meeting"] },
   }),
   event("rtc.call.active", "Someone besides the caller joined a call, or the first person joined a meeting's call.", { startedAt: { type: "integer" } }),
   event("rtc.call.ended", "A call ended, for everyone: ended by a host, missed, declined, cancelled, left empty or failed.", {
-    reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" },
+    reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" }, byAgent,
   }),
-  event("rtc.call.attendance", "The organizer changed attendance tracking in this call.", { enabled: { type: "boolean" }, version: { type: "integer" } }),
-  event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", { policyRevision: { type: "integer" } }),
+  event("rtc.call.attendance", "The organizer changed attendance tracking in this call.", { enabled: { type: "boolean" }, version: { type: "integer" }, byAgent }),
+  event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", {
+    policyRevision: { type: "integer" }, locked: { type: "boolean" }, target: participant, targetUser: user, targetName: { type: "string" },
+    stopped: { type: "array", items: { type: "string", enum: ["audio", "video", "screen"] } }, reason: { type: "string" }, byAgent,
+  }),
   event("rtc.call.media", "A call's media was placed at a media service, or placed again under a new epoch after its room there was lost: every device in the call sets its audio and video up again.", {
     mediaEpoch: { type: "integer", description: "The epoch the call's media is at now; rtc.call.get answers the same number." },
     reason: { type: "string", description: "placed for the first time, or why it was placed again: room_lost, worker_died, node_restarted, epoch_behind." },
@@ -29,10 +38,10 @@ export const rtcEvents: EventDefinition[] = [
     invitee: user, state: { type: "string", enum: ["cancelled", "expired"] },
   }),
   event("rtc.participant.waiting", "Someone asks to join a call and waits for a host to let them in.", { participant, user }, LOBBY_RESOURCE),
-  event("rtc.participant.admitted", "Someone was let into a call, by its rules or by a host.", { participant, user, role: { type: "string" } }),
-  event("rtc.participant.denied", "A host did not let someone into a call.", { participant, user }),
-  event("rtc.participant.removed", "A host removed someone from a call.", { participant, user }),
-  event("rtc.participant.hand", "An admitted participant raised or lowered their hand, or a host lowered it.", { participant, raised: { type: "boolean" } }),
+  event("rtc.participant.admitted", "Someone was let into a call, by its rules or by a host.", { participant, user, name: { type: "string" }, role: { type: "string" }, byAgent }),
+  event("rtc.participant.denied", "A host did not let someone into a call.", { participant, user, name: { type: "string" } }),
+  event("rtc.participant.removed", "A host removed someone from a call.", { participant, user, name: { type: "string" }, byAgent }),
+  event("rtc.participant.hand", "An admitted participant raised or lowered their hand, or a host lowered it.", { participant, user, name: { type: "string" }, raised: { type: "boolean" }, byAgent }),
   event("rtc.participant.left", "Someone left a call on their last device.", { participant, user }),
   event("rtc.endpoint.changed", "One of a participant's devices lost its connection to the call and is reconnecting, came back, or stayed away past the grace period and left. For an agent, whose endpoint the server holds: the worker holding it was lost, another took it over, or the agent left the call.", {
     participant, endpoint: { type: "string", description: "The device's endpoint in the call." },

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { CALL_RESOURCE, type ParticipantView } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, type CallAgentSettings, type Caption } from "@open-workspace/core/call-agent";
+import { CALL_RESOURCE, hosts, type ParticipantView } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS, type CallAgentSettings, type CallPendingConfirmation, type Caption } from "@open-workspace/core/call-agent";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -10,7 +10,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { ModelService } from "@open-workspace/server-core/models";
-import { decideTurn, introduceFirstSpeech, SpeakingTracker } from "./call-turn.ts";
+import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
 import type { createRuns } from "./runs.ts";
 import type { Heard } from "./shared-place.ts";
 
@@ -310,6 +310,73 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
       })();
 
+      /**
+       * Handles deterministic spoken host commands (Take over, Resume, Stop) and spoken confirmation answers
+       * (Yes/No) verified strictly against the speaker's track identity in the call roster (AGH-171, AGH-175, AGH-302).
+       * Returns true when the utterance was handled as a host command or confirmation so it does not trigger an LLM turn.
+       */
+      async function handleSpokenHostCommand(caption: Caption): Promise<boolean> {
+        const command = parseSpokenHostCommand(caption.text, session.delegation.agent.name);
+        if (!command) return false;
+        const roster = await session.roster().catch(() => [] as ParticipantView[]);
+        for (const p of roster) nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
+        const speaker = roster.find((p) => p.id === caption.participant);
+        if (!speaker || speaker.kind === "agent") return false;
+        const isAppointer = speaker.user.id === session.delegation.appointedBy;
+        const isHostOrCohost = isAppointer || hosts(speaker.role);
+        const personContext: ExecutionContext = {
+          workspace: session.workspace,
+          actor: { id: speaker.user.id, name: speaker.user.name, kind: "person" },
+          scopes: ["read", "write"],
+          channel: "page",
+          requestId: randomUUID(),
+        };
+        if (command === "hold") {
+          if (!isHostOrCohost) return false;
+          clearPause();
+          pending = undefined;
+          currentTurnAbort?.abort("held");
+          activeTurnStart = undefined;
+          await registry.execute("meet.agent.hold", { call: session.call.id }, personContext, session.signal).catch((error) => {
+            if (!session.signal.aborted) log(error, "Spoken hold command failed");
+          });
+          return true;
+        }
+        if (command === "resume") {
+          if (!isAppointer || !session.held()) return false;
+          await registry.execute("meet.agent.resume", { call: session.call.id }, personContext, session.signal).catch((error) => {
+            if (!session.signal.aborted) log(error, "Spoken resume command failed");
+          });
+          return true;
+        }
+        if (command === "stop") {
+          if (!isHostOrCohost) return false;
+          clearPause();
+          pending = undefined;
+          currentTurnAbort?.abort("stopped");
+          activeTurnStart = undefined;
+          await registry.execute("meet.agent.stop", { call: session.call.id }, personContext, session.signal).catch((error) => {
+            if (!session.signal.aborted) log(error, "Spoken stop command failed");
+          });
+          return true;
+        }
+        if ((command === "approve" || command === "decline") && isAppointer && !session.held()) {
+          const info = await registry.execute("meet.agent.get", { call: session.call.id }, personContext, session.signal).catch(() => undefined) as { pending?: CallPendingConfirmation[] } | undefined;
+          const waiting = info?.pending?.[0];
+          if (!waiting) return false;
+          clearPause();
+          pending = undefined;
+          await registry.execute("workspace.request.decide", {
+            id: waiting.id,
+            decision: command === "approve" ? "approve" : "decline",
+          }, personContext, session.signal).catch((error) => {
+            if (!session.signal.aborted) log(error, "Spoken confirmation decision failed");
+          });
+          return true;
+        }
+        return false;
+      }
+
       const watchCaptions = (async () => {
         for await (const caption of session.captions()) {
           if (session.signal.aborted) break;
@@ -321,6 +388,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             if (caption.participant === session.participant.id) introduced = true;
             continue;
           }
+          // Spoken host commands and confirmations run immediately without waiting for pause or LLM (AGH-171, AGH-175, AGH-302).
+          if (await handleSpokenHostCommand(caption)) continue;
           pending = { caption, receivedAt: performance.now() };
           if (activeSpeakers.size === 0) void scheduleTurn();
         }

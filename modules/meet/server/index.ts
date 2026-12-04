@@ -2,10 +2,13 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
-import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { meetAgent } from "./agent.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -70,9 +73,9 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, CAPABILITIES, REQUESTS, NOTIFICATIONS,
       { ...CALL_AGENTS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
-      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
     models: [{
@@ -103,6 +106,19 @@ export const meet: ServerModule = {
           }
         }
         return placements;
+      },
+    });
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("meet", {
+      "en-US": {
+        "meet.notify.agentMuted": "{agent} muted your microphone ({reason}). You can unmute yourself at any time.",
+        "meet.notify.agentMutedDefault": "{agent} muted your microphone. You can unmute yourself at any time.",
+        "meet.notify.waitingGuest": "{name} is waiting to join the meeting. Review {agent}'s request to admit them.",
+      },
+      "zh-CN": {
+        "meet.notify.agentMuted": "{agent} 已将你的麦克风静音（{reason}）。你可以随时自行取消静音。",
+        "meet.notify.agentMutedDefault": "{agent} 已将你的麦克风静音。你可以随时自行取消静音。",
+        "meet.notify.waitingGuest": "{name} 正在等候室等待加入会议。请审批 {agent} 的准入请求。",
       },
     });
     const service = createMeetService({
@@ -136,8 +152,11 @@ export const meet: ServerModule = {
       "rtc.participant.admit": "Admit someone from the waiting room according to the host's admission rule.",
       "rtc.participant.remove": "Remove a disruptive participant from the call.",
       "rtc.call.end": "End the call for everyone when the meeting concludes.",
+      "rtc.call.update": "Lock or unlock the meeting or adjust who may publish audio, video or screens.",
       "recording.recording.start": "Start recording the call when asked.",
       "recording.recording.stop": "Stop a recording of the call.",
+      "meet.attendance.set": "Turn attendance tracking on or off during the call according to the host's rule.",
+      "meet.attendance.get": "Read the call's attendance tracking state and report.",
       "meet.meeting.update": "Never: only a person changes a meeting's settings.",
       "meet.agent.appoint": "Never: an agent never appoints an agent.",
       "meet.agent.update": "Never: only the appointer changes an appointment.",
@@ -149,7 +168,13 @@ export const meet: ServerModule = {
       if (acts && acts !== offeredTo) {
         offeredTo = acts;
         for (const act of CALL_ROLE_ACTS.host) {
-          try { acts.register({ ...act, role: "host", placeOf: callOf, when: whenHost[act.capability] ?? "Never: only a person does this." }); }
+          try {
+            acts.register({
+              ...act, role: "host", placeOf: callOf,
+              ...(act.capability === "rtc.participant.admit" ? { guard: agent.admitGuard } : {}),
+              when: whenHost[act.capability] ?? "Never: only a person does this.",
+            });
+          }
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
         presentation.registerHostActs(acts);
@@ -180,6 +205,8 @@ export const meet: ServerModule = {
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      registry: () => services.find(CAPABILITIES), requests: () => services.find(REQUESTS), delegationPolicy: () => services.find(DELEGATION_POLICY), notifications,
+      guestsAllowed: async (workspace) => (await configuration.value<boolean>("meet.guests", placesOf(workspace))) ?? true,
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {

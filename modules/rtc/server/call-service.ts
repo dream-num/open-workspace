@@ -73,7 +73,7 @@ export interface RtcCallService extends Calls {
   lowerHands(ctx: ExecutionContext, id: string, hands: RaisedHand[]): Promise<{ lowered: number }>;
   admit(ctx: ExecutionContext, id: string, participant: string, admit: boolean): Promise<ParticipantView>;
   remove(ctx: ExecutionContext, id: string, participant: string): Promise<ParticipantView>;
-  restrict(ctx: ExecutionContext, id: string, participant: string, stop: ("audio" | "video" | "screen")[]): Promise<ParticipantView>;
+  restrict(ctx: ExecutionContext, id: string, participant: string, stop: ("audio" | "video" | "screen")[], reason?: string): Promise<ParticipantView>;
   update(ctx: ExecutionContext, id: string, policy: { locked?: boolean; endsWithStarter?: boolean; publish?: Partial<CallPolicy["publish"]> }): Promise<CallView>;
   /**
    * Clears what a host stopped for the caller, as the caller's own act (RTC-012): only where the call's rules let
@@ -106,6 +106,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
+  const agentMeta = (ctx: ExecutionContext) => ctx.actor.agent
+    ? { id: ctx.actor.agent.id, name: ctx.actor.agent.name, of: ctx.actor.id, ofName: ctx.actor.name, ...(appointmentMark(ctx) ? { delegation: appointmentMark(ctx) } : {}) }
+    : undefined;
   const viewOf = (c: CallRecord, listening?: ListeningState[]): CallView => {
     const base = callView(c, listening);
     if (callOver(c.state)) return base;
@@ -193,7 +196,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     for (const p of await store.participants(c.workspace, c.id)) {
       if (["admitted", "waiting", "invited"].includes(p.admission)) await store.putParticipant({ ...p, admission: "left", leftAt: at, revision: p.revision + 1 });
     }
-    await emit(ctx, "rtc.call.ended", c.id, { reason, endedAt: at });
+    const byAgent = agentMeta(ctx);
+    await emit(ctx, "rtc.call.ended", c.id, { reason, endedAt: at, ...(byAgent ? { byAgent } : {}) });
     return done;
   }
   async function start(ctx: ExecutionContext, input: StartCall) {
@@ -355,9 +359,13 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     const { c, p } = await current(store, ctx, id, true);
     if (callOver(c.state)) throw conflict("This call has ended.");
     if (!hosts(p.role) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "An admitted host can manage this call.");
+    if (p.kind === "agent" && p.agent) {
+      const place = await store.callAgent(ctx.workspace, id, p.agent.delegation);
+      if (!place || place.leftAt !== undefined || place.held) throw new WorkspaceError("forbidden", "A host took over from the agent: it cannot act while held.");
+    }
     return c;
   }
-  async function moderate(ctx: ExecutionContext, id: string, participantId: string, action: "admit" | "deny" | "remove" | "restrict", stop: ("audio" | "video" | "screen")[] = []) {
+  async function moderate(ctx: ExecutionContext, id: string, participantId: string, action: "admit" | "deny" | "remove" | "restrict", stop: ("audio" | "video" | "screen")[] = [], reason?: string) {
     return repository.atomically(ctx.workspace, async store => {
       const c = await host(store, ctx, id);
       const p = await store.participant(ctx.workspace, participantId);
@@ -369,6 +377,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       // It never moderates itself, and nobody admits or denies it: its appointment did.
       const agent = p.kind === "agent";
       if (agent && (ctx.actor.agent?.id === p.user || action === "admit" || action === "deny")) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
+      // Hard invariant (AGH-172): an appointed agent never turns anyone away from the waiting room.
+      if (action === "deny" && ctx.actor.agent) throw new WorkspaceError("forbidden", "An agent never denies someone in the waiting room; only a host does.");
       if (p.user === ctx.actor.id || (!agent && decision.outcome !== "deny" && hosts(role))) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
       const endpoints = await store.endpoints(ctx.workspace, id);
       const next = { ...p, role, stopped: { ...p.stopped }, revision: p.revision + 1 };
@@ -389,9 +399,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const changed = { ...c, policyRevision: c.policyRevision + 1, revision: c.revision + 1 };
       if (action === "remove") await trackEmptyRoom(store, changed);
       await store.putCall(changed);
-      if (action === "restrict") await emit(ctx, "rtc.call.changed", c.id, { policyRevision: changed.policyRevision });
-      else await emit(ctx, action === "remove" ? "rtc.participant.removed" : action === "admit" ? "rtc.participant.admitted" : "rtc.participant.denied", id,
-        { participant: p.id, user: p.user, ...(action === "admit" && { role: next.role }) });
+      const byAgent = agentMeta(ctx);
+      if (action === "restrict") {
+        const trimmedReason = reason?.trim() ? reason.trim().slice(0, 300) : undefined;
+        await emit(ctx, "rtc.call.changed", c.id, {
+          policyRevision: changed.policyRevision, target: p.id, targetUser: p.user, targetName: p.name, stopped: stop,
+          ...(trimmedReason ? { reason: trimmedReason } : {}), ...(byAgent ? { byAgent } : {}),
+        });
+      } else {
+        await emit(ctx, action === "remove" ? "rtc.participant.removed" : action === "admit" ? "rtc.participant.admitted" : "rtc.participant.denied", id,
+          { participant: p.id, user: p.user, name: p.name, ...(action === "admit" && { role: next.role }), ...(byAgent ? { byAgent } : {}) });
+      }
       return participantView(next, await store.endpoints(ctx.workspace, id));
     });
   }
@@ -419,14 +437,15 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     start, leave,
     admit: (ctx, id, participant, admit) => moderate(ctx, id, participant, admit ? "admit" : "deny"),
     remove: (ctx, id, participant) => moderate(ctx, id, participant, "remove"),
-    restrict: (ctx, id, participant, stop) => moderate(ctx, id, participant, "restrict", stop),
+    restrict: (ctx, id, participant, stop, reason) => moderate(ctx, id, participant, "restrict", stop, reason),
     update: (ctx, id, changes) => repository.atomically(ctx.workspace, async store => {
       const c = await host(store, ctx, id);
       const policy = { ...c.policy, ...changes, publish: { ...c.policy.publish, ...changes.publish } };
       if (JSON.stringify(policy) === JSON.stringify(c.policy)) return callView(c);
       const changed = { ...c, policy, policyRevision: c.policyRevision + 1, revision: c.revision + 1 };
       await store.putCall(changed);
-      await emit(ctx, "rtc.call.changed", id, { policyRevision: changed.policyRevision });
+      const byAgent = agentMeta(ctx);
+      await emit(ctx, "rtc.call.changed", id, { policyRevision: changed.policyRevision, ...(changes.locked !== undefined ? { locked: changes.locked } : {}), ...(byAgent ? { byAgent } : {}) });
       return callView(changed);
     }),
     // The room is placed and the grant made after the join is committed: no request to the media service holds the database.
@@ -471,9 +490,10 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         if (p.revision !== hand.revision) throw conflict("A raised hand changed. Refresh the roster before lowering it.");
         raised.push(p);
       }
+      const byAgent = agentMeta(ctx);
       for (const p of raised) {
         await store.putParticipant({ ...p, hand: undefined, revision: p.revision + 1 });
-        await emit(ctx, "rtc.participant.hand", id, { participant: p.id, raised: false });
+        await emit(ctx, "rtc.participant.hand", id, { participant: p.id, user: p.user, name: p.name, raised: false, ...(byAgent ? { byAgent } : {}) });
       }
       return { lowered: raised.length };
     }),
@@ -481,6 +501,10 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     end: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id, true);
       if (!hosts(p.role) || (p.admission !== "admitted" && ctx.actor.id !== c.createdBy)) throw new WorkspaceError("forbidden", "A host can end this call for everyone.");
+      if (p.kind === "agent" && p.agent) {
+        const place = await store.callAgent(ctx.workspace, id, p.agent.delegation);
+        if (!place || place.leftAt !== undefined || place.held) throw new WorkspaceError("forbidden", "A host took over from the agent: it cannot act while held.");
+      }
       return callView(await finish(store, ctx, c, "ended"));
     }),
     running: async (workspace, origin) => {
@@ -625,8 +649,28 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     authority: {
       membership: (workspace, id, user, context) => repository.atomically(workspace, async store => {
         const c = await store.call(workspace, id);
+        if (!c || callOver(c.state)) return undefined;
+        // When an appointed agent acts (e.g. starting/stopping a recording, AGH-174), resolve its own co-host participant
+        // even if its human host's tab is closed, and enforce appointment match and !held.
+        const appointment = context ? appointmentMark(context) : undefined;
+        if (context && (appointment !== undefined || context.actor.agent)) {
+          const own = context.actor.agent && await store.participantOf(workspace, id, context.actor.agent.id);
+          const mine = own?.kind === "agent" && own.agent?.of === user && own.admission === "admitted" ? own : undefined;
+          if (appointment !== undefined) {
+            if (!mine || mine.agent?.delegation !== appointment) return undefined;
+            const place = await store.callAgent(workspace, id, appointment);
+            if (!place || place.leftAt !== undefined || place.held) return undefined;
+            return { workspace, call: id, user, participant: mine.id, role: mine.role, stopped: mine.stopped, admission: mine.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
+          }
+          if (mine) {
+            const place = await store.callAgent(workspace, id, mine.agent!.delegation);
+            if (place && place.leftAt === undefined && !place.held) {
+              return { workspace, call: id, user, participant: mine.id, role: mine.role, stopped: mine.stopped, admission: mine.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
+            }
+          }
+        }
         const p = await store.participantOf(workspace, id, user);
-        if (!c || callOver(c.state) || !p || p.admission !== "admitted") return undefined;
+        if (!p || p.admission !== "admitted") return undefined;
         const ctx: ExecutionContext = context ?? { workspace, actor: { id: user, name: p.name, kind: "person" }, scopes: [], channel: "page", requestId: randomUUID() };
         const d = await decide(store, ctx, c, p.admission);
         if (d.outcome === "deny") return undefined;

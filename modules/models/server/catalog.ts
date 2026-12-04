@@ -11,6 +11,8 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
 const families: [RegExp, ModelCapability[]][] = [
   [/embed/i, ["embedding"]],
+  // Models that draw: OpenAI's, and the families a company's own image servers usually name.
+  [/^(gpt-image|dall-e|chatgpt-image)|imagen|stable-diffusion|^sd(xl|3)|^flux/i, ["image"]],
   // OpenAI's models that hold realtime transcription sessions give words while audio arrives.
   [/^gpt-(realtime-whisper|live-transcribe|transcribe)/i, ["transcription", "streaming-transcription"]],
   [/whisper|transcri|paraformer|sensevoice|asr/i, ["transcription"]],
@@ -51,7 +53,7 @@ export function entryOf(connection: string, found: FoundModel, known?: ModelEntr
 
 /** What a model of each kind has to be able to do. */
 export const kindNeeds: Record<ModelKind, ModelCapability[]> = {
-  chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"],
+  chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"], image: ["image"],
 };
 
 /** Whether a model can serve a use of this kind with these needs. */

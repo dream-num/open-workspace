@@ -388,7 +388,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(ws.agentOf(view).map((agent) => ({ admission: agent.admission, endpoints: agent.endpoints, hosting: agent.agent?.hosting })), [{ admission: "left", endpoints: [], hosting: false }]);
       assert.equal(view.call.state, "active", "the call goes on");
     }
-    assert.equal((await ws.rtc.voiceSession("default", call.id))?.state, "ended");
+    await ws.eventually(() => ws.rtc.voiceSession("default", call.id), (session) => session?.state === "ended", "the session ended once no agent needed it", 5000);
     assert.ok((await ws.events("rtc.participant.left")).some((event) => event.data.participant === participant.id));
     assert.ok((await ws.events("rtc.endpoint.changed")).some((event) => event.data.endpoint === endpoint && event.data.state === "left" && event.data.reason === "agent_left"));
     // Leaving twice leaves once, and nothing of it can be held any more.
@@ -412,7 +412,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // next renewal, a second away, and the agent leaves (section 8 of the design).
     Object.assign(ws.appointments.get(first.delegation.id)!, { endedAt: Date.now(), ended: "stopped" });
     await ws.eventually(admitted, (agents) => agents.length === 0, "the agent left once its appointment was found ended", 5000);
-    assert.equal((await ws.rtc.voiceSession("default", call.id))?.state, "ended");
+    await ws.eventually(() => ws.rtc.voiceSession("default", call.id), (session) => session?.state === "ended", "the session ended once no agent needed it", 5000);
 
     // Appointed anew, it is the same participant with a new endpoint. A co-host removes it: that is its stop.
     const second = await ws.appoint("ada", call.id);
@@ -438,7 +438,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.rtc.putCall({ ...(await ws.rtc.call("default", call.id))!, emptySince: Date.now() - 31_000 });
     await ws.eventually(async () => (await ws.rtc.call("default", call.id))!.state, (state) => state === "ended", "the empty call ended");
     await ws.eventually(() => ws.agents().get("default", call.id, third.delegation.id), (place) => place === undefined, "the agent left with the call", 6000);
-    assert.equal((await ws.rtc.voiceSession("default", call.id))?.state, "ended");
+    await ws.eventually(() => ws.rtc.voiceSession("default", call.id), (session) => session?.state === "ended", "the session ended once no agent needed it", 5000);
     await assert.rejects(ws.appoint("ada", call.id), code("conflict"));
 
     // The attendance report lists the two people, and the agent apart from them (AGH-100).

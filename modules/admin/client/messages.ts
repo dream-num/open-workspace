@@ -181,6 +181,7 @@ export default {
   "admin.audit.kind.files": "Everything about files",
   "admin.audit.kind.sharing": "Sharing",
   "admin.audit.kind.signIn": "Signing in and accounts",
+  "admin.audit.kind.samlSignIn": "SAML sign-in",
   "admin.audit.person": "Person",
   "admin.audit.personHint": "A person's ID",
   "admin.audit.to": "To",

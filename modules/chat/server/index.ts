@@ -56,6 +56,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, MEETING_CONVERSATION_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { meetingConversationPosts } from "./meeting-posts.ts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { CHAT_PRIVATE_INBOX, CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
@@ -103,7 +104,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
@@ -624,6 +625,79 @@ export const chat: ServerModule = {
       }, RETENTION_MS);
       retention.unref();
     }
+    // Organization data export (Takeout; BP18, ADP-050): exports Chat conversations, memberships and messages.
+    services.find(DATA_EXPORTERS)?.register({
+      id: "chat",
+      name: "Chat",
+      description: "Chat spaces, group conversations, direct messages, memberships and message history.",
+      moduleId: "chat",
+      async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
+        const conversations = [];
+        let after: string | undefined;
+        for (;;) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          const page = await repository.allConversations(request.workspace, 500, after);
+          conversations.push(...page);
+          if (page.length < 500) break;
+          after = page[page.length - 1].id;
+        }
+        const exportedConversations = [];
+        const exportedMessages = [];
+        for (const conv of conversations) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          const members = await repository.members(request.workspace, conv.id);
+          if (userFilter && !members.some((entry) => userFilter.has(entry.user))) continue;
+          exportedConversations.push({
+            id: conv.id, kind: conv.kind, name: conv.name,
+            ...(conv.description ? { description: conv.description } : {}),
+            ...(conv.department ? { department: conv.department } : {}),
+            allowsGuests: conv.allowsGuests, discoverable: conv.discoverable,
+            createdBy: conv.createdBy, createdAt: conv.createdAt, lastActivityAt: conv.lastActivityAt,
+            members: members.map((entry) => ({
+              user: entry.user, role: entry.role, state: entry.state, addedAt: entry.addedAt,
+            })),
+          });
+          let position = 0;
+          for (;;) {
+            if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+            const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
+            if (batch.length === 0) break;
+            position = batch[batch.length - 1].position;
+            const live = batch.filter((entry) => !entry.removedAt);
+            const eventIds = conv.room ? live.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
+            const contents = conv.room && eventIds.length > 0
+              ? await provider.read(request.workspace, conv.room, eventIds).catch(() => new Map())
+              : new Map();
+            const reactions = live.length > 0 ? await repository.reactions(request.workspace, live.map((entry) => entry.id)) : [];
+            const reactionsByMessage = new Map<string, { user: string; emoji: string; at: number }[]>();
+            for (const reaction of reactions) {
+              const list = reactionsByMessage.get(reaction.message) ?? [];
+              list.push({ user: reaction.user, emoji: reaction.emoji, at: reaction.at });
+              reactionsByMessage.set(reaction.message, list);
+            }
+            for (const msg of batch) {
+              const event = msg.removedAt ? undefined : contents.get(msg.editEvent ?? msg.eventId);
+              const text = event && "message" in event ? event.message.text : undefined;
+              exportedMessages.push({
+                id: msg.id, conversation: conv.id, position: msg.position,
+                ...(msg.thread ? { thread: msg.thread } : {}),
+                sender: msg.sender, sentAt: msg.sentAt,
+                ...(msg.editedAt !== undefined ? { editedAt: msg.editedAt } : {}),
+                ...(msg.removedAt !== undefined ? { removedAt: msg.removedAt, removedBy: msg.removedBy } : {}),
+                ...(text !== undefined ? { text } : {}),
+                ...(msg.mentions.length ? { mentions: msg.mentions } : {}),
+                ...(msg.files.length ? { files: msg.files } : {}),
+                ...(reactionsByMessage.has(msg.id) ? { reactions: reactionsByMessage.get(msg.id) } : {}),
+              });
+            }
+            if (batch.length < 200) break;
+          }
+        }
+        writer.addJson("conversations.json", { workspace: request.workspace, count: exportedConversations.length, conversations: exportedConversations });
+        writer.addJson("messages.json", { workspace: request.workspace, count: exportedMessages.length, messages: exportedMessages });
+      },
+    });
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),

@@ -74,6 +74,8 @@ export interface ServerContext {
    * declare, as the models module lists every module's uses of models. Set by the host.
    */
   modules?: readonly ModuleManifest[];
+  /** Injectable wall clock for time-bounded policies and tests; defaults to Date.now. */
+  now?: () => number;
 }
 
 /** What a call to a module the organization turned off is told. */
@@ -264,7 +266,7 @@ export type RequestPrincipal = Principal & { [principalLocalization]?: Localizat
  * provided by a module that starts after the others.
  */
 export function createContext(config: Config, app: FastifyInstance, identity: () => Identity,
-  modulesOff?: (workspace: string, options?: { fresh: true }) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver, admitRoute?: AdmitRoute): HostContext {
+  modulesOff?: (workspace: string, options?: { fresh: true }) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver, admitRoute?: AdmitRoute, now?: () => number): HostContext {
   app.decorateRequest("principal", null);
   async function localized(principal: Principal): Promise<RequestPrincipal> {
     if (!principal.workspace || !localize) return principal;
@@ -306,7 +308,7 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     request.principal = admitted;
   };
   const context: HostContext = {
-    config, app, http: app.server,
+    config, app, http: app.server, ...(now ? { now } : {}),
     async identify(request) {
       const principal = await identity().identify(request);
       return principal && localized(principal);

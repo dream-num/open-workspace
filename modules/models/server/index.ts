@@ -1,3 +1,4 @@
+import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
 import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -45,7 +46,7 @@ export const models: ServerModule = {
   start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("models", new URL("../skills/", import.meta.url));
-    const { config, modules = [] } = context;
+    const { config, modules = [], now } = context;
     const repository = services.get(MODELS_REPOSITORY);
     const secrets = services.get(SECRETS);
     const tasks = services.get(TASKS);
@@ -59,12 +60,13 @@ export const models: ServerModule = {
     const region = services.find(REGION_POLICY);
     const audit = services.get(AUDIT_LOG);
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
-    const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region })), configuration);
+    const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
-      repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit,
-      budgetLimits: (context, meter, priority) => limitsForCall(configuration, context, meter, priority),
+      repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
+      budgetLimits: (caller, meter, priority) => limitsForCall(configuration, caller, meter, priority),
+      allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
       liveMaxSeconds: async () => await configuration.value<number>(voiceKeys.liveMaxSeconds) ?? LIVE_MAX_SECONDS,
       async personal(context) {
@@ -92,8 +94,9 @@ export const models: ServerModule = {
     // Features are introduced before anything is served: those that arrived, and what an upgraded organization used.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); }).then(() => features.introduce());
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf }), ...features.capabilities, ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}) }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
-        ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy })],
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, ...(now ? { now } : {}) }), ...features.capabilities, ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
+        ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy, ...(now ? { now } : {}) }),
+        ...allowanceCapabilitiesOf({ configuration, repository, ...(now ? { now } : {}) })],
       close: () => voice.close(),
     }));
   },

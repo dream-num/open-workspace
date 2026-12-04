@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ModelUsage } from "@open-workspace/server-core/models";
+import { allowanceRefused } from "./allowances.ts";
 import { monthStart } from "./policy.ts";
 import type { GenerateRequest, Provider } from "./providers/index.ts";
 import type { ModelBudgetLimits, ModelEntry, ModelMeter, ModelsRepository, UsageRecord } from "./repository.ts";
@@ -17,7 +18,9 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
   const month = monthStart(at);
   const date = new Date(month);
   // A lost acknowledgement can mean the provider billed the call. Keep its estimate against its originating month.
-  const expiresAt = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  const nextMonth = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  const dollarCapped = limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined;
+  const expiresAt = !dollarCapped && limits.allowance ? limits.allowance.periodEnd : nextMonth;
   let estimateMicros: number | undefined;
   let reported: ModelUsage | undefined;
 
@@ -29,7 +32,13 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
     }
     const estimate = price && inputTokens !== undefined ? Math.ceil(inputTokens * price.input + outputTokens * price.output) : 0;
     if (!Number.isSafeInteger(estimate) || estimate < 0) throw budgetRefused("The model call has no usable cost estimate.");
-    const limit = await repository.reserveBudget({ id, workspace: context.workspace, actor: context.actor.id, meter, at, month, expiresAt, estimateMicros: estimate }, limits);
+    const limit = await repository.reserveBudget({
+      id, workspace: context.workspace, actor: context.actor.id, meter, at, month, expiresAt, estimateMicros: estimate,
+      ...(limits.allowance ? { allowance: limits.allowance.id } : {}),
+    }, limits);
+    if (limit === "allowance" && limits.allowance) {
+      throw allowanceRefused(limits.allowance.id, limits.allowance.limit, limits.allowance.limit, at, false);
+    }
     if (limit) {
       const name = limit === "organization" ? "your organization's AI budget" : limit === "person" ? "your AI quota"
         : meter === "onItsOwn" ? "your autonomous work budget" : "your conversation budget";

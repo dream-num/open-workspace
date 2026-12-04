@@ -113,6 +113,18 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (actor === undefined || record.actor.id === actor) && (meter === undefined || record.meter === meter))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
     },
+    async allowanceUsed(workspace, actor, allowance, periodStart, periodEnd, now) {
+      let used = 0;
+      for (const row of state.usage) {
+        if (row.workspace === workspace && row.actor.id === actor && row.allowance === allowance && row.outcome === "done"
+          && row.at >= periodStart && row.at < periodEnd) used += 1;
+      }
+      for (const row of state.holds.values()) {
+        if (row.workspace === workspace && row.actor === actor && row.allowance === allowance
+          && row.at >= periodStart && row.at < periodEnd && row.expiresAt > now) used += 1;
+      }
+      return used;
+    },
     async spentByMeter(workspace, since) {
       const lines: Partial<Record<UsageRecord["meter"], number>> = {};
       for (const record of state.usage) {

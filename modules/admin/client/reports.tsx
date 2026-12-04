@@ -32,12 +32,14 @@ function useWhen() {
  * take for message ids, as it does not for a capability named to `capability(...)`.
  */
 const drive = (rest: string) => `drive.${rest}`;
+const identity = (rest: string) => `identity.${rest}`;
 const KINDS = [
   [drive(""), "admin.audit.kind.files"],
   [drive("file.download"), "admin.audit.kind.downloads"],
   [drive("access."), "admin.audit.kind.sharing"],
   [drive("admin."), "admin.audit.kind.administration"],
-  ["identity.", "admin.audit.kind.signIn"],
+  [identity(""), "admin.audit.kind.signIn"],
+  [identity("saml."), "admin.audit.kind.samlSignIn"],
 ] as const;
 
 /** A day of the date field as the start of that day where the administrator is, in milliseconds. */

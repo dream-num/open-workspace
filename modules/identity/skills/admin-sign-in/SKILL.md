@@ -96,6 +96,17 @@ The page is Admin › Security › Encrypted connections. Read `capability:ident
 
 - `setting:identity.requireEncryptedConnections`: when on, every sign-in, OAuth token request, session check, API call and MCP call that did not arrive over TLS (or HTTPS forwarded by a trusted proxy) is refused with the reason, and encrypted responses carry Strict-Transport-Security. Off unless changed. Before turning it on, verify that the current connection is already encrypted or that the deployment's reverse proxy is listed in `setting:workspace.trustedProxies`, or the administrator will lock out plain HTTP connections. Ask first.
 
+### Organization single sign-on (OIDC and SAML 2.0)
+
+The page is Admin › Security › Single sign-on. Each organization can configure its own external identity providers over OpenID Connect or SAML 2.0 (Service Provider) scoped to its email domains, alongside managing relying-party OIDC apps that sign members in with their workspace account.
+
+- `capability:identity.sso.provider.list` lists the organization's configured OIDC and SAML 2.0 providers (never returning OIDC client secrets).
+- `capability:identity.sso.provider.get` reads one provider with its computed OIDC callback URL or SAML SP Entity ID, ACS URL, and metadata XML URL.
+- `capability:identity.sso.provider.create` adds an OIDC (`issuer`, `clientId`, optional sealed `clientSecret`, `scopes`) or SAML 2.0 (`idpEntityId`, `ssoUrl`, public X.509 PEM `certificate`) provider for named `domains`. Ask first, and never ask the administrator to paste an OIDC `clientSecret` into chat — direct them to Admin › Security › Single sign-on for secrets.
+- `capability:identity.sso.provider.update` edits a provider against its `expectedVersion`, toggles `enabled`, or rotates/clears an OIDC client secret.
+- `capability:identity.sso.provider.remove` removes a provider and deletes its sealed client secret and assertion replay records.
+- SAML sign-in attempts are audited as `identity.saml.signin.succeeded` and `identity.saml.signin.failed` (filterable in Admin › Reporting › Audit and investigation under SAML sign-in).
+
 ### Signing a member out
 
 For a lost device or an account someone else may be using. `capability:identity.session.list` with the member's `user` id (from `capability:organization.member.list`) answers where they are signed in to this organization: each browser session that works in it, with its browser and system, when it began and was last used, and how many apps they connected here. Sessions of theirs in other organizations are not shown: say so, and that those organizations' administrators end them. `capability:identity.session.end` with `session` ends that one; with `all: true` it signs the member out of this organization: every session that works in it, the tokens of their apps in it and what those apps queued, and no older session of theirs can switch to it. A guest answers `not_found`; an owner is signed out by an owner, and a deployment administrator by the deployment's. Neither can be undone, and the member may sign in again at once: to keep someone out, suspend or remove them with `capability:organization.member.update` or `capability:organization.member.remove`. Ask first, and name the member and what will end.

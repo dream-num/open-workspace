@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
-import { accountsRepositoryContract, appsRepositoryContract, browsersRepositoryContract } from "@open-workspace/identity-server/testing";
+import { accountsRepositoryContract, appsRepositoryContract, browsersRepositoryContract, ssoRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
 import { subscriptionRepositoryContract } from "@open-workspace/server-core/subscriptions/testing";
@@ -20,6 +20,7 @@ import { transactionRules } from "../testing/transactions.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
 import { postgresBrowsers } from "./browsers.ts";
+import { postgresSso } from "./sso.ts";
 import { postgresApps } from "./apps.ts";
 import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
@@ -84,6 +85,7 @@ organizationRepositoryContract("postgres", async (people) => {
 });
 accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh()));
 browsersRepositoryContract("postgres", async () => { const database = await fresh(); return { accounts: postgresAccounts(database), browsers: postgresBrowsers(database) }; });
+ssoRepositoryContract("postgres", async () => postgresSso(await fresh()));
 appsRepositoryContract("postgres", async () => { const database = await fresh(); return { apps: postgresApps(database), accounts: postgresAccounts(database) }; });
 configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {

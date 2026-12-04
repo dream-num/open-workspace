@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, WorktreeRecord } from "./repository.ts";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
 export function memoryOffice(): OfficeRepository {
@@ -6,6 +6,7 @@ export function memoryOffice(): OfficeRepository {
   const exports = new Map<string, ExportRecord>();
   const reviews = new Map<string, DocumentReviewRecord>();
   const worktrees = new Map<string, WorktreeRecord>();
+  const spoken = new Map<string, SpokenDocumentRecord>();
   const key = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   const repository: OfficeRepository = {
@@ -55,6 +56,21 @@ export function memoryOffice(): OfficeRepository {
       if (!kept || !from.includes(kept.state)) return false;
       worktrees.set(at, copy(record));
       return true;
+    },
+    async saveSpokenDocument(record) {
+      const at = key(record.workspace, record.id);
+      if (!spoken.has(at)) spoken.set(at, copy(record));
+      return copy(spoken.get(at)!);
+    },
+    async latestSpokenDocument(workspace, source) {
+      const found = [...spoken.values()]
+        .filter((entry) => entry.workspace === workspace && entry.source === source)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))[0];
+      return found && copy(found);
+    },
+    async spokenDocument(workspace, id) {
+      const found = spoken.get(key(workspace, id));
+      return found && copy(found);
     },
     atomically: (change) => change(repository),
   };

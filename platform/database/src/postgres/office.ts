@@ -1,7 +1,7 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import {
-  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, worktreeChange, worktreeRow, worktreeValues,
-  type ExportRow, type LocaleRow, type ReviewRow, type WorktreeRow,
+  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
+  type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
 } from "../schema/office.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -13,6 +13,10 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
   const readExport = async (on: Queryable, workspace: string, id: string) => {
     const row = (await on.query<ExportRow>("SELECT * FROM office_exports WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
     return row && exportRow(row);
+  };
+  const readSpoken = async (on: Queryable, workspace: string, id: string) => {
+    const row = (await on.query<SpokenDocumentRow>("SELECT * FROM office_spoken_documents WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+    return row && spokenDocumentRow(row);
   };
   return repositoryOf<OfficeRepository>(database, {
     locale: read,
@@ -74,5 +78,15 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
         [...worktreeChange(record), record.workspace, record.id, from]);
       return (result.rowCount ?? 0) > 0;
     },
+    async saveSpokenDocument(on, record) {
+      await on.query(`INSERT INTO office_spoken_documents (workspace_id, id, source_id, file_id, source_revision, media_type, sections, task_id, created_at, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (workspace_id, id) DO NOTHING`, spokenDocumentValues(record));
+      return (await readSpoken(on, record.workspace, record.id))!;
+    },
+    async latestSpokenDocument(on, workspace, source) {
+      const row = (await on.query<SpokenDocumentRow>("SELECT * FROM office_spoken_documents WHERE workspace_id = $1 AND source_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [workspace, source])).rows[0];
+      return row && spokenDocumentRow(row);
+    },
+    spokenDocument: readSpoken,
   }, { lock: "office" });
 }

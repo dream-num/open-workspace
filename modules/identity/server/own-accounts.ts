@@ -95,7 +95,8 @@ export interface OwnAccountsOptions {
   holderOf(request: FastifyRequest["raw"]): Promise<(SessionHolder & { token: string }) | undefined>;
   principalOf(holder: SessionHolder): Promise<{ principal: Principal }>;
   /** Starts a session: answers its cookie and the session's id. */
-  startSession(userId: string, now: number, lifetime?: number, store?: AccountsRepository): Promise<{ cookie: string; id: string }>;
+  /** `request` is the one that signed in: the session remembers the browser it names (ADP-003). */
+  startSession(userId: string, now: number, lifetime?: number, store?: AccountsRepository, request?: FastifyRequest["raw"]): Promise<{ cookie: string; id: string }>;
   setSessionWorkspace(sessionId: string, workspace: string): Promise<void>;
   /** The id a session's token is kept under. */
   sessionId(token: string): string;
@@ -190,7 +191,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
 
   /** Starts the session of a person who signed in, and ends the others when `alone`. */
   async function signedIn(reply: FastifyReply, userId: string, now: number, more: { alone?: boolean; reset?: boolean } = {}): Promise<AccountStep> {
-    const session = await options.startSession(userId, now);
+    const session = await options.startSession(userId, now, undefined, undefined, reply.request.raw);
     if (more.alone) await repository.removeSessionsOf(userId, session.id);
     reply.header("Set-Cookie", session.cookie);
     if (!more.reset) return { step: "done" };
@@ -478,7 +479,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const session = link?.own?.kind === "install" && link.own.issuedBy === "machine" && link.own.userId === LOCAL_USER
           ? await repository.atomically(async (store) => {
             if (await administratorReady(store) || (await store.identitiesOf(LOCAL_USER)).length || !await store.takeAccountLink(link.hash, now)) return undefined;
-            const session = await options.startSession(LOCAL_USER, now, SETUP_LINK_LIFE, store);
+            const session = await options.startSession(LOCAL_USER, now, SETUP_LINK_LIFE, store, request.raw);
             await store.removeSessionsOf(LOCAL_USER, session.id);
             await store.putAccountLink({ id: setupSessionMark(session.id), kind: "install", userId: LOCAL_USER, issuedBy: "session", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
             return session;
@@ -613,7 +614,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         await memberships.admit({ user, emailVerified: verified, administrator: await repository.isAdministrator(id) }, now);
         workspace ??= (await memberships.of(id))[0]?.id;
         if (workspace) await events?.publish(systemContext(workspace, user), accountEvents.created.type, { account: id, way: passkey ? "passkey" : "password" }, { subject: id });
-        const session = await options.startSession(id, now);
+        const session = await options.startSession(id, now, undefined, undefined, request.raw);
         if (workspace) await options.setSessionWorkspace(session.id, workspace);
         reply.header("Set-Cookie", session.cookie);
         return { step: "done", ...(link.invitation && workspace ? { joinedWorkspace: workspace } : {}) } satisfies AccountStep;

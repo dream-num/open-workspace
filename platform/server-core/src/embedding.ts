@@ -7,6 +7,8 @@ export interface EmbedRecord {
   actor: Actor;
   grantId?: string;
   request: EmbedRequest;
+  /** When it was issued: a session issued at or before an administrator signed its person out ends with the sign-out (BP18). */
+  createdAt?: number;
   expiresAt: number;
 }
 export interface EmbedRepository {

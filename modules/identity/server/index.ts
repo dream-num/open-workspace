@@ -78,6 +78,9 @@ import { checkLogoutToken, LogoutTokenError, seenTokens } from "./back-channel.t
 import { browserEvents } from "@open-workspace/core/protection";
 import { BROWSER_KEYS, principalBrowser, type BrowserKeys } from "@open-workspace/server-core/browsers";
 import { browserSettings, browsersServer } from "./browsers.ts";
+import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from "./session-control.ts";
+import { sessionEvents } from "@open-workspace/core/session-control";
+import { serveSessionControlFixture } from "./session-control-fixture.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -93,22 +96,12 @@ import { browserSettings, browsersServer } from "./browsers.ts";
 
 /** The longest a session lives, whatever an organization sets: the most `identity.sessionMaxHours` allows. */
 const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
-const HOUR = 60 * 60 * 1000;
 /** What a session that ended for its organization's maximum, or by the provider's word, is recorded as (ENT-011, ENT-015). */
 export const SESSION_ENDED_AUDIT = "identity.session.end";
 /** The address apps/api/src/installation.ts keeps for N0's console administrator, who has no account of the workspace's own. */
 const INSTALLATION_ADMINISTRATOR = "local installation administrator";
 
-/**
- * How long a session may last in an organization (ENT-011). 14 days by default, the default length of a Google
- * Workspace web session; an administrator sets it between an hour and 30 days. A session counts from when its person
- * signed in, and is held to the maximum of the organization it works in.
- */
-export const sessionSettings: ConfigDefinition[] = [{
-  key: "identity.sessionMaxHours", version: 1, type: "integer", label: "Longest a session lasts",
-  description: "Hours after signing in that a person must sign in again, in this organization. Google Workspace's default is 14 days (336 hours).",
-  default: 336, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
-}];
+export { sessionSettings } from "./session-control.ts";
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
@@ -152,7 +145,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       setup: [administratorStep],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -419,15 +412,23 @@ export function accounts(config: Config, repository: AccountsRepository, members
     });
   }
 
+  const lifetimes = sessionLifetimes(extra.configuration);
   /**
-   * Whether a session has outlived the maximum of the organization it works in (ENT-011). No organization allows less
-   * than an hour, so a session younger than that is not asked about.
+   * Whether a session has outlived the maximum of the organization it works in (ENT-011, ADP-001), or that cannot be
+   * told now. An installation console's session is the machine's own and is not an organization's to bound.
    */
   async function outlived(holder: SessionHolder, now: number) {
-    if (installation || holder.signedInAt === undefined || now - holder.signedInAt <= HOUR) return false;
-    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace);
-    const hours = await extra.configuration?.value<number>("identity.sessionMaxHours", workspace ? { organization: workspace.id } : undefined).catch(() => undefined) ?? 336;
-    return now - holder.signedInAt > hours * HOUR;
+    if (installation || holder.signedInAt === undefined) return false;
+    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
+    // An administrator's sign-out of this person from the organization ends every session of theirs that began at or
+    // before it, once it works there (ADP-003). Where that cannot be read, nobody is let in on the session.
+    let signedOutAt: number | undefined;
+    try {
+      signedOutAt = workspace ? await repository.signedOutAt(workspace, holder.user.id) : undefined;
+    } catch {
+      return "unknown" as const;
+    }
+    return lifetimes.web(holder.signedInAt, workspace, now, signedOutAt);
   }
 
   /** The person a request's session is, with the organization it works in. */
@@ -436,11 +437,15 @@ export function accounts(config: Config, repository: AccountsRepository, members
     const token = readCookie(request.headers.cookie, sessionCookie);
     const now = Date.now();
     let holder = token ? await repository.session(sessionId(token), now) : undefined;
-    if (holder && token && await outlived(holder, now)) {
-      // Signing in again is asked for: the session ends, and the page finds nobody signed in.
-      await repository.removeSession(sessionId(token));
+    const over = holder ? await outlived(holder, now) : false;
+    if (holder && token && over) {
+      // Signing in again is asked for: the session ends, and the page finds nobody signed in. Where the organization's
+      // longest could not be read the session is kept and nobody is let in on it for this call (ADP-001).
+      if (over === true) await repository.removeSession(sessionId(token));
       holder = undefined;
     }
+    // When it was last used, for the administrator who decides which session to end; written a few times an hour at most.
+    if (holder && token && now - (holder.seenAt ?? 0) > SEEN_EVERY) await repository.touchSession(sessionId(token), now).catch(() => undefined);
     if (installation && holder && !(await memberships.of(holder.user.id)).length) {
       await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
     }
@@ -493,10 +498,15 @@ export function accounts(config: Config, repository: AccountsRepository, members
     }
   }
 
+  /** The browser a request names itself as, shortened: what an administrator tells one device's session from another by. */
+  const browserOf = (request: IncomingMessage | undefined) => {
+    const agent = request?.headers["user-agent"];
+    return typeof agent === "string" && agent.trim() ? agent.trim().slice(0, 300) : undefined;
+  };
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
-  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE, store = repository) {
+  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE, store = repository, request?: IncomingMessage) {
     const token = randomBytes(32).toString("base64url");
-    await store.putSession(sessionId(token), userId, now, now + lifetime);
+    await store.putSession(sessionId(token), userId, now, now + lifetime, browserOf(request));
     return { cookie: cookie(sessionCookie, token, { seconds: lifetime / 1000, secure }), id: sessionId(token) };
   }
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
@@ -539,11 +549,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
-    ...(apps ? { delegation: (grant: string, user: User, trust?: string) => apps.delegation(grant, user, trust) } : {}),
+    ...(apps ? { delegation: (grant: string, user: User, trust?: string, since?: number) => apps.delegation(grant, user, trust, since) } : {}),
   };
 
   const signIn = {
-    serve({ app }: ServerContext): RunningModule {
+    serve({ app, config: serving }: ServerContext): RunningModule {
+      // For the browser tests alone: a sign-in made hours old without waiting (session-control-fixture.ts).
+      if (serving.testing && !installation) serveSessionControlFixture(app, { repository, apps: extra.apps, holderOf, sessionId });
       const method = { type: "object", properties: { method: { type: "string" } }, required: ["method"] } as const;
       const provider = (id: string) => providers.find((entry) => entry.id === id);
 
@@ -590,7 +602,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           if (answer.searchParams.get("error") === "access_denied") throw new Refused("denied");
           const user = await admit(await way.complete(answer, state, attempt.memo), now);
           const token = randomBytes(32).toString("base64url");
-          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE);
+          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE, browserOf(request.raw));
           return reply.header("Set-Cookie", [forget, cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure })])
             .redirect(pageAt(attempt.returnTo));
         } catch (error) {
@@ -609,6 +621,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         const workspace = (await memberships.of(holder.user.id)).find((entry) => entry.id === request.body.workspace);
         if (!workspace) return reply.code(403).send({ message: "You are not an active member of that organization." });
+        // An administrator of that organization signed this person out after this session began: it does not come over,
+        // and stays where it works (ADP-003).
+        const out = await repository.signedOutAt(workspace.id, holder.user.id).catch(() => Number.POSITIVE_INFINITY);
+        if (out !== undefined && (holder.signedInAt ?? 0) <= out) {
+          return reply.code(403).send({ message: `An administrator of ${workspace.name} signed you out of it. Sign in again to work there.` });
+        }
         await repository.setSessionWorkspace(sessionId(holder.token), workspace.id);
         return reply.send(workspace);
       });
@@ -700,6 +718,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
         capabilities: [
           ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
+          // Where a member is signed in, and an administrator's sign-out (ADP-003). An installation console has no members.
+          ...installation ? [] : sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events }),
         ],
         notes: async () => {
           if (installation) return [];

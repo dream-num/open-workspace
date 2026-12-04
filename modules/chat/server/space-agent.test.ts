@@ -343,6 +343,36 @@ test("an appointment lasts 90 days unless its appointer renews it, and until rev
   assert.deepEqual([open.delegation.expiresAt, open.agent.expiresAt], [undefined, undefined]);
 });
 
+test("a manager who replaces their agent with another is answered, however late the keeper tells of the end, and nothing is left unrecorded (AGH-025)", async () => {
+  const given = new Set<string>();
+  const serviceAccounts = { async of(id: string) { return id === "svc-helper" ? { id, workspace: "acme", name: "Helper", active: true } : undefined; }, people: async () => [] } as ServiceAccounts;
+  // The memory store's transactions take turns, but an end the keeper tells at once settles before the caller's own
+  // transaction begins: told later, as another machine hears of it, the caller's transaction finds the old record.
+  const world = await sales({ serviceAccounts, given: async (_workspace, conversation, account) => given.has(`${conversation}/${account}`), endsLater: true });
+  const { space } = world;
+  const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  given.add(`${space.id}/svc-helper`);
+  const second = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
+  assert.deepEqual([second.agent.agent.id, world.delegations.get(first.delegation.id)?.ended], ["svc-helper", "replaced"]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Told once, whether Chat or the keeper's late end settled it.
+  assert.deepEqual((await world.notices()).map((notice) => [notice.change, notice.agent.id, notice.reason]),
+    [["appointed", "agent-ada", undefined], ["stopped", "agent-ada", "replaced"], ["appointed", "svc-helper", undefined]]);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["replaced"]);
+  assert.equal((await world.call<Answer>("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada"))).agent.mode, "managed");
+  assert.deepEqual(world.runs.cancelled.map((entry) => entry.delegation), [first.delegation.id]);
+
+  // Where the space cannot record the new appointment, the keeper does not keep it either.
+  const atomically = world.repository.atomically.bind(world.repository);
+  world.repository.atomically = (() => Promise.reject(new Error("The store is gone."))) as typeof atomically;
+  await assert.rejects(world.call("chat.agent.appoint", { conversation: space.id }, as("ada")), /The store is gone/);
+  world.repository.atomically = atomically;
+  const standing = world.delegations.all().filter((delegation) => delegation.place.id === space.id && delegation.endedAt === undefined);
+  assert.deepEqual(standing.map((delegation) => delegation.agent.id), [], "the helper's was replaced by the keeper, and the one Chat could not record was ended");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await world.read()).agent, undefined, "the helper's end, told late, brings the space in line");
+});
+
 test("a post is the agent's only in the run of its appointment; anything else is not woken or not covered (AGH-001, AGH-013, AGH-027)", async () => {
   const world = await sales();
   const { space } = world;

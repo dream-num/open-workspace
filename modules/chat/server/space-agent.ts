@@ -315,6 +315,31 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   // line once: the space keeps its duties, sources and tone and names no agent, the space is told by a notice, the
   // managers by a notification, and what was running is cancelled.
 
+  /**
+   * Brings the space's record in line with one ended appointment, inside a transaction: the space keeps what is its
+   * own and names no agent, a notice tells the space, an event tells programs, and the managers named are notified.
+   * Answers whether the record still named that appointment.
+   */
+  async function settleIn(store: ChatRepository, acting: ExecutionContext, delegation: string, reason: DelegationEnd, by: string | undefined, managers: string[]) {
+    const { workspace } = acting;
+    const record = await store.spaceAgentByDelegation(workspace, delegation);
+    if (!appointed(record)) return false;
+    const { delegation: _delegation, agent, appointedBy, appointedAt: _appointedAt, expiresAt: _expiresAt, ...space } = record;
+    await store.putSpaceAgent({ ...space, mode: "mentioned", ended: { at: now(), reason, agent, appointedBy: appointedBy!, ...(by ? { by } : {}) }, revision: record.revision + 1, changedAt: now() });
+    const live = await store.conversation(workspace, record.conversation);
+    if (live && !live.deletedAt) await notice(store, acting, record.conversation, noticeOf("stopped", agent, by, reason));
+    await events?.publish(acting, "chat.agent.stopped", { conversation: record.conversation, agent: agent.id, ...(by ? { by } : {}), reason }, { subject: record.conversation });
+    if (managers.length && deps.notifications && live && !live.deletedAt) {
+      const body = reason === "stopped" ? "stopped" : reason === "appointer_left" ? "appointerLeft" : reason === "expired" ? "expired" : "other";
+      await deps.notifications.notify(acting, {
+        recipients: managers, app: "chat", category: "agent", key: `chat-agent-stopped:${delegation}`,
+        title: { id: "chat.agentStopped.title" }, body: { id: `chat.agentStopped.${body}`, params: { agent: agent.name } },
+        link: `/#${conversationRoute(record.conversation)}`, resource: { type: CONVERSATION, id: record.conversation }, ...(by ? { actor: by } : {}),
+      });
+    }
+    return true;
+  }
+
   async function settle(delegation: Pick<AgentDelegation, "id" | "workspace"> & Partial<Pick<AgentDelegation, "ended" | "endedBy">>, context?: ExecutionContext) {
     const { workspace } = delegation;
     const before = await repository.spaceAgentByDelegation(workspace, delegation.id);
@@ -322,25 +347,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const reason = delegation.ended ?? "stopped";
     const by = delegation.endedBy ?? (context?.actor.kind === "person" ? context.actor.id : undefined);
     const acting = context ?? systemContext(workspace);
+    // A replaced appointment is followed at once by its successor's notice: the managers are not notified of it.
     const managers = reason === "replaced" ? [] : await managersOf(workspace, before.conversation);
-    const ended = await repository.atomically(workspace, async (store) => {
-      const record = await store.spaceAgentByDelegation(workspace, delegation.id);
-      if (!appointed(record)) return false;
-      const { delegation: _delegation, agent, appointedBy, appointedAt: _appointedAt, expiresAt: _expiresAt, ...space } = record;
-      await store.putSpaceAgent({ ...space, mode: "mentioned", ended: { at: now(), reason, agent, appointedBy: appointedBy!, ...(by ? { by } : {}) }, revision: record.revision + 1, changedAt: now() });
-      const live = await store.conversation(workspace, record.conversation);
-      if (live && !live.deletedAt) await notice(store, acting, record.conversation, noticeOf("stopped", agent, by, reason));
-      await events?.publish(acting, "chat.agent.stopped", { conversation: record.conversation, agent: agent.id, ...(by ? { by } : {}), reason }, { subject: record.conversation });
-      if (managers.length && deps.notifications && live && !live.deletedAt) {
-        const body = reason === "stopped" ? "stopped" : reason === "appointer_left" ? "appointerLeft" : reason === "expired" ? "expired" : "other";
-        await deps.notifications.notify(acting, {
-          recipients: managers, app: "chat", category: "agent", key: `chat-agent-stopped:${delegation.id}`,
-          title: { id: "chat.agentStopped.title" }, body: { id: `chat.agentStopped.${body}`, params: { agent: agent.name } },
-          link: `/#${conversationRoute(record.conversation)}`, resource: { type: CONVERSATION, id: record.conversation }, ...(by ? { actor: by } : {}),
-        });
-      }
-      return true;
-    });
+    const ended = await repository.atomically(workspace, (store) => settleIn(store, acting, delegation.id, reason, by, managers));
     if (ended) await deps.runs()?.cancel?.(workspace, delegation.id).catch((error) => deps.log?.(error));
   }
 
@@ -471,22 +480,41 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       place: place(conversation.id), role: ROLE, agent, appointedBy: context.actor.id, ...startingLists(SPACE_ROLE_ACTS), source: "consent", startsAt: at,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
     });
-    const record = await repository.atomically(workspace, async (store) => {
-      const current = await store.spaceAgent(workspace, conversation.id);
-      // Appointing again answers the appointment in force (idempotent): nothing changes and nothing is told twice.
-      if (appointed(current) && current.delegation === delegation.id) return current;
-      if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
-      const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
-        workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-        ...(chosen.tone ? { tone: chosen.tone } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
-        ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
-      };
-      await store.putSpaceAgent(next);
-      await notice(store, context, conversation.id, noticeOf("appointed", agent, context.actor.id));
-      await events?.publish(context, "chat.agent.appointed", { conversation: conversation.id, agent: agent.id, by: context.actor.id, delegation: delegation.id }, { subject: conversation.id });
-      return next;
-    });
-    return { agent: await viewOf(context, record as StoredSpaceAgent & { agent: DelegatedAgent }, true), delegation };
+    // Where the caller's own appointment in force was another agent's, the keeper ended it as replaced. Its end is
+    // told to Chat by `onEnd` as well, but that usually lands after this transaction: the record is settled here, so
+    // the new appointment is written whichever comes first, and the space is told once.
+    let replaced: string | undefined;
+    let record: StoredSpaceAgent & { agent: DelegatedAgent };
+    try {
+      record = await repository.atomically(workspace, async (store) => {
+        let current = await store.spaceAgent(workspace, conversation.id);
+        // Appointing again answers the appointment in force (idempotent): nothing changes and nothing is told twice.
+        if (appointed(current) && current.delegation === delegation.id) return current;
+        // The keeper holds one space agent in force per space: the caller's earlier one is no longer it.
+        if (appointed(current) && current.appointedBy === context.actor.id && await settleIn(store, context, current.delegation, "replaced", context.actor.id, [])) {
+          replaced = current.delegation;
+          current = await store.spaceAgent(workspace, conversation.id);
+        }
+        if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
+        const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
+          workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
+          ...(chosen.tone ? { tone: chosen.tone } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+          ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
+        };
+        await store.putSpaceAgent(next);
+        await notice(store, context, conversation.id, noticeOf("appointed", agent, context.actor.id));
+        await events?.publish(context, "chat.agent.appointed", { conversation: conversation.id, agent: agent.id, by: context.actor.id, delegation: delegation.id }, { subject: conversation.id });
+        return next;
+      });
+    } catch (error) {
+      // An appointment the space does not record would act unseen and could be neither changed nor stopped here: it ends.
+      if (!(appointed(before) && before.delegation === delegation.id)) {
+        await keeper().end(systemContext(workspace), delegation.id, "replaced").catch((failure) => deps.log?.(failure));
+      }
+      throw error;
+    }
+    if (replaced) await deps.runs()?.cancel?.(workspace, replaced).catch((error) => deps.log?.(error));
+    return { agent: await viewOf(context, record, true), delegation };
   }
 
   async function get(input: Input, context: ExecutionContext) {

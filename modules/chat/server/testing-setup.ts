@@ -141,6 +141,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   agents?: Record<string, { id: string; name: string; paused?: boolean }>;
   /** The organization's service accounts, and the spaces its administrators gave each. */
   serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
+  /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
+  endsLater?: boolean;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -158,7 +160,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const registry = createRegistry({ checkOutputs: true });
-  const delegations = standInDelegations(options.now ? { now: options.now } : {});
+  const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true });
   const runs = standInRuns();
   const agentNotices: NotificationRequest[] = [];
   // The agents of spaces are built on the service that shows them, as in the module's own start.

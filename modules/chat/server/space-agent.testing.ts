@@ -27,8 +27,12 @@ export function standInHostActs(): HostActs {
   };
 }
 
-/** The keeper of appointments as its port describes it (platform/server-core/src/agent-delegations.ts). */
-export function standInDelegations(options: { now?: () => number; hostActs?: HostActs } = {}) {
+/**
+ * The keeper of appointments as its port describes it (platform/server-core/src/agent-delegations.ts). With `later`,
+ * an end is told to the listeners only after the call that made it has answered, as a machine other than the one that
+ * ended it hears of it by its event: a place's module that waits on `onEnd` within its own call is caught.
+ */
+export function standInDelegations(options: { now?: () => number; hostActs?: HostActs; later?: boolean } = {}) {
   const now = options.now ?? Date.now;
   const hostActs = options.hostActs ?? standInHostActs();
   const kept = new Map<string, AgentDelegation>();
@@ -43,7 +47,9 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
     const ended: AgentDelegation = { ...delegation, endedAt: now(), ended: reason, ...(by ? { endedBy: by } : {}), revision: delegation.revision + 1 };
     kept.set(ended.id, ended);
     for (const [key, id] of bindings) if (id === ended.id) bindings.delete(key);
-    for (const listener of listeners) listener(ended);
+    const tell = () => { for (const listener of listeners) listener(ended); };
+    if (options.later) setTimeout(tell, 20);
+    else tell();
     return ended;
   }
   const port: AgentDelegations = {

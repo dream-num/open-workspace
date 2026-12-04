@@ -111,6 +111,7 @@ export const chat: ServerModule = {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
         availability: async (context) => await agents?.availability(context) ?? false,
         named: async (workspace, conversation) => agents?.named(workspace, conversation),
+        mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
       },
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),

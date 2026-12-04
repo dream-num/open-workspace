@@ -463,7 +463,12 @@ test("the organization's agent is appointed only in a space its administrators g
   assert.equal(world.agentNotices.length, 0);
   // Appointed again, the organization's agent stops when its administrators take the space back.
   const back = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
+  const asked = await world.call<ChatMessage>("chat.message.send", { conversation: space.id, text: "@Helper what changed?",
+    mentions: [{ ref: { kind: "agent", id: "svc-helper", resource: { workspace: "acme", type: "chat.conversation", id: space.id } }, start: 0, length: 7 }] }, as("grace"));
   await world.agents!.withdrawn("acme", space.id, "svc-helper");
   assert.equal(world.delegations.get(back.delegation.id)?.ended, "removed");
   assert.equal((await world.view()).agent, undefined);
+  // A mention written while it was the space's agent keeps its name, though the directory does not hold the organization's agent.
+  const kept = (await world.call<Page>("chat.message.list", { conversation: space.id }, as("bob"))).messages.find((message) => message.id === asked.id);
+  assert.equal(kept?.text, "@Helper what changed?");
 });

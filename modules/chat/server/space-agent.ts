@@ -293,9 +293,27 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return found;
   }
 
+  /** The space's agent now, the only one a new mention may name. */
   async function named(workspace: string, conversation: string) {
     const record = await repository.spaceAgent(workspace, conversation);
     return appointed(record) ? { id: record.agent.id, name: record.agent.name } : undefined;
+  }
+
+  /**
+   * The names of agents that mentions already written in the space name: its agent now, the one whose appointment
+   * ended last, and an organization's agent by its service account, which the directory does not hold. A mention of
+   * the organization's agent keeps its name once the agent stopped acting there.
+   */
+  async function mentionNames(workspace: string, conversation: string, ids: string[]) {
+    const found = new Map<string, string>();
+    if (!ids.length) return found;
+    const record = await repository.spaceAgent(workspace, conversation);
+    for (const agent of [record?.agent, record?.ended?.agent]) if (agent && ids.includes(agent.id) && !found.has(agent.id)) found.set(agent.id, agent.name);
+    for (const id of ids.filter((entry) => !found.has(entry))) {
+      const account = await deps.serviceAccounts?.of(id).catch(() => undefined);
+      if (account?.workspace === workspace) found.set(id, account.name);
+    }
+    return found;
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -727,7 +745,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, availability, posting, post, mentioned, placeChanged, withdrawn, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, withdrawn, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

@@ -15,6 +15,7 @@ import {
   type SessionSummary, type SessionView, type StartRun,
   copilotRunStarted, copilotSessionRemoved,
 } from "@open-workspace/copilot-contracts";
+import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -536,8 +537,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
           const key = entry.id === live.flowProposal?.save ? "save-flow-draft" : call;
-          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}`,
-            ...(sources && as?.selected && { privateSource: selectedAccount(sources, as.selected) }) };
+          // A run started under an appointment keeps its mark on each of its own calls: the mark lives under a symbol
+          // that no copy field by field carries, and without it a delegation covers nothing (docs/design/agent-host.md, section 5).
+          const called: ExecutionContext = carryAppointment(live.base, { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}`,
+            ...(sources && as?.selected && { privateSource: selectedAccount(sources, as.selected) }) });
           const input = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);

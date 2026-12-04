@@ -444,11 +444,13 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   async function endOf(context: ExecutionContext, duration: unknown, at: number): Promise<number | undefined> {
     const asked = typeof duration === "string" ? duration : "P90D";
     if (asked === "until_revoked") {
+      // The organization's rule for grants decides, as the keeper of appointments applies it (AGP-032).
       if (!(await settings.agents(context.workspace)).untilRevoked) {
-        throw new WorkspaceError("forbidden", "Your organization lets an appointment last 90 days at most. Renew it before it ends.", { detail: { resolution: "forbidden_by_policy", rule: "chat.agents.untilRevoked", level: "organization" } });
+        throw new WorkspaceError("forbidden", "Your organization does not let an appointment last until it is stopped. Choose how long it lasts; its appointer renews it.", { detail: { resolution: "forbidden_by_policy", rule: "identity.grantUntilRevoked", level: "organization" } });
       }
       return undefined;
     }
+    // The keeper holds it to the organization's longest grant, counted from now: a renewal from the day it is made.
     return at + durations[asked]!;
   }
 

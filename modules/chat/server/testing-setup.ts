@@ -7,6 +7,7 @@ import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { GrantDuration } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
@@ -160,7 +161,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const registry = createRegistry({ checkOutputs: true });
-  const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true });
+  // The keeper reads the organization's rule for grants, as Identity's does, from the same settings.
+  const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true,
+    grants: async () => ({ maximum: settingsValues["identity.grantMaximum"] as GrantDuration | undefined, untilRevoked: settingsValues["identity.grantUntilRevoked"] === true }) });
   const runs = standInRuns();
   const agentNotices: NotificationRequest[] = [];
   // The agents of spaces are built on the service that shows them, as in the module's own start.

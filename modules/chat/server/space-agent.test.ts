@@ -325,7 +325,7 @@ test("a source's name is given only to a reader who may open it, and how many ca
   assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 2, duties: [] }, as("grace")))).code, "conflict");
 });
 
-test("an appointment lasts 90 days unless its appointer renews it, and until revoked only where the organization allows (AGH-003)", async () => {
+test("an appointment lasts 90 days unless its appointer renews it, within the organization's rule for grants (AGH-003, AGP-032)", async () => {
   let clock = 1_000_000;
   const world = await sales({ now: () => clock });
   const { space } = world;
@@ -336,10 +336,18 @@ test("an appointment lasts 90 days unless its appointer renews it, and until rev
   // Another manager changes what the agent does and does not renew what she did not appoint.
   assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 1, duration: "P30D" }, as("grace")))).code, "forbidden");
   clock += 86_400_000;
+  // A renewal counts from the day it is made, as Identity's keeper counts it.
   const renewed = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 1, duration: "P30D" }, as("ada"));
   assert.deepEqual([renewed.delegation.expiresAt, renewed.agent.expiresAt], [clock + 30 * 86_400_000, clock + 30 * 86_400_000]);
-  world.settingsValues["chat.agents.untilRevoked"] = true;
-  const open = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 2, duration: "until_revoked" }, as("ada"));
+  // It lasts at most the organization's longest grant, counted from the renewal too.
+  world.settingsValues["identity.grantMaximum"] = "P30D";
+  clock += 10 * 86_400_000;
+  const capped = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 2, duration: "P90D" }, as("ada"));
+  assert.deepEqual([capped.delegation.expiresAt, capped.agent.expiresAt], [clock + 30 * 86_400_000, clock + 30 * 86_400_000]);
+  // Until revoked is Identity's to allow: Chat keeps no rule of its own.
+  assert.equal((await refusal(world.call("chat.agent.update", { conversation: space.id, revision: 3, duration: "until_revoked" }, as("ada")))).code, "forbidden");
+  world.settingsValues["identity.grantUntilRevoked"] = true;
+  const open = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 3, duration: "until_revoked" }, as("ada"));
   assert.deepEqual([open.delegation.expiresAt, open.agent.expiresAt], [undefined, undefined]);
 });
 

@@ -6,7 +6,9 @@ import {
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { grantEnd, type GrantDuration } from "@open-workspace/core/grant";
 import { administers } from "@open-workspace/core/organization";
+import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
 import { appointmentMark, type AgentDelegations, type DelegationPlaceRules, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccount, type AgentAccounts } from "@open-workspace/server-core/agents";
 import type { SpaceAgentRuns, SpaceAgentWake } from "@open-workspace/server-core/space-agents";
@@ -27,13 +29,27 @@ export function standInHostActs(): HostActs {
   };
 }
 
+/** The organization's rule for grants, Identity's settings, which a space's appointment follows (AGP-032). */
+export interface StandInGrants { maximum?: GrantDuration; untilRevoked?: boolean }
+
 /**
  * The keeper of appointments as its port describes it (platform/server-core/src/agent-delegations.ts). With `later`,
  * an end is told to the listeners only after the call that made it has answered, as a machine other than the one that
  * ended it hears of it by its event: a place's module that waits on `onEnd` within its own call is caught.
  */
-export function standInDelegations(options: { now?: () => number; hostActs?: HostActs; later?: boolean } = {}) {
+export function standInDelegations(options: { now?: () => number; hostActs?: HostActs; grants?: (workspace: string) => Promise<StandInGrants>; later?: boolean } = {}) {
   const now = options.now ?? Date.now;
+  /**
+   * Until when an appointment lasts, as Identity's keeper holds it (the lead, 2026-12-04): counted from when it is
+   * made or renewed, at most the organization's longest grant; no end is until revoked where the organization allows
+   * that, and the space's 90 days elsewhere.
+   */
+  async function endOf(workspace: string, from: number, asked: number | null | undefined) {
+    const grants = await options.grants?.(workspace) ?? {};
+    const longest = grantEnd(grants.maximum ?? "P90D", () => from) ?? Infinity;
+    if (asked === undefined || asked === null) return grants.untilRevoked ? undefined : Math.min(from + MANAGED_DEFAULTS.appointmentDays * 86_400_000, longest);
+    return Math.min(asked, longest);
+  }
   const hostActs = options.hostActs ?? standInHostActs();
   const kept = new Map<string, AgentDelegation>();
   const bindings = new Map<string, string>();
@@ -61,10 +77,12 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
       const same = held.find((entry) => entry.agent.id === asked.agent.id);
       if (same) return same;
       for (const entry of held) finish(entry, "replaced", asked.appointedBy);
+      const startsAt = asked.startsAt ?? now();
+      const expiresAt = await endOf(context.workspace, startsAt, asked.expiresAt);
       const delegation: AgentDelegation = {
         id: randomUUID(), workspace: context.workspace, place: asked.place, role: asked.role, agent: asked.agent, appointedBy: asked.appointedBy,
-        free: [...asked.free], ask: [...asked.ask], never: [...asked.never], source: asked.source, startsAt: asked.startsAt ?? now(),
-        ...(asked.expiresAt !== undefined ? { expiresAt: asked.expiresAt } : {}), revision: 1,
+        free: [...asked.free], ask: [...asked.ask], never: [...asked.never], source: asked.source, startsAt,
+        ...(expiresAt !== undefined ? { expiresAt } : {}), revision: 1,
       };
       kept.set(delegation.id, delegation);
       return delegation;
@@ -76,7 +94,8 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
       if (delegation.appointedBy !== context.actor.id || namesAgent(context)) throw new WorkspaceError("forbidden", "Only its appointer changes an appointment.");
       if (delegation.revision !== revision) throw new WorkspaceError("conflict", "The appointment changed since it was read.");
       const { expiresAt: _expiresAt, ...rest } = delegation;
-      const expiresAt = change.expiresAt === undefined ? delegation.expiresAt : change.expiresAt ?? undefined;
+      // A renewal counts from now, not from when the appointment began.
+      const expiresAt = change.expiresAt === undefined ? delegation.expiresAt : await endOf(context.workspace, now(), change.expiresAt);
       const next: AgentDelegation = {
         ...rest, free: change.free ?? delegation.free, ask: change.ask ?? delegation.ask, never: change.never ?? delegation.never,
         ...(expiresAt !== undefined ? { expiresAt } : {}), revision: delegation.revision + 1,

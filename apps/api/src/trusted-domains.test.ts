@@ -9,7 +9,9 @@ import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accoun
 import { trustedDomainCapabilities, trustedDomainEvents, trustedDomainSettingKeys, type TrustedDomainsView } from "@open-workspace/core/trusted-domains";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
+import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { nameFirstAdministrator } from "./first-administrator.ts";
+import { installed } from "./modules.ts";
 import { accountsServer, PAGE, type Headers } from "./testing.ts";
 
 /*
@@ -54,11 +56,19 @@ async function on(context: TestContext, engine: Engine) {
     engine === "postgres" ? startTestPostgres() : Promise.resolve(undefined),
   ]);
   if (pg) context.after(() => pg.stop());
+  let memberships!: Memberships;
+  const modules = installed.map((module) => module.manifest.id !== "authorization" ? module : {
+    ...module,
+    async start(...args: Parameters<typeof module.start>) {
+      memberships = args[1].find(MEMBERSHIPS)!;
+      return module.start(...args);
+    },
+  });
   const server = await accountsServer(context, {
     WORKSPACE_AUTH: "accounts", WORKSPACE_OIDC_ISSUER: "", WORKSPACE_OIDC_CLIENT_ID: "",
     WORKSPACE_CHAT_MATRIX_URL: matrixUrl, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
     ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-  });
+  }, modules);
   const { call, capability } = server;
   const sessionOf = (response: { headers: Record<string, unknown> }): Headers => {
     const cookies = [response.headers["set-cookie"]].flat().filter((value): value is string => typeof value === "string");
@@ -108,18 +118,25 @@ async function on(context: TestContext, engine: Engine) {
   assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada)).status, 200);
   assert.equal((await capability("mail.admin.binding.set", { user: adaId, address: ADA_MAILBOX, bound: true }, ada)).status, 200);
 
-  return { server, ada, connected, join, tool, capability, call };
+  return { server, ada, connected, join, tool, capability, call, sessionOf, tokenIn, memberships };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
   test(`ADT-08 on ${where}: trusted domains govern file sharing, shared drives, guest invitations, Chat and Mail over HTTP and MCP`, async (context) => {
-    const { server, ada, connected, join, tool, capability } = await on(context, engine);
+    const { server, ada, connected, join, tool, capability, call, memberships } = await on(context, engine);
 
     // Join an internal member and two guests (one from a partner domain, one from an untrusted domain) before restricting.
     const bob = await join("bob@example.com", "Bob Kahn", "member");
     const grace = await join("grace@partner.example", "Grace Hopper", "guest");
     const mallory = await join("mallory@untrusted.example", "Mallory", "guest");
+
+    // Pre-create a pending guest invitation for an untrusted domain BEFORE turning on enforcement, to verify admit()
+    // does not auto-redeem it once trustedDomainsOnly is enabled (with default org invitation-only).
+    assert.equal((await capability("organization.organization.update", { joinPolicy: "invitation" }, ada)).status, 200);
+    const preInvited = await capability("organization.invitation.create", { email: "preexisting@untrusted.example", role: "guest" }, ada);
+    assert.equal(preInvited.status, 200, JSON.stringify(preInvited.body));
+    const preInviteId = preInvited.body.id as string;
 
     // Non-admin member cannot manage trusted domains.
     assert.equal((await capability(trustedDomainCapabilities.list.id, {}, bob.headers)).status, 403);
@@ -174,6 +191,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const refusedInvite = await capability("organization.invitation.create", { email: "stranger@untrusted.example", role: "guest", link: true }, ada);
     assert.equal(refusedInvite.status, 403);
     assert.match(refusedInvite.body.message as string, /guest invitations.*untrusted\.example/);
+
+    // A pre-existing guest invitation from an untrusted domain is NOT auto-admitted by memberships.admit(), while the
+    // user is still admitted cleanly to an unrelated organization.
+    const secondOrg = await capability("organization.organization.create", { name: "Unrelated Org" }, ada);
+    assert.equal(secondOrg.status, 200, JSON.stringify(secondOrg.body));
+    assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: secondOrg.body.id }, ada)).status, 200);
+    const secondInvite = await capability("organization.invitation.create", { email: "preexisting@untrusted.example", role: "member" }, ada);
+    assert.equal(secondInvite.status, 200, JSON.stringify(secondInvite.body));
+    assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: "default" }, ada)).status, 200);
+
+    const preUser = { id: "preexisting-guest", name: "Preexisting Guest", email: "preexisting@untrusted.example" };
+    const now = Date.now();
+    await server.database.accounts.putUser(preUser, now, true);
+    await memberships.admit({ user: preUser, emailVerified: true, administrator: false }, now);
+
+    const preWorkspaces = await memberships.of(preUser.id);
+    assert.deepEqual(preWorkspaces.map((entry) => entry.id), [secondOrg.body.id], "must not auto-join default org via disallowed guest invite");
+    const preInvites = await memberships.invitations({ user: preUser, emailVerified: true }, now);
+    assert.ok(preInvites.some((entry) => entry.id === preInviteId && entry.workspace === "default"), "disallowed guest invitation remains unredeemed");
+
+    // Accepting the remaining disallowed guest invitation directly is also refused with the reason.
+    await assert.rejects(
+      () => memberships.answer({ user: preUser, emailVerified: true }, preInviteId, true, now),
+      /untrusted\.example is not on the trusted domains list/,
+    );
 
     // Verify organization's own domain (deployment admin Ada verifies it directly).
     assert.equal((await capability("organization.domain.add", { domain: "company.example" }, ada)).status, 200);

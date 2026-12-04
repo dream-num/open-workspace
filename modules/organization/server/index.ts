@@ -200,29 +200,49 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       return found;
     },
-    admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
-      const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
-        if (await store.member(workspace, user.id)) return false;
-        await store.putMember(workspace, user.id, as, "active", source, now, destination);
-        await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
-        return true;
-      };
-      // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
-      if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
-        const there = await store.member(DEFAULT_WORKSPACE, user.id);
-        await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
-      }
+    admit: async ({ user, emailVerified, administrator }, now) => {
+      // Pre-check guest invitations against each organization's trusted-domains policy outside the write transaction.
+      // Fail closed on refusal or error: skip disallowed guest invitations without blocking sign-in to other orgs.
+      const allowedInvitations = new Set<string>();
       if (emailVerified && user.email) {
-        for (const invitation of await store.invitationsFor(user.email, now)) {
-          await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
-          await store.removeInvitation(invitation.id);
+        for (const invitation of await repository.invitationsFor(user.email, now)) {
+          if (invitation.role !== "guest") {
+            allowedInvitations.add(invitation.id);
+            continue;
+          }
+          try {
+            await trustedDomains?.()?.checkAddress(invitation.workspace, invitation.email, "invite");
+            allowedInvitations.add(invitation.id);
+          } catch {
+            // Leave disallowed or unverifiable guest invitations unredeemed.
+          }
         }
-        const held = await store.domain(domainOf(user.email) ?? "");
-        const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
-        if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
       }
-      for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
-    }),
+      return repository.atomically(async (store) => {
+        const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
+          if (await store.member(workspace, user.id)) return false;
+          await store.putMember(workspace, user.id, as, "active", source, now, destination);
+          await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
+          return true;
+        };
+        // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
+        if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
+          const there = await store.member(DEFAULT_WORKSPACE, user.id);
+          await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
+        }
+        if (emailVerified && user.email) {
+          for (const invitation of await store.invitationsFor(user.email, now)) {
+            if (!allowedInvitations.has(invitation.id)) continue;
+            await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
+            await store.removeInvitation(invitation.id);
+          }
+          const held = await store.domain(domainOf(user.email) ?? "");
+          const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
+          if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
+        }
+        for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
+      });
+    },
     async invitations({ user, emailVerified }, now) {
       const mine = new Set((await repository.membershipsOf(user.id)).map((entry) => entry.workspace));
       return (await pending(repository, user, emailVerified, now)).filter((entry) => !mine.has(entry.workspace))

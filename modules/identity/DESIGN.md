@@ -381,6 +381,12 @@ The keeper hears events twice: by `Events.listen`, at once on every machine once
 
 In the pipeline a rule that forbids is applied first and is not excepted under an appointment; "free" turns the agent's own rule's "ask first" into allowed, and leaves what a module asks about whatever the rules say; "ask", and what a module asks about whatever the rules say in the appointment's run, make a request of the appointment's own under the rule `workspace.agentAppointment` (the lead's reading, 2026-12-04), keyed by the delegation, for its appointer or for the managers of its place (`managers:<place type>:<place id>`, for which the place's module registers a `ManagersProvider`), which the pipeline binds to the delegation; an approved act is put to `rule` again with its request before it runs. The audit record keeps the delegation's id in `operation.appointment` and as its grant (`audit_log.grant_id`).
 
+### In My agents (AGH-005, AGP-041)
+
+`identity.delegation.list` gives the person the appointments they made and those of their own agent, in force and ended in the last 30 days (reasoned: as long as a month's history reads), the latest first, each with the place's name where its module says the reader may see it (`DelegationPlaceRules.name`), every act on its lists with the first sentence of its capability's description, and the end. `identity.delegation.revoke` ends one as `stopped`. Both are the person's own, in person: an app acting for them and their agent are refused. The page shows them in a card of their own (`client/Appointments.tsx`, docs/ui/sign-in.md, "My agents"). `mayAppoint` answers a place whether the caller may have their agent appointed in a role, by who they are and by the organization's rule, which Copilot keeps (`copilot.agentHosts`, `copilot.agentAttends`, `copilot.agentManagesSpaces`, at decision 0042's levels) and serves as `DELEGATION_POLICY.appointing`; `appoint` refuses the same with the rule and its level (HAT-04).
+
+While the server runs for the tests (`WORKSPACE_TESTING`), `POST /workspace-api/testing/delegations` appoints the caller's own agent, in person, with empty lists, so that the browser scenario reads and revokes an appointment before a place's module makes one.
+
 ### Open
 
 - **`registry.agentDecision`** tells a run what its agent's own rule says of a capability before it calls it, and does not know of appointments: it has no input to find the place by. The loop that runs an appointed agent (MA3) should call and read the pipeline's answer instead of asking it first.

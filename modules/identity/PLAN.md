@@ -222,10 +222,10 @@ Needs: AP1, AP2, AP3, WA1. [Design](../../docs/design/agent-host.md), sections 5
 - [x] The pipeline's rule (`platform/server-core/src/capabilities.ts`): free, ask and never in the appointment's run, the refusal of a role's act without a delegation, the guard, the act's most and the organization's policy at each call, the request bound and read again, the audit's grant id.
 - [x] Ended by events: the appointer suspended or removed, the agent paused, the service account disabled, the place's word, the sweep; told at once; kept by the journal of revocations and ended again by a restore.
 - [x] HAT-01 to HAT-03 on the port with a stand-in place, over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/agent-delegations.test.ts`).
-- [ ] My agents: the appointment with its acts and its end, revocable there (`identity.delegation.*`), in English and Chinese, with its browser scenario.
-- [ ] The organization's rule on who may have an agent appointed, with its level, in `copilot.policy.explain` (HAT-04).
+- [x] My agents: the appointment with its acts and its end, revocable there (`identity.delegation.*`), in English and Chinese, with its browser scenario (`tests/my-agents.spec.ts`).
+- [x] The organization's rule on who may have an agent appointed, with its level, in `copilot.policy.explain` (HAT-04; Copilot's `copilot.agentHosts`, `copilot.agentAttends`, `copilot.agentManagesSpaces`).
 
-Proves: HAT-01 to HAT-04 on the port. Meet and speech prove them end to end (MA1, MA3).
+Proves: HAT-01 to HAT-04 on the port (`apps/api/src/agent-delegations.test.ts`). Meet and speech prove them end to end (MA1, MA3).
 
 Can run beside: MA1, CA1, AX2.
 

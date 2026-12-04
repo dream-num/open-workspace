@@ -95,10 +95,17 @@ export interface SharedFileAccess {
   passages?: { type: string; place: ResourceRef; reader: ExecutionContext; readable(id: string): Promise<boolean> };
 }
 
+/** Optional skill and space-level guidance passed to shared-file answers (AGH-020, AGH-021): instructions only, never widens access. */
+export interface SharedFileAnswerGuidance {
+  skill?: { name: string; instructions: string };
+  extraInstructions?: string;
+  tone?: string;
+}
+
 /** Knowledge requests fresh access before sending passages to a model and before returning its answer. */
 export interface SharedFileAnswers {
   search?(input: KnowledgeSearchInput, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>): Promise<KnowledgeSearchPage>;
-  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal, persona?: AgentPersona, options?: Omit<KnowledgeAnswerInput, "question">): Promise<KnowledgeAnswer>;
+  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal, persona?: AgentPersona, options?: Omit<KnowledgeAnswerInput, "question"> & SharedFileAnswerGuidance): Promise<KnowledgeAnswer>;
 }
 export const SHARED_FILE_ANSWERS = token<SharedFileAnswers>("knowledge.shared-file-answers", "answer from currently shared, readable files", "on-use");
 

@@ -33,7 +33,7 @@ export interface SpaceAgentWake {
   /** The appointment the run is under, read as in force just before. */
   delegation: AgentDelegation;
   /** What the space keeps for its agent. A source is named by type and id: the run reads it through the audience check, or not at all (AGH-010). */
-  space: { conversation: string; mode: SpaceAgentMode; duties: SpaceAgentDuty[]; sources: Pick<SpaceAgentSource, "type" | "id">[]; tone?: string };
+  space: { conversation: string; mode: SpaceAgentMode; duties: SpaceAgentDuty[]; sources: Pick<SpaceAgentSource, "type" | "id">[]; tone?: string; skill?: string; instructions?: string };
   reason: SpaceAgentWakeReason;
   /** The message that woke it, and the root of the thread its answer belongs in: the message itself when it is in the main timeline (CHAT-100). */
   message: string;

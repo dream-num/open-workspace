@@ -2,6 +2,7 @@ import { agentDelegationSchema, type DelegatedAct } from "./agent-delegation.ts"
 import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
+import { activitySkillRefSchema, ROLE_INSTRUCTIONS_LIMIT, roleSkillSummarySchema, type ActivitySkillRef } from "./skills.ts";
 
 /*
  * The space agent (CA1; requirements-agent-host, AGH-200 to AGH-204; docs/design/agent-host.md, section 10): an agent
@@ -115,6 +116,12 @@ export interface SpaceAgentView {
   sources: SpaceAgentSource[];
   /** The tone it writes in, in the managers' words. */
   tone?: string;
+  /** The managing skill active for this space (shipped Manage a space or organization-published version; AGH-020, AGH-021). */
+  skill?: ActivitySkillRef;
+  /** Explicitly chosen organization skill id, when pinned instead of inheriting the organization default. */
+  skillId?: string;
+  /** Extra space-specific instructions added by the space's managers (instructions only; never widens permissions; AGH-021). */
+  instructions?: string;
   /** Who answers what, kept by the managers: whom the agent names when its sources do not answer (AGH-213). */
   contacts?: SpaceAgentContact[];
   /** The space's written rules, shown in welcomes and checked for private violation flags to managers (AGH-220, AGH-225). */
@@ -214,6 +221,8 @@ const source = {
 } as const;
 const sources = { type: "array", maxItems: 50, items: source, description: "What it may use besides the space's own messages and files." } as const;
 const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
+const skillInput = { type: "string", maxLength: 100, description: "Chosen organization managing skill id, or empty string to inherit the organization default or shipped Manage a space skill." } as const;
+const instructionsInput = { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra instructions added by the space's managers (instructions only; never widens what the agent may do)." } as const;
 const contacts = {
   type: "array", maxItems: 50, description: "Who answers what: the person the agent names, once, for a question on the topic that its sources do not answer.",
   items: { type: "object", required: ["topic", "person"], additionalProperties: false, properties: { topic: { type: "string", minLength: 1, maxLength: 100 }, person: { ...id, description: "A member of the space, by user id." } } },
@@ -263,7 +272,8 @@ export const spaceAgentViewSchema = {
       properties: { kind: { enum: ["personal", "organization"], description: "personal: the appointing manager's own agent; organization: the organization's agent." }, id, name: id, person: id, face: agentFaceSchema },
     },
     mode: { enum: [...spaceAgentModes], description: "mentioned: it acts only when mentioned. managed: it also answers and does its duties by itself." },
-    duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups,
+    duties, sources, tone, skill: activitySkillRefSchema, skillId: { type: "string", maxLength: 100 }, instructions: instructionsInput,
+    contacts, rules, welcome, relatedSpaces, admitGroups,
     acts: { type: "array", items: actView, description: "The managed-mode rules table for this appointment." },
     appointedBy: { ...id, description: "The manager who appointed it, by user id." },
     appointedAt: { type: "integer", minimum: 0 }, expiresAt: { type: "integer", minimum: 0 }, revision: { type: "integer", minimum: 1 },
@@ -314,7 +324,7 @@ export const spaceAgentCapabilities = {
       properties: {
         conversation, agent: { ...id, description: "The organization's agent, by its service account id; your own agent when left out." },
         duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
-        duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
+        duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
       },
     },
     output: answer,
@@ -324,14 +334,14 @@ export const spaceAgentCapabilities = {
     acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
     description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none. A manager who may appoint is also told, under offers, which agents the space can be given.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
-    output: { type: "object", properties: { agent: spaceAgentViewSchema, offers: spaceAgentOffersSchema } },
+    output: { type: "object", properties: { agent: spaceAgentViewSchema, offers: spaceAgentOffersSchema, availableSkills: { type: "array", items: roleSkillSummarySchema } } },
   },
   update: {
     ...all, ...inPerson, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
+    description: "Changes a space agent's duties, sources, tone, managing skill, extra space instructions or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
-      properties: { conversation, revision, duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups, actRules, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
+      properties: { conversation, revision, duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
     },
     output: answer,
   },

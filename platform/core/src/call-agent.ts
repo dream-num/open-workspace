@@ -3,6 +3,7 @@ import { listeningStateSchema, participantViewSchema, type CallOrigin, type List
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
+import { activitySkillRefSchema, ROLE_INSTRUCTIONS_LIMIT, roleSkillSummarySchema } from "./skills.ts";
 
 /*
  * The agent in a call (MA1 to MA3; requirements-agent-host, AGH-100 to AGH-125 and AGH-300 to AGH-305;
@@ -426,12 +427,14 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
  * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
  * are followed by the agent's hearing and voice once those exist (MA2, MA3).
  */
-export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean }
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; skill?: string; instructions?: string }
 export const callAgentSettingsSchema = {
   type: "object", description: "What the host chose for the agent beside its lists.",
   properties: {
     series: { type: "boolean", description: "Every occurrence of the meeting gets an appointment of its own." }, notes: { type: "boolean" },
     voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
+    skill: { type: "string", description: "Chosen organization hosting skill id; omitted inherits the organization default or shipped skill." },
+    instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra hosting instructions added by the host for this meeting (instructions only; never widens permissions)." },
   },
 } as const satisfies JsonSchema;
 /**
@@ -469,7 +472,7 @@ const meeting = { type: "string", minLength: 1, maxLength: 64, description: "The
 // An appointment made for a meeting waits for its next call and has no delegation until that call starts: `waiting` says so.
 const appointment = {
   type: "object",
-  properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
+  properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, skill: activitySkillRefSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
 } as const;
 // Said without a top-level `anyOf`, which MCP clients do not take as a tool's input; the capability requires a call or a meeting.
 const either = { type: "object", additionalProperties: false, properties: { call, meeting } } as const;
@@ -492,6 +495,8 @@ export const callAgentCapabilities = {
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
+        skill: { type: "string", maxLength: 100, description: "Optional hosting skill id published by this organization; leave out or pass empty string to use the organization default or shipped Host a meeting skill." },
+        instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Optional extra hosting instructions for this meeting (instructions only; never widens what the agent may do)." },
       },
     },
     output: appointment,
@@ -505,13 +510,14 @@ export const callAgentCapabilities = {
       type: "object",
       properties: {
         delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema },
-        settings: callAgentSettingsSchema, waiting: appointment.properties.waiting, appoint: mayAppointSchema,
+        settings: callAgentSettingsSchema, skill: activitySkillRefSchema, availableSkills: { type: "array", items: roleSkillSummarySchema },
+        waiting: appointment.properties.waiting, appoint: mayAppointSchema,
       },
     },
   },
   update: {
     ...all, ...inPerson, id: "meet.agent.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Changes the appointed agent's lists, notes, voice, language or whether it speaks only when named, as the one who appointed it. An act is taken on no laxer list than the organization lets it be moved to. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the appointment." + inPersonSentence,
+    description: "Changes the appointed agent's lists, notes, voice, language, hosting skill, extra meeting instructions or whether it speaks only when named, as the one who appointed it. An act is taken on no laxer list than the organization lets it be moved to. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the appointment." + inPersonSentence,
     input: {
       type: "object", required: ["call", "revision"], additionalProperties: false,
       properties: {
@@ -519,6 +525,8 @@ export const callAgentCapabilities = {
         voice: { type: "string", minLength: 1, maxLength: 100, description: "A voice of the organization's speech model, by its name." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The language it speaks, as a tag; the meeting's when left out." },
         quiet: { type: "boolean", description: "True to have it speak only when named." },
+        skill: { type: "string", maxLength: 100, description: "Chosen organization hosting skill id, or empty string to inherit the organization default." },
+        instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra hosting instructions for this meeting, or empty string to clear (instructions only; never widens permissions)." },
       },
     },
     output: appointment,

@@ -128,6 +128,11 @@ export interface AgentDelegations {
   rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<DelegationAnswer | undefined>;
   /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
   of(workspace: string, agent: string): Promise<AgentDelegation[]>;
+  /**
+   * One delegation of the organization by its id, as it is now, ended or not; `undefined` where it has none. A place's
+   * module reads it to tell an appointment that ended, and how, from one that has not begun.
+   */
+  get(workspace: string, delegation: string): Promise<AgentDelegation | undefined>;
 }
 
 export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");

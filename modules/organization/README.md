@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W16, K7 (invitation links), PE1, PE2 (the group card), EN1 (a leaver handed over in one step), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W16, K7 (invitation links), PE1, PE2 (the group card), EN1 (a leaver handed over in one step), BP18 step D (trusted partner domains), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-01, ID-02, ID-05, ID-06, ADM-03; [PEO-001, PEO-002, PEO-008, PEO-009](../../docs/requirements-people-and-mentions.md) |
 | Read first | [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization), [Who manages](../../docs/design/permissions.md#5-who-manages) |
 | Depends on | `platform/server-core`, `platform/client-core`, `modules/identity` |
@@ -23,8 +23,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - `MEMBERSHIPS` (platform/server-core): which organizations a person belongs to, admitting them at sign-in, invitations; `membersByAddress`, which mail addresses belong to an active member and with which role, from the accounts module's `ACCOUNT_ADDRESSES`, for a grant limited to the organization
-- `organization.organization.*`, `organization.member.*`, `organization.invitation.*`, `organization.domain.*`, `organization.group.*` capabilities; the directory ones over MCP too
-- Events when a member joins or changes, and when the organization does: `organization.member.joined`, `organization.member.changed`, `organization.organization.changed`
+- `organization.organization.*`, `organization.member.*`, `organization.invitation.*`, `organization.domain.*`, `organization.trusteddomain.*`, `organization.group.*` capabilities; the directory ones over MCP too
+- `TRUSTED_DOMAINS` (platform/server-core): enforces the organization's trusted partner domains policy (`organization.trustedDomainsOnly` + `workspace_trusted_domains`, migration 345) across guest invitations, external file sharing, shared drive guest additions, external Chat and outgoing Mail
+- Events when a member joins or changes, when the organization does, and when trusted domains change: `organization.member.joined`, `organization.member.changed`, `organization.organization.changed`, `organization.trusteddomain.changed`
 - `organization.people.search`, `get` and `update`, behind the shared picker and card of `platform/client-core` (PE1)
 - `DIRECTORY` (platform/server-core): where Chat, Drive and to-dos register the places guests share, and Copilot the members' agents
 
@@ -39,6 +40,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | PE1 | The directory for every app: search by name, address and reading, who may find whom, members' agents; the data of the person card (PAT-01 to PAT-03, PAT-08, PAT-09) | in progress: the directory, its rule and readings are built and tested on both databases over HTTP and MCP; the first apps' use of the picker is left to their packages |
 | EN1 | Removing a member with "Transfer data": their Drive, Sites and flows to a successor first (ENT-014, EAT-11); a member suspended or removed has the tasks they left waiting cancelled, conversions and exports among them (ENT-012) | in progress: `client/Users.tsx`; `cancelWaiting` in `server/index.ts`, with EAT-04 over HTTP on SQLite and PostgreSQL (`apps/api/src/enterprise.test.ts`); the browser steps in `tests/enterprise.spec.ts`, written and not yet run. Google's Delete user dialog was not measured ([docs/ui/admin.md](../../docs/ui/admin.md#handing-over-en1)) |
 | PE2 | The group card's data (PEO-009): a group's members by the organization's rule of who sees them, held groups' members under them, its administrators, and whether the reader administers it (PAT-11) | in progress: built and tested on memory, SQLite and PostgreSQL, over HTTP and MCP; PAT-11's browser test is written |
+| BP18, step D | Trusted partner domains ([DESIGN.md](DESIGN.md#trusted-partner-domains-bp18)): `workspace_trusted_domains` (migration 345), `organization.trustedDomainsOnly`, `organization.trusteddomain.{list,add,remove}`, event `organization.trusteddomain.changed`, `TRUSTED_DOMAINS` port enforced in sharing, shared drives, guest invitations, Chat and Mail, and Admin › Security › Trusted domains (ADP-040) | done: ADT-08 passes over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/trusted-domains.test.ts`); the browser scenario is `tests/trusted-domains.spec.ts` |
 | P1 | Users and groups from a directory by SCIM; organization roles given to a group (ID-06) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

@@ -403,6 +403,28 @@ Security › Authentication ([Authentication.tsx](../../modules/identity/client/
 
 Not measured: Google's 2-step verification page was not captured, and its help page could not be opened from where this was built. What differs, from memory of Google's help rather than a measure: Google sets the policy by organizational unit and group, offers "Allow users to turn on 2-Step Verification", the methods (any, any except text and phone, security key only), trusted devices, a suspension grace period for security keys and backup codes an administrator can show; here enforcement is on or off, methods are an authenticator app or a passkey, a security key is its own requirement, and an administrator turns the second step off rather than showing codes.
 
+## Encrypted connections (BP18)
+
+Security › Encrypted connections ([EncryptedConnections.tsx](../../modules/identity/client/EncryptedConnections.tsx)) lets an organization's administrators require TLS on sign-ins, OAuth calls and API/MCP requests (`identity.requireEncryptedConnections`) and shows the current request's transport status alongside the deployment's configured `WORKSPACE_TRUSTED_PROXIES` list (`identity.transport.get`). It uses the console's own sections, table and status lines ([admin.css](../../modules/admin/client/admin.css)) and the identity pages' form ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.
+
+| Part | Here |
+| --- | --- |
+| Policy | A checkbox "Require encrypted connections" that saves when changed, with a warning note when the current request arrived over plain HTTP and a lock line when set above the organization |
+| Current connection and trusted proxies | A two-row table showing how the current request arrived (`Encrypted (direct TLS)`, `Encrypted via trusted proxy`, or `Not encrypted (plain HTTP)`) and the deployment's trusted proxy addresses or "None configured — X-Forwarded-Proto headers are not trusted." |
+
+Not measured: Google's TLS compliance page was not captured. What differs: Google configures TLS per mail route in Gmail settings; Open Workspace exposes a workspace-wide HTTPS/HSTS transport policy for sign-ins and API/MCP traffic alongside trusted reverse-proxy inspection.
+
+## Trusted domains (BP18)
+
+Security › Trusted domains ([TrustedDomains.tsx](../../modules/organization/client/TrustedDomains.tsx)) holds the organization's allowlist of external partner domains and the policy switch limiting external file sharing, shared drive guest additions, guest invitations and outside messaging (Chat and Mail) to that list and the organization's own verified domains. It uses the console's own header, sections, table and dialogs ([admin.css](../../modules/admin/client/admin.css)) and the organization pages' form styles; it adds no measure of its own.
+
+| Part | Here |
+| --- | --- |
+| External collaboration policy | A checkbox "Limit external sharing, guest invitations and outside messaging to trusted domains" (`organization.trustedDomainsOnly`) that saves when changed, with a note explaining that internal members and verified organization domains remain allowed |
+| Trusted partner domains | "Add trusted domain" opens a dialog with Domain and optional Note (`organization.trusteddomain.add`); the table lists each domain, note, date added and Remove (confirmation dialog calling `organization.trusteddomain.remove`) |
+
+Not measured: Google's Domains › Allowlisted domains page was not captured.
+
 ## Password management (BP18)
 
 Security › Password management ([Passwords.tsx](../../modules/identity/client/Passwords.tsx)) holds what Google's console keeps under Security › Authentication › Password management, and under it the password columns of Google's user reports. It uses the console's own sections, table, buttons and status lines ([admin.css](../../modules/admin/client/admin.css)) and the identity pages' form ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.

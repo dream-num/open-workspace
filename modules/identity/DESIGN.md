@@ -208,6 +208,15 @@ ADP-020 and ADP-021 of [requirements-business-plus.md](../../docs/requirements-b
 
 **The report** (`identity.password.report`) answers the organization's policy and, for each member with an account of the workspace's own, whether they have a password, its length against the organization's policy (`unknown` until a password chosen before migration 344 is used), when it was chosen and whether it has expired, and whether the second step and a security key are on. Guests and the company's provider's people are not listed. It is administrative and audited.
 
+## Encrypted connections (BP18)
+
+An organization can require TLS for every sign-in, OAuth token or consent call, and HTTP or MCP API call (`identity.requireEncryptedConnections`, off by default, ADP-030).
+
+- **Transport classification (`platform/server-core/src/transport.ts`).** A request is encrypted when its underlying socket is TLS (`socket.encrypted === true`) or when the peer socket address matches deployment setting `workspace.trustedProxies` (`WORKSPACE_TRUSTED_PROXIES`, exact IPv4/IPv6 addresses or CIDR blocks parsed via `node:net` `BlockList`, with IPv4-mapped IPv6 normalized) and the rightmost hop of `X-Forwarded-Proto` is `https`. Forwarded headers from untrusted peers are never believed.
+- **Enforcement (`server/transport.ts`).** `createTransportPolicy` checks `identity.requireEncryptedConnections` for the organization (failing closed on configuration read errors) and throws `WorkspaceError("forbidden", ENCRYPTED_CONNECTION_REQUIRED)` on unencrypted requests. Enforced in `identify`, `session`, `PUT /session/workspace`, OIDC callback, password/passkey sign-in and account creation/join, OAuth authorize/consent/token/device/refresh endpoints, task bearer authentication and service account token exchange.
+- **HSTS.** When `identity.requireEncryptedConnections` is enabled for the request's organization and the request arrived over encrypted transport, `apps/api/src/server.ts` attaches `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTP and MCP responses.
+- **Inspection.** `identity.transport.get` (administrative, HTTP/CLI and MCP where administration is opened) reports whether encrypted connections are required, how the current request arrived (`tls`, `trusted_proxy`, or `plain`), and the deployment's configured trusted proxy list. Admin › Security › Encrypted connections (`client/EncryptedConnections.tsx`) surfaces the switch and posture table.
+
 ## Sessions for an app's WebView (K5)
 
 A native app opens documents on the page's mobile editors in a WebView (decision 0013, MOD-02). It holds an OAuth token for its person (K1) and calls `identity.embed.session.create { fileId, access? }` with it. Only an app acting for a person may: a browser session, a service account or an agent is refused. The session is W10's embedded session, kept as the hash of an opaque `owe_` credential in `embed_sessions` (no new table, no migration), with these differences:

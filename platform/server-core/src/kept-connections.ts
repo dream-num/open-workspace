@@ -209,8 +209,14 @@ export function keptConnections(options: {
   let started = false;
   let stopped = false;
   let rounds = 0;
-  /** How many processes keep connections, as the last round that asked read it. */
+  /** How many processes keep connections, as the last round read it. */
   let processes = 1;
+  /**
+   * How long this process's own lease lasts: as long as the shortest lease any source names. A process that dies stops
+   * counting toward the share as soon as the connections it held may be taken, so that the share it leaves behind is
+   * not held back by a count that is no longer true.
+   */
+  const processLeaseMs = () => Math.min(leaseMs, ...[...sources.values()].map((source) => lengths(source).leaseMs));
   const fail = (error: unknown) => options.onError?.(error);
   const alive = (entry: Held) => !entry.controller.signal.aborted && clock() < entry.deadline;
 
@@ -301,21 +307,25 @@ export function keptConnections(options: {
     // more, so that a process that starts takes its part and one that stops is replaced at once.
     let share = Infinity;
     try {
-      if (whole) {
-        await leases.takeLease(processPrefix + holder, holder, at, at + leaseMs);
-        processes = (await leases.leases(processPrefix)).filter((lease) => lease.expiresAt > at).length;
-      }
+      // Renewed and counted every round of every interval, at the shortest lease a source names (processLeaseMs).
+      await leases.takeLease(processPrefix + holder, holder, at, at + processLeaseMs());
+      processes = (await leases.leases(processPrefix)).filter((lease) => lease.expiresAt > at).length;
       share = Math.ceil(wanted.length / Math.max(1, processes)) + 1;
     } catch (error) { fail(error); }
     // Connections another process holds now are not asked for: only those held here are renewed, and free ones taken.
-    let others = new Set<string>();
+    // A lease another process let lapse is that process's death or its cutting off: its connection is taken whatever
+    // the share, which limits only connections nobody held, so that a takeover is never held back by a count.
+    let others = new Set<string>(), lapsed = new Set<string>();
     try {
       const prefix = only?.length === 1 ? leaseName(only[0].name, "") : connectionPrefix;
-      others = new Set((await leases.leases(prefix)).filter((lease) => lease.holder !== holder && lease.expiresAt > at).map((lease) => lease.name));
+      for (const lease of await leases.leases(prefix)) {
+        if (lease.holder === holder) continue;
+        (lease.expiresAt > at ? others : lapsed).add(lease.name);
+      }
     } catch (error) { fail(error); }
     let room = share - wanted.filter((item) => held.has(item.name)).length;
     // A name whose last holding is still closing is not taken again before it has closed.
-    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && room-- > 0));
+    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && (lapsed.has(item.name) || room-- > 0)));
     await Promise.all(asked.map(async ({ source, key, name }) => {
       const length = lengths(source), deadline = began + length.leaseMs - length.margin;
       try {

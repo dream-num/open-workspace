@@ -7,6 +7,7 @@ import type { JoinCall, RaisedHand } from "@open-workspace/core/call-invitations
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallAuthority } from "@open-workspace/server-core/call-permissions";
+import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import type { CallOriginRules, Calls, StartCall } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -106,12 +107,21 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
    * (docs/design/agent-host.md, section 2). In any other call the agent's call is its person's, as it was.
    */
   async function visibleParticipant(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, acting = false) {
-    if (acting && ctx.actor.agent) {
-      const own = await store.participantOf(ctx.workspace, c.id, ctx.actor.agent.id);
-      if (own?.kind === "agent" && own.agent?.of === ctx.actor.id && own.admission === "admitted") return own;
+    // A run its place's module started under an appointment acts through that appointment's own participant, in its
+    // own call, and through no other: never as its person, and never in another call, though the person hosts it
+    // (AGH-103, HAT-28). The pipeline refuses such a call too (AX1); this holds where it is not asked.
+    const appointment = appointmentMark(ctx);
+    if (appointment !== undefined || (acting && ctx.actor.agent)) {
+      const own = ctx.actor.agent && await store.participantOf(ctx.workspace, c.id, ctx.actor.agent.id);
+      const mine = own?.kind === "agent" && own.agent?.of === ctx.actor.id && own.admission === "admitted" ? own : undefined;
+      // A marked run has no other way in: not as its person, and not by what only a person does, leaving or a hand.
+      if (appointment !== undefined) return acting && mine?.agent?.delegation === appointment ? mine : undefined;
+      if (mine) return mine;
     }
     const p = await store.participantOf(ctx.workspace, c.id, ctx.actor.id);
-    if (!p || p.admission === "removed" || p.admission === "denied") return undefined;
+    // An agent's participant is answered for its person's acting run alone: a caller in its account's own name, or
+    // anyone else, never leaves, raises a hand or reads the call as it.
+    if (!p || p.kind === "agent" || p.admission === "removed" || p.admission === "denied") return undefined;
     const decision = await decide(store, ctx, c, p.admission);
     if (decision.outcome === "deny") return undefined;
     return { ...p, role: currentRole(c, p.user, decision.role) };
@@ -441,8 +451,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       return { lowered: raised.length };
     }),
+    // Ending a call for everyone is a host's act, which an appointed agent may be given in its own call.
     end: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const { c, p } = await current(store, ctx, id);
+      const { c, p } = await current(store, ctx, id, true);
       if (!hosts(p.role) || (p.admission !== "admitted" && ctx.actor.id !== c.createdBy)) throw new WorkspaceError("forbidden", "A host can end this call for everyone.");
       return callView(await finish(store, ctx, c, "ended"));
     }),

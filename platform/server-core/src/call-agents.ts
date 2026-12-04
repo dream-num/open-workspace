@@ -172,10 +172,16 @@ export interface CallVoiceNeed {
   name: string;
   /**
    * Whether the call needs its session now. Asked outside any transaction, when the session might end: at each
-   * renewal of its holder's lease, when an agent leaves and on the sweep. The session ends once no need says yes,
-   * and a need that throws is taken as saying yes, so that a failing reader ends nothing.
+   * renewal of its holder's lease, when an agent leaves and on the sweep. The session ends once no need says yes.
+   * A need that throws or gives no answer within a second is taken as saying yes, so that a failing reader ends
+   * nothing; but failing needs alone keep a session for a minute at most.
    */
   wanted(workspace: string, call: string): Promise<boolean>;
+  /**
+   * Whether the module that registered the need is on for the organization: its own context's `isOn`. A need of a
+   * module that is off is not asked, and keeps no session. Absent, the need is always asked.
+   */
+  on?(workspace: string): Promise<boolean>;
 }
 
 export interface CallVoiceSessions {

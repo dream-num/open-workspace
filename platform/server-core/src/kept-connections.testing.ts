@@ -372,4 +372,31 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await until(() => late.open.has("l"), "a source added after the start is held");
     await three.stop();
   });
+  test(`${name}: a process that dies holding more than a share is replaced on every connection within a lease and two rounds`, async () => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f"], interval = 60;
+    // The keeper's own lengths are a minute; the source's lease is short, and the process's own lease follows it.
+    const make = (holder: string) => keptConnections({ leases, holder, leaseMs: 60_000, intervalMs: 60_000, backoff: () => 5 });
+    const short = () => { const made = source(keys); made.entry.name = "short"; made.entry.lease = { leaseMs, intervalMs: interval }; return made; };
+    const one = make("one"), two = make("two"), first = short(), second = short();
+    one.add(first.entry);
+    two.add(second.entry);
+    // Alone, the first takes every connection: more than a share of two.
+    await until(async () => { await one.round(); return first.open.size === keys.length; }, "the first holds every connection");
+    await two.round();
+    assert.equal(second.open.size, 0, "the second takes none that another holds");
+    const own = await leases.lease("kept-process:two");
+    assert.ok(own && own.expiresAt - await leases.now() <= leaseMs, "a process's own lease is the shortest a source names");
+    // The first dies without letting anything go, and is still counted as a process for a minute, as one whose lease
+    // was taken at the keeper's length would be: the second's share is half the connections, and it takes all.
+    const at = await leases.now();
+    await leases.takeLease("kept-process:one", "one", at, at + 60_000);
+    const died = Date.now();
+    two.start();
+    await until(() => second.open.size === keys.length, "the second holds every connection the first left");
+    const took = Date.now() - died;
+    assert.ok(took <= leaseMs + 2 * interval + 400, `every connection was taken over ${took} ms after its holder died`);
+    assert.deepEqual(two.held("short").sort(), keys);
+    await two.stop();
+  });
 }

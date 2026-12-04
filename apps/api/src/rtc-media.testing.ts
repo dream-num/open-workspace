@@ -49,6 +49,11 @@ const missing = (subject: NonNullable<MediaRpcErrorBody["error"]["subject"]>) =>
 
 interface Entry { kind: "transport" | "producer" | "consumer" | "exit"; handle: string; endpointId: string; direction?: "send" | "recv"; connected?: boolean; transport?: string; producer?: string; source?: TrackSource; sent?: MediaRtpParameters; paused?: boolean; target?: MediaExitTarget; srtp?: boolean }
 interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry>; leaseMs?: number; leases: Map<string, number>; agents: Set<string> }
+/** An endpoint's lease from its first object, as services/media starts it: an agent's endpoint takes the agent's bound. */
+function startLease(room: Room, endpoint: string) {
+  const ms = room.agents.has(endpoint) ? CALL_AGENT_BOUNDS.agentMediaLeaseSeconds * 1000 : room.leaseMs;
+  if (ms && !room.leases.has(endpoint)) room.leases.set(endpoint, Date.now() + ms);
+}
 /**
  * `slow-answer`: done, and answered after the workspace's time limit of the tests. `lose-answer`: done, and the
  * connection cut instead of an answer. `lose-request`: never done. Each applies to the next request of its method.
@@ -147,7 +152,7 @@ export async function mediaStandIn(context: TestContext, secret: string, network
       if ([...room.objects.values()].some((entry) => entry.kind === "transport" && entry.endpointId === request.endpointId && entry.direction === request.direction)) throw new Refusal("conflict", "This endpoint already has that transport.");
       const entry: Entry = { kind: "transport", handle: "t-" + randomUUID(), endpointId: String(request.endpointId), direction: request.direction as "send" | "recv", connected: false };
       room.objects.set(entry.handle, entry);
-      if (room.leaseMs && !room.leases.has(entry.endpointId)) room.leases.set(entry.endpointId, Date.now() + room.leaseMs);
+      startLease(room, entry.endpointId);
       return { transportHandle: entry.handle, iceParameters: { usernameFragment: entry.handle, password: "ice" }, iceCandidates: [{ ip: "127.0.0.1", port: 44000, protocol: "udp" }], dtlsParameters: { role: "auto", fingerprints: dtls.fingerprints } };
     }),
     "transport.connect": (request) => {
@@ -228,7 +233,7 @@ export async function mediaStandIn(context: TestContext, secret: string, network
         if ([...room.objects.values()].some((entry) => entry.kind === "exit" && entry.endpointId === request.endpointId && entry.producer === producer.handle)) throw new Refusal("conflict", "This recorder session already receives that producer.");
         const entry: Entry = { kind: "exit", handle: "x-" + randomUUID(), endpointId: String(request.endpointId), producer: producer.handle, target, paused: true, srtp: !!request.srtp };
         room.objects.set(entry.handle, entry);
-        if (room.leaseMs && !room.leases.has(entry.endpointId)) room.leases.set(entry.endpointId, Date.now() + room.leaseMs);
+        startLease(room, entry.endpointId);
         return { exitHandle: entry.handle, kind: kindOfSource(producer.source!), rtpParameters: producer.sent, paused: true, ...(request.srtp ? { sendSrtp: request.srtp } : {}) };
       });
     },

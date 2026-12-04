@@ -242,7 +242,8 @@ export function spaceAnswers(deps: AnswerDeps) {
       const sources = found.sources.map((source) => source.resource);
       // Every member may read each of them, the agent's person among them: they go as cards, each opened under its reader's access.
       const own = deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
-      return reply(found.answer, own, "answer", sources);
+      // A message carries at most 20 files: the first cited go as cards, every source is still checked before posting.
+      return reply(found.answer, own.slice(0, 20), "answer", sources);
     }
 
     // 3. Not everyone may read what answers it: said so, and nothing of it is named (AGH-211).

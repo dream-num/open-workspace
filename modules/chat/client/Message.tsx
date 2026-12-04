@@ -18,6 +18,8 @@ import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
 import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
+import { PollCard } from "./SpacePolls";
+import { SurveyCard } from "./SpaceSurveys";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -414,6 +416,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
+        {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
+        {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}

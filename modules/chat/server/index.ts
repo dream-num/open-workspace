@@ -27,7 +27,14 @@ import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
-import { CHAT_CATCH_UP_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
+import { POLL_CLOSE_TASK, pollEvents, spacePolls, type PollCloseTask } from "./polls.ts";
+import { SURVEY_CLOSE_TASK, surveyEvents, spaceSurveys, type SurveyCloseTask } from "./surveys.ts";
+import {
+  STANDUP_COMPILE_TASK, STANDUP_REMIND_TASK, STANDUP_START_TASK, spaceStandups, standupEvents, standupMessages,
+  type StandupRoundTask, type StandupStartTask,
+} from "./standups.ts";
 import { catchUp } from "./catch-up.ts";
 import { DECISION_TASK, decisionEvents, decisionLog, type DecisionTask } from "./decision-log.ts";
 import { managementEvents, managementMessages, spaceManagement, WELCOME_TASK, type WelcomeTask } from "./management.ts";
@@ -95,7 +102,7 @@ export const chat: ServerModule = {
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }],
-    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, mentionCreatedEvent("chat", CONVERSATION)],
+    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -120,6 +127,9 @@ export const chat: ServerModule = {
     }, {
       id: CHAT_SPACE_TODOS_USE, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Space agent to-dos", sends: ["messages"],
       description: "Spots personal commitments in a Chat space's messages so the space's agent can propose pending to-dos to their owners for confirmation.",
+    }, {
+      id: CHAT_SPACE_ASYNC_USE, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Space agent surveys and stand-ups", sends: ["messages"],
+      description: "Summarizes anonymous written survey responses and daily stand-up updates in a Chat space; polls and surveys work without any model.",
     }],
     aiFeatures: [{
       id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], runs: "asked",
@@ -136,6 +146,9 @@ export const chat: ServerModule = {
     }, {
       id: "chat.spaceTodos", name: "Space agent to-dos", uses: [CHAT_SPACE_TODOS_USE], runs: "itself", meter: "onItsOwn",
       description: "A space's agent spots commitments in messages and proposes pending to-dos to their owners for confirmation; metered on its appointer's agent.",
+    }, {
+      id: "chat.spaceAsync", name: "Space agent surveys and stand-ups", uses: [CHAT_SPACE_ASYNC_USE], runs: "itself", meter: "onItsOwn",
+      description: "A space's agent summarizes anonymous written survey responses and daily stand-up updates; polls and surveys work without AI when off; metered on its appointer's agent.",
     }],
   },
   async start({ config, app, isOn }, services) {
@@ -151,6 +164,8 @@ export const chat: ServerModule = {
     // The agents of spaces are built on the service, which shows them: the holder is filled right after it.
     let agents: SpaceAgents | undefined;
     let todosCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, import("@open-workspace/chat-contracts").TodoReminderCard>>) | undefined;
+    let pollCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatPollView>>) | undefined;
+    let surveyCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatSurveyView>>) | undefined;
     const service = createChat({
       spaceAgents: {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
@@ -159,6 +174,8 @@ export const chat: ServerModule = {
         mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
       },
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
+      pollCards: async (context, messages) => await pollCardReader?.(context, messages) ?? new Map(),
+      surveyCards: async (context, messages) => await surveyCardReader?.(context, messages) ?? new Map(),
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
@@ -208,7 +225,10 @@ export const chat: ServerModule = {
         return [...homes, ...addressed.filter((id): id is string => Boolean(id))];
       },
       documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), notifications: services.find(NOTIFICATIONS),
-      onChanged: (workspace, conversation) => spaceTodos.agentChanged(workspace, conversation),
+      onChanged: async (workspace, conversation) => {
+        await spaceTodos.agentChanged(workspace, conversation);
+        await standups.agentChanged(workspace, conversation);
+      },
     });
     const spaceAgent = agents;
     // Whoever keeps appointments is told Chat's places once every module has started, and again whenever it is asked.
@@ -221,10 +241,11 @@ export const chat: ServerModule = {
     const answers = spaceAnswers({
       chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
-      // The summaries, to-dos and meetings are made below; asked for by a mention, each handles its duty (CA5, CA4, CA6).
+      // The summaries, to-dos, meetings, and polls are made below; asked for by a mention, each handles its duty (CA5, CA4, CA6, CA7).
       conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
       proposeTodo: (context, record, space, asked) => spaceTodos.fromMention(context, record, space, asked),
       proposeMeeting: (context, record, space, asked) => meetings.proposeFromMention(context, record, space, asked),
+      handlePoll: (context, record, space, asked) => polls.fromMention(context, record, space, asked),
     });
     events?.subscribe({
       name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
@@ -368,6 +389,47 @@ export const chat: ServerModule = {
       name: "chat.spaceAgent.place", types: ["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"],
       async handle(event) { await spaceAgent.placeChanged(event); },
     });
+    // Asynchronous work in a space (CA7): polls for people and agents, anonymous short surveys, and working-day daily stand-ups.
+    const polls = spacePolls({
+      chat: service, repository, agents: spaceAgent, audiences: () => services.find(AUDIENCES), registry: () => services.find(CAPABILITIES),
+      events, schedule: scheduleTask, localization, log,
+    });
+    pollCardReader = polls.pollCards;
+    queue?.define({ kind: POLL_CLOSE_TASK, queue: "chat.agents", description: "Close a Chat poll at its closing time and post the result summary.", maxAttempts: 3,
+      async run(input: PollCloseTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { closed: false };
+        return polls.closeDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    const surveys = spaceSurveys({
+      chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES),
+      registry: () => services.find(CAPABILITIES), events, schedule: scheduleTask, localization, log,
+    });
+    surveyCardReader = surveys.surveyCards;
+    queue?.define({ kind: SURVEY_CLOSE_TASK, queue: "chat.agents", description: "Close a Chat survey at its closing time and post its compiled results.", maxAttempts: 3,
+      async run(input: SurveyCloseTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { closed: false };
+        return surveys.closeDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    const standups = spaceStandups({
+      chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES),
+      registry: () => services.find(CAPABILITIES), memberships: services.find(MEMBERSHIPS), notifications: services.find(NOTIFICATIONS),
+      time, localization, schedule: scheduleTask, events, log,
+    });
+    queue?.define({ kind: STANDUP_START_TASK, queue: "chat.agents", description: "Start a space's daily stand-up on a working day and ask active participants.", maxAttempts: 3,
+      async run(input: StandupStartTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { started: false };
+        return standups.startDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    queue?.define({ kind: STANDUP_REMIND_TASK, queue: "chat.agents", description: "Send a single reminder to stand-up participants who have not checked in.", maxAttempts: 3,
+      async run(input: StandupRoundTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { reminded: 0 };
+        return standups.remindDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    queue?.define({ kind: STANDUP_COMPILE_TASK, queue: "chat.agents", description: "Compile and post a space's daily stand-up digest at cut-off.", maxAttempts: 3,
+      async run(input: StandupRoundTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { compiled: false };
+        return standups.compileDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
     // To-dos in a space (CA4): commitment proposals, board, due/overdue reminders, weekly list, done from Chat.
     const spaceTodos = spaceTodosService({
       chat: service, repository, settings, agents: spaceAgent,
@@ -442,8 +504,8 @@ export const chat: ServerModule = {
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", {
-      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"], ...spaceTodoMessages["en-US"], ...managementMessages["en-US"] },
-      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"], ...summaryMessages["zh-CN"], ...spaceTodoMessages["zh-CN"], ...managementMessages["zh-CN"] },
+      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"], ...spaceTodoMessages["en-US"], ...managementMessages["en-US"], ...standupMessages["en-US"] },
+      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"], ...summaryMessages["zh-CN"], ...spaceTodoMessages["zh-CN"], ...managementMessages["zh-CN"], ...standupMessages["zh-CN"] },
     });
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
@@ -551,7 +613,10 @@ export const chat: ServerModule = {
         ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability,
         ...spaceTodos.capabilities(chatAvailability(settings)) as Capability[],
         ...meetings.capabilities(chatAvailability(settings)) as Capability[],
-        ...management.capabilities(chatAvailability(settings)) as Capability[]],
+        ...management.capabilities(chatAvailability(settings)) as Capability[],
+        ...polls.capabilities(chatAvailability(settings)) as Capability[],
+        ...surveys.capabilities(chatAvailability(settings)) as Capability[],
+        ...standups.capabilities(chatAvailability(settings)) as Capability[]],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
 import { DigestSection } from "./Digest";
+import { StandupSection } from "./SpaceStandup";
 import { Avatar } from "./Message";
 import { SpaceGovernance } from "./SpaceGovernance";
 
@@ -261,6 +262,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
+      {/* Daily stand-up on working days (CA7): shown once the stand-ups duty is on. */}
+      {agent.duties.includes("standups") && <StandupSection conversation={conversation} manages={manages}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
         ? t("chat.spaceAgent.until", { date: displayDate(agent.expiresAt, locale, { dateStyle: "long" }) }) : t("chat.spaceAgent.untilRevoked")}</p>
       <p className="ch-note">{t("chat.spaceAgent.whom", { name: appointedBy })}</p>

@@ -24,6 +24,9 @@ import { SpaceQuestion } from "./SpaceQuestion";
 import { SpaceAgentDialog, SpaceAgentEntry } from "./SpaceAgent";
 import { SpaceTasksPanel } from "./SpaceTasks";
 import { ArrangeMeetingDialog } from "./SpaceMeeting";
+import { CreatePollDialog } from "./SpacePolls";
+import { CreateSurveyDialog } from "./SpaceSurveys";
+import { StandupDialog } from "./SpaceStandup";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -170,7 +173,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
-  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting">();
+  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins">();
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
@@ -413,8 +416,19 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       case "meeting.voted":
       case "meeting.scheduled":
       case "meeting.minutes.posted":
+      case "poll.opened":
+      case "poll.voted":
+      case "poll.closed":
+      case "survey.opened":
+      case "survey.answered":
+      case "survey.closed":
+      case "standup.compiled":
+        if (data.message) void refreshMessage(data.message, data.thread ?? null);
         if (data.thread && data.thread === openThread) threadArrivals.current?.changed();
         else mainArrivals.current?.changed();
+        break;
+      case "standup.configured":
+      case "standup.started":
         break;
       case "message.edited": case "message.transcribed": case "message.removed": case "reaction.changed": case "call.changed":
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
@@ -592,6 +606,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             title={view.agent ? undefined : refused(view.may.appointAgent)} onClick={() => setDialog("agent")}>{view.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
           {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
             <button type="button" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
+          {view.may.post.allowed && !view.encrypted &&
+            <button type="button" onClick={() => setDialog("createPoll")}>{t("chat.poll.create")}</button>}
+          {view.may.post.allowed && !view.encrypted &&
+            <button type="button" onClick={() => setDialog("createSurvey")}>{t("chat.survey.create")}</button>}
+          {view.kind === "space" && !view.encrypted &&
+            <button type="button" onClick={() => setDialog("standup")}>{t("chat.standup.title")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
           <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)}>{t("chat.appsAndIntegrations")}</button>
           {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t("chat.leave")}</button>}
@@ -658,6 +678,17 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "arrangeMeeting" && <ArrangeMeetingDialog conversation={view} thread={openThread} me={me} onClose={() => setDialog(undefined)} onProposed={() => {
       if (openThread) threadArrivals.current?.changed();
       else mainArrivals.current?.changed();
+    }}/>}
+    {dialog === "createPoll" && <CreatePollDialog conversation={view} thread={openThread} onClose={() => setDialog(undefined)} onCreated={() => {
+      if (openThread) threadArrivals.current?.changed();
+      else mainArrivals.current?.changed();
+    }}/>}
+    {dialog === "createSurvey" && <CreateSurveyDialog conversation={view} thread={openThread} onClose={() => setDialog(undefined)} onCreated={() => {
+      if (openThread) threadArrivals.current?.changed();
+      else mainArrivals.current?.changed();
+    }}/>}
+    {dialog === "standup" && <StandupDialog conversation={view} me={me} people={people} onClose={() => setDialog(undefined)} onChanged={() => {
+      mainArrivals.current?.changed();
     }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onAgent={() => setDialog("agent")} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}

@@ -64,9 +64,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
       await expect(appoint.getByText("This space has no agent.")).toBeVisible();
       await expect(appoint.getByRole("radio", { name: "Mochi, your agent" })).toBeChecked();
-      // Duties no package built yet are shown, disabled, never as if they did something.
+      // All eight space agent duties are now built and selectable when appointing.
       await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeEnabled();
-      await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeDisabled();
+      await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeEnabled();
+      await expect(appoint.getByRole("checkbox", { name: /Daily stand-up/ })).toBeEnabled();
       await appoint.getByRole("button", { name: "Appoint" }).click();
       await expect(appoint).toBeHidden();
       // The header shows the agent, the "AI" mark, whose it is and its mode; a notice says who appointed it.

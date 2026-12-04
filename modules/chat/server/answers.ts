@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { CONVERSATION, MESSAGE, chatRoute, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
+import { CONVERSATION, MESSAGE, chatRoute, type ChatMessage, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
+import { asksToArrangeMeeting } from "@open-workspace/core/space-meeting";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -98,6 +99,9 @@ export interface AnswerDeps {
   /** A thread's conclusion from what every member may read (CA5, AGH-242): asked for by a mention, it is the answer. */
   conclusion?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, thread: string):
     Promise<{ text: string; sources: ResourceRef[] } | undefined>;
+  /** Finding candidate meeting times from members' free/busy schedules when asked by a mention (CA6, AGH-250). */
+  proposeMeeting?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
+    Promise<{ message: string; kind: "meeting_proposal" } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -223,6 +227,12 @@ export function spaceAnswers(deps: AnswerDeps) {
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
       if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
+    }
+
+    // A member who asks the agent to arrange a meeting or find a time, where the Meetings duty is on (CA6, AGH-250).
+    if (prompted && deps.proposeMeeting && record.duties.includes("meetings") && asksToArrangeMeeting(question)) {
+      const proposed = await deps.proposeMeeting(context, record, conversation, asked);
+      if (proposed) return proposed;
     }
 
     // A member who asks the agent to sum up a thread, where it makes summaries, is answered with the thread's conclusion (AGH-242).

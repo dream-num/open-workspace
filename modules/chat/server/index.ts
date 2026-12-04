@@ -5,6 +5,14 @@ import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
+import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
+import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
+import { placesOf } from "@open-workspace/server-core/config/service";
+import {
+  MEETING_MINUTES_TASK, MEETING_REMINDER_TASK, MEETING_START_TASK, meetingEvents, spaceMeetings,
+  type MeetingMinutesTask, type MeetingTask,
+} from "./meetings.ts";
 import { organizationAnnouncements } from "./announcements.ts";
 import { agentStoppedMessages, spaceAgents, type SpaceAgents } from "./space-agent.ts";
 import { answerMessages, spaceAnswers } from "./answers.ts";
@@ -78,8 +86,8 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
-    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, mentionCreatedEvent("chat", CONVERSATION)],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
+    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...meetingEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -196,8 +204,9 @@ export const chat: ServerModule = {
     const answers = spaceAnswers({
       chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
-      // The summaries are made below; asked for by a mention, a thread's conclusion is the answer (CA5).
+      // The summaries and meetings are made below; asked for by a mention, each handles its duty (CA5, CA6).
       conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
+      proposeMeeting: (context, record, space, asked) => meetings.proposeFromMention(context, record, space, asked),
     });
     events?.subscribe({
       name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
@@ -243,6 +252,33 @@ export const chat: ServerModule = {
     const summaries = spaceSummaries({
       chat: service, repository, settings, agents: spaceAgent, models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES), registry: () => services.find(CAPABILITIES),
       time, events, notifications: services.find(NOTIFICATIONS), log, localization, schedule: scheduleTask, decided: decisions.decided,
+    });
+    // Arranging meetings from a space (CA6): free/busy proposals, confirmation, reminders, start cards, and minutes back.
+    const meetings = spaceMeetings({
+      chat: service, repository, agents: spaceAgent, registry: () => services.find(CAPABILITIES), planner: () => services.find(SPACE_MEETING_PLANNER),
+      audiences: () => services.find(AUDIENCES), calls: () => services.find(CALLS), minutesSource: () => services.find(MEETING_MINUTES_SOURCE),
+      time, events, log, schedule: scheduleTask,
+      localization: async (workspace, user) => await services.find(LOCALIZATION)?.resolve(user ? { workspace, user } : { workspace }) ?? { uiLocale: "en-US", timeZone: "UTC" },
+      reminderDefault: async (workspace) => await configuration.value<number>("calendar.defaultReminderMinutes", placesOf(workspace)) ?? DEFAULT_MEETING_REMINDER_MINUTES,
+    });
+    queue?.define({ kind: MEETING_REMINDER_TASK, queue: "chat.agents", description: "Post a meeting reminder in the originating Chat thread before start time.", maxAttempts: 3,
+      async run(input: MeetingTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { reminded: false };
+        return meetings.remindDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    queue?.define({ kind: MEETING_START_TASK, queue: "chat.agents", description: "Post the rich meeting card in the originating Chat thread at start time.", maxAttempts: 3,
+      async run(input: MeetingTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { started: false };
+        return meetings.startDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    queue?.define({ kind: MEETING_MINUTES_TASK, queue: "chat.agents", description: "Post meeting minutes back to the originating Chat thread as a shared Drive card.", maxAttempts: 3,
+      async run(input: MeetingMinutesTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { posted: false };
+        return meetings.minutesDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    events?.subscribe({
+      name: "chat.spaceAgent.meetingMinutes", types: ["minutes.summary.ready"],
+      async handle(event) { if (queue && await isOn(event.workspace)) await meetings.onMinutesReady(event); },
     });
     queue?.define({ kind: DIGEST_TASK, queue: "chat.agents", description: "Make a space agent's digest at the time its managers set.", maxAttempts: 3,
       async run(input: DigestTask, { task, context }) {
@@ -385,7 +421,8 @@ export const chat: ServerModule = {
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
         // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
         catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
-        ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability],
+        ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability,
+        ...meetings.capabilities(chatAvailability(settings)) as Capability[]],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

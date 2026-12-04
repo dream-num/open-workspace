@@ -109,6 +109,12 @@ export const minutes: ServerModule = {
       const draft = await service.exportText(context, summary);
       if (draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
       return draft.markdown;
+    }, async describe(workspace, summary) {
+      if (!await server.isOn(workspace, { fresh: true })) return undefined;
+      const row = await services.get(MEETING_SUMMARIES).get(workspace, summary);
+      if (!row || row.state !== "ready") return undefined;
+      const existing = await services.find(MINUTES_DOCUMENTS)?.find({ workspace, user: row.owner }, { summary, expectedRevision: row.revision }).catch(() => undefined);
+      return { call: row.call, owner: row.owner, revision: row.revision, items: row.structuredResult, ...(existing?.file ? { document: existing.file } : {}) };
     } });
     async function actions(context: ExecutionContext, { summary, expectedRevision }: { summary: string; expectedRevision?: number }) {
       if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");

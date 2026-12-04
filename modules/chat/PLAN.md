@@ -118,10 +118,10 @@ Needs: M1, WA1, WA5 and AX1's port. Built against stand-ins of the keeper of app
 - [x] `chat.agent.appoint`, `.get`, `.update`, `.mode.set` and `.stop` with their events; who may, the refusals with their reasons, the organization's three switches
 - [x] The notices, the agent on the conversation's view, a source's name for each reader and its count for managers
 - [x] The wake by a mention through `SPACE_AGENT_RUNS`, the agent's own labeled post, the ends by Chat's events and by the keeper's
-- [ ] The page: the header and the member list with the agent, the "AI" mark, whose it is and the mode; "Agent for this space" in the space's settings; "About this agent"; the notices in the timeline
-- [ ] The scenarios in the browser, on a computer and at a phone's width
+- [x] The page: the header and the member list with the agent, the "AI" mark, whose it is and the mode; "Agent for this space" in the space's settings and under More options; "About this agent"; the notices in the timeline; the agent offered to mention
+- [x] The scenarios in the browser, on a computer and at a phone's width (`tests/chat-space-agent.spec.ts`)
 
-Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts` and, over HTTP and MCP on both databases, `apps/api/src/chat-space-agent.test.ts`. HAT-72's last observation, the third question answered after the wait, is the managed wake of CA2.
+Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-agent.test.ts`, and in the browser in `tests/chat-space-agent.spec.ts`. HAT-72's last observation, the third question answered after the wait, is the managed wake of CA2.
 
 ## Every step
 

@@ -424,7 +424,17 @@ test("an end Chat failed to record is tried again, and one it never recorded is 
   assert.equal((await world.read()).agent, undefined);
   assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["expired", "agent_paused"]);
   // With the space in line, its manager appoints anew.
-  assert.equal((await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"))).agent.agent.id, "agent-ada");
+  const third = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  assert.equal(third.agent.agent.id, "agent-ada");
+  // An appointment merely not in force yet is no end: nothing is settled, and the space keeps it.
+  const kept = world.delegations.get(third.delegation.id)!;
+  const startsAt = kept.startsAt;
+  kept.startsAt = Date.now() + 3_600_000;
+  assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
+  assert.equal((await world.read()).agent?.agent.id, "agent-ada");
+  assert.equal(world.of("chat.agent.stopped").length, 2);
+  kept.startsAt = startsAt;
+  assert.equal((await world.call<Answer>("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada"))).agent.mode, "managed");
 });
 
 test("a manager who is suspended or leaves the organization stops the agents they appointed in every space (AGH-004)", async () => {

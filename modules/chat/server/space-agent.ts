@@ -483,16 +483,32 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   }
 
   /**
-   * The space's record and the keeper's appointment in force there, in line: a record that names an appointment the
-   * keeper no longer holds in force is settled with the end the keeper recorded, or as expired where its time ran out
-   * and nothing ended it yet.
+   * Whether the appointment a space's record names still stands, bringing the record in line where it does not. The
+   * keeper reads the appointment by its id: one that ended is settled with the end the keeper kept, and one whose time
+   * ran out before anything ended it is ended as expired and settled. One that has not begun, or that cannot be read
+   * now, is left as it is: only an appointment that actually ended is settled.
    */
+  async function standing(workspace: string, record: StoredSpaceAgent & { delegation: string }) {
+    const found = deps.delegations();
+    if (!found) return true;
+    let kept: AgentDelegation | undefined;
+    try { kept = await found.get(workspace, record.delegation); }
+    catch (error) { deps.log?.(error); return true; }
+    if (!kept) return true;
+    const at = now();
+    if (kept.endedAt === undefined && (kept.expiresAt === undefined || kept.expiresAt > at)) return true;
+    const ended = kept.endedAt !== undefined ? kept
+      : await found.end(systemContext(workspace), kept.id, "expired").catch((error) => { deps.log?.(error); return undefined; });
+    if (ended?.endedAt === undefined) return true;
+    await settle(ended);
+    return false;
+  }
+
+  /** The space's record and the keeper's appointment in force there, in line (`standing`). */
   async function reconciled(workspace: string, conversation: string) {
     const record = await repository.spaceAgent(workspace, conversation);
     const delegation = await inForce(workspace, conversation);
-    if (!appointed(record) || delegation?.id === record.delegation) return { record, delegation };
-    const ended = await keeper().end(systemContext(workspace), record.delegation, "expired").catch((error) => { deps.log?.(error); return undefined; });
-    await settle(ended?.endedAt !== undefined ? ended : { id: record.delegation, workspace, ended: "expired" });
+    if (!appointed(record) || delegation?.id === record.delegation || await standing(workspace, record)) return { record, delegation };
     return { record: await repository.spaceAgent(workspace, conversation), delegation };
   }
 

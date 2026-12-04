@@ -67,7 +67,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // All eight space agent duties are now built and selectable when appointing.
       await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeEnabled();
       await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeEnabled();
-      await expect(appoint.getByRole("checkbox", { name: /Daily stand-up/ })).toBeEnabled();
+      await expect(appoint.getByRole("checkbox", { name: /Stand-ups/ })).toBeEnabled();
       await appoint.getByRole("button", { name: "Appoint" }).click();
       await expect(appoint).toBeHidden();
       // The header shows the agent, the "AI" mark, whose it is and its mode; a notice says who appointed it.

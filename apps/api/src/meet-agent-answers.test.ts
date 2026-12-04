@@ -356,7 +356,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const gus = await ws.join("gus", meeting.code);
     const call = ada.call;
 
-    await ws.ok("ada", "meet.agent.appoint", { call, hear: true, notes: true });
+    await ws.ok("ada", "meet.agent.appoint", { call, hear: true, notes: true, admitRule: { invited: false, organization: false } });
     await ws.eventually(() => ws.voice.hears(bob.participant), Boolean, "Bob's mic is heard");
 
     const assertNoSecretLeak = (blob: string) => {
@@ -538,7 +538,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(voiceBlocked.status, 403, `B2: replyIn: voice must be refused 403 when meet.agent.say is on never: ${JSON.stringify(voiceBlocked.body)}`);
     assert.equal(ws.voice.spoken().length, ttsBeforeNever, "B2: zero TTS calls when meet.agent.say is on never");
 
-    // Held and stopped agent refusal (including B3: held appointed agent refused 409 on meet.openquestion.add, and forged actor.id rejected)!
+    // Held and stopped agent refusal (including B3: held appointed agent refused on meet.openquestion.add, and forged actor.id rejected)!
     await ws.ok("ada", "meet.agent.hold", { call });
     const whileHeld = await ws.as("bob")("meet.agent.ask", { call, question: "Any update?" });
     assert.equal(whileHeld.status, 409, "held agent refuses meet.agent.ask");
@@ -553,8 +553,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, updatedAppt.delegation);
     await assert.rejects(
       ws.registry().execute("meet.openquestion.add", { call, question: "Held agent question?" }, heldAgentCtx),
-      (err: unknown) => err instanceof WorkspaceError && err.code === "conflict",
-      "B3: held appointed agent must be refused 409 conflict on meet.openquestion.add",
+      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden",
+      "B3: held appointed agent must be refused 403 forbidden on meet.openquestion.add",
     );
 
     // Forged actor.id (dave carrying Ada's appointmentMark & agent.id while not in the call) must NOT pass isAppointedAgent!

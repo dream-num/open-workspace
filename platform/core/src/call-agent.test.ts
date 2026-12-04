@@ -22,6 +22,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
     "meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post",
     "meet.agenda.update", "meet.agenda.advance", "meet.agenda.park", "meet.agenda.decide", "meet.hand.next",
     "meet.openquestion.add",
+    "meet.attendance.set", "meet.attendance.get",
   ]);
   for (const ask of ["rtc.participant.remove", "rtc.call.end", "recording.recording.start"]) assert.ok(host.ask.includes(ask), ask);
   assert.deepEqual(delegationListProblems(host, CALL_ROLE_ACTS.host), []);

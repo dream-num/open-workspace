@@ -435,7 +435,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("meet.agent.hold", { call: callA }, ada)).status, 200);
     await assert.rejects(
       () => registry.execute("meet.poll.create", { call: callA, question: "While held", options: ["X", "Y"] }, agentContext()),
-      (err: { code?: string }) => err.code === "conflict",
+      (err: { code?: string }) => err.code === "forbidden",
     );
 
     // 6. Resume -> works again; Stop -> refused!

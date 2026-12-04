@@ -139,7 +139,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
       const app = await server.app(`Helper ${channel}`, ada, almostNothing);
       assert.equal((await refused("chat.agent.mode.set", { conversation, mode: "mentioned" }, app.headers)).code, "forbidden");
-      assert.equal((await read(ada)).agent?.mode, "managed");
+      // An app Ada gave plain read and write is refused too: appointing, changing and stopping are her own acts in person.
+      const assistant = await server.app(`Assistant ${channel}`, ada, "read write");
+      assert.equal((await read(assistant.headers)).offers, undefined, "an app is offered nothing to appoint");
+      for (const [capability, input] of [["chat.agent.appoint", {}], ["chat.agent.mode.set", { mode: "mentioned" }], ["chat.agent.update", { revision: managed.agent.revision, duties: [] }], ["chat.agent.stop", {}]] as const) {
+        const refusal = await refused(capability, { conversation, ...input }, assistant.headers);
+        assert.equal(refusal.code, "forbidden", capability);
+        assert.match(refusal.message, /An app acting for a person does not/, capability);
+      }
+      const other = await ok<Conversation>("chat.conversation.create", { kind: "space", name: `Apps ${channel}`, people: [id("grace")] }, ada);
+      assert.match((await refused("chat.agent.appoint", { conversation: other.id }, assistant.headers)).message, /An app acting for a person does not/);
+      assert.equal((await ok<Conversation>("chat.conversation.get", { conversation: other.id }, ada)).agent, undefined);
+      assert.deepEqual([(await read(ada)).agent?.mode, (await read(ada)).agent?.revision], ["managed", managed.agent.revision]);
       // An encrypted space says why it has no agent; a group conversation offers none.
       const secret = await ok<Conversation>("chat.conversation.create", { kind: "space", name: `Secret ${channel}`, people: [id("grace")] }, ada);
       await database.chat.putConversation({ ...(await database.chat.conversation("default", secret.id))!, encrypted: true });

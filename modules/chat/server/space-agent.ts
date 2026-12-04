@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CONVERSATION, type AgentNotice, type ChatPerson, type ConversationAgent } from "@open-workspace/chat-contracts";
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import { namesAgent, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type ListedRuling } from "@open-workspace/core/agent-delegation";
+import { namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -238,9 +238,21 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return organization.state === "ready" ? organization : personal;
   }
 
+  /**
+   * Appointing, changing what the agent does, turning managed mode on and stopping it are a person's own acts
+   * (AGH-002, AGH-013): an agent never does them, and neither does an app acting for a manager, whatever it was granted.
+   */
+  const inPerson = (context: ExecutionContext, act: "change" | "stop") => {
+    if (personInPerson(context)) return;
+    const who = namesAgent(context) ? "An agent" : "An app acting for a person";
+    throw forbidden(act === "change"
+      ? `${who} does not appoint a space's agent, change what it does or turn managed mode on. A manager of the space does that in person.`
+      : `${who} does not end a space agent's appointment. Its appointer, a manager of the space or an administrator does that in person.`);
+  };
+
   /** The space and the caller's place in it, once they may appoint or change its agent (HAT-73). */
   async function manages(context: ExecutionContext, id: string) {
-    if (namesAgent(context)) throw forbidden("An agent does not appoint an agent, change what it does or turn managed mode on. A manager of the space does that in person.");
+    inPerson(context, "change");
     const { conversation, member, role } = await chat.within(context, id);
     const permission = appointPermission(conversation, member, role, await availability(context));
     if (!permission.allowed) throw new WorkspaceError(refusalCodes[permission.why] ?? "forbidden", permission.reason);
@@ -524,7 +536,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const record = await repository.spaceAgent(context.workspace, conversation.id);
     const manager = member.role === "manager" && role !== "guest";
     // A manager who could appoint is told which agents the space can have: their own, and the organization's where it was given the space.
-    const offers = manager && !namesAgent(context) && appointPermission(conversation, member, role, await availability(context)).allowed ? { offers: await offered(context, conversation.id) } : {};
+    const offers = manager && personInPerson(context) && appointPermission(conversation, member, role, await availability(context)).allowed ? { offers: await offered(context, conversation.id) } : {};
     return { ...(appointed(record) ? { agent: await viewOf(context, record, manager) } : {}), ...offers };
   }
 
@@ -588,7 +600,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   async function stop(input: Input, context: ExecutionContext) {
     const { workspace } = context;
     const id = String(input.conversation);
-    if (namesAgent(context)) throw forbidden("An agent does not end an appointment. Its appointer, a manager of the space or an administrator does.");
+    inPerson(context, "stop");
     // An administrator stops an agent in a space they are not in; everyone else is a manager of it or its appointer.
     const administrator = context.actor.kind === "person" && administers(context.role);
     const entry = await repository.conversationMembership(workspace, id, context.actor.id);

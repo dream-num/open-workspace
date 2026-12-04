@@ -160,9 +160,17 @@ test("only a manager appoints or changes the mode; an encrypted space is refused
   assert.equal((await refusal(world.call("chat.agent.appoint", { conversation: space.id }, as("lee")))).code, "not_found");
   // No agent appoints itself, changes its duties or turns managed mode on, whoever its person is (AGH-013).
   const asAgent: ExecutionContext = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "agent-ada", name: "Mochi" } } };
+  // Nor does an app acting for a manager, by whatever grant she gave it: these are her own acts, in person. Asked of
+  // Chat's capabilities themselves, past the pipeline's check of the app's grant, which the API test passes with one.
+  const asApp = { ...as("ada"), delegation: { client: "app-helper", name: "Helper", grant: "g-helper" } } as ExecutionContext;
+  const run = (id: string, input: object, context: ExecutionContext) => world.agents!.capabilities.find((entry) => entry.definition.id === id)!.run(input as never, context);
   for (const [id, input] of [["chat.agent.appoint", {}], ["chat.agent.mode.set", { mode: "managed" }], ["chat.agent.update", { revision: 1, duties: [] }], ["chat.agent.stop", {}]] as const) {
     assert.equal((await refusal(world.call(id, { conversation: space.id, ...input }, asAgent))).code, "forbidden", id);
+    const app = await refusal(Promise.resolve(run(id, { conversation: space.id, ...input }, asApp)));
+    assert.deepEqual([app.code, /An app acting for a person/.test(app.message)], ["forbidden", true], `${id}: ${app.message}`);
   }
+  assert.equal((await run("chat.agent.get", { conversation: space.id }, asApp) as Read).offers, undefined, "an app is offered nothing to appoint");
+  assert.ok((await world.read()).agent, "the app stopped nothing");
 
   // An encrypted space: disabled with the reason, for its manager too.
   const secret = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Secret", people: ["grace"] }, as("ada"));

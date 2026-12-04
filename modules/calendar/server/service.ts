@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { DstPolicy, Instant, TimeZoneId } from "@open-workspace/core/localization";
@@ -41,7 +42,7 @@ type Visibility = EventRecord["visibility"];
 interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 interface EventInput {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
-  attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
+  attendees?: string[]; attachments?: { type: string; id: string }[]; agenda?: CalendarEventAgenda; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
 }
 
 function invalid(message: string, guidance?: ConstructorParameters<typeof WorkspaceError>[2]): never {
@@ -236,6 +237,7 @@ export function eventCapabilities(options: {
       ...(series.recurrence ? { recurrence: series.recurrence } : {}), ...(series.exdates?.length ? { exdates: series.exdates } : {}),
       ...(series.rdates?.length ? { rdates: series.rdates } : {}), ...(series.overrides?.length ? { overrides: series.overrides } : {}),
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
+      ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
         occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })) })),
@@ -458,6 +460,7 @@ export function eventCapabilities(options: {
       id, workspace: context.workspace, calendar: calendar.id, series, title: input.title?.trim() ?? "", attendees, attachments: input.attachments ?? [],
       busy: input.busy ?? when.kind !== "allDay", visibility: input.visibility ?? "default",
       ...(input.description?.trim() ? { description: input.description.trim() } : {}), ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+      ...(input.agenda ? { agenda: input.agenda } : {}),
       ...(defaults.length ? { defaults } : {}), ...seriesBounds(series), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
     };
     const invite = await tell(context, "new", record, record.attendees);
@@ -622,7 +625,7 @@ export function eventCapabilities(options: {
         const location = input.location !== undefined ? input.location.trim() : record.location;
         return {
           ...rest, ...(target ? { calendar: target.id } : {}), ...(input.title !== undefined ? { title: input.title.trim() } : {}), ...(attendees ? { attendees } : {}),
-          ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.busy !== undefined ? { busy: input.busy } : {}), ...(input.visibility ? { visibility: input.visibility } : {}),
+          ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.agenda ? { agenda: input.agenda } : {}), ...(input.busy !== undefined ? { busy: input.busy } : {}), ...(input.visibility ? { visibility: input.visibility } : {}),
           ...(description ? { description } : {}), ...(location ? { location } : {}),
         };
       };

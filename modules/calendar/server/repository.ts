@@ -1,4 +1,5 @@
 import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
+import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import type { CalendarComponent, CalendarProperty } from "@open-workspace/intl/icalendar";
@@ -84,6 +85,8 @@ export interface EventRecord {
   responses?: EventResponseRecord[];
   /** Files it links, by their resource. Whoever opens one needs their own access to it. */
   attachments: { type: string; id: string }[];
+  /** Optional structured meeting agenda attached to the event (MA5; AGH-140). */
+  agenda?: CalendarEventAgenda;
   /** Whether it counts as busy time in free and busy. */
   busy: boolean;
   /** `private`: only those who may change the calendar see more than that it is busy. */

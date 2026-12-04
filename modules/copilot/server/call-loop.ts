@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CALL_RESOURCE, type ParticipantView } from "@open-workspace/core/call";
+import { isUtteranceOffTopic, type MeetingAgendaView } from "@open-workspace/core/call-agenda";
 import { CALL_AGENT_DEFAULTS, type CallAgentSettings, type Caption } from "@open-workspace/core/call-agent";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -114,6 +115,27 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         return answer?.settings;
       }
 
+      async function currentAgendaView(acting: ExecutionContext): Promise<MeetingAgendaView | undefined> {
+        return await registry.execute("meet.agenda.get", { call: session.call.id }, acting, session.signal).catch(() => undefined) as MeetingAgendaView | undefined;
+      }
+
+      function agendaSystemContext(view: MeetingAgendaView | undefined): string {
+        if (!view) return "";
+        const { agenda, timekeeping, hands, missing } = view;
+        if (!agenda.items.length && !agenda.goal && !agenda.parked.length && !hands.length) return "";
+        const current = agenda.items.find((item) => item.id === agenda.currentItemId);
+        const lines: string[] = [
+          `Meeting agenda phase: ${agenda.phase}.`,
+          ...(agenda.goal ? [`Goal: ${agenda.goal}.`] : []),
+          ...(current ? [`Current item: "${current.title}" (${current.minutes} min, ${timekeeping.remainingSeconds !== undefined ? `${Math.round(timekeeping.remainingSeconds / 60)} min left` : "not started"}${timekeeping.overrun ? ", OVERRUN" : timekeeping.warningReached ? ", time warning" : ""}).`] : []),
+          ...(hands.length ? [`Raised hands in order: ${hands.map((h) => `${h.position}. ${h.user.name}`).join(", ")}. Call meet.hand.next to call the next person and lower their hand.`] : []),
+          ...(missing.length ? [`Missing invitees: ${missing.map((m) => m.name).join(", ")}.`] : []),
+          ...(agenda.parked.length ? [`Parked items (${agenda.parked.length}): ${agenda.parked.map((p) => p.text).join("; ")}.`] : []),
+          "Hosting rules: keep unnamed action owners or due dates open (never guess); when someone corrects a decision or due date, update it with meet.agenda.decide and restate it aloud; when the host extends an item (e.g. 'five more'), call meet.agenda.update with extend; never call rtc.call.end without asking the host.",
+        ];
+        return " " + lines.join(" ");
+      }
+
       async function shouldSpeakByModel(acting: ExecutionContext, text: string, signal: AbortSignal): Promise<boolean> {
         const avail = await models.available(CALL_TURN_USE, acting).catch(() => ({ state: "unavailable" as const }));
         if (avail.state !== "ready") return false;
@@ -188,6 +210,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         };
         const chosenLanguage = appt?.language ?? caption.language;
         const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
+        const agendaView = await currentAgendaView(acting);
+        const agendaNote = agendaSystemContext(agendaView);
 
         // `runs.background` resolves the person's Workspace Agent itself and attaches `actor.agent` to every tool call,
         // while `carryAppointment` preserves the AX1 appointment mark on the run's context.
@@ -205,7 +229,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           beside: true,
           maxTurns: 4,
           started: (runId) => session.started(runId),
-          systemExtra: `You are speaking aloud in a live meeting. Keep replies concise and conversational.${languageNote}`,
+          systemExtra: `You are speaking aloud in a live meeting. Keep replies concise and conversational.${agendaNote}${languageNote}`,
           shared: {
             turn: { place: callRef, before, said, instructs },
             acts: (entry) => hostActIds.has(entry.id),
@@ -310,6 +334,135 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
       })();
 
+      async function executePromptTurn(item: { id: string; prompt: string; kind?: "agenda" | "instruct"; instructs?: boolean }) {
+        // Wait while any human participant is actively speaking so the agent takes turns politely (AGH-123).
+        while (activeSpeakers.size > 0 && !session.signal.aborted && !session.held()) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 100);
+            timer.unref?.();
+            session.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+          });
+        }
+        if (session.signal.aborted || session.held()) return;
+        const acting = await session.acting();
+        const appt = await appointmentSettings(acting);
+        if (appt?.quiet && item.kind !== "instruct") return;
+
+        currentTurnAbort?.abort("replaced");
+        const turnAbort = new AbortController();
+        currentTurnAbort = turnAbort;
+        const turnSignal = AbortSignal.any([session.signal, turnAbort.signal]);
+        session.state("thinking");
+
+        const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
+        const hostActIds = new Set(
+          (options.hostActs?.()?.of("host") ?? [])
+            .map((entry) => entry.capability)
+            .filter((id) => id !== "meet.agent.say"),
+        );
+        const agendaView = await currentAgendaView(acting);
+        const agendaNote = agendaSystemContext(agendaView);
+        const chosenLanguage = appt?.language;
+        const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
+        const runContext = carryAppointment(acting, {
+          ...acting,
+          actor: { id: acting.actor.id, name: acting.actor.name, kind: "person" },
+          requestId: randomUUID(),
+        });
+
+        const outcome = await runs.background({
+          prompt: "",
+          source: { kind: "person", resource: callRef },
+          use: CALL_HOST_USE,
+          beside: true,
+          maxTurns: 4,
+          started: (runId) => session.started(runId),
+          systemExtra: `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
+          shared: {
+            turn: {
+              place: callRef,
+              before: history.slice(-HISTORY_LIMIT),
+              said: { by: { id: item.kind === "instruct" ? session.delegation.appointedBy : "meet.agenda", name: item.kind === "instruct" ? acting.actor.name : "Meeting agenda" }, text: item.prompt },
+              instructs: item.instructs ?? true,
+            },
+            acts: (entry) => hostActIds.has(entry.id),
+          },
+        }, runContext, turnSignal);
+
+        if (turnSignal.aborted || session.held() || activeSpeakers.size > 0) return;
+
+        let reply = (outcome.said ?? "").trim();
+        let sources = outcome.shared?.checked ?? [];
+        const audience = outcome.shared?.revision;
+        if (outcome.shared?.withheld && !reply) {
+          reply = chosenLanguage?.toLowerCase().startsWith("zh") ? WITHHELD_ZH : WITHHELD_EN;
+          sources = [];
+        }
+        if (!reply) {
+          session.state("listening");
+          return;
+        }
+        if (!introduced) {
+          reply = introduceFirstSpeech(reply, {
+            agentName: session.delegation.agent.name,
+            ownerName: acting.actor.name,
+            ...(chosenLanguage ? { language: chosenLanguage } : {}),
+          });
+          introduced = true;
+        }
+        expectingReply = reply.endsWith("?") || reply.endsWith("\uff1f");
+
+        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: outcome.id });
+        try {
+          await registry.execute("meet.agent.say", {
+            call: session.call.id,
+            text: reply,
+            ...(sources.length ? { sources } : {}),
+            ...(audience ? { audience } : {}),
+            ...(chosenLanguage ? { language: chosenLanguage } : {}),
+          }, sayContext, turnSignal);
+        } catch (error) {
+          if (!turnSignal.aborted) {
+            log(error, "Hosting agent failed to speak agenda prompt reply");
+            session.state("listening");
+          }
+        }
+      }
+
+      async function trackOffTopic(caption: Caption) {
+        if (session.signal.aborted || session.held()) return;
+        const acting = await session.acting().catch(() => undefined);
+        if (!acting) return;
+        const view = await currentAgendaView(acting);
+        if (!view || view.agenda.phase !== "active") return;
+        const current = view.agenda.items.find((item) => item.id === view.agenda.currentItemId && item.status === "current");
+        if (!current) return;
+        const off = isUtteranceOffTopic(caption.text, current, view.agenda.goal);
+        if (off && view.agenda.offTopicSince === undefined) {
+          const updateCtx = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+          await registry.execute("meet.agenda.update", { call: session.call.id, offTopic: true }, updateCtx, session.signal).catch(() => undefined);
+        } else if (!off && view.agenda.offTopicSince !== undefined) {
+          const updateCtx = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+          await registry.execute("meet.agenda.update", { call: session.call.id, offTopic: false }, updateCtx, session.signal).catch(() => undefined);
+        }
+      }
+
+      const watchPrompts = (async () => {
+        const sources = options.voiceSessions?.()?.prompts() ?? [];
+        await Promise.all(sources.map(async (source) => {
+          try {
+            for await (const item of source.prompts(session, session.signal)) {
+              if (session.signal.aborted) break;
+              await executePromptTurn(item).catch((error) => {
+                if (!session.signal.aborted) log(error, `Running prompt from ${source.name} failed`);
+              });
+            }
+          } catch (error) {
+            if (!session.signal.aborted) log(error, `Call prompt source ${source.name} failed`);
+          }
+        }));
+      })();
+
       const watchCaptions = (async () => {
         for await (const caption of session.captions()) {
           if (session.signal.aborted) break;
@@ -321,13 +474,14 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             if (caption.participant === session.participant.id) introduced = true;
             continue;
           }
+          void trackOffTopic(caption);
           pending = { caption, receivedAt: performance.now() };
           if (activeSpeakers.size === 0) void scheduleTurn();
         }
       })();
 
       try {
-        await Promise.all([watchVoices, watchSpoken, watchCaptions]);
+        await Promise.all([watchVoices, watchSpoken, watchCaptions, watchPrompts]);
       } finally {
         clearPause();
         currentTurnAbort?.abort("ended");

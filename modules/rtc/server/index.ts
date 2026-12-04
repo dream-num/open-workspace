@@ -27,7 +27,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { rtcCapabilities } from "./capabilities.ts";
-import { createCallService } from "./call-service.ts";
+import { createCallService, participantView } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
 import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
@@ -194,6 +194,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       };
       const port: Calls = {
         ...calls, available,
+        async participants(workspace, call) {
+          const [rows, endpoints] = await Promise.all([repository.participants(workspace, call), repository.endpoints(workspace, call)]);
+          return rows.map((row) => participantView(row, endpoints));
+        },
         async start(ctx, input) { await enabled(ctx); return calls.start(ctx, await withDefaults(ctx, input)); },
         async join(ctx, call, options) { await enabled(ctx); return calls.join(ctx, call, options); },
         async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },

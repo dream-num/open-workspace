@@ -6,6 +6,8 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING } from "@open-workspace/copilot-contracts";
 import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
+import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -135,7 +137,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -262,6 +264,8 @@ export const copilot: ServerModule = {
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time,
+      // A run that answers where others hear or read it reads through the audience of its place (AX2).
+      audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
         const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as

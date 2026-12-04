@@ -3,6 +3,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
+import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
@@ -158,11 +159,15 @@ export const authorization: ServerModule = {
     // Audience safety (AX2): who is present in a shared place and what all of them may read. The modules that own
     // places and sources register with it; it checks as each person present, through this service or their reader.
     const setting = async (workspace: string, key: string, fallback: number) => await configuration.value<number>(key, placesOf(workspace)) ?? fallback;
+    let audienceKey: Buffer | undefined;
     const audiences = createAudiences({
       authorization: { resolves: base.resolves, placementsOf: base.placementsOf, readableAmong: base.readableAmong, protectedAmong: service.protectedAmong },
-      // The revision is keyed with the deployment's secret, so it is the same on every machine and confirms no guess of who is present.
-      key: () => secretKey(context.config.secretKey, join(context.config.data, "secret.key")),
+      // The revision is keyed with a key of its own, derived once from the deployment's secret: the same on every
+      // machine that shares WORKSPACE_SECRET_KEY, no confirmation of a guess at who is present, and no use of the
+      // sealing key itself.
+      key: () => audienceKey ??= Buffer.from(hkdfSync("sha256", secretKey(context.config.secretKey, join(context.config.data, "secret.key")), Buffer.alloc(0), "workspace.audience", 32)),
       ...(events ? { listen: (listener: Parameters<typeof events.listen>[0]) => events.listen(listener) } : {}),
+      ...(events?.missed ? { missed: (listener: (since: number) => void) => events.missed!(listener) } : {}),
       ...(memberships?.roles ? { roles: (workspace: string, users: string[]) => memberships.roles!(workspace, users) } : {}),
       limits: async (workspace) => ({
         candidates: await setting(workspace, "authorization.audienceCandidates", AUDIENCE_DEFAULTS.candidates),

@@ -37,15 +37,24 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
   /** How often one person was asked about one kind, to count what a check costs. */
   const asked: string[] = [];
   const listeners: ((event: EventEnvelope) => void)[] = [];
+  /** Run after a person's reading was decided and before the check goes on: where a test makes a change mid-check. */
+  const hooks: { afterRead?: (person: string) => Promise<void> } = {};
+  const resumed: ((since: number) => void)[] = [];
   const audiences = createAudiences({
     authorization: {
       resolves: authorization.resolves, placementsOf: authorization.placementsOf,
-      async readableAmong(context, type, ids) { asked.push(`${context.actor.id}:${type}:${ids.length}`); return authorization.readableAmong(context, type, ids); },
+      async readableAmong(context, type, ids) {
+        asked.push(`${context.actor.id}:${type}:${ids.length}`);
+        const found = await authorization.readableAmong(context, type, ids);
+        await hooks.afterRead?.(context.actor.id);
+        return found;
+      },
       protectedAmong: async (_workspace, _type, placements) => new Set([...placements].filter(([, placement]) => placement.parents.includes("safe")).map(([id]) => id)),
     },
     roles: async (_workspace, users) => new Map(users.filter((user) => roles.has(user)).map((user) => [user, roles.get(user)!])),
     limits: async () => ({ candidates: 40, seconds: 5, principals: 500, ...limits }), now: () => clock,
     listen: (listener) => { listeners.push(listener); return () => undefined; },
+    missed: (listener) => { resumed.push(listener); return () => undefined; },
   });
 
   // The stand-in call: whoever a test admitted, people only. Its own revision counts joins and leaves.
@@ -69,12 +78,14 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
     return resources.map((resource) => Boolean(member && positions.has(resource.id) && positions.get(resource.id)! >= member.from));
   } });
   return {
-    authorization, audiences, asked, files, roles, members,
+    authorization, audiences, asked, files, roles, members, hooks,
     join(person: string, role: WorkspaceRole = roles.get(person) ?? "member") { admitted.get("standup")!.push({ id: person, role }); joins++; },
     leave(person: string) { admitted.set("standup", admitted.get("standup")!.filter((entry) => entry.id !== person)); joins++; },
     pass(ms: number) { clock += ms; },
     /** An event published in this process, as the events port tells its listeners. */
     heard(type: string, workspace = WORKSPACE) { for (const listener of listeners) listener({ type, workspace } as EventEnvelope); },
+    /** The bus came back after being down: events of other machines may not have been heard. */
+    resumed() { for (const listener of resumed) listener(0); },
     async now(place: ResourceRef) { const audience = await audiences.of(place); assert.ok(audience); return audience; },
   };
 }
@@ -358,4 +369,55 @@ test("what was found is forgotten when access changes, is never used for longer 
   world.pass(-10_000);
   await world.audiences.readable(await world.now(call()), [file("figures")]);
   assert.equal(world.asked.length, 8);
+});
+
+test("a change heard while a check is running keeps that check's answers from being kept", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("bob");
+  const audience = await world.now(call());
+  // Bob's reading is decided as before the change; the change is committed and heard before the check ends.
+  world.hooks.afterRead = async (person) => {
+    if (person !== "bob") return;
+    world.hooks.afterRead = undefined;
+    await world.authorization.revoke(as("ada", "owner"), file("figures"), { kind: "members" });
+    world.heard("authorization.access.changed");
+  };
+  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, true);
+  // What that check found from before the change is not kept: the next check asks again and sees the change.
+  const asked = world.asked.length;
+  assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, false);
+  assert.ok(world.asked.length > asked);
+});
+
+test("what is kept is forgotten on every change that moves who reads what, and when the bus resumes after missing events", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("bob");
+  const check = async () => { const asked = world.asked.length; await world.audiences.readable(await world.now(call()), [file("figures")]); return world.asked.length > asked; };
+  assert.equal(await check(), true);
+  assert.equal(await check(), false, "kept");
+  for (const type of ["drive.drive.changed", "drive.drive.member.removed", "organization.member.changed", "organization.group.admin.added", "organization.group.admin.removed", "knowledge.indexing.changed"]) {
+    world.heard(type);
+    assert.equal(await check(), true, type);
+    assert.equal(await check(), false, type + ", then kept again");
+  }
+  world.resumed();
+  assert.equal(await check(), true, "after the bus resumed");
+});
+
+test("the revision is the same on machines that share the key, differs on those that do not, and the key is read once", async () => {
+  let reads = 0;
+  const machine = (key: Buffer) => {
+    const audiences = createAudiences({ authorization: { resolves: () => false, placementsOf: async () => undefined, readableAmong: async () => undefined }, key: () => { reads++; return key; } });
+    audiences.register({ place: "rtc.call", present: async (workspace, place) => ({ workspace, place: { type: "rtc.call", id: place }, revision: "1", principals: [{ id: "ada", role: "owner" }, { id: "gus", role: "guest" }] }) });
+    return audiences;
+  };
+  const shared = Buffer.alloc(32, 7);
+  const [one, two, other] = [machine(shared), machine(shared), machine(Buffer.alloc(32, 9))];
+  const revision = (await one.of(call()))!.revision;
+  assert.equal((await two.of(call()))!.revision, revision);
+  assert.notEqual((await other.of(call()))!.revision, revision);
+  await one.of(call());
+  assert.equal(reads, 3, "once for each machine");
 });

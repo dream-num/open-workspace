@@ -54,6 +54,13 @@ The reference profile now seeds 10,000 Drive documents with 1,000 indexed passag
 
 Each of the first 25 queries has a distinct set of search terms. No application query warms that set before measurement. PostgreSQL and filesystem caches reflect seeding, statistics collection and earlier requests in the run. A second phase repeats each query 20 times. Both p95 values must stay below 1,000 ms. The separate high-fanout denial also has a one-second limit. The smoke profile runs the same correctness checks on 12,000 passages. Run **Knowledge search reference load** before a release. Model-backed queries, arbitrary document distributions and external OpenSearch clusters require deployment-specific measurements.
 
+# Audience acceptance (AX2)
+
+| Scenario | Held by |
+| --- | --- |
+| HAT-05, HAT-06 on the port | `apps/api/src/audience-safety.test.ts`: a passage of a file a guest in the call may not read is not readable to the room, and is once the guest left. `apps/api/src/audience-answers.test.ts`: the answer for the room is made from the other passages alone, the model stand-in is sent nothing of the file, by text, name or id, and the answer says that something was left out; with the guest gone the figure is answered with its citation; a guest who joins before the model is asked, while it answers or before the answer is spoken keeps it from being given. Both on SQLite and PostgreSQL, over HTTP and MCP |
+| HAT-07 on the port | `apps/api/src/audience-safety.test.ts`: a message written before a member was added without history is readable to no audience that member is in, as a message and as a passage |
+
 # Graph and ontology acceptance
 
 The mixed-source check in [knowledge-products.test.ts](../../apps/api/src/knowledge-products.test.ts) sends eight serial signed-in HTTP requests over loopback for the same selective keyword. It verifies the contract paragraph, Chat message and mailbox passage IDs on every response. With one warm-up and seven measured reads, SQLite returned a median of 20.7 ms and maximum of 22.7 ms. PostgreSQL 15 returned a median of 48.4 ms and maximum of 63.7 ms. These measurements use one small synthetic mailbox and space, a single worker and local JMAP and Chat services. The ten-million-passage load profile above covers indexed Drive data. Large live calendars, mailboxes and transcript collections need separate measurements.

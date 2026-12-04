@@ -6,7 +6,7 @@ export interface PlatformGrantStore extends Omit<PlatformGrantRepository, "withT
 
 /** Only these AP1 operations participate in Identity's chat installation and consent transactions. */
 export const platformAppMethods = ["putClient", "grantOf", "putGrant", "putGrantItem", "revokeGrant", "grantItems",
-  "grant", "client", "ssoApp", "serviceAccount", "policy"] as const;
+  "grant", "client", "ssoApp", "serviceAccount", "policy", "noteSignIn", "lastSignInOf"] as const;
 
 export function platformGrantStatements(mark: (index: number) => string) {
   const [a, b, c, d, e, f] = [1, 2, 3, 4, 5, 6].map(mark);

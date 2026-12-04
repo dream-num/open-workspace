@@ -177,6 +177,11 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       return new Map((await repository.activeRoles(workspace, userIds)).map(({ userId, role }) => [userId, role]));
     },
+    async membership(workspace, userId) {
+      // Whatever the state: an administrator acting on a suspended member must still know their place (BP18).
+      const member = (await repository.membershipsOf(userId)).find((entry) => entry.workspace === workspace);
+      return member && (member.state === "active" || member.state === "suspended") ? { role: member.role, state: member.state } : undefined;
+    },
     async membersByAddress(workspace, given) {
       const found = new Map<string, WorkspaceRole>();
       const asked = [...new Set(given.map((address) => address.trim().toLowerCase()).filter(Boolean))];

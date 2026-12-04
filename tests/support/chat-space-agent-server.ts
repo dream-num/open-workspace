@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { spaceAgentFixture } from "../../apps/api/src/chat-space-agent.testing.ts";
+import { knowledgeStandIn, spaceAgentFixture } from "../../apps/api/src/chat-space-agent.testing.ts";
 import { compose, installed } from "../../apps/api/src/server.ts";
 import { CHAT_REPOSITORY } from "../../modules/chat/server/repository.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
@@ -44,9 +44,12 @@ const seed: ServerModule = {
   },
 };
 
-const fixture = spaceAgentFixture();
-// The stand-in agent answers in the thread of the message that mentioned it.
-fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
+// With "answers" the stand-in run gives the public answer through Chat from a stand-in of Knowledge's answers (CA2), and
+// the refund policy and board minutes are named by the spec; else it posts a fixed reply in the thread (CA1).
+const files = { refund: "", board: "" };
+const answering = process.argv[3] === "answers";
+const fixture = spaceAgentFixture(answering ? { answers: knowledgeStandIn(() => files) } : {});
+if (!answering) fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
 
 const key = randomUUID();
 const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
@@ -68,13 +71,16 @@ const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string }) => {
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } }) => {
   try {
     if (command === "stop") {
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if ("files" in command) {
+      Object.assign(files, command.files);
+      process.send!({ ok: true });
     } else if ("encrypt" in command) {
       // Encrypted conversations are not made by Chat yet (its README, "Later"): the store is told, as the server tests do.
       const stored = await chat.chat.conversation("default", command.encrypt);

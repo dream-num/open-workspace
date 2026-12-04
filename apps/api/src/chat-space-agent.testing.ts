@@ -7,6 +7,8 @@ import { AGENT_DELEGATIONS, HOST_ACTS, carryAppointment } from "@open-workspace/
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SPACE_AGENT_RUNS, type SpaceAgentWake } from "@open-workspace/server-core/space-agents";
+import { SHARED_FILE_ANSWERS, type SharedFileAccess, type SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import type { KnowledgeAnswer, KnowledgePassage } from "@open-workspace/core/knowledge";
 
 /*
  * What the space agent's scenarios need beside the server (CA1): the Matrix stand-in as the organization's homeserver,
@@ -35,27 +37,53 @@ export async function homeserver(context: TestContext) {
  * The fixture module. `answers` is what the stand-in agent replies to a wake, or nothing to stay silent; `restored`
  * makes its calls as a run restored from storage makes them, with no mark and known by its binding alone.
  */
-export function spaceAgentFixture() {
+export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {}) {
   const delegations = standInDelegations();
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {
-    manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true, provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
+    manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true,
+      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
     start(_host, services) {
+      if (options.answers) services.provide(SHARED_FILE_ANSWERS, options.answers);
       services.provide(AGENT_DELEGATIONS, delegations.port);
       services.provide(HOST_ACTS, delegations.hostActs);
       services.provide(SPACE_AGENT_RUNS, runs.port);
       runs.state.act = async (context, wake) => {
         const text = state.answers?.(wake);
-        if (text === undefined) return;
+        if (text === undefined && !options.answers) return;
         const run = runs.wakes.at(-1)!.run;
         // As Copilot's runs do: each call's context is built field by field, in the run's chain.
         const built: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
-        await services.find(CAPABILITIES)!.execute("chat.message.send", { conversation: wake.space.conversation, thread: wake.thread, text }, state.restored ? built : carryAppointment(context, built))
+        const call = state.restored ? built : carryAppointment(context, built);
+        // With answers given, the run gives the public answer as Copilot's does (CA2); else it posts what the test says.
+        await (options.answers ? services.find(CAPABILITIES)!.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, call)
+          : services.find(CAPABILITIES)!.execute("chat.message.send", { conversation: wake.space.conversation, thread: wake.thread, text }, call))
           .catch((error: unknown) => { state.failures.push(error); });
       };
       return {};
     },
   };
   return { module, delegations, runs, state };
+}
+
+/** Knowledge as far as these answers need it: the refund file answers "refund", the board file "margin". */
+export function knowledgeStandIn(names: () => { refund: string; board: string }): SharedFileAnswers {
+  const answers: Record<string, [string, string]> = { refund: ["refund", "Refunds are accepted within 30 days."], board: ["margin", "The margin is 42 percent."] };
+  const matching = async (question: string, access: SharedFileAccess) => {
+    const found: { id: string; text: string }[] = [];
+    for (const [key, [word, text]] of Object.entries(answers)) {
+      const id = names()[key as "refund" | "board"];
+      if (question.toLowerCase().includes(word) && access.files.has(id) && await access.readable(id)) found.push({ id, text });
+    }
+    return found;
+  };
+  const passage = (workspace: string, id: string, text: string) => ({ id: "p-" + id, resource: { workspace, type: "drive.file", id }, revision: "1", updatedAt: 1, anchor: { kind: "paragraph", index: 0 }, text }) as unknown as KnowledgePassage;
+  return {
+    async answer(question, service, shared): Promise<KnowledgeAnswer> {
+      const found = await matching(question, await shared());
+      return found.length ? { found: true, answer: found[0].text, sources: found.map((entry) => passage(service.workspace, entry.id, entry.text)) } : { found: false, sources: [] };
+    },
+    async search(input, service, shared) { return { passages: (await matching(input.query ?? "", await shared())).map((entry) => passage(service.workspace, entry.id, entry.text)) }; },
+  };
 }

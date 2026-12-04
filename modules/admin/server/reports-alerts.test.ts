@@ -155,6 +155,7 @@ test("security alerts evaluate audit rules, filter durable events via wants(), a
   const repo = memorySecurityAlerts();
   const { events, published, subscribers } = fakeEvents();
   const memberships = {
+    memberIds: async (workspace: string) => workspace === "org-a" ? ["u-ada", "u-grace"] : ["u-bob"],
     roles: async () => new Map([["u-grace", "admin"]]),
   } as unknown as Memberships;
 
@@ -212,6 +213,12 @@ test("security alerts evaluate audit rules, filter durable events via wants(), a
     /in person/,
   );
 
+  // Assigning a cross-org or unknown user id is refused with invalid_input.
+  await assert.rejects(
+    async () => caps.get("admin.alert.update")!.run({ id: targetAlert.id, status: "acknowledged", assignee: "u-bob" }, adminCtx()),
+    /member of this organization/,
+  );
+
   // Signed-in admin in person CAN triage alerts.
   const updated = await caps.get("admin.alert.update")!.run({
     id: targetAlert.id, status: "resolved", assignee: "u-ada", resolutionNote: "Account locked and verified.",
@@ -219,5 +226,10 @@ test("security alerts evaluate audit rules, filter durable events via wants(), a
   assert.equal(updated.status, "resolved");
   assert.equal(updated.assignee, "u-ada");
   assert.equal(updated.resolutionNote, "Account locked and verified.");
+  // Empty string clears assignee.
+  const cleared = await caps.get("admin.alert.update")!.run({
+    id: targetAlert.id, status: "resolved", assignee: "",
+  }, adminCtx()) as SecurityAlert;
+  assert.equal(cleared.assignee, undefined);
   assert.ok(published.some((e) => e.type === "admin.alert.updated"));
 });

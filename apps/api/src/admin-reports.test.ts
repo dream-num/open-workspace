@@ -91,6 +91,7 @@ async function on(context: TestContext, engine: Engine) {
   }, page);
   assert.equal(createdBob.status, 200, JSON.stringify(createdBob.body));
   const bob = sessionOf(createdBob);
+  const bobId = ((await call("GET", "/workspace-api/session", undefined, bob)).body as { principal: { user: { id: string } } }).principal.user.id;
   // Switch Ada back to org A.
   assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: orgA }, ada)).status, 200);
 
@@ -111,13 +112,13 @@ async function on(context: TestContext, engine: Engine) {
     return { refused: Boolean(result.isError), body: result.structuredContent ?? body };
   };
 
-  return { server, call, capability, tool, auditRepo, ada, adaId, orgA, grace, graceId, bob, orgB, adminApp, memberApp };
+  return { server, call, capability, tool, auditRepo, ada, adaId, orgA, grace, graceId, bob, bobId, orgB, adminApp, memberApp };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: reporting, app adoption, member/admin activity, investigation search and security alerts over HTTP and MCP`, async (context) => {
     const env = await on(context, engine);
-    const { call, capability, tool, auditRepo, ada, adaId, orgA, grace, graceId, bob, orgB, adminApp, memberApp } = env;
+    const { call, capability, tool, auditRepo, ada, adaId, orgA, grace, graceId, bob, bobId, orgB, adminApp, memberApp } = env;
 
     // 1. Generate real Drive activity by Ada and Grace in org A, and by Bob in org B.
     const folderA = await capability("drive.folder.create", { name: "Quarterly Reports" }, ada);
@@ -277,6 +278,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Non-admin Grace is refused (403) on triage.
     assert.equal((await capability("admin.alert.update", { id: bruteForce.id, status: "acknowledged" }, grace)).status, 403);
 
+    // Assigning a cross-org member (Bob) or unknown user id returns 400 invalid_input.
+    const crossOrgAssignee = await capability("admin.alert.update", { id: bruteForce.id, status: "acknowledged", assignee: bobId }, ada);
+    assert.equal(crossOrgAssignee.status, 400, JSON.stringify(crossOrgAssignee.body));
+    assert.equal((crossOrgAssignee.body as { code: string }).code, "invalid_input");
+    const unknownAssignee = await capability("admin.alert.update", { id: bruteForce.id, status: "acknowledged", assignee: "unknown-user-id" }, ada);
+    assert.equal(unknownAssignee.status, 400, JSON.stringify(unknownAssignee.body));
+    assert.equal((unknownAssignee.body as { code: string }).code, "invalid_input");
+
     // In-person admin (Ada) triages alert -> audited and event published!
     const acked = await capability("admin.alert.update", {
       id: bruteForce.id, status: "acknowledged", assignee: adaId, resolutionNote: "Reviewing failed logins.",
@@ -286,10 +295,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((acked.body as SecurityAlert).assignee, adaId);
 
     const resolved = await capability("admin.alert.update", {
-      id: bruteForce.id, status: "resolved", resolutionNote: "Confirmed test traffic.",
+      id: bruteForce.id, status: "resolved", assignee: "", resolutionNote: "Confirmed test traffic.",
     }, ada);
     assert.equal(resolved.status, 200);
     assert.equal((resolved.body as SecurityAlert).status, "resolved");
+    assert.equal((resolved.body as SecurityAlert).assignee, undefined);
 
     // Verify audit log recorded both the 2 succeeded triages and the refused attempt(s) linked to the alert resource id.
     const triageAudit = (await capability("admin.audit.list", { capability: "admin.alert.update", resource: bruteForce.id }, ada)).body as AuditRecord[];

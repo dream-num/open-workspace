@@ -35,6 +35,7 @@ import type { SecurityAlertRepository } from "@open-workspace/server-core/securi
 
 const BRUTE_FORCE_THRESHOLD = 5;
 const MASS_DOWNLOAD_THRESHOLD = 10;
+const MAX_EVALUATE_ALERTS = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function administering(context: ExecutionContext) {
@@ -264,10 +265,17 @@ export function securityAlertService(options: SecurityAlertServiceOptions): {
       }
       const existing = await repository.get(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", "There is no such security alert in this organization.");
+      const trimmedAssignee = input.assignee !== undefined ? input.assignee.trim() : undefined;
+      if (trimmedAssignee && memberships?.memberIds) {
+        const members = await memberships.memberIds(context.workspace);
+        if (!members.includes(trimmedAssignee)) {
+          throw new WorkspaceError("invalid_input", "The assignee must be a member of this organization.");
+        }
+      }
       const updatedAt = now();
       const updated = await repository.update(context.workspace, input.id, {
         status: input.status,
-        ...(input.assignee !== undefined ? { assignee: input.assignee.trim() || null } : {}),
+        ...(trimmedAssignee !== undefined ? { assignee: trimmedAssignee || null } : {}),
         ...(input.resolutionNote !== undefined ? { resolutionNote: input.resolutionNote.trim() || null } : {}),
         updatedBy: context.actor.id,
         updatedAt,
@@ -496,7 +504,7 @@ export function securityAlertService(options: SecurityAlertServiceOptions): {
       }
 
       const raised: SecurityAlert[] = [];
-      for (const candidate of candidates) {
+      for (const candidate of candidates.slice(0, MAX_EVALUATE_ALERTS)) {
         const { alert } = await raiseAlert(context, candidate);
         raised.push(alert);
       }

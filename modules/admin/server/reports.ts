@@ -106,7 +106,7 @@ function isFailedSignIn(record: AuditRecord): boolean {
 }
 
 function isSucceededSignIn(record: AuditRecord): boolean {
-  if (record.capability === "identity.saml.signin.succeeded") return true;
+  if (record.capability === "identity.saml.signin.succeeded" || record.capability === "identity.oidc.signin.succeeded") return true;
   if (record.outcome !== "done") return false;
   return record.capability === "identity.account.signin"
     || record.capability === "identity.session.create"

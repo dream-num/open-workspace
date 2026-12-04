@@ -85,12 +85,12 @@ test("an administrator evaluates and triages security alerts in Alert center and
   const dialog = page.getByRole("dialog", { name: "Organization data export requested" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Triage status", { exact: true }).selectOption("acknowledged");
-  await dialog.getByLabel("Assignee", { exact: true }).fill("sec-admin");
+  await dialog.getByLabel("Assignee", { exact: true }).fill("local-user");
   await dialog.getByLabel("Resolution note", { exact: true }).fill("Verified scheduled quarterly backup export.");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(alertRow.getByText("Acknowledged", { exact: true })).toBeVisible();
-  await expect(alertRow.getByText("Assigned to sec-admin", { exact: true })).toBeVisible();
+  await expect(alertRow.getByText("Assigned to local-user", { exact: true })).toBeVisible();
 
   // Jump straight from Alert center to filtered Audit and investigation console.
   await alertRow.getByRole("link", { name: "Investigate", exact: true }).click();

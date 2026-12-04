@@ -13,6 +13,8 @@ const participant = (user: string, change: Partial<ParticipantRecord> = {}): Par
 
 test("a call's audience is everyone admitted who has not left, guests among them, and no agent", async () => {
   let state: CallRecord["state"] = "active";
+  /** How many accounts each reading of agents was asked about: one read per reading of the call. */
+  const reads: number[] = [];
   const people = [participant("ada", { role: "host" }), participant("bob"), participant("gus", { role: "guest" }), participant("waiting", { admission: "waiting" }),
     participant("left", { admission: "left", leftAt: 5 }), participant("agent-ada", { role: "cohost" }), participant("former")];
   const roles = new Map<string, WorkspaceRole>([["ada", "owner"], ["bob", "member"], ["gus", "guest"], ["waiting", "member"], ["left", "member"]]);
@@ -20,12 +22,13 @@ test("a call's audience is everyone admitted who has not left, guests among them
     call: async (workspace, id) => workspace === "acme" && id === "c1" ? { id, workspace, state } as CallRecord : undefined,
     participants: async () => people,
   }, { roles: async (_workspace, users) => new Map(users.filter((user) => roles.has(user)).map((user) => [user, roles.get(user)!])) },
-  { of: async (_workspace, id) => id === "agent-ada" ? { id, workspace: "acme", person: "ada", name: "Mochi", label: "Mochi · Ada's agent", active: true, createdAt: 1 } : undefined });
+  { people: async (_workspace, ids) => { reads.push(ids.length); return ids.filter((id) => id === "agent-ada").map((id) => ({ id, name: "Mochi \u00b7 Ada's agent" })); } });
   assert.equal(source.place, "rtc.call");
   const audience = await source.present("acme", "c1");
   // Someone the organization no longer has as a member is still in the room: listed, so that nothing is read to it.
   assert.deepEqual(audience?.principals, [{ id: "ada", role: "owner" }, { id: "bob", role: "member" }, { id: "gus", role: "guest" }, { id: "former", role: "guest" }]);
   assert.deepEqual(audience?.place, { type: "rtc.call", id: "c1" });
+  assert.deepEqual(reads, [5]);
 
   // Its revision differs once someone was admitted or left.
   people.push(participant("mei"));

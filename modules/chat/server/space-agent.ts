@@ -280,7 +280,11 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   /** The agents these spaces show in their headers and lists. */
   async function shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>> {
     const found = new Map<string, ConversationAgent>();
-    const records = (await repository.spaceAgents(context.workspace, conversations.map((conversation) => conversation.id))).filter(appointed);
+    const records: (StoredSpaceAgent & { agent: DelegatedAgent; delegation: string })[] = [];
+    // An agent whose appointment ended is never shown, though its end was not recorded yet: it is recorded here.
+    for (const record of (await repository.spaceAgents(context.workspace, conversations.map((conversation) => conversation.id))).filter(appointed)) {
+      if (await standing(context.workspace, record)) records.push(record);
+    }
     if (!records.length) return found;
     const persons = [...new Set(records.flatMap((record) => record.agent.person ?? []))];
     const people = new Map<string, ChatPerson>((persons.length ? await deps.memberships?.people(context.workspace, persons) ?? [] : []).map((person) => [person.id, { id: person.id, name: person.name }]));
@@ -483,16 +487,32 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   }
 
   /**
-   * The space's record and the keeper's appointment in force there, in line: a record that names an appointment the
-   * keeper no longer holds in force is settled with the end the keeper recorded, or as expired where its time ran out
-   * and nothing ended it yet.
+   * Whether the appointment a space's record names still stands, bringing the record in line where it does not. The
+   * keeper reads the appointment by its id: one that ended is settled with the end the keeper kept, and one whose time
+   * ran out before anything ended it is ended as expired and settled. One that has not begun, or that cannot be read
+   * now, is left as it is: only an appointment that actually ended is settled.
    */
+  async function standing(workspace: string, record: StoredSpaceAgent & { delegation: string }) {
+    const found = deps.delegations();
+    if (!found) return true;
+    let kept: AgentDelegation | undefined;
+    try { kept = await found.get(workspace, record.delegation); }
+    catch (error) { deps.log?.(error); return true; }
+    if (!kept) return true;
+    const at = now();
+    if (kept.endedAt === undefined && (kept.expiresAt === undefined || kept.expiresAt > at)) return true;
+    const ended = kept.endedAt !== undefined ? kept
+      : await found.end(systemContext(workspace), kept.id, "expired").catch((error) => { deps.log?.(error); return undefined; });
+    if (ended?.endedAt === undefined) return true;
+    await settle(ended);
+    return false;
+  }
+
+  /** The space's record and the keeper's appointment in force there, in line (`standing`). */
   async function reconciled(workspace: string, conversation: string) {
     const record = await repository.spaceAgent(workspace, conversation);
     const delegation = await inForce(workspace, conversation);
-    if (!appointed(record) || delegation?.id === record.delegation) return { record, delegation };
-    const ended = await keeper().end(systemContext(workspace), record.delegation, "expired").catch((error) => { deps.log?.(error); return undefined; });
-    await settle(ended?.endedAt !== undefined ? ended : { id: record.delegation, workspace, ended: "expired" });
+    if (!appointed(record) || delegation?.id === record.delegation || await standing(workspace, record)) return { record, delegation };
     return { record: await repository.spaceAgent(workspace, conversation), delegation };
   }
 
@@ -538,7 +558,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const runs = deps.runs();
     const able = await runs?.available(workspace, agent.kind) ?? { state: "not_enabled" as const, reason: "No agent can run here." };
     if (able.state !== "ready") throw new WorkspaceError("not_enabled", able.reason ?? "This agent cannot run here now.");
-    const { record: before } = await reconciled(workspace, conversation.id);
+    // `held` is the appointment in force before this call: the keeper may answer it again, and this call did not make it.
+    const { record: before, delegation: held } = await reconciled(workspace, conversation.id);
     // A space has one agent (AGH-025): while another manager's appointment is in force, it is stopped first.
     if (appointed(before) && before.appointedBy !== context.actor.id) {
       throw new WorkspaceError("conflict", `This space has an agent, ${before.agent.name}, appointed by another manager. Stop it before appointing another.`, { hint: "Call chat.agent.stop for this space, then appoint.", hintCapabilities: ["chat.agent.stop"] });
@@ -553,7 +574,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const expiresAt = await endOf(context, input.duration, at);
     const delegation = await keeper().appoint(context, {
       place: place(conversation.id), role: ROLE, agent, appointedBy: context.actor.id, ...startingLists(SPACE_ROLE_ACTS), source: "consent", startsAt: at,
-      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Until revoked is asked for in so many words: the keeper reads an absent end as the space's 90 days.
+      expiresAt: expiresAt ?? null,
     });
     // Where the caller's own appointment in force was another agent's, the keeper ended it as replaced. Its end is
     // told to Chat by `onEnd` as well, but that usually lands after this transaction: the record is settled here, so
@@ -573,7 +595,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
         const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
           workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
+          ...(current?.digest ? { digest: current.digest } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
           ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
         };
         await store.putSpaceAgent(next);
@@ -583,7 +606,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       });
     } catch (error) {
       // An appointment the space does not record would act unseen and could be neither changed nor stopped here: it ends.
-      if (!(appointed(before) && before.delegation === delegation.id)) {
+      // Only a delegation this call made is ended: one the keeper answered again was in force before and is not this call's.
+      if (delegation.id !== held?.id && delegation.id !== before?.delegation) {
         await keeper().end(systemContext(workspace), delegation.id, "replaced").catch((failure) => deps.log?.(failure));
       }
       throw error;
@@ -594,7 +618,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
 
   async function get(input: Input, context: ExecutionContext) {
     const { conversation, member, role } = await chat.within(context, String(input.conversation));
-    const record = await repository.spaceAgent(context.workspace, conversation.id);
+    let record = await repository.spaceAgent(context.workspace, conversation.id);
+    // An agent whose appointment ended is never answered, though its end was not recorded yet: it is recorded first.
+    if (appointed(record) && !await standing(context.workspace, record)) record = await repository.spaceAgent(context.workspace, conversation.id);
     const manager = member.role === "manager" && role !== "guest";
     // A manager who could appoint is told which agents the space can have: their own, and the organization's where it was given the space.
     const offers = manager && personInPerson(context) && appointPermission(conversation, member, role, await availability(context)).allowed ? { offers: await offered(context, conversation.id) } : {};
@@ -709,14 +735,19 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return { record, delegation: answer.delegation, ruling: answer.ruling };
   }
 
-  /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>) {
+  /**
+   * Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004).
+   * `cardsAsReader` is set for Chat's own public posts (`chat.agent.answer`, `chat.agent.digest`) whose file cards
+   * were already checked for every member of the space and are resolved as the member the agent reads as.
+   */
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
     const reader = record.agent.person ?? record.appointedBy!;
     return chat.sendAsAgent(context, input as never, {
       id: record.agent.id, name: record.agent.name, reader, ...(face ? { face } : {}), ...(record.agent.kind === "organization" ? { organization: true as const } : {}),
+      ...(cardsAsReader ? { cardsAsReader: true as const } : {}),
     }, async () => {
       const current = await repository.spaceAgent(workspace, record.conversation);
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;
@@ -840,7 +871,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, underAppointment, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, standing, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, underAppointment, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView, DigestView } from "@open-workspace/chat-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { asksToConclude, conclusionText, digestText, itemsOf } from "./summaries.ts";
 import { standInModels } from "./space-agent.testing.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
@@ -189,4 +190,68 @@ test("a long thread that goes quiet for three days is taken as closed in managed
   await world.summariesDue(world.now());
   const [closed] = world.fromAgent(await world.thread(root.id));
   assert.ok(closed?.text.includes("Decision: We decided on booth B"), closed?.text);
+});
+
+test("a posted digest checks more than forty messages in chunks against the same audience, keeping the fiftieth", async () => {
+  const world = await space();
+  const { sales } = world;
+  await world.call("chat.digest.set", { conversation: sales.id, frequency: "daily", delivery: "posted" }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: sales.id, mode: "managed" }, as("ada"));
+  for (let index = 1; index <= 49; index++) await world.send(`Routine note ${index}`, index % 2 ? "grace" : "bob");
+  const fiftieth = await world.send("We decided on milestone fifty", "grace");
+  world.models.state.answer = (_use, given) => {
+    const messages = given.messages as { number: number; text: string }[];
+    const last = messages.at(-1)!;
+    return { items: [{ kind: "decision", text: last.text, messages: [last.number] }] };
+  };
+  world.at("2026-12-04T09:00:00Z");
+  await world.summariesDue(world.now());
+  const prompt = world.models.calls.find((call) => call.use === "chat.spaceSummaries")!.prompt;
+  assert.equal((JSON.parse(prompt) as { messages: unknown[] }).messages.length, 50);
+  assert.ok(prompt.includes("milestone fifty"), "the 50th message must not be dropped by the 40-candidate audience cap");
+  const [digest] = world.fromAgent(await world.timeline());
+  assert.ok(digest?.text.includes("We decided on milestone fifty"), digest?.text);
+  assert.ok(digest?.text.includes(fiftieth.id), digest?.text);
+});
+
+test("setting a digest is refused once the agent stops or expires, and a digest schedule survives re-appointment", async () => {
+  const world = await space();
+  const { sales } = world;
+  await world.call("chat.digest.set", { conversation: sales.id, frequency: "daily", delivery: "posted", at: "08:30" }, as("ada"));
+  // Stopping the agent keeps the schedule on the space, and refuses changes until an agent is appointed again.
+  await world.call("chat.agent.stop", { conversation: sales.id }, as("ada"));
+  await assert.rejects(world.call("chat.digest.set", { conversation: sales.id, frequency: "weekly" }, as("ada")), (error: WorkspaceError) => error.code === "precondition_failed");
+  // Appointing again preserves the digest schedule.
+  await world.call("chat.agent.appoint", { conversation: sales.id, duties: ["answering", "summaries"], duration: "P1D" }, as("ada"));
+  const kept = await world.call<DigestView>("chat.digest.get", { conversation: sales.id }, as("ada"));
+  assert.deepEqual([kept.frequency, kept.delivery, kept.at], ["daily", "posted", "08:30"]);
+  // Once the appointment's time runs out, setting the digest settles it and refuses.
+  world.at(new Date(world.now() + 2 * DAY).toISOString());
+  await assert.rejects(world.call("chat.digest.set", { conversation: sales.id, frequency: "weekly" }, as("ada")), (error: WorkspaceError) => error.code === "precondition_failed");
+  assert.equal((await world.repository.spaceAgent("acme", sales.id))?.ended?.reason, "expired");
+});
+
+test("an organization agent posts a digest carrying a file shared by another member with everyone in the space", async () => {
+  const models = standInModels();
+  let clock = Date.parse("2026-12-03T10:00:00Z");
+  const serviceAccounts = {
+    async of(id: string) { return id === "svc-helper" ? { id, workspace: "acme", name: "Helper", active: true } : undefined; },
+    people: async () => [],
+  } as ServiceAccounts;
+  const world = chatFor(homeserver.url, {}, {
+    agents, models: models.port, now: () => clock, localization: { uiLocale: "en-US", timeZone: "UTC" },
+    serviceAccounts, given: async (_workspace, _conversation, account) => account === "svc-helper",
+  });
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: sales.id, agent: "svc-helper", duties: ["answering", "summaries"] }, as("ada"));
+  await world.call("chat.digest.set", { conversation: sales.id, frequency: "daily", delivery: "posted" }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: sales.id, mode: "managed" }, as("ada"));
+  // Grace owns the file and shares it with every space member, never with the service account itself.
+  world.drive.add("f-shared", "grace", "Q4 Roadmap", ["ada", "bob"]);
+  await world.call("chat.message.send", { conversation: sales.id, text: "We decided the Q4 Roadmap", files: ["f-shared"] }, as("grace"));
+  clock = Date.parse("2026-12-04T09:00:00Z");
+  await world.summariesDue(clock);
+  const posted = (await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.sender.kind === "app");
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0].files.map((card) => card.id), ["f-shared"]);
 });

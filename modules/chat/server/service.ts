@@ -1307,7 +1307,7 @@ export function createChat(deps: ChatDeps) {
      * (AGH-004). The agent mentions people only, and never everyone.
      */
     async sendAsAgent(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; files?: string[]; id?: string; share?: SharedRole },
-      agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true }, authorize: () => Promise<void>) {
+      agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true; cardsAsReader?: true }, authorize: () => Promise<void>) {
       const entry = await repository.conversationMembership(context.workspace, input.conversation, agent.reader);
       if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || entry.conversation.kind !== "space" || entry.conversation.encrypted) throw notFound();
       const { conversation, member } = entry;
@@ -1325,11 +1325,15 @@ export function createChat(deps: ChatDeps) {
       if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
       if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
       const mentions = await draftMentions(context, conversation, id, text, (input.mentions ?? []).filter(({ ref }) => ref.kind === "person"));
-      // The agent reads the space as the member it reads it as (AGH-204): a file goes as a card where that member may open it.
-      const role = (await rolesOf(context.workspace, [agent.reader])).get(agent.reader);
-      const reading: ExecutionContext = { workspace: context.workspace, ...(role ? { role } : {}), actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+      // A file goes as a card only where the agent may open it, as the run's own context (AGH-001). A public answer
+      // (`chat.agent.answer`) is Chat's own act from sources every member may read, chosen as the member the agent
+      // reads the space as (AGH-204): its cards are checked as that member, since the run reaches Drive only through
+      // what its person granted it.
+      const role = agent.cardsAsReader ? (await rolesOf(context.workspace, [agent.reader])).get(agent.reader) : undefined;
+      const cards: ExecutionContext | undefined = !agent.cardsAsReader ? context
+        : role && { workspace: context.workspace, role, actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
       for (const file of files) {
-        if (!role || !documents || !await documents.allowed(callerOf(reading), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files the member it reads the space as can open.");
+        if (!cards || !documents || !await documents.allowed(callerOf(cards), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files it can open.");
       }
       let root: StoredMessage | undefined;
       if (input.thread) {
@@ -1342,7 +1346,7 @@ export function createChat(deps: ChatDeps) {
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
       // and 12): what its person may share, as the run's own act. Checked once more right before the provider takes it.
-      const shared = input.share ? await shareFiles(context, reading, conversation, files, input.share) : undefined;
+      const shared = input.share ? await shareFiles(context, context, conversation, files, input.share) : undefined;
       const sent = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, authorize);
       if (sent.message.id !== id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
       const stored = await projectSent(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent) ?? await repository.message(context.workspace, id);

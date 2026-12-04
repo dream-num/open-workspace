@@ -29,7 +29,7 @@ import type { SpaceAgents } from "./space-agent.ts";
  * 1. An accepted frequent question that matches, cited by its thread (AGH-214). Words alone decide it: no model.
  * 2. Otherwise Knowledge's answer over the files sent in the space, the files the managers named and the space's
  *    messages, each source let through only where everyone in the space may read it, asked of the audience service
- *    (AX2) when it is installed and of each member otherwise. Its files are cited as cards (AGH-210).
+ *    (AX2). Its files are cited as cards (AGH-210).
  * 3. Nothing found: where something the agent's person may read would answer and not everyone may, "I cannot answer
  *    that here" (AGH-211), found by a keyword search that sends nothing to a model; else the person the managers name
  *    for the topic is mentioned, once in a thread (AGH-213); else it says it does not know. It never guesses.
@@ -87,7 +87,7 @@ export function asksSomething(text: string) {
 }
 
 export interface AnswerDeps {
-  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf" | "appAudience">;
+  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf">;
   repository: ChatRepository;
   agents: Pick<SpaceAgents, "posting" | "post" | "managers">;
   answers(): SharedFileAnswers | undefined;
@@ -129,7 +129,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
   }
 
-  const readingOf = audienceReading({ chat, repository, audiences: deps.audiences });
+  const readingOf = audienceReading({ audiences: deps.audiences });
 
   /**
    * The files the space may answer from: the files the managers named and those sent in its newest 100 messages that
@@ -217,7 +217,7 @@ export function spaceAnswers(deps: AnswerDeps) {
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
         if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
         if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
-      });
+      }, true);
       run.posted = true;
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
@@ -288,7 +288,7 @@ export function spaceAnswers(deps: AnswerDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // Resolving a thread, and the frequent questions it proposes (AGH-214, AGH-242).
 
-  const faqView = ({ workspace: _workspace, conversation: _conversation, changedAt: _changedAt, changedBy: _changedBy, ...entry }: StoredFaq): FaqEntry => entry;
+  const faqView = ({ workspace: _workspace, conversation: _conversation, changedAt: _changedAt, changedBy: _changedBy, source: _source, ...entry }: StoredFaq): FaqEntry => entry;
 
   async function resolve(input: Input, context: ExecutionContext) {
     const { workspace } = context;
@@ -341,7 +341,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     const [question, answer] = await Promise.all([text(root.id), text(last.id)]);
     if (!question || !answer) return undefined;
     const at = now();
-    return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1 };
+    return { workspace, conversation: conversation.id, id: randomUUID(), state: "proposed", thread: root.id, question: question.slice(0, 1000), answer: answer.slice(0, 4000), by: record.agent.id, at, changedAt: at, version: 1, source: last.id };
   }
 
   /**
@@ -378,7 +378,9 @@ export function spaceAnswers(deps: AnswerDeps) {
       }
       const question = typeof input.question === "string" && input.question.trim() ? input.question.trim() : entry.question;
       const answer = typeof input.answer === "string" && input.answer.trim() ? input.answer.trim() : entry.answer;
-      const next: StoredFaq = { ...entry, state: action === "accept" ? "accepted" : entry.state, question, answer, changedAt: now(), changedBy: context.actor.id, version: entry.version + 1 };
+      // An answer a manager rewrote is theirs: it no longer goes with the reply it was copied from.
+      const { source, ...kept } = entry;
+      const next: StoredFaq = { ...kept, ...(source !== undefined && answer === entry.answer ? { source } : {}), state: action === "accept" ? "accepted" : entry.state, question, answer, changedAt: now(), changedBy: context.actor.id, version: entry.version + 1 };
       await store.putFaq(next);
       await events?.publish(context, "chat.faq.changed", { conversation: conversation.id, faq: entry.id, state: next.state }, { subject: conversation.id });
       return next;

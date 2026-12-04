@@ -182,6 +182,8 @@ export interface ThreadResolution { workspace: string; conversation: string; thr
 export interface StoredFaq {
   workspace: string; conversation: string; id: string; state: "proposed" | "accepted"; thread: string;
   question: string; answer: string; by: string; at: number; changedAt: number; changedBy?: string; version: number;
+  /** The reply its answer was copied from, while no manager rewrote the answer: the entry goes when that reply is removed. */
+  source?: string;
 }
 /** What a member said of the agent's answer: helpful or wrong; a manager's `corrected` ends a dispute (AGH-215). */
 export interface AnswerFeedback { workspace: string; conversation: string; message: string; user: string; verdict: "helpful" | "wrong" | "corrected"; at: number }
@@ -242,7 +244,8 @@ export interface ChatRepository {
   putFeedback(entry: AnswerFeedback): Promise<void>;
   /**
    * Forgets what was kept of these messages of a conversation, or of all of it: a thread's resolution and frequent
-   * questions with its root, what was said of an answer with the answer. Answers the frequent questions it removed.
+   * questions with its root, a frequent question with the reply its answer was copied from, what was said of an answer
+   * with the answer. Answers the frequent questions it removed.
    */
   forgetAnswerRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<string[]>;
   /** What the space keeps about its agent, whether one is appointed now or not. */

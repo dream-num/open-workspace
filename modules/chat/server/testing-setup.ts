@@ -36,6 +36,10 @@ import { spaceAnswers } from "./answers.ts";
 import { managedWake, type ManagedTask } from "./managed.ts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Audiences } from "@open-workspace/server-core/audiences";
+import { AUDIENCE_DEFAULTS, type AudienceVerdict } from "@open-workspace/core/audience";
+import { MESSAGE } from "@open-workspace/chat-contracts";
+import { callerOf } from "@open-workspace/server-core/documents";
+import { chatAudience } from "./audience.ts";
 import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import { standInAccounts, standInDelegations, standInRuns } from "./space-agent.testing.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -234,6 +238,34 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     answerNotices.push(request);
     return { told: request.recipients };
   };
+  // The audience service as the authorization module provides it (AX2), over Chat's own source and reader: Drive
+  // files read through the fake Drive, one principal at a time. `audienceReads` counts how often an audience is read.
+  const audienceReads = { of: 0 };
+  const audiences: Audiences = options.audiences ?? (() => {
+    const mine = chatAudience(chat, repository, memberships);
+    const contextOf = (workspace: string, principal: { id: string; role: WorkspaceRole }): ExecutionContext =>
+      ({ workspace, role: principal.role, actor: { id: principal.id, name: principal.id, kind: "person" }, scopes: ["read"], channel: "automation", requestId: `audience-${principal.id}` });
+    return {
+      register() {}, registerReader() {},
+      async of(place) { audienceReads.of++; return mine.source.present(place.workspace, place.id); },
+      async readable(audience, resources) {
+        const now = await mine.source.present(audience.workspace, audience.place.id);
+        const same = now?.revision === audience.revision && now.principals.length <= AUDIENCE_DEFAULTS.principals;
+        const verdicts: AudienceVerdict[] = [];
+        for (const [index, resource] of resources.entries()) {
+          let readable = same && audience.principals.length > 0 && index < AUDIENCE_DEFAULTS.candidates;
+          for (const principal of readable ? audience.principals : []) {
+            if (!readable) break;
+            const context = contextOf(audience.workspace, principal);
+            readable = resource.type === "drive.file" ? await drive.documents.allowed(callerOf(context), resource.id, "read")
+              : resource.type === MESSAGE ? (await mine.reader.reads(context, [resource]))[0] === true : false;
+          }
+          verdicts.push({ resource, readable, ...(readable ? {} : { reason: "unreadable" as const }) });
+        }
+        return verdicts;
+      },
+    };
+  })();
   /** The digests and quiet threads queued, as the task queue would keep them; a test runs them when it says they are due (CA5). */
   const queued: { kind: string; task: object; runAfter: number; key: string }[] = [];
   const decisions = agents && decisionLog({
@@ -243,7 +275,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   });
   if (decisions) registry.register([decisions.capability(chatAvailability(settings))]);
   const summaries = agents && spaceSummaries({
-    chat, repository, settings, agents, models: () => options.models, audiences: () => options.audiences, registry: () => registry, time: createTimeService(), events,
+    chat, repository, settings, agents, models: () => options.models, audiences: () => audiences, registry: () => registry, time: createTimeService(), events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
     localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" },
     async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
@@ -251,13 +283,13 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   });
   if (summaries) registry.register(summaries.capabilities(chatAvailability(settings)));
   const answers = agents && spaceAnswers({
-    chat, repository, agents, answers: () => options.answers, audiences: () => options.audiences, documents: drive.documents, events,
+    chat, repository, agents, answers: () => options.answers, audiences: () => audiences, documents: drive.documents, events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
     ...(summaries ? { conclusion: summaries.conclusionOf } : {}),
   });
   if (answers) registry.register(answers.capabilities);
   // A reader's catch-up (CA5), against the models a test gives.
-  if (agents) registry.register([catchUp({ chat, repository, models: () => options.models, served: chatAvailability(settings) }).capability]);
+  if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, served: chatAvailability(settings) }).capability]);
   /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
   const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
   const managed = agents && managedWake({
@@ -293,7 +325,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, queued, summaries,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, audienceReads, queued, summaries,
     /** Runs the digests and quiet threads due by a time, in the order they were queued, as the task queue would (CA5). */
     async summariesDue(at: number) {
       const ready = queued.filter((entry) => entry.runAfter <= at);

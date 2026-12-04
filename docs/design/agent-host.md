@@ -70,7 +70,7 @@ A call carries Opus over RTP at a 48 kHz clock and nothing in a call transcodes 
 
 **Streaming recognition takes PCM, decoded in the service.** AGH-112 asks for partial text and AGH-303 for first words within a second, which only a streaming model gives. Those take PCM, so the session asks the service for `pcm16`, and libopus decodes straight to 16 kHz mono there, sent only while voice is active.
 
-**Pass-through where the model answers at the end.** The service forwards Opus packets as they are, and the worker wraps each utterance in Ogg and calls `transcribe`: OpenAI's transcription API, the compatible servers and `services/speech` accept Ogg. Captions then come as final text only, and Admin says of such a model that it does not meet AGH-303.
+**Pass-through where the model answers at the end.** The service forwards Opus packets as they are, also only while voice is active, and the worker wraps each utterance in Ogg and calls `transcribe`: OpenAI's transcription API, the compatible servers and `services/speech` accept Ogg. Captions then come as final text only, and Admin says of such a model that it does not meet AGH-303.
 
 **Speech passes through where it can.** Where the speech model gives Ogg Opus, the worker reads the packets out of the pages and the service packetizes them, each at the duration its first byte says (`opusPacketMs`). Any Opus packet plays in any receiver: the RTP clock is 48 kHz whatever the stream's own bandwidth. A model that gives only PCM is sent as PCM, and libopus encodes it in the service at the rate it came in. MP3 is never asked for in a call, so nothing decodes it.
 
@@ -80,7 +80,7 @@ The pinned SDK passes `opus` and `pcm` through as `response_format` (`@ai-sdk/op
 
 | Stage | Does | Runs in |
 | --- | --- | --- |
-| Receive | Reorders packets in a 40 ms buffer per track, reads each packet's level (RFC 6464) or measures it after decoding where the sender gives none, marks voice starting and ending | `services/call-voice` |
+| Receive | Opens SRTP where the exit is on another host, with its own code on Node's crypto. Reorders packets in a 40 ms buffer per track, reads each packet's level (RFC 6464) or measures it after decoding where the sender gives none, marks voice starting and ending, and sends a track on only from 100 ms before a voice to 200 ms after its last voiced packet | `services/call-voice` |
 | Recognize | One recognition per track. Every text is a caption with its track's participant: several people on one microphone stay that room, and nobody is guessed from a voice (AGH-112) | The worker, `modules/transcription`, through `ModelService` |
 | Whose turn | Has the person finished (the pause `copilot.callTurnPauseMs`, 700, and a final text), and is it for the agent | The worker, `modules/copilot` |
 | Run | A run of the appointer's agent with the meeting as its context: the call, who is present, the last captions, the host acts as its tools | The worker, `modules/copilot` |
@@ -359,5 +359,6 @@ Not settled:
 - **Large spaces.** The audience check asks once per person, so a space of thousands is not checked and its agent uses no source. A source shared with the conversation itself ([decision 0026](../decisions/0026-chat-files-and-guests.md)) could be answered by that one grant, where no guest's ceiling narrows it.
 - **A model that does not stream** gives captions as final text only and misses AGH-303. Whether such a model may serve `transcription.live` at all is an administrator's choice this design allows.
 - **The numbers that are ours:** the session's lease, the agent endpoint's 3 seconds, the stream's 3 seconds, the audience's 5 seconds, 40 candidates and 500 people, the 40 ms buffer. Each is a setting but the buffer and the two that hold the stop's bound.
+- **The call voice service's own numbers** (MA2), each a start-up setting of the service and none of them a published default: a packet counts as voice at a level of -50 dBov or louder, as the sender wrote it or as measured after decoding (browsers set RFC 6464's own voice flag on every Opus packet they send without DTX, so the flag tells nothing); a track is sent on from 100 ms before a voice until 200 ms after its last voiced packet; a session without a stream and without a request for 60 seconds is closed with its ports, which the protocol does not ask for and which keeps a service from listening on for a workspace that is gone. A `voice` message's `atMs` is the track's own time, its frames' timestamps divided by 48.
 - **Echo.** A room's loudspeaker can return the agent's voice through a person's microphone. Browsers cancel their own echo; a meeting room's device may not, and the agent would be interrupted by itself. Not handled.
 - **Transcription requires Recording at install.** Live recognition is the transcription module's, so captions bring the recording module with them, though no recorder is needed.

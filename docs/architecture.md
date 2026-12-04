@@ -88,6 +88,7 @@ The server is a modular monolith. Module boundaries and process boundaries are s
 | Worker | The queues: import and export, covers, calls to speech and model services, event delivery, long tasks | Queue consumers |
 | Media, optional | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC; a service of its own under `services/media` ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
 | Recorder, optional | Recording tracks of calls through a controlled RTP exit, with FFmpeg; `services/recorder` | Recording tasks |
+| Call voice, optional | Hearing calls for live captions and an appointed agent: each microphone through an RTP exit, voice activity, Opus passed through or decoded to PCM, one fenced stream to the workspace per call; `services/call-voice`, with libopus | Calls heard ([the agent as a call participant](design/agent-host.md)) |
 | Speech and models, optional | Speech recognition on sherpa-onnx (`services/speech`) and language models on node-llama-cpp (`services/llm`), each behind an OpenAI-compatible API, private connections of the models module ([section 27](#27-models)) | Requests from the connection's queue |
 
 High-frequency editing operations travel over the collaboration protocol and are not turned into HTTP requests. They obey the same content rules and the same authorization (ARC-04).

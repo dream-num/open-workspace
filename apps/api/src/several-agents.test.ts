@@ -385,6 +385,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(afterStop.delegation, "hosting agent stays active");
     assert.equal(afterStop.agents?.length, 2, "only Mochi and Kibo remain");
     assert.equal((await ws.http("ada")("meet.agent.stop", { call: callId })).status, 200);
+    // Ada leaves in person before appointing Mochi as an attending agent (AGH-193), then dual-role host appointment is refused (B4).
+    assert.equal((await ws.http("ada")("rtc.call.leave", { call: callId, endpoint: ada.endpoint })).status, 200);
     assert.equal((await ws.http("ada")("meet.agent.appoint", { call: callId, role: "attending" })).status, 200);
     const dualReverse = await ws.http("ada")("meet.agent.appoint", { call: callId });
     assert.equal(dualReverse.status, 409, JSON.stringify(dualReverse.body));

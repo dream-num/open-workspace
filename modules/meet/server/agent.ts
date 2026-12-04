@@ -260,7 +260,9 @@ export function meetAgent(options: MeetAgentOptions) {
       else await store.removeAgentAppointment(found.workspace, found.meeting);
       return found;
     });
-    const runningCall = row ? await calls.running(delegation.workspace, { type: MEETING_CALLS, id: row.meeting }).catch(() => undefined) : undefined;
+    const meetingId = row?.meeting
+      ?? (delegation.role === "attendee" ? (await repository.attendeeAgentByCall(delegation.workspace, call, delegation.appointedBy))?.meeting : undefined);
+    const runningCall = meetingId ? await calls.running(delegation.workspace, { type: MEETING_CALLS, id: meetingId }).catch(() => undefined) : undefined;
     const wasListening = Boolean(beforePlace && runningCall?.id === call && runningCall.listening?.some((entry) => entry.participant === beforePlace.participant.id));
     // Leaving twice leaves once, so the agent is made to leave whether or not this process was the first to know.
     await options.agents()?.leave(delegation.workspace, call, delegation.id);
@@ -428,11 +430,16 @@ export function meetAgent(options: MeetAgentOptions) {
       return next;
     });
     if (!finalized) return undefined;
-    await publish(system(workspace), "meet.attendee.notes.ready", callId, {
+    const personContext: ExecutionContext = {
+      ...system(workspace),
+      actor: { id: finalized.person, name: finalized.person, kind: "person" },
+    };
+    await events?.publish(personContext, "meet.attendee.notes.ready", {
+      call: callId,
       ...(finalized.meeting ? { meeting: finalized.meeting } : {}),
       person: finalized.person,
       noteId: finalized.id,
-    })?.catch(() => undefined);
+    }, { subject: finalized.meeting ?? callId })?.catch(() => undefined);
     await options.notesDelivery?.()?.deliver(workspace, finalized).catch((error) => log(error, "Delivering private attending notes to Copilot failed"));
     return finalized;
   }
@@ -452,8 +459,11 @@ export function meetAgent(options: MeetAgentOptions) {
     const invited = meeting.host === person || meeting.cohosts.includes(person) || meeting.invitees.includes(person);
     if (source === "consent") {
       const participant = await calls.participant(context, call.id);
-      if (!invited && participant?.admission !== "admitted") {
-        throw new WorkspaceError("forbidden", "Only invited members or admitted participants can send an attending agent.");
+      if (participant?.admission === "admitted") {
+        throw new WorkspaceError("conflict", "You are already in this call in person; an attending agent only attends while you are absent (AGH-193).");
+      }
+      if (!invited) {
+        throw new WorkspaceError("forbidden", "Only invited members can send an attending agent.");
       }
     } else if (!invited) {
       throw new WorkspaceError("forbidden", "Only invited members can send an attending agent.");
@@ -559,7 +569,7 @@ export function meetAgent(options: MeetAgentOptions) {
         }
       }
       const cancelled: AttendeeAgentRecord = { workspace: context.workspace, meeting: meeting.id, person, personName: resolvedPerson, enabled: false, updatedAt: now() };
-      await publish(context, "meet.attendee.agent.changed", liveCall?.id ?? meeting.id, { meeting: meeting.id, ...(liveCall ? { call: liveCall.id } : {}), person, enabled: false });
+      await events?.publish(context, "meet.attendee.agent.changed", { meeting: meeting.id, ...(liveCall ? { call: liveCall.id } : {}), person, enabled: false }, { subject: meeting.id });
       return { attending: attendeeAgentViewOf(cancelled, true) };
     }
 
@@ -598,7 +608,7 @@ export function meetAgent(options: MeetAgentOptions) {
       }
     }
     const latest = await repository.attendeeAgent(context.workspace, meeting.id, person) ?? saved;
-    await publish(context, "meet.attendee.agent.changed", liveCall?.id ?? meeting.id, { meeting: meeting.id, ...(liveCall ? { call: liveCall.id } : {}), person, enabled: true });
+    await events?.publish(context, "meet.attendee.agent.changed", { meeting: meeting.id, ...(liveCall ? { call: liveCall.id } : {}), person, enabled: true }, { subject: meeting.id });
     return { attending: attendeeAgentViewOf(latest, true), ...(joinedDelegation ? { delegation: joinedDelegation } : {}) };
   }
 
@@ -958,19 +968,27 @@ export function meetAgent(options: MeetAgentOptions) {
     await finished(ended);
   }
 
-  /** Turns hearing off when a guest joins a call whose organization forbids hearing with guests present (AGH-030, AGH-110). */
+  /** Turns hearing off for ALL listening agents (hosting and attending) when a guest joins a call whose organization forbids hearing with guests present (AGH-030, AGH-110, AGH-191). */
   async function guestJoined(workspace: string, callId: string) {
     const policy = await options.policy(workspace);
     if (policy.hearingWithGuests !== false) return;
-    const current = await inForce(workspace, callId);
-    if (!current) return;
     const agents = options.agents();
-    const there = await agents?.get(workspace, callId, current.delegation.id);
-    if (!agents || !there) return;
-    const running = await calls.running(workspace, { type: MEETING_CALLS, id: current.row.meeting });
-    if (running?.id !== callId || !running.listening?.some((entry) => entry.participant === there.participant.id)) return;
-    await agents.listening(system(workspace), callId, current.delegation.id, false, false);
-    await publish(system(workspace), "meet.listening.changed", callId, { on: false, participant: there.participant.id, by: current.delegation.appointedBy, notes: false });
+    const delegations = options.delegations();
+    if (!agents || !delegations) return;
+    const active = await delegations.inForce(workspace, { type: CALL_RESOURCE, id: callId });
+    if (!active.length) return;
+    const hostRow = await repository.agentAppointmentOfCall(workspace, callId);
+    const sys = system(workspace);
+    for (const d of active) {
+      const there = await agents.get(workspace, callId, d.id).catch(() => undefined);
+      if (!there) continue;
+      const meetingId = hostRow?.meeting ?? (await repository.attendeeAgentByCall(workspace, callId, d.appointedBy))?.meeting;
+      if (!meetingId) continue;
+      const running = await calls.running(workspace, { type: MEETING_CALLS, id: meetingId }).catch(() => undefined);
+      if (running?.id !== callId || !running.listening?.some((entry) => entry.participant === there.participant.id)) continue;
+      await agents.listening(sys, callId, d.id, false, false);
+      await publish(sys, "meet.listening.changed", callId, { on: false, participant: there.participant.id, by: d.appointedBy, notes: false });
+    }
   }
 
   /** AGH-193, HAT-67: When an invitee joins the call in person, their attending agent leaves cleanly and delivers its notes. */

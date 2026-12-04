@@ -874,13 +874,13 @@ export const callAgentCapabilities = {
     output: { type: "object", required: ["openQuestion"], properties: { openQuestion: callOpenQuestionSchema } },
   },
   attendeeSet: {
-    ...all, id: "meet.attendee.agent.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    ...all, ...inPerson, id: "meet.attendee.agent.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [
       { act: "read", resource: "meet.meeting", target: "meeting", when: "meeting" },
       { act: "read", resource: "rtc.call", target: "call", when: "call" },
       { act: "enable", resource: "copilot.agent" },
     ],
-    description: "Configures or cancels sending your own Workspace Agent to attend a meeting or running call on your behalf when you cannot come, with an optional short prepared update read verbatim when called upon (AGH-190 to AGH-192). Invited organization members only; guests, agents and apps acting for a person are refused, and a host or organization may disallow attending agents.",
+    description: "Configures or cancels sending your own Workspace Agent to attend a meeting or running call on your behalf when you cannot come, with an optional short prepared update read verbatim when called upon (AGH-190 to AGH-192). Invited organization members only; guests, agents and apps acting for a person are refused, and a host or organization may disallow attending agents." + inPersonSentence,
     input: {
       type: "object", required: ["enabled"], additionalProperties: false,
       properties: {
@@ -982,9 +982,17 @@ export const callAgentEvents: EventDefinition[] = [
       },
     },
   },
-  event("meet.attendee.notes.ready", "Private attending notes were finalized for an invitee whose agent attended a call; readable only by that invitee.", {
-    meeting: { type: "string", description: "The meeting's id, when known." },
-    person: user,
-    noteId: { type: "string", description: "The private note record id; read with meet.attendee.notes.get." },
-  }),
+  {
+    type: "meet.attendee.notes.ready", version: 1, resource: "meet.meeting", audience: "actor", flowSubjectRead: true,
+    description: "Private attending notes were finalized for an invitee whose agent attended a call; delivered and readable only by that invitee.",
+    data: {
+      type: "object", required: ["call", "person", "noteId"],
+      properties: {
+        call: ref,
+        meeting: { type: "string", description: "The meeting's id, when known." },
+        person: user,
+        noteId: { type: "string", description: "The private note record id; read with meet.attendee.notes.get." },
+      },
+    },
+  },
 ];

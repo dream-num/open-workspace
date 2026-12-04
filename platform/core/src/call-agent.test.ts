@@ -178,8 +178,8 @@ test("every capability and event is named by the rules, its schemas compile, and
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
   const { appoint, ask, attendeeSet, attendeeNotesGet, attendeeNotesList, floor, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
-  for (const definition of [get, ask, attendeeSet, attendeeNotesGet, attendeeNotesList, floor, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
-  for (const definition of [appoint, update, hold, resume, stop, listen]) {
+  for (const definition of [get, ask, attendeeNotesGet, attendeeNotesList, floor, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
+  for (const definition of [appoint, update, hold, resume, stop, listen, attendeeSet]) {
     assert.deepEqual([...definition.channels], ["http", "mcp", "automation"], `${definition.id}: the command line signs in as an app, which is refused`);
     assert.ok(definition.leftOut.cli.length >= 30, definition.id);
   }

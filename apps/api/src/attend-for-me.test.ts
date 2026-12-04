@@ -8,9 +8,11 @@ import { attendeePassOnText, type AttendeeNotesView, type CallAgentFloor, type C
 import { toolName } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { eventForActor, type EventEnvelope } from "@open-workspace/core/event";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_DELEGATIONS, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { callVoiceStandIn } from "./call-voice.testing.ts";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
@@ -68,11 +70,15 @@ async function setupWorkspace(t: TestContext, engine: "sqlite" | "postgres") {
 
   let registry!: CapabilityRegistry;
   let delegations!: AgentDelegations;
+  let eventsBus!: Events;
+  const emitted: EventEnvelope[] = [];
   const observer: ServerModule = {
-    manifest: { id: "ma10observer", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS] },
+    manifest: { id: "ma10observer", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS, EVENTS] },
     start(_ctx, services) {
       registry = services.get(CAPABILITIES);
       delegations = services.get(AGENT_DELEGATIONS);
+      eventsBus = services.get(EVENTS);
+      eventsBus.listen((ev) => { emitted.push(ev); });
       return {};
     },
   };
@@ -158,7 +164,7 @@ async function setupWorkspace(t: TestContext, engine: "sqlite" | "postgres") {
     return { call: joined.call.id, participant: joined.participant, endpoint: joined.endpoint!, client, microphone, captions };
   }
 
-  return { app, media, voice, who, http, mcp, join, registry, delegations };
+  return { app, media, voice, who, http, mcp, join, registry, delegations, eventsBus, emitted };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -397,6 +403,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(getMcp.body.notes, undefined, `${reader} must never see Carol's private notes via get (MCP)`);
       }
     }
+
+    // B1: Verify `meet.attendee.notes.ready` is strictly actor-scoped to Carol on the meeting resource, never visible to Ada or Bob.
+    const readyEvent = await eventually(
+      async () => ws.emitted.find((ev) => ev.type === "meet.attendee.notes.ready" && (ev.data as { call?: string }).call === callId),
+      "meet.attendee.notes.ready event emitted",
+    );
+    assert.equal(readyEvent.audience, "actor");
+    assert.equal(readyEvent.actorid, "carol");
+    assert.equal(readyEvent.actorkind, "person");
+    assert.equal(readyEvent.subject, meetingId);
+    assert.equal(eventForActor(readyEvent, "carol", "person"), true);
+    assert.equal(eventForActor(readyEvent, "ada", "person"), false);
+    assert.equal(eventForActor(readyEvent, "bob", "person"), false);
+    // Persisted event queries also withhold the actor-scoped event from Ada and Bob while returning it to Carol.
+    const adaEvents = await ws.eventsBus.list({ workspace: "default", type: "meet.attendee.notes.ready", limit: 10, reader: { id: "ada", kind: "person" } });
+    assert.equal(adaEvents.length, 0, "Ada must never see Carol's meet.attendee.notes.ready event");
+    const carolEvents = await ws.eventsBus.list({ workspace: "default", type: "meet.attendee.notes.ready", limit: 10, reader: { id: "carol", kind: "person" } });
+    assert.equal(carolEvents.length, 1, "Carol sees her own meet.attendee.notes.ready event");
   });
 
   test(`${engine}: HAT-67: person joining in person dismisses their attending agent and delivers notes; host and org switches refuse or stop attending agents`, {
@@ -416,6 +440,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     });
     assert.equal(planned.ok, true, JSON.stringify(planned.body));
 
+    // B4: meet.attendee.agent.changed carries meeting.id as subject (matching resource: "meet.meeting").
+    const planChangedEvent = await eventually(
+      async () => ws.emitted.find((ev) => ev.type === "meet.attendee.agent.changed" && (ev.data as { meeting?: string }).meeting === meeting1Id),
+      "meet.attendee.agent.changed emitted with meeting subject",
+    );
+    assert.equal(planChangedEvent.subject, meeting1Id);
+
     const ada1 = await ws.join("ada", code1);
     const call1 = ada1.call;
     const picoJoined = await eventually(async () => {
@@ -424,10 +455,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, "Pico auto-joined Design Triage");
     assert.ok(picoJoined);
 
+    // Wait for Pico's listening notice to be active before Carol joins so B3 verifies listening-off emission on leave.
+    await eventually(async () => {
+      const snap = (await ws.http("ada")("rtc.call.get", { call: call1 })).body as CallSnapshot;
+      return snap.call.listening?.some((l) => l.participant === picoJoined.participant.id) ? true : false;
+    }, "Pico listening active before Carol joins");
+
     // Bob mentions Carol before Carol joins.
     assert.equal((await ws.http("ada")("meet.message.post", { call: call1, text: "Carol, please review the final icon set." })).status, 200);
 
-    // 2. Carol joins the call in person -> Pico leaves automatically and delivers notes collected so far ONLY to Carol (HAT-67, AGH-193)!
+    // 2. Carol joins the call in person -> Pico leaves automatically, publishes meet.listening.changed (on: false) (B3),
+    // and delivers notes collected so far ONLY to Carol (HAT-67, AGH-193)!
     await ws.join("carol", code1);
 
     await eventually(async () => {
@@ -435,6 +473,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const stillThere = (res.body.agents as CallAgentSummary[] | undefined)?.some((a) => a.role === "attending" && a.appointedBy === "carol");
       return !stillThere ? true : false;
     }, "Pico left automatically when Carol joined in person");
+
+    // B3: Attending agent leaving a running call publishes meet.listening.changed (on: false) even with no hosting agent row.
+    await eventually(async () => ws.emitted.find(
+      (ev) => ev.type === "meet.listening.changed" && ev.subject === call1 && (ev.data as { on?: boolean; participant?: string }).on === false && (ev.data as { participant?: string }).participant === picoJoined.participant.id,
+    ), "meet.listening.changed (on: false) emitted when attending agent leaves");
+
+    // N2: Once Carol is already admitted in person, direct meet.agent.appoint({ role: "attending" }) is refused (AGH-193).
+    const alreadyInAppoint = await ws.http("carol")("meet.agent.appoint", { call: call1, role: "attending" });
+    assert.equal(alreadyInAppoint.status, 409, JSON.stringify(alreadyInAppoint.body));
 
     const handoffNotes = await eventually(async () => {
       const res = await ws.http("carol")("meet.attendee.notes.get", { call: call1 });
@@ -446,6 +493,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.http("ada")("meet.attendee.notes.get", { call: call1 })).body.notes, undefined);
 
     assert.equal((await ws.http("ada")("rtc.call.end", { call: call1 })).status, 200);
+
+    // 2b. B3: When meet.agentHearingWithGuests is false, a guest joining stops attending-agent hearing and emits meet.listening.changed (on: false).
+    assert.equal((await ws.http("ada")("admin.setting.change", { key: "meet.agentHearingWithGuests", value: false, expectedVersion: 0 })).status, 200);
+    const mGuest = await ws.http("ada")("meet.meeting.create", { title: "Guest Hearing Check", invitees: ["carol", "gus"] });
+    const { id: meetingGuestId, code: codeGuest } = (mGuest.body as { meeting: { id: string; code: string } }).meeting;
+    assert.equal((await ws.http("carol")("meet.attendee.agent.set", { meeting: meetingGuestId, enabled: true })).status, 200);
+    const adaGuest = await ws.join("ada", codeGuest);
+    const picoGuest = await eventually(async () => {
+      const res = await ws.http("ada")("meet.agent.get", { call: adaGuest.call });
+      return (res.body.agents as CallAgentSummary[] | undefined)?.find((a) => a.role === "attending" && a.appointedBy === "carol");
+    }, "Pico joined Guest Hearing Check");
+    await eventually(async () => {
+      const snap = (await ws.http("ada")("rtc.call.get", { call: adaGuest.call })).body as CallSnapshot;
+      return snap.call.listening?.some((l) => l.participant === picoGuest.participant.id) ? true : false;
+    }, "Pico listening active before guest joins");
+    // Guest Gus asks to join and Ada admits him -> Pico's hearing turns off automatically!
+    const gusAsk = await ws.http("gus")("meet.session.join", { code: codeGuest, clientKind: "page" });
+    assert.equal(gusAsk.status, 200, JSON.stringify(gusAsk.body));
+    const gusJoin = (gusAsk.body as { join: JoinAnswer }).join;
+    if (gusJoin.admission.outcome === "wait") {
+      assert.equal((await ws.http("ada")("rtc.participant.admit", { call: adaGuest.call, participant: gusJoin.participant, admit: true })).status, 200);
+    }
+    await eventually(async () => {
+      const snap = (await ws.http("ada")("rtc.call.get", { call: adaGuest.call })).body as CallSnapshot;
+      return !snap.call.listening?.some((l) => l.participant === picoGuest.participant.id) ? true : false;
+    }, "Pico hearing turned off when guest joined under agentHearingWithGuests=false");
+    await eventually(async () => ws.emitted.find(
+      (ev) => ev.type === "meet.listening.changed" && ev.subject === adaGuest.call && (ev.data as { on?: boolean; participant?: string }).on === false && (ev.data as { participant?: string }).participant === picoGuest.participant.id,
+    ), "meet.listening.changed (on: false) emitted when guest joined");
+    assert.equal((await ws.http("ada")("rtc.call.end", { call: adaGuest.call })).status, 200);
+    assert.equal((await ws.http("ada")("admin.setting.change", { key: "meet.agentHearingWithGuests", value: true, expectedVersion: 1 })).status, 200);
 
     // 3. Host disables attending agents on a meeting (allowAttendingAgents: false) -> refused on Calendar RSVP, Meet plan, and direct appoint!
     const m2 = await ws.http("ada")("meet.meeting.create", {

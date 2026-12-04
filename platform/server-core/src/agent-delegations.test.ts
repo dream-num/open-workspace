@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appointmentBindingKey, appointmentOf, delegationRules, roleActRuling, type AgentDelegation } from "@open-workspace/core/agent-delegation";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { appointmentMark, carryAppointment, delegationRuling, hostActs, withAppointment } from "./agent-delegations.ts";
+import { memoryAudit } from "./audit.ts";
+import { askFirst, createRegistry, type AppointmentRules } from "./capabilities.ts";
+import { memoryRequests } from "./requests/memory.ts";
+import { createRequests } from "./requests/service.ts";
 
 const run: ExecutionContext = {
   workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person", agent: { id: "agent-ada", name: "Mochi" } }, scopes: ["read", "write"], channel: "mcp", requestId: "r1",
@@ -86,4 +92,67 @@ test("an attending agent delegation strictly refuses any non-read capability out
   assert.equal(read, undefined, "read-only queries remain allowed");
   const say = await delegationRuling(reads, attCtx, { id: "meet.agent.say", effect: "write" }, { call: "call-1", text: "Update" });
   assert.equal(say?.ruling, "free");
+});
+
+test("capability pipeline refuses attending-agent writes even with input: undefined or a resumed request binding (B2, AGH-192)", async () => {
+  const clock = 5_000;
+  const acts = hostActs();
+  acts.register({
+    capability: "meet.agent.say", role: "attendee", starts: "free", most: "free", only: true,
+    placeOf: (input) => typeof input.call === "string" ? { type: "rtc.call", id: input.call } : undefined,
+    when: "Speak prepared update on floor.",
+  });
+  const attending: AgentDelegation = {
+    id: "d-att-pipe", workspace: "acme", place: { type: "rtc.call", id: "call-1" }, role: "attendee",
+    agent: { kind: "personal", id: "agent-carol", name: "Pico", person: "carol" },
+    appointedBy: "carol", free: ["meet.agent.say"], ask: [], never: [], source: "consent", startsAt: 0, expiresAt: 10_000, revision: 1,
+  };
+  const bindings = new Map<string, string>([
+    [`acme:${appointmentBindingKey({ request: "req-att-1" })}`, attending.id],
+  ]);
+  const registry = createRegistry({ requests: createRequests({ repository: memoryRequests(), now: () => clock }), audit: memoryAudit(), now: () => clock });
+  let ran = false;
+  const zeroArgWrite: CapabilityDefinition = {
+    id: "meet.poll.vote", version: 1, module: "meet", kind: "command", effect: "write", execution: "inline", idempotent: false,
+    description: "Casts a vote with no required input fields.",
+    acts: [{ act: "edit", resource: "test.fixture" }],
+    channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] },
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: { type: "object", properties: { ok: { type: "boolean" } } },
+  };
+  registry.register([{ definition: zeroArgWrite, run: () => { ran = true; return { ok: true }; } }]);
+  registry.registerAgentPolicy({ async decide() { return { decision: "allowed", rule: { key: "write", level: "default" }, because: "" }; } });
+  const keeper: AppointmentRules = {
+    offers: (cap) => acts.act(cap).length > 0,
+    rule: (context, def, given, resumes) => delegationRuling({
+      acts,
+      delegation: async (ws, id) => ws === "acme" && id === attending.id ? attending : undefined,
+      bound: async (ws, key) => bindings.get(`${ws}:${key}`),
+      now: () => clock,
+    }, context, def, given, resumes),
+    async bind() {},
+  };
+  registry.registerAgentDelegations(keeper);
+
+  const baseAgentCtx: ExecutionContext = {
+    workspace: "acme", actor: { id: "carol", name: "Carol", kind: "person", agent: { id: "agent-carol", name: "Pico" } },
+    scopes: ["read", "write"], channel: "mcp", requestId: "r-undef",
+  };
+  // 1. Marked attending delegation with `input: undefined` MUST still be refused by the pipeline.
+  await assert.rejects(
+    () => registry.execute("meet.poll.vote", undefined, withAppointment(baseAgentCtx, attending)),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+  );
+  // 2. Unmarked context with a `resumed` request binding to an attending delegation MUST also be refused.
+  const resumedCtx = askFirst({ ...baseAgentCtx, requestId: "r-resumed" }, "resumed approval", undefined, undefined, "req-att-1");
+  assert.equal(appointmentMark(resumedCtx), undefined);
+  await assert.rejects(
+    () => registry.execute("meet.poll.vote", {}, resumedCtx),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+  );
+  await assert.rejects(
+    () => registry.execute("meet.poll.vote", undefined, resumedCtx),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+  );
+  assert.equal(ran, false, "refused write handler must never execute");
 });

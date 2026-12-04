@@ -358,6 +358,7 @@ export default {
   "meet.hosting.refusal.agent_paused": "您的智能体已暂停。请在“我的智能体”中恢复它，然后再指派。",
   "meet.hosting.refusal.another_agent": "已有其他智能体在主持此通话。",
   "meet.hosting.refusal.agent": "智能体不能指派智能体。",
+  "meet.hosting.refusal.not_in_person": "只有您本人才能执行此操作：代表您的应用不能指派、接管或停止您的智能体。",
   "meet.hosting.lobbyTitle": "让您的智能体主持",
   "meet.hosting.lobbyLine": "它将以联合主持人身份加入，并标注为 AI",
   "meet.hosting.lobbyAppoint": "指派",

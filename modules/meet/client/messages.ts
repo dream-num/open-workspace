@@ -353,6 +353,7 @@ export default {
   "meet.hosting.refusal.agent_paused": "Your agent is paused. Resume it in My agents, then appoint it.",
   "meet.hosting.refusal.another_agent": "Another agent hosts this call.",
   "meet.hosting.refusal.agent": "An agent can't appoint an agent.",
+  "meet.hosting.refusal.not_in_person": "Only you can do this, in person: an app acting for you can't appoint, take over or stop your agent.",
   "meet.hosting.lobbyTitle": "Let your agent host",
   "meet.hosting.lobbyLine": "It joins as a co-host, marked as AI",
   "meet.hosting.lobbyAppoint": "Appoint",

@@ -204,15 +204,15 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
    */
   async function memberOf(context: ExecutionContext, user: string) {
     const organizations = await memberships.of(user);
-    const here = organizations.find((entry) => entry.id === context.workspace);
+    // The member's place whatever their state: a suspended member is still the organization's, and still in their role.
+    const here = memberships.membership ? await memberships.membership(context.workspace, user)
+      : organizations.find((entry) => entry.id === context.workspace);
     // The same answer for someone of another organization, for a guest and for nobody: an administrator learns nothing
-    // of any of them. A suspended member is still the organization's: their sessions are its administrators' to end.
-    if (here ? here.role === "guest" : !(await memberships.people(context.workspace, [user])).length) {
-      throw new WorkspaceError("not_found", "There is no member with this id in your organization.");
-    }
+    // of any of them.
+    if (!here || here.role === "guest") throw new WorkspaceError("not_found", "There is no member with this id in your organization.");
     // Nobody signs out someone above them: an owner is another owner's, a deployment's administrator the deployment's.
     const deployment = context.scopes.includes("admin");
-    if (here?.role === "owner" && context.role !== "owner" && !deployment) throw new WorkspaceError("forbidden", "Only an owner sees where an owner is signed in or signs them out.");
+    if (here.role === "owner" && context.role !== "owner" && !deployment) throw new WorkspaceError("forbidden", "Only an owner sees where an owner is signed in or signs them out.");
     if (!deployment && await repository.isAdministrator(user)) throw new WorkspaceError("forbidden", "Only a deployment administrator sees where a deployment administrator is signed in or signs them out.");
     // The audit names whose sessions were read or ended: the member's account, never a session.
     noteAudit(context, { resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: user } });

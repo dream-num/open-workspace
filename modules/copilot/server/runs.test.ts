@@ -204,7 +204,7 @@ test("startup preserves a worker's live mention, reconciles a cancelled task, an
   assert.equal(replayed.answer, JSON.stringify({ text: "Minutes" }));
   assert.equal(replayed.state, "done");
   const unused = async () => assert.fail("Reading a saved result must not call a model");
-  const models = { available: async () => ({ state: "ready" as const }), generate: unused, embed: unused, translate: unused, speak: unused, transcribe: unused, streamTranscribe: unused };
+  const models = { available: async () => ({ state: "ready" as const }), generate: unused, embed: unused, translate: unused, speak: unused, draw: unused, transcribe: unused, streamTranscribe: unused };
   const commands = createRegistry({ idempotency: memoryIdempotency() });
   commands.register(copilotCapabilities({ runs: api, contexts, profiles, models, readAloud: createReadAloud({ runs: api, models, configuration }) }));
   const cancel = () => commands.execute("copilot.run.cancel", { id: mention.task }, { ...ada, idempotencyKey: "cancel-read-notes" });

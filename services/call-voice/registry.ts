@@ -252,6 +252,8 @@ export function createCallVoice(options: CallVoiceOptions) {
     const opened = started.srtp ? started.srtp.unprotect(datagram) : datagram;
     const packet = opened && readRtp(opened);
     if (!packet || packet.payloadType !== started.payloadType || (started.ssrc !== undefined && packet.ssrc !== started.ssrc) || !packet.payload.byteLength) return;
+    // No Opus packet is this long: one that is would not fit a frame of the stream.
+    if (packet.payload.byteLength > CALL_VOICE_RPC.frameBytes) return;
     const sequence = track.extender.of(packet.sequence);
     if (sequence < 0) return;
     track.extender.seen(sequence);
@@ -278,12 +280,20 @@ export function createCallVoice(options: CallVoiceOptions) {
         continue;
       }
       socket.on("error", (error) => { log(`The port of track ${track.trackId} failed: ${error.message}`); endTrack(session, track, "failed", "receive_failed", true); });
-      socket.on("message", (datagram, remote) => receive(session, track, datagram, remote.address + " " + remote.port));
+      socket.on("message", (datagram, remote) => {
+        // Whatever one packet does wrong ends its track, never the service.
+        try { receive(session, track, datagram, remote.address + " " + remote.port); } catch (error) { fail(session, track, error); }
+      });
       track.socket = socket;
       track.port = port;
       return;
     }
     throw new CallVoiceRefusal("capacity", "No port is free to receive another track.");
+  }
+
+  function fail(session: Session, track: Track, error: unknown) {
+    log(`Track ${track.trackId} failed: ${(error as Error)?.message ?? error}`);
+    endTrack(session, track, "failed", "receive_failed", true);
   }
 
   function closeSession(session: Session, reason: string) {
@@ -299,11 +309,13 @@ export function createCallVoice(options: CallVoiceOptions) {
   function tick() {
     const at = now();
     for (const session of [...sessions.values()]) {
-      for (const track of session.tracks.values()) {
+      for (const track of [...session.tracks.values()]) {
         if (!live(track)) continue;
-        for (const ordered of track.buffer.due(at)) hear(session, track, ordered);
-        // A microphone muted in the middle of a word sends nothing more: its voice ended with its last packet.
-        if (track.speaking && at - track.lastPacketAt >= hangoverMs + CALL_VOICE_RPC.jitterMs) endVoice(session, track);
+        try {
+          for (const ordered of track.buffer.due(at)) hear(session, track, ordered);
+          // A microphone muted in the middle of a word sends nothing more: its voice ended with its last packet.
+          if (track.speaking && at - track.lastPacketAt >= hangoverMs + CALL_VOICE_RPC.jitterMs) endVoice(session, track);
+        } catch (error) { fail(session, track, error); }
       }
       const stream = session.stream;
       if (stream) {

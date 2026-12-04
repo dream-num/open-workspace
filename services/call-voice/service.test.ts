@@ -432,3 +432,16 @@ test("audio is kept nowhere: without a stream it is dropped, a later holder gets
   assert.deepEqual(await workspace.call("session.close", { sessionId: "s2" }), { closed: true });
   assert.equal(typeof again.target.port, "number");
 });
+
+test("one packet never ends the service: one longer than any Opus packet is dropped, and a track that fails ends alone", async (context) => {
+  const { stream, exit, target, service, workspace } = await hearing(context);
+  // 40,000 bytes behind a first byte of an Opus packet: no frame of the stream holds it.
+  await exit.send(1, LOUD, new Uint8Array(40_000).fill(0xf8));
+  await exit.send(1, LOUD);
+  await stream.until(({ frames }) => frames.length === 1);
+  assert.equal(stream.frames[0].payload.byteLength, OPUS_SILENCE.length);
+  assert.equal(service.inspect()[0].tracks[0].state, "receiving");
+  // A second track goes on whatever the first does.
+  const second = await workspace.track("s1", "t2");
+  assert.notEqual(second.target.port, target.port);
+});

@@ -62,6 +62,7 @@ A request is signed with HMAC-SHA-256 over `open-workspace-call-voice-rpc-v1`, t
 | PCM is decoded only where it is sent | With the sender's level, silence is not decoded. 25 packets in a row that do not decode end the track as `decode_failed` |
 | One stream per session | The one opened with the highest fence. A lower fence is `stale_fence`; the same fence replaces the stream it equals; a higher one takes over, and the stream it replaces is closed with the code 1008 |
 | A stream lives by its pings | The service sends `ping` when it sent nothing for a second, and closes a stream on which nothing came for 3 seconds. What a track did while no stream was open, its voice starting or ending and its closing, is told to the next stream; the audio is not |
+| One packet never ends the service | A packet longer than a frame of the stream holds (32 KiB) is dropped before it is ordered. Whatever goes wrong with one track's packets ends that track as `receive_failed`, and nothing else |
 | A reader that does not keep up is not waited for | Past 1 MiB waiting on the stream, frames are dropped and counted in the log. Their sequence numbers show it |
 | A session nobody holds ends | After 60 seconds without a stream and without a request, with its ports |
 | It hears what it may and no more | Sessions and tracks past the capacity are answered `capacity`, at once: the workspace refuses to turn hearing on, and nothing is thinned out (AGH-304) |

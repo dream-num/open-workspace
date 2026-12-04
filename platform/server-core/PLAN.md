@@ -125,6 +125,7 @@ Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab`
 
 - [x] `keptConnections` with leases of the cluster's, rounds, backoff, a clean stop that gives every lease back; its tests with two and three holders, a stop and a lapse (`src/kept-connections.test.ts`).
 - [x] `keep` on the chat platform registry, with the session a connector holds; `OUTSIDE_SOCKET`.
+- [x] MA1: a source's own lease and round, a process's own lease at the shortest any source names, and every lapsed lease taken over whatever the share; the contract's cases on memory, SQLite and PostgreSQL (`src/kept-connections.testing.ts`).
 
 ## W16 group limits
 

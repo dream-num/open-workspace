@@ -262,6 +262,8 @@ export interface ChatRepository {
   decisions(workspace: string, conversation: string): Promise<StoredDecision[]>;
   /** Records a to-do reminder once per (todo, kind, dueKey): answers false if already sent (AGH-232). */
   putTodoReminder(entry: StoredTodoReminder): Promise<boolean>;
+  /** Looks up whether a reminder was already recorded for (todo, kind, dueKey). */
+  todoReminder(workspace: string, todo: string, kind: StoredTodoReminder["kind"], dueKey: string): Promise<StoredTodoReminder | undefined>;
   /** Finds the to-do reminder associated with a posted message id (for check-mark completion, AGH-234). */
   todoReminderByMessage(workspace: string, message: string): Promise<StoredTodoReminder | undefined>;
   /** Batch lookup of to-do reminders for a set of message ids (for rendering reminder cards). */

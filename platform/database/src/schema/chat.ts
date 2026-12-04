@@ -549,6 +549,11 @@ export const chatStatements: ChatStatements = {
       entry.workspace, entry.conversation, entry.todo, entry.kind, entry.dueKey, entry.owner, entry.message ?? null, entry.thread ?? null, entry.sentAt);
     return rows.length > 0;
   },
+  *todoReminder(workspace, todo, kind, dueKey) {
+    const [row] = yield q("SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND todo_id = ? AND kind = ? AND due_key = ?",
+      workspace, todo, kind, dueKey);
+    return row && todoReminderRow(row);
+  },
   *todoReminderByMessage(workspace, message) {
     const [row] = yield q("SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND message_id = ?", workspace, message);
     return row && todoReminderRow(row);

@@ -954,21 +954,31 @@ export function todoService(options: {
       if (existing && existing.version >= 1) return { id: existing.id, title: existing.title };
       const stamp = now();
       const bootstrapOwner = context.actor.kind === "person" ? context.actor.id : existing?.owner || "space-bootstrap";
-      await repository.atomically(async (store) => {
+      const state = await repository.atomically(async (store) => {
         const current = await store.list(context.workspace, id);
-        if (current && current.version >= 1) return;
+        if (current && current.version >= 1) return { ready: true as const, list: current };
+        const owner = current?.owner ?? bootstrapOwner;
         await store.putList({
-          id, workspace: context.workspace, owner: current?.owner ?? bootstrapOwner, title: cleanTitle,
+          id, workspace: context.workspace, owner, title: cleanTitle,
           primary: false, version: 0, createdAt: current?.createdAt ?? stamp, updatedAt: stamp,
         });
+        return { ready: false as const, owner };
       });
+      if (state.ready) return { id: state.list.id, title: state.list.title };
       if (authorization) {
         // Grant the list to the conversation while version is 0 (before the boundary seals out owner bypass).
         const grantContext: ExecutionContext = {
-          workspace: context.workspace, role: "member", actor: { id: bootstrapOwner, name: bootstrapOwner, kind: "person" },
+          workspace: context.workspace, role: "member", actor: { id: state.owner, name: state.owner, kind: "person" },
           scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
         };
-        await authorization.grant(grantContext, ref(context.workspace, LIST, id), { kind: "chat.conversation", id: conversation }, "editor");
+        try {
+          await authorization.grant(grantContext, ref(context.workspace, LIST, id), { kind: "chat.conversation", id: conversation }, "editor");
+        } catch (error) {
+          // Another concurrent caller may have finished the grant and sealed version >= 1 while we raced.
+          const latest = await repository.list(context.workspace, id);
+          if (latest && latest.version >= 1) return { id: latest.id, title: latest.title };
+          throw error;
+        }
       }
       await repository.atomically(async (store) => {
         const current = await store.list(context.workspace, id);

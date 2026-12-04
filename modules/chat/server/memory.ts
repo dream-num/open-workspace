@@ -103,6 +103,7 @@ export function memoryChat(): ChatRepository {
         t().todoReminders.set(once, copy(entry));
         return true;
       },
+      todoReminder: async (workspace, todo, kind, dueKey) => copy(t().todoReminders.get(key(workspace, todo, kind, dueKey))),
       todoReminderByMessage: async (workspace, message) => copy([...t().todoReminders.values()]
         .find((entry) => entry.workspace === workspace && entry.message === message)),
       todoRemindersByMessages: async (workspace, messages) => {

@@ -3,6 +3,7 @@ import {
   CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, chatRoute,
   type ChatMessage, type Mention, type SpaceTodoBoardItem, type SpaceTodoBoardView, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -262,6 +263,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
   }
 
   async function setPreferences(input: Record<string, unknown>, context: ExecutionContext) {
+    if (namesAgent(context)) throw new WorkspaceError("forbidden", "A member changes their task reminder preference in person.");
     const id = String(input.conversation);
     const { conversation } = await chat.within(context, id);
     if (conversation.kind !== "space" || conversation.encrypted) {
@@ -383,6 +385,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     if (!currentDueKey || currentDueKey !== dueKey) return { reminded: false as const, reason: "moved" };
     const ownerMember = await repository.member(workspace, id, item.owner.id);
     if (ownerMember?.state !== "active") return { reminded: false as const, reason: "left" };
+    if (await repository.todoReminder(workspace, item.id, kind, dueKey)) return { reminded: false as const, reason: "already" };
 
     const pref = await repository.todoPreference(workspace, id, item.owner.id);
     let sendPrivate = Boolean(pref?.remindInPrivate);
@@ -398,11 +401,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
       if (!readable) sendPrivate = true;
     }
 
-    if (sendPrivate) {
-      const inserted = await repository.putTodoReminder({
-        workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, sentAt: now(),
-      });
-      if (!inserted) return { reminded: false as const, reason: "already" };
+    const sendPrivateReminder = async () => {
       if (deps.notifications) {
         await deps.notifications.notify(context, {
           recipients: [item.owner.id], includeActor: true, app: "chat", category: "reminder",
@@ -412,11 +411,17 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
           resource: { type: CONVERSATION, id },
         });
       }
+      const inserted = await repository.putTodoReminder({
+        workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, sentAt: now(),
+      });
+      if (!inserted) return { reminded: false as const, reason: "already" };
       await events?.publish(context, "chat.todos.reminded", {
         conversation: id, todo: item.id, owner: item.owner.id, kind, private: true,
       }, { subject: id });
       return { reminded: true as const, private: true as const };
-    }
+    };
+
+    if (sendPrivate) return sendPrivateReminder();
 
     const words = phrasesFor(uiLocale);
     const ownerName = item.owner.name ?? item.owner.id;
@@ -428,21 +433,31 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     const mentions: Mention[] = start >= 0 ? [{ start, length: mentionText.length, ref: { kind: "person", id: item.owner.id, resource: { workspace, type: CONVERSATION, id } } }] : [];
     const msgId = "agent-todo-rem-" + createHash("sha256").update(`${workspace}\0${item.id}\0${kind}\0${dueKey}`).digest("hex").slice(0, 40);
 
-    // Claim the reminder slot before posting so concurrent workers never post twice.
-    const claimed = await repository.putTodoReminder({
-      workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, message: msgId, ...(thread ? { thread } : {}), sentAt: now(),
+    // Record the reminder only after posting succeeds (deterministic msgId prevents duplicate posts on races/retries).
+    let threadUnreadable = false;
+    let posted: { id: string };
+    try {
+      posted = await deps.agents.post(context, {
+        conversation: id, ...(thread ? { thread } : {}), text, mentions, id: msgId,
+      }, under, async () => {
+        if (thread) {
+          const freshSpace = await repository.conversation(workspace, id);
+          const everyoneNow = await readingOf(workspace, freshSpace ?? space);
+          const [readable] = await everyoneNow([messageRef(workspace, thread)]);
+          if (!readable) {
+            threadUnreadable = true;
+            throw new WorkspaceError("forbidden", "Someone in the space can no longer read the thread. Nothing is posted.");
+          }
+        }
+      });
+    } catch (error) {
+      if (threadUnreadable) return sendPrivateReminder();
+      throw error;
+    }
+    const recorded = await repository.putTodoReminder({
+      workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, message: posted.id, thread: thread ?? posted.id, sentAt: now(),
     });
-    if (!claimed) return { reminded: false as const, reason: "already" };
-
-    const posted = await deps.agents.post(context, {
-      conversation: id, ...(thread ? { thread } : {}), text, mentions, id: msgId,
-    }, under, async () => {
-      if (thread) {
-        const everyone = await readingOf(workspace, space);
-        const [readable] = await everyone([messageRef(workspace, thread)]);
-        if (!readable) throw new WorkspaceError("forbidden", "Someone in the space can no longer read the thread. Nothing is posted.");
-      }
-    });
+    if (!recorded) return { reminded: false as const, reason: "already" };
     await events?.publish(context, "chat.todos.reminded", {
       conversation: id, todo: item.id, owner: item.owner.id, kind, private: false, message: posted.id,
     }, { subject: id });
@@ -473,9 +488,10 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
       await repository.putTodoWeekly({ workspace, conversation: id, period, sentAt: now() });
       return { posted: false as const, count: 0 };
     }
+    if ((await repository.todoWeeklies(workspace, id, 52)).some((entry) => entry.period === period)) {
+      return { posted: false as const, count: open.length };
+    }
     const msgId = "agent-todo-weekly-" + createHash("sha256").update(`${workspace}\0${id}\0${period}`).digest("hex").slice(0, 40);
-    const claimed = await repository.putTodoWeekly({ workspace, conversation: id, period, message: msgId, sentAt: now() });
-    if (!claimed) return { posted: false as const, count: open.length };
 
     // Audience safety (AX2): include a thread link only where every current member can read that thread root.
     const everyone = await readingOf(workspace, space);
@@ -511,7 +527,21 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
         lines.push(`• ${parts.join(" ")}`);
       }
     }
-    const posted = await deps.agents.post(context, { conversation: id, text: lines.join("\n"), id: msgId }, under);
+    // Re-check linked thread readability right before posting (AGH-011), and record dedup only after post succeeds.
+    const posted = await deps.agents.post(context, { conversation: id, text: lines.join("\n"), id: msgId }, under, async () => {
+      if (!readableThreads.size) return;
+      const freshSpace = await repository.conversation(workspace, id);
+      if (!freshSpace || freshSpace.deletedAt || freshSpace.kind !== "space" || freshSpace.encrypted) {
+        throw new WorkspaceError("forbidden", "This space can no longer receive a weekly task list.");
+      }
+      const everyoneNow = await readingOf(workspace, freshSpace);
+      const verdicts = await everyoneNow([...readableThreads].map((root) => messageRef(workspace, root)));
+      if (verdicts.some((readable) => !readable)) {
+        throw new WorkspaceError("forbidden", "Someone in the space can no longer read a linked thread. Nothing is posted.");
+      }
+    });
+    const recorded = await repository.putTodoWeekly({ workspace, conversation: id, period, message: posted.id, sentAt: now() });
+    if (!recorded) return { posted: false as const, count: open.length };
     await events?.publish(context, "chat.todos.weekly.posted", {
       conversation: id, period, count: open.length, message: posted.id,
     }, { subject: id });
@@ -568,8 +598,12 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     // 1. Check for answering a reminder with "done" in the reminder's thread (AGH-234).
     const senderRole = (await chat.rolesOf(event.workspace, [stored.sender])).get(stored.sender);
     if (stored.thread && senderRole) {
-      const reminders = (await repository.todoRemindersInThread(event.workspace, conversation, stored.thread))
-        .filter((entry) => entry.owner === stored.sender);
+      const byThread = await repository.todoRemindersInThread(event.workspace, conversation, stored.thread);
+      const byRoot = await repository.todoReminderByMessage(event.workspace, stored.thread);
+      const reminders = [
+        ...byThread,
+        ...(byRoot && byRoot.conversation === conversation && !byThread.some((entry) => entry.todo === byRoot.todo && entry.kind === byRoot.kind && entry.dueKey === byRoot.dueKey) ? [byRoot] : []),
+      ].filter((entry) => entry.owner === stored.sender);
       if (reminders.length) {
         const senderCtx: ExecutionContext = {
           workspace: event.workspace, role: senderRole, actor: { id: stored.sender, name: stored.sender, kind: "person" },

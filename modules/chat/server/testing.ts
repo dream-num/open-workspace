@@ -134,6 +134,8 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.putTodoReminder(first), true);
     assert.equal(await store.putTodoReminder({ ...first, message: "m-dup" }), false);
     assert.equal(await store.putTodoReminder(second), true);
+    assert.deepEqual(await store.todoReminder("default", "t1", "before_due", "2026-12-04"), first);
+    assert.equal(await store.todoReminder("other", "t1", "before_due", "2026-12-04"), undefined);
     assert.deepEqual(await store.todoReminderByMessage("default", "m-rem-1"), first);
     assert.equal(await store.todoReminderByMessage("other", "m-rem-1"), undefined);
     assert.deepEqual(await store.todoRemindersByMessages("default", ["m-rem-1", "m-rem-2"]), [first, second]);

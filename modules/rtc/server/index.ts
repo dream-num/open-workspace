@@ -93,7 +93,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,
         delegations: () => services.find(AGENT_DELEGATIONS), carry: hearing.carry });
       // Hearing keeps the call's session while someone reads captions or an agent hears, with no agent in the call too.
-      voice.registry.need({ name: "rtc.hearing", wanted: (ws, id) => hearing.needed(repository, ws, id) });
+      voice.registry.need({ name: "rtc.hearing", wanted: (ws, id) => hearing.needed(repository, ws, id), on: (ws) => server.isOn(ws) });
       keeper?.add(voice.source);
       services.provide(CALL_AGENTS, {
         ...agents,

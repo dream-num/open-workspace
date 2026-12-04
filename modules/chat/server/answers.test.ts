@@ -125,6 +125,26 @@ test("a question its sources do not answer is handed over to the person named fo
   const other = await world.mention("who won the game?", "bob");
   await world.deliver();
   assert.equal((await world.agentReplies(other.id))[0].text, "I don't know the answer from this space's sources.");
+  // A handover and "I don't know" are no answers: they take neither Helpful nor Wrong.
+  assert.equal(handed.agentAnswer, undefined);
+  assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: handed.id, verdict: "wrong" }, as("bob")).then(() => "allowed", (error) => error.code), "invalid_input");
+});
+
+test("a resolved thread proposes a person's answer, never the agent's \"I don't know\" (AGH-214)", async () => {
+  const world = await space({ answers: knowledge({}).port });
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  const unanswered = await world.mention("who approves travel?", "grace");
+  await world.deliver();
+  assert.equal((await world.agentReplies(unanswered.id))[0].text, "I don't know the answer from this space's sources.");
+  await world.call("chat.thread.resolve", { conversation: world.sales.id, thread: unanswered.id }, as("grace"));
+  assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries, []);
+  // Where a person answered after the agent, theirs is proposed.
+  const asked = await world.mention("who approves expenses?", "grace");
+  await world.deliver();
+  await world.call("chat.message.send", { conversation: world.sales.id, thread: asked.id, text: "Your manager approves expenses." }, as("bob"));
+  await world.call("chat.thread.resolve", { conversation: world.sales.id, thread: asked.id }, as("grace"));
+  const [proposed] = (await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries;
+  assert.equal(proposed.answer, "Your manager approves expenses.");
 });
 
 test("a resolved thread is proposed as a frequent question, accepted, then cited; a wrong answer is disputed until corrected (HAT-78)", async () => {
@@ -159,11 +179,27 @@ test("a resolved thread is proposed as a frequent question, accepted, then cited
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("bob")).then(() => "allowed", (error) => error.code), "forbidden");
   await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "corrected" }, as("ada"));
   assert.deepEqual((await world.agentReplies(later.id, "grace"))[0].agentAnswer, {});
+  // The managers are told once per dispute, however many say it is wrong; marked wrong again after the correction, again.
+  const disputes = () => world.answerNotices.filter((notice) => notice.title.id === "chat.agentDisputed.title").length;
+  assert.equal(disputes(), 1);
+  await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "wrong" }, as("grace"));
+  await world.call("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "wrong" }, as("mei"));
+  assert.equal(disputes(), 2);
+  // Someone added without the history, a manager among them, is not shown an entry from before it: its text is that history.
+  await world.call("chat.member.add", { conversation: world.sales.id, people: ["lee"], history: { mode: "none" } }, as("ada"));
+  await world.call("chat.member.update", { conversation: world.sales.id, user: "lee", role: "manager" }, as("ada"));
+  assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("lee"))).entries, []);
   // A member's own message takes no feedback; the entry goes with its thread.
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: root.id, verdict: "wrong" }, as("bob")).then(() => "allowed", (error) => error.code), "invalid_input");
   await world.call("chat.message.remove", { conversation: world.sales.id, message: root.id }, as("grace"));
   await world.deliver();
   assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries, []);
+  assert.equal(await world.repository.resolution("acme", root.id), undefined, "the resolution goes with its thread");
+  // What was said of an answer goes with the answer; the repository contract proves a deleted conversation takes all.
+  assert.equal((await world.repository.feedback("acme", [cited.id])).length > 0, true);
+  await world.call("chat.message.remove", { conversation: world.sales.id, message: cited.id }, as("ada"));
+  await world.deliver();
+  assert.deepEqual(await world.repository.feedback("acme", [cited.id]), []);
 });
 
 test("no run but the appointed agent's gives a public answer (AGH-001, AGH-013)", async () => {
@@ -225,4 +261,75 @@ test("managed mode answers an unanswered question after the wait, within its lim
   await world.call("chat.message.send", { conversation: world.sales.id, text: "Anyone?" }, as("bob"));
   await world.deliver();
   assert.equal(world.waiting.length, 0);
+});
+
+test("tasks due at once cannot pass managed mode's limits: each counts and reserves its place in one step (AGH-032, HAT-18)", async () => {
+  let clock = 20_000_000;
+  const facts = knowledge({ "f-refund": { words: ["refund"], answer: "Refunds are accepted within 30 days." } });
+  const world = await space({ answers: facts.port, now: () => clock });
+  world.drive.add("f-refund", "ada", "Refund policy", ["grace", "bob", "mei"]);
+  await world.call("chat.message.send", { conversation: world.sales.id, text: "Our policy", files: ["f-refund"] }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.sales.id, mode: "managed" }, as("ada"));
+  const asked: ChatMessage[] = [];
+  for (let index = 0; index < 20; index++) asked.push(await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: `Refund question ${index}?` }, as(index % 2 ? "grace" : "mei")));
+  await world.deliver();
+  clock += 121_000;
+  const results = await world.due(clock, true);
+  assert.equal(results.filter((result) => result.woken).length, 6);
+  let answered = 0;
+  for (const message of asked) answered += (await world.agentReplies(message.id)).length;
+  assert.equal(answered, 6);
+  assert.equal((await world.repository.unprompted("acme", world.sales.id, 0)).length, 6);
+});
+
+test("in managed mode a question inside a thread where people talk to each other is left to them (AGH-212)", async () => {
+  let clock = 30_000_000;
+  const world = await space({ answers: knowledge({}).port, now: () => clock });
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.sales.id, mode: "managed" }, as("ada"));
+  // Someone else's thread: a question asked in it is for its people.
+  const theirs = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Lunch plans for Friday" }, as("grace"));
+  const inTheirs = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: theirs.id, text: "Who is booking the table?" }, as("bob"));
+  // One's own thread where someone else already wrote, even before the question.
+  const own = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Quarterly numbers" }, as("mei"));
+  await world.call("chat.message.send", { conversation: world.sales.id, thread: own.id, text: "Looking good" }, as("grace"));
+  const inOwn = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: own.id, text: "When is the review due?" }, as("mei"));
+  // One's own thread nobody else wrote in: the agent may answer.
+  const alone = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Notes on refunds" }, as("bob"));
+  const inAlone = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: alone.id, text: "What is the refund window?" }, as("bob"));
+  await world.deliver();
+  const decided = await Promise.all([inTheirs, inOwn, inAlone].map((message) => world.managed!.decide("acme", world.sales.id, message.id)));
+  assert.deepEqual(decided, ["answered", "answered", undefined]);
+});
+
+test("a question is a message that ends with a question mark or starts with a question word (AGH-306)", () => {
+  assert.equal(asksSomething("Is the office open on Friday"), true);
+  assert.equal(asksSomething("Can someone review this?"), true);
+  assert.equal(asksSomething("退款需要多久？"), true);
+  assert.equal(asksSomething("See https://example.com/?ref=chat for the details"), false);
+  assert.equal(asksSomething("The answer to \"why?\" is in the doc."), false);
+});
+
+test("one answer reads who is in the space once and weighs at most 40 sources, without the audience service too (AGH-010)", async () => {
+  const many: Record<string, { words: string[]; answer: string }> = {};
+  for (let index = 0; index < 45; index++) many[`f-${index}`] = { words: ["refund"], answer: `Refund rule ${index}.` };
+  const world = await space({ answers: knowledge(many).port });
+  for (const id of Object.keys(many)) world.drive.add(id, "ada", id, ["grace", "bob", "mei"]);
+  for (let index = 0; index < 45; index += 15) await world.call("chat.message.send", { conversation: world.sales.id, text: "Policies", files: Object.keys(many).slice(index, index + 15) }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  const members = world.repository.members.bind(world.repository);
+  const allowed = world.drive.documents.allowed.bind(world.drive.documents);
+  let memberReads = 0;
+  const weighed = new Set<string>();
+  world.repository.members = (async (...input: Parameters<typeof members>) => { memberReads++; return members(...input); }) as typeof members;
+  world.drive.documents.allowed = (async (...input: Parameters<typeof allowed>) => { weighed.add(input[1]); return allowed(...input); }) as typeof allowed;
+  const asked = await world.mention("what is the refund rule?", "grace");
+  memberReads = 0;
+  weighed.clear();
+  await world.deliver();
+  const [reply] = await world.agentReplies(asked.id);
+  assert.match(reply.text, /^Refund rule \d+\.$/);
+  assert.ok(memberReads <= 2, `the space's members were read ${memberReads} times`);
+  assert.ok(weighed.size <= 40, `${weighed.size} files were weighed`);
 });

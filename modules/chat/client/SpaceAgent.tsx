@@ -56,8 +56,8 @@ export function SpaceAgentMember({ agent, onOpen }: { agent: ConversationAgent; 
 }
 
 type Source = { type: string; id: string; name?: string; restricted?: true; unreadableBy?: number };
-/** A Drive file named as a source, by its resource type. */
-const FILE_SOURCE = spaceSourceTypes[1];
+/** A Drive folder or file named as a source, by its resource type. */
+const sourceType = (file: WorkspaceFile) => file.kind === "folder" ? spaceSourceTypes[0] : spaceSourceTypes[1];
 
 /**
  * "Agent for this space": about the agent for everyone, and for a manager who may, appointing it, its mode, duties,
@@ -78,6 +78,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [stopping, setStopping] = useState(false);
   const [contacts, setContacts] = useState<SpaceAgentContact[]>([]);
   const [faqs, setFaqs] = useState<FaqEntry[]>([]);
+  // The frequent question a manager is editing, with its words as they type them (AGH-214).
+  const [editing, setEditing] = useState<{ id: string; question: string; answer: string }>();
   const [busy, setBusy] = useState(false);
   // The switch shows what was asked at once, and goes back if the server refuses it.
   const [mode, setMode] = useState<SpaceAgentView["mode"]>();
@@ -123,8 +125,20 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   </section>;
   const faqList = <section className="ch-agent-faq" aria-label={t("chat.faq.title")}>
     <h3>{t("chat.faq.title")}</h3>
-    {faqs.length ? <ul>{faqs.map((entry) => <li key={entry.id} data-state={entry.state}>
+    {faqs.length ? <ul>{faqs.map((entry) => editing?.id === entry.id ? <li key={entry.id} data-state={entry.state} className="ch-agent-faq-edit">
+      <label className="ch-label">{t("chat.faq.question")}<input value={editing.question} maxLength={1000} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, question: event.target.value })}/></label>
+      <label className="ch-label">{t("chat.faq.answer")}<textarea value={editing.answer} maxLength={4000} rows={3} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, answer: event.target.value })}/></label>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(undefined)}>{t("chat.faq.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy || !editing.question.trim() || !editing.answer.trim()}
+          onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "edit", { question: editing.question.trim(), answer: editing.answer.trim() })).then((done) => { if (done) setEditing(undefined); })}>{t("chat.faq.save")}</button>
+      </div>
+    </li> : <li key={entry.id} data-state={entry.state}>
       <span><strong>{entry.question}</strong><small>{entry.answer}</small>{entry.state === "proposed" && <small className="ch-chip">{t("chat.faq.proposed")}</small>}</span>
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => setEditing({ id: entry.id, question: entry.question, answer: entry.answer })}>{t("chat.faq.edit")}</button>}
       {manages && entry.state === "proposed" && <button type="button" className="text-button" disabled={busy}
         onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "accept"))}>{t("chat.faq.accept")}</button>}
       {manages && <button type="button" className="text-button" disabled={busy}
@@ -210,8 +224,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {!agent && read && <button type="button" className="text-button" disabled={!manages || busy || choice === undefined} title={manages ? undefined : t(`chat.why.${(may as { why: string }).why}`)}
         onClick={() => void act(() => chatApi.appointAgent(conversation.id, { ...settings, ...(choice ? { agent: choice } : {}) }), true)}>{t("chat.spaceAgent.appoint")}</button>}
     </div>
-    {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
-      setSources([...sources, ...files.filter((file) => !sources.some((source) => source.id === file.id)).map((file) => ({ type: FILE_SOURCE, id: file.id, name: file.name }))]);
+    {picking && <DrivePicker catalog={catalog} folders onClose={() => setPicking(false)} onPick={(files) => {
+      setSources([...sources, ...files.filter((file) => !sources.some((source) => source.id === file.id)).map((file) => ({ type: sourceType(file), id: file.id, name: file.name }))]);
       setPicking(false);
     }}/>}
     {stopping && agent && <ConfirmDialog title={t("chat.spaceAgent.stopTitle", { name: agent.agent.name })} text={t("chat.spaceAgent.stopText")} action={t("chat.spaceAgent.stop")}

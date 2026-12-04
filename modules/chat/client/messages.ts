@@ -551,4 +551,9 @@ export default {
   "chat.faq.proposed": "Proposed",
   "chat.faq.accept": "Accept",
   "chat.faq.remove": "Remove",
+  "chat.faq.edit": "Edit",
+  "chat.faq.save": "Save",
+  "chat.faq.cancel": "Cancel",
+  "chat.faq.question": "Question",
+  "chat.faq.answer": "Answer",
 } satisfies Record<string, string>;

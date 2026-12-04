@@ -11,6 +11,8 @@ import type { MatrixSettings } from "./providers/matrix.ts";
 
 /** The models module's setting for the longest voice message (modules/models/server/voice-settings.ts). */
 const VOICE_MESSAGE_SECONDS_KEY = "models.voice.messageMaxSeconds";
+/** Identity's setting for grants without an end, which a space's appointment follows (AGP-032). */
+const GRANT_UNTIL_REVOKED_KEY = "identity.grantUntilRevoked";
 const organization = ["organization"] as const;
 const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
   ({ version: 1, scopes: [...organization], effect: "live", ...definition });
@@ -76,8 +78,6 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether a space's managers may appoint an agent to it: their own Workspace Agent, or the organization's where its administrators gave it the space (AGH-200). Turned off, nothing can be appointed; an agent already appointed is stopped by its managers or an administrator." }),
   setting({ key: "chat.agents.managedMode", type: "boolean", default: true, narrows: true, label: "Managed mode for space agents",
     description: "Whether a space's managers may turn managed mode on, in which the space's agent also answers and does its duties without being mentioned (AGH-202). Off: an agent acts only when a member mentions it." }),
-  setting({ key: "chat.agents.untilRevoked", type: "boolean", default: false, label: "Appointments until revoked",
-    description: "Whether a space's agent may be appointed until someone stops it. Off, an appointment lasts 90 days at most and its appointer renews it (AGH-003, AGP-032)." }),
   setting({ key: "chat.agents.waitSeconds", type: "integer", default: 120, minimum: 0, label: "Wait before a space agent answers by itself",
     description: "How long a space's agent in managed mode leaves people to answer a question before it answers, in seconds (AGH-212). Reasoned: Google publishes no figure." }),
   setting({ key: "chat.agents.perHour", type: "integer", default: 6, minimum: 0, narrows: true, label: "Unprompted messages of a space agent in an hour",
@@ -154,11 +154,15 @@ export function chatSettingsOf(reader: SettingsReader) {
       return { directDays: await value<number>(workspace, "chat.retention.directDays"), spaceDays: await value<number>(workspace, "chat.retention.spaceDays") };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
-    /** What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6). */
+    /**
+     * What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6).
+     * How long an appointment may last is the organization's rule for grants, Identity's settings, read by their names
+     * as the keeper of appointments reads them (AGH-003, AGP-032; the lead, 2026-12-04): Chat keeps no rule of its own.
+     */
     async agents(workspace: string) {
       return {
         allowed: await value<boolean>(workspace, "chat.agents.allowed"), managedMode: await value<boolean>(workspace, "chat.agents.managedMode"),
-        untilRevoked: await value<boolean>(workspace, "chat.agents.untilRevoked"),
+        untilRevoked: (await reader.value<boolean>(GRANT_UNTIL_REVOKED_KEY, { organization: workspace }).catch(() => undefined)) ?? false,
         waitSeconds: await value<number>(workspace, "chat.agents.waitSeconds"), perHour: await value<number>(workspace, "chat.agents.perHour"),
         perDay: await value<number>(workspace, "chat.agents.perDay"), perThread: await value<number>(workspace, "chat.agents.perThread"),
       };

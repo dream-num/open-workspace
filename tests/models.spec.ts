@@ -83,7 +83,7 @@ async function connect(page: Page) {
   await expect(row).toContainText("Not tested");
   await expect(row).toContainText("Set");
   await page.getByRole("button", { name: "Test Stand-in" }).click();
-  await expect(row).toContainText("Working · 5 models");
+  await expect(row).toContainText("Working · 6 models");
   return row;
 }
 

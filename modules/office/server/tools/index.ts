@@ -2,7 +2,7 @@ import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permiss
 import { minutesDocumentTool } from "./minutes-document.ts";
 import { randomUUID } from "node:crypto";
 import { summarySource, writeSummary } from "./doc-summary.ts";
-import type { IDocumentData } from "@univerjs/core";
+import { ImageSourceType, type IDocumentData } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
@@ -22,15 +22,17 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "../generate/doc-draft.ts";
+import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
 import { generationFeatures, generationSettings, generationTools, generationUses } from "../generate/tools.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
 import { COLLABORATION } from "../collaboration.ts";
+import { EMBEDDED_FILES } from "../embedded-files.ts";
 import { baseTools } from "./base.tools.ts";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
-import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
@@ -106,11 +108,12 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: generationSettings, models: generationUses, aiFeatures: generationFeatures, events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: generationSettings, models: generationUses, aiFeatures: generationFeatures, events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
     const main = services.find(COLLABORATION);
+    const embedded = services.find(EMBEDDED_FILES);
     const license = config.browserLicense;
     const events = services.find(EVENTS);
     // "Agent changes need review" (AP5): the setting, the worktrees, and where a held change goes. Every tool below
@@ -332,9 +335,91 @@ export const office: ServerModule = {
         const file = await fileOf(context, given, "doc", "smartdoc");
         return kit.change(context, "office.doc.place", file, nativeDocs, (api, doc) => placeDocBlocks(api, doc, checked, mode, beforeParagraph), expectedRevision);
       }),
+      capability<{ id: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; width?: number; height?: number; beforeParagraph?: string }>({
+        ...command, id: "office.doc.image.place", idempotent: false,
+        acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+        description: "Inserts a reviewed PNG, JPEG or WebP image into a doc or smart doc as an inline drawing at expectedRevision, before beforeParagraph or at the end of the body. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the document moved on from expectedRevision or is protected. office.doc.illustrate draws such an image.",
+        input: {
+          type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
+          properties: {
+            id,
+            expectedRevision: { type: "integer", minimum: 0, description: "The exact saved revision of the document the person saw." },
+            data: { type: "string", minLength: 1, description: "Base64-encoded PNG, JPEG or WebP image bytes." },
+            mediaType: { type: "string", enum: [...allowedImageTypes], description: "Image media type matching the bytes." },
+            alt: { type: "string", maxLength: MAX_IMAGE_ALT, description: "Optional sanitized alt text / image description." },
+            width: { type: "number", minimum: 24, maximum: 600, description: "Optional display width in pixels." },
+            height: { type: "number", minimum: 24, maximum: 600, description: "Optional display height in pixels." },
+            beforeParagraph: { type: "string", minLength: 1, description: "Optional native paragraph ID to insert before. Omit to insert at the end." },
+          },
+        },
+        output: {
+          type: "object", required: ["drawingId", "width", "height", "alt", "sourceType"],
+          properties: {
+            drawingId: { type: "string", description: "Native Univer drawing ID of the inserted image." },
+            width: { type: "integer", description: "Display width in pixels." },
+            height: { type: "integer", description: "Display height in pixels." },
+            alt: { type: "string", description: "Sanitized alt text stored on the drawing." },
+            sourceType: { type: "string", description: "Univer image source type (UUID or BASE64)." },
+            fileId: { type: "string", description: "Permanent Univer embedded file ID when stored on the server." },
+          },
+        },
+      }, async ({ id: given, expectedRevision, data, mediaType, alt, width, height, beforeParagraph }, context) => {
+        const valid = decodeImageInput(data, mediaType);
+        const cleanAlt = sanitizeAlt(alt, "Document image");
+        const file = await fileOf(context, given, "doc", "smartdoc");
+        const storedFileIds: string[] = [];
+        let committedFileId: string | undefined;
+        try {
+          const outcome = await kit.change(context, "office.doc.image.place", file, nativeDocs, async (api, doc) => {
+            if (beforeParagraph !== undefined) {
+              const paragraphs = doc.getBody().paragraphs ?? [];
+              if (!paragraphs.some((p) => p.paragraphId === beforeParagraph)) {
+                throw new WorkspaceError("precondition_failed", "The paragraph selected for insertion no longer exists.");
+              }
+            }
+            let source: string;
+            let sourceType: ImageSourceType;
+            let currentFileId: string | undefined;
+            if (embedded) {
+              const saved = await embedded.save({
+                unitId: file.id,
+                userId: context.actor.id,
+                name: safeImageFilename(cleanAlt, valid.mediaType, "doc-image"),
+                contentType: valid.mediaType,
+                bytes: valid.bytes,
+              });
+              storedFileIds.push(saved.fileId);
+              currentFileId = saved.fileId;
+              source = saved.fileId;
+              sourceType = ImageSourceType.UUID;
+            } else {
+              source = `data:${valid.mediaType};base64,${Buffer.from(valid.bytes).toString("base64")}`;
+              sourceType = ImageSourceType.BASE64;
+            }
+            const placed = await placeDocImage(api, doc, {
+              source,
+              sourceType,
+              intrinsic: { width: valid.width, height: valid.height },
+              alt: cleanAlt,
+              ...(width !== undefined ? { width } : {}),
+              ...(height !== undefined ? { height } : {}),
+              ...(beforeParagraph !== undefined ? { beforeParagraph } : {}),
+            });
+            committedFileId = currentFileId;
+            return { ...placed, ...(currentFileId ? { fileId: currentFileId } : {}) };
+          }, expectedRevision);
+          for (const stale of storedFileIds) {
+            if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+          }
+          return outcome;
+        } catch (error) {
+          for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
+          throw error;
+        }
+      }),
     ];
 
-    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     // What a model writes (BP19), where the models module runs: not queued with the tools above, since a call of a

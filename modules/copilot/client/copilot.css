@@ -150,7 +150,7 @@
 .cp-plan-title { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .cp-plan-field { display: flex; flex-direction: column; gap: 4px; }
 .cp-plan-field > span { font: var(--ow-font-weight-medium) 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.cp-plan input[type="text"], .cp-plan textarea { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); color: inherit; font: inherit; resize: vertical; }
+.cp-plan input[type="text"], .cp-plan select, .cp-plan textarea { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); color: inherit; font: inherit; resize: vertical; }
 .cp-plan-steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0 0 0 20px; }
 .cp-plan-steps > li { display: flex; flex-direction: column; gap: 4px; }
 .cp-plan-steps > li::marker { color: var(--ow-color-on-surface-variant); }
@@ -180,6 +180,8 @@
 .cp-narration-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .cp-narration-badge { padding: 2px 8px; border-radius: 6px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .cp-narration-script { margin: 0; white-space: pre-wrap; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-image-preview { padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); }
+.cp-image-preview img { display: block; max-width: 100%; height: auto; margin: 0 auto 8px; border-radius: 6px; }
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .cp-doc-sources > div { max-height: 160px; overflow: auto; }

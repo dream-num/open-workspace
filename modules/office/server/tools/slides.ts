@@ -1,10 +1,11 @@
 import { slideElementText } from "../slide-text.ts";
-import { generateRandomId, LocaleType } from "@univerjs/core";
+import { generateRandomId, ImageSourceType, LocaleType } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import {
   CreateSlideByLayoutCommand, getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum,
-  type ISlideData, type ISlidePage, type ISlidePageElement, type ISlidePlaceholderElement,
+  type ISlideData, type ISlideImageElement, type ISlidePage, type ISlidePageElement, type ISlidePlaceholderElement,
 } from "@univerjs-pro/slides";
+import { fitSlideImageBox, type Box } from "../generate/illustration.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -265,6 +266,67 @@ export function changeSlide(presentation: Presentation, change: SlideChange, giv
     default: throw new SlideError(`${String(change)} is not a change. The changes are ${slideChanges.join(", ")}.`);
   }
   return readPresentation(presentation);
+}
+
+export interface SlideImagePlacement {
+  slideId?: string;
+  source: string;
+  sourceType: ImageSourceType;
+  intrinsic: { width: number; height: number };
+  alt: string;
+  box?: Partial<Box>;
+}
+
+/**
+ * Inserts one image element onto a slide (BP19; GEN-009, GEN-011), positioned cleanly inside the slide canvas without
+ * overflowing. Uses a single native `slide.insertElement` mutation so collaboration and version history treat it as
+ * one atomic change.
+ */
+export function placeSlideImage(presentation: Presentation, input: SlideImagePlacement) {
+  const slides = presentation.getSlides();
+  if (!slides.length) throw new SlideError("This presentation has no slides.");
+  const index = input.slideId !== undefined
+    ? slides.findIndex((slide) => slide.getId() === input.slideId)
+    : 0;
+  if (index < 0) throw new SlideError("The selected slide is no longer available.");
+  const slide = slides[index];
+  const data = slide.getData();
+  const occupied: Box[] = (data.elementOrder ?? [])
+    .map((id) => data.elements[id])
+    .filter((element): element is ISlidePageElement => Boolean(element && element.visible !== false && element.transform))
+    .map((element) => ({
+      left: element.transform!.left ?? 0,
+      top: element.transform!.top ?? 0,
+      width: element.transform!.width ?? 0,
+      height: element.transform!.height ?? 0,
+    }));
+  const page = presentation.getPageSize();
+  const box = fitSlideImageBox(page, input.intrinsic, input.box, occupied);
+  const built = slide.newImage()
+    .setSource(input.source, input.sourceType)
+    .setAbsolutePosition(box.left, box.top)
+    .setSize(box.width, box.height)
+    .build();
+  const element: ISlideImageElement = {
+    ...built.element,
+    name: input.alt,
+    description: input.alt,
+  };
+  const inserted = slide.insertElement(element);
+  if (!inserted) throw new SlideError("The illustration could not be inserted into this slide.");
+  return {
+    slide: slideView(presentation, slide, index + 1),
+    element: {
+      id: inserted.getId(),
+      type: "image" as const,
+      left: box.left,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+      alt: input.alt,
+      sourceType: input.sourceType,
+    },
+  };
 }
 
 /** The few lines a file list shows of a presentation: the text of its first slide. */

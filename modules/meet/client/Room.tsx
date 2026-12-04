@@ -23,7 +23,7 @@ import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
 import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
-import { AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AgentHostActBanner, AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, PendingHostConfirmations, useHostingAgent } from "./AgentTile";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
 import { SourcesPanel } from "./SourcesPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
@@ -123,7 +123,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       } else setProblem(errorText(error));
     }
   }, [call, ended, joined?.admission.outcome, enter]);
-  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.listening.*", "meet.agent.*", "meet.presentation.*"], refresh, refresh);
+  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.listening.*", "meet.agent.*", "meet.presentation.*", "workspace.request.*"], refresh, refresh);
   useEffect(() => {
     if (!call || ended) return;
     void refresh();
@@ -334,6 +334,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <AgentPill agent={hosting.agent}/>
     </div>
     <RecordingPill status={recording.status}/>
+    <PendingHostConfirmations agent={hosting.agent} refresh={refreshAll}/>
+    <AgentHostActBanner activity={hosting.agent?.activity} me={account?.principal?.user.id}/>
     {listeningChange && <p className="mc-banner mc-listening-change" role="status">{listeningChange}</p>}
     {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
     {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}

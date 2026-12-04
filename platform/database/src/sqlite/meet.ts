@@ -1,6 +1,6 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
-  agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  agendaColumns, agendaRow, agendaUpdate, agendaValues, agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
   breakoutColumns, breakoutRow, breakoutUpdate, breakoutValues,
   callAnswerColumns, callAnswerRow, callAnswerValues,
   callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
@@ -8,7 +8,7 @@ import {
   meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
   pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
   questionColumns, questionRow, questionUpdate, questionValues,
-  type AgendaRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
+  type AgendaRow, type AgentActRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
   type CallOpenQuestionRow, type MeetingRow, type MessageRow, type PollRow, type PollVoteRow, type QuestionRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -68,6 +68,8 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
 
   const interactionSettings = sql("SELECT * FROM meet_call_interactions WHERE workspace_id = ? AND call_id = ?");
   const putInteractionSettings = sql(`INSERT INTO meet_call_interactions (${callInteractionSettingsColumns}) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${callInteractionSettingsUpdate}`);
+  const putAct = sql(`INSERT INTO meet_agent_acts (${agentActColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
+  const acts = sql("SELECT * FROM (SELECT * FROM meet_agent_acts WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
@@ -80,6 +82,8 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
       return row && agendaRow(row);
     },
     putAgenda: (scopeKey, entry) => void putAgenda.run(...agendaValues(scopeKey, entry)),
+    putAgentAct: (entry) => void putAct.run(...agentActValues(entry)),
+    agentActs: (workspace, call, limit) => (acts.all(workspace, call, limit) as AgentActRow[]).map(agentActRow),
     meeting: (workspace, id) => { const row = meeting.get(workspace, id) as MeetingRow | undefined; return row && meetingRow(row); },
     meetingByCode: (code) => { const row = byCode.get(code) as MeetingRow | undefined; return row && meetingRow(row); },
     insertMeeting: entry => reserve.run(...meetingValues(entry)).changes > 0,

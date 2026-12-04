@@ -244,8 +244,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const two = await ws.eventually(() => ws.http<Appointment>("meet.agent.get", { call: second }, "ada"), (answer) => answer.delegation !== undefined, "the second occurrence's appointment");
     assert.notEqual(two.delegation!.id, one.delegation!.id);
     assert.deepEqual(two.delegation!.place, { type: "rtc.call", id: second });
-    // The host takes the series back: the agent leaves this call, and no later occurrence gets one.
+    // Stopping by call stops only this occurrence; the recurring series still waits until stopped by meeting.
     await ws.http("meet.agent.stop", { call: second }, "ada");
+    const stillWaiting = await ws.http<Appointment>("meet.agent.get", { meeting: weekly.id }, "ada");
+    assert.deepEqual({ waiting: stillWaiting.waiting, delegation: stillWaiting.delegation }, { waiting: true, delegation: undefined });
+    await ws.http("meet.agent.stop", { meeting: weekly.id }, "ada");
     const quiet = await ws.http<Appointment>("meet.agent.get", { meeting: weekly.id }, "ada");
     assert.deepEqual({ waiting: quiet.waiting, delegation: quiet.delegation }, { waiting: false, delegation: undefined });
     // A waiting appointment is taken back by naming the meeting.

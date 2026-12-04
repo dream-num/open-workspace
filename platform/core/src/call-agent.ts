@@ -52,8 +52,11 @@ export const CALL_ROLE_ACTS = {
     { capability: "rtc.participant.admit", starts: "ask", most: "free", guarded: "The host's admission rule names the person; anyone else stays waiting and the host is told (AGH-172)." },
     { capability: "rtc.participant.remove", starts: "ask", most: "free" },
     { capability: "rtc.call.end", starts: "ask", most: "free" },
+    { capability: "rtc.call.update", starts: "ask", most: "free" },
     { capability: "recording.recording.start", starts: "ask", most: "free" },
     { capability: "recording.recording.stop", starts: "ask", most: "free", guarded: "This appointment started the recording; one a person started asks (AGH-171)." },
+    { capability: "meet.attendance.set", starts: "free", most: "free" },
+    { capability: "meet.attendance.get", starts: "free", most: "free" },
     { capability: "meet.meeting.update", starts: "never", most: "never" },
     { capability: "meet.agent.appoint", starts: "never", most: "never" },
     { capability: "meet.agent.update", starts: "never", most: "never" },
@@ -203,6 +206,99 @@ export const agentBlocks = ["no_media", "no_voice_service", "no_recognition", "n
 export type AgentBlock = (typeof agentBlocks)[number];
 
 /*
+ * Host controls by the agent (MA8; requirements-agent-host, AGH-170 to AGH-176): admission rule, agent-attributed
+ * host-act notices, and in-call pending confirmations.
+ */
+
+/** Whom the hosting agent admits from the waiting room without asking (AGH-172). Anyone else stays waiting and the host is asked. */
+export interface CallAgentAdmitRule {
+  /** Admit people invited to the meeting (host, co-hosts, invitees). Default true. */
+  invited?: boolean;
+  /** Admit active non-guest members of the organization. Default true. */
+  organization?: boolean;
+  /** User IDs or display names of named guests the agent may admit without asking. */
+  namedGuests?: string[];
+}
+
+export const callAgentAdmitRuleSchema = {
+  type: "object", additionalProperties: false,
+  description: "Whom the hosting agent admits from the waiting room without asking (AGH-172). Nobody is ever turned away by the agent.",
+  properties: {
+    invited: { type: "boolean", description: "Admit people invited to the meeting. Default true." },
+    organization: { type: "boolean", description: "Admit members of the organization. Default true." },
+    namedGuests: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 200 }, description: "User ids or display names of named guests the agent may admit without asking." },
+  },
+} as const satisfies JsonSchema;
+
+export const hostActKinds = ["mute", "restrict", "admit", "remove", "end", "lock", "unlock", "lower_hand", "recording_start", "recording_stop", "attendance", "waiting"] as const;
+export type HostActKind = (typeof hostActKinds)[number];
+
+/** One host act performed by an appointed agent, naming both the agent and the host it acts for (AGH-176). */
+export interface CallHostActNotice {
+  id: string;
+  call: string;
+  action: HostActKind;
+  capability: string;
+  delegation: string;
+  agent: { id: string; name: string; of: string; ofName: string };
+  target?: { participant?: string; user?: string; name?: string };
+  reason?: string;
+  /** Private notice delivered only to the concerned person (e.g. a muted participant) and hosts (AGH-173). */
+  private?: boolean;
+  recipient?: string;
+  at: number;
+}
+
+/** A pending AP3 confirmation request asked by the hosting agent in the call (AGH-171). */
+export interface CallPendingConfirmation {
+  id: string;
+  capability: string;
+  title: string;
+  message: string;
+  input?: Record<string, unknown>;
+  createdAt: number;
+  expiresAt?: number;
+}
+
+export const callHostActNoticeSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "call", "action", "capability", "delegation", "agent", "at"],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 64 },
+    call: { type: "string", minLength: 1, maxLength: 64 },
+    action: { enum: [...hostActKinds] },
+    capability: { type: "string", minLength: 1, maxLength: 120 },
+    delegation: { type: "string", minLength: 1, maxLength: 200 },
+    agent: {
+      type: "object", additionalProperties: false, required: ["id", "name", "of", "ofName"],
+      properties: { id: { type: "string" }, name: { type: "string" }, of: { type: "string" }, ofName: { type: "string" } },
+    },
+    target: {
+      type: "object", additionalProperties: false,
+      properties: { participant: { type: "string" }, user: { type: "string" }, name: { type: "string" } },
+    },
+    reason: { type: "string", maxLength: 400 },
+    private: { type: "boolean" },
+    recipient: { type: "string" },
+    at: { type: "integer", minimum: 0 },
+  },
+} as const satisfies JsonSchema;
+
+export const callPendingConfirmationSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "capability", "title", "message", "createdAt"],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 200 },
+    capability: { type: "string", minLength: 1, maxLength: 120 },
+    title: { type: "string" },
+    message: { type: "string" },
+    input: { type: "object" },
+    createdAt: { type: "integer", minimum: 0 },
+    expiresAt: { type: "integer", minimum: 0 },
+  },
+} as const satisfies JsonSchema;
+
+/*
  * Live messages: what the server tells every endpoint admitted to a call about listening, captions and the agent's
  * state, on the signaling connection, beside the `changes` of call-signaling.ts. They are hints, delivered at most
  * once and in order per connection; a client that reconnects reads the call again. They carry states and captions,
@@ -288,7 +384,8 @@ export type CallLiveMessage =
   /** Ephemeral emoji reaction shown briefly to everyone in the call; stays off the business bus (AGH-046, AGH-163). */
   | { type: "reaction"; reaction: CallReaction }
   /** Whether the host allows emoji reactions in the call (AGH-163). */
-  | { type: "reactions.state"; enabled: boolean };
+  | { type: "reactions.state"; enabled: boolean }
+  | { type: "host.act"; act: CallHostActNotice };
 
 /** Server to client: live messages of one call, in order. A client ignores a `type` it does not know. */
 export interface SignalingLive { version: number; event: "live"; callId: string; messages: CallLiveMessage[] }
@@ -386,6 +483,10 @@ export const callLiveMessageSchema = {
     },
     { type: "object", required: ["type", "reaction"], additionalProperties: false, properties: { type: { const: "reaction" }, reaction: callReactionSchema } },
     { type: "object", required: ["type", "enabled"], additionalProperties: false, properties: { type: { const: "reactions.state" }, enabled: { type: "boolean" } } },
+    {
+      type: "object", required: ["type", "act"], additionalProperties: false,
+      properties: { type: { const: "host.act" }, act: callHostActNoticeSchema },
+    },
   ],
 } as const satisfies JsonSchema;
 
@@ -433,12 +534,14 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
  * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
  * are followed by the agent's hearing and voice once those exist (MA2, MA3).
  */
-export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean }
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean }
 export const callAgentSettingsSchema = {
   type: "object", description: "What the host chose for the agent beside its lists.",
   properties: {
     series: { type: "boolean", description: "Every occurrence of the meeting gets an appointment of its own." }, notes: { type: "boolean" },
     voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
+    admitRule: callAgentAdmitRuleSchema,
+    attendance: { type: "boolean", description: "True to have the agent enable attendance tracking when the call starts (AGH-174)." },
   },
 } as const satisfies JsonSchema;
 /**
@@ -498,6 +601,8 @@ export const callAgentCapabilities = {
         call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
+        admitRule: callAgentAdmitRuleSchema,
+        attendance: { type: "boolean", description: "True to turn attendance tracking on for this call when the agent joins (AGH-174)." },
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
       },
     },
@@ -513,6 +618,18 @@ export const callAgentCapabilities = {
       properties: {
         delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema },
         settings: callAgentSettingsSchema, waiting: appointment.properties.waiting, appoint: mayAppointSchema,
+        pending: { type: "array", items: callPendingConfirmationSchema, description: "Pending host-act confirmations waiting for the appointer in this call (AGH-171)." },
+        activity: { type: "array", items: callHostActNoticeSchema, description: "Host acts performed by the appointed agent in this call, with private notices scoped to their recipient and hosts (AGH-173, AGH-176)." },
+        actPolicies: {
+          type: "object", description: "Organization policy limits on host acts for this appointment, where narrower than free (AGH-030, AGH-171).",
+          additionalProperties: {
+            type: "object", required: ["ruling"],
+            properties: {
+              ruling: { enum: ["free", "ask", "never"] },
+              rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
+            },
+          },
+        },
       },
     },
   },
@@ -526,6 +643,8 @@ export const callAgentCapabilities = {
         voice: { type: "string", minLength: 1, maxLength: 100, description: "A voice of the organization's speech model, by its name." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The language it speaks, as a tag; the meeting's when left out." },
         quiet: { type: "boolean", description: "True to have it speak only when named." },
+        admitRule: callAgentAdmitRuleSchema,
+        attendance: { type: "boolean", description: "True to have the agent enable attendance tracking for the call (AGH-174)." },
       },
     },
     output: appointment,
@@ -689,5 +808,18 @@ export const callAgentEvents: EventDefinition[] = [
   }),
   event("meet.openquestion.noted", "An unanswered public question was noted as open for the call's minutes.", {
     question: { type: "string", description: "The open question's id; read it with meet.sources.list." },
+  }),
+  event("meet.agent.acted", "An appointed agent performed a host control act in a call, naming the agent and the host it acted for (AGH-176).", {
+    id: { type: "string", description: "The host-act record id." },
+    delegation,
+    action: { type: "string", enum: [...hostActKinds] },
+    capability: { type: "string" },
+    agent: { type: "string", description: "The agent's account id." },
+    agentName: { type: "string", description: "The agent's display label, e.g. Mochi · Ada's agent." },
+    onBehalfOf: user,
+    target: { type: "string", description: "The target participant id, when applicable." },
+    targetUser: { type: "string", description: "The target user id, when applicable." },
+    reason: { type: "string" },
+    private: { type: "boolean" },
   }),
 ];

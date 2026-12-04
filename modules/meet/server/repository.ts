@@ -1,6 +1,6 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { CallAnswerChannel, CallAnswerStatus, CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { CallAgentAdmitRule, CallAnswerChannel, CallAnswerStatus, CallHostActNotice, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -124,8 +124,8 @@ export interface AgentAppointmentRecord {
   delegation?: string;
   /** For a recurring meeting: every occurrence's call gets an appointment of its own (AGH-003). */
   series: boolean;
-  /** What the host chose: the lists, and what the agent's hearing and voice follow once they exist (MA2, MA3). */
-  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+  /** What the host chose: the lists, admission rule, attendance, and what the agent's hearing and voice follow (MA2, MA3, MA8). */
+  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean };
   revision: number;
   updatedAt: number;
 }
@@ -226,6 +226,10 @@ export interface CallInteractionSettingsRecord {
   updatedAt: number;
 }
 
+export interface AgentActRecord extends CallHostActNotice {
+  workspace: string;
+}
+
 export interface MeetRepository {
   agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
   /** The appointment in force for a call. */
@@ -239,6 +243,10 @@ export interface MeetRepository {
   /** The most recent call's agenda for a meeting (excluding `excludeCall`), to recall open items on recurrence (AGH-016). */
   previousCallAgenda(workspace: string, meeting: string, excludeCall?: string): Promise<MeetingAgenda | undefined>;
   putAgenda(scopeKey: string, agenda: MeetingAgenda): Promise<void>;
+  /** Records one host-control act performed by an appointed agent in a call (AGH-173, AGH-176). */
+  putAgentAct(entry: AgentActRecord): Promise<void>;
+  /** Lists agent-attributed host-control acts for a call, oldest first. */
+  agentActs(workspace: string, call: string, limit: number): Promise<AgentActRecord[]>;
   meeting(workspace: string, id: string): Promise<MeetingRecord | undefined>;
   meetingByCode(code: string): Promise<MeetingRecord | undefined>;
   /** Reserve a new meeting. A collision on its id or public code leaves both existing meetings untouched. */

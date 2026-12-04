@@ -43,9 +43,23 @@ export interface StartCall {
   operationId?: string;
 }
 
+/** Private moderation notice delivered internally from RTC to the origin's module without publishing private reasons on call-wide events. */
+export interface CallRestrictionNotice {
+  workspace: string;
+  call: string;
+  target: string;
+  targetUser: string;
+  targetName: string;
+  stopped: ("audio" | "video" | "screen")[];
+  reason?: string;
+  byAgent?: { id: string; name: string; of: string; ofName: string; delegation?: string };
+}
+
 export interface Calls {
   /** Registers the rules of an origin type, while the origin's module starts. */
   origin(rules: CallOriginRules): void;
+  /** Subscribes internally to private participant restriction notices (e.g. mute reason) without broadcasting them on call-wide SSE events. */
+  onRestrict?(listener: (notice: CallRestrictionNotice) => void | Promise<void>): () => void;
   /**
    * Starts a call for an origin the calling module has checked, with the context's actor as its host, and rings the
    * invitees. A call of the same origin that is running already is answered instead, for a meeting.

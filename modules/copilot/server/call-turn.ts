@@ -96,3 +96,56 @@ export function splitSentences(text: string): string[] {
   const parts = trimmed.split(/(?<=[.!?\u3002\uff01\uff1f])\s*/u).map((part) => part.trim()).filter(Boolean);
   return parts.length ? parts : [trimmed];
 }
+
+/**
+ * Deterministic spoken host commands and confirmation answers (MA8; AGH-171, AGH-175, AGH-302).
+ * Parsed purely by rule before any model call so Take over, Resume, Stop and spoken Yes/No land immediately.
+ * Callers MUST verify the speaker's track identity matches the appointer (or a host for hold/stop).
+ */
+export type SpokenHostCommand = "hold" | "resume" | "stop" | "approve" | "decline";
+
+const HOLD_PHRASES = new Set([
+  "take over", "i'll take over", "i will take over", "let me take over", "i'll take it from here", "i will take it from here",
+  "hold", "hold on", "hold on i'll take it from here", "hold on i'll take over", "pause", "pause hosting", "step back", "stand down",
+  "\u6211\u6765\u63a5\u7ba1", "\u63a5\u7ba1", "\u6682\u505c\u4e3b\u6301", "\u6682\u505c",
+]);
+const RESUME_PHRASES = new Set([
+  "resume", "resume hosting", "continue hosting", "you can continue", "take back over", "go back to hosting",
+  "\u7ee7\u7eed\u4e3b\u6301", "\u6062\u590d\u4e3b\u6301", "\u6062\u590d",
+]);
+const STOP_PHRASES = new Set([
+  "stop hosting", "stop agent", "leave the meeting", "leave the call", "end hosting", "dismiss", "you can leave",
+  "\u505c\u6b62\u4e3b\u6301", "\u9000\u51fa\u4f1a\u8bae", "\u79bb\u5f00\u4f1a\u8bae",
+]);
+const ADDRESSED_STOP_PHRASES = new Set(["stop", "leave", "\u505c\u6b62", "\u9000\u51fa"]);
+const APPROVE_PHRASES = new Set([
+  "yes", "yeah", "yep", "yes please", "yes go ahead", "go ahead", "approve", "approved", "confirm", "confirmed", "do it", "yes do it", "ok", "okay", "sure",
+  "\u786e\u8ba4", "\u540c\u610f", "\u597d\u7684", "\u597d\u7684 \u540c\u610f", "\u597d\u7684\u540c\u610f", "\u53ef\u4ee5", "\u662f\u7684", "\u6279\u51c6",
+]);
+const DECLINE_PHRASES = new Set([
+  "no", "nope", "no thanks", "no cancel", "cancel", "deny", "decline", "don't", "do not", "don't do that", "do not do that", "never mind", "nevermind", "no don't",
+  "\u53d6\u6d88", "\u62d2\u7edd", "\u4e0d\u8981", "\u4e0d\u540c\u610f", "\u4e0d\u884c",
+]);
+
+function normalizeCommand(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[,.:;!?"\u3002\uff0c\uff01\uff1f\u3001]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function parseSpokenHostCommand(text: string, agentName?: string): SpokenHostCommand | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const addressed = agentName ? addressedTask(agentName, trimmed) : undefined;
+  const normalized = normalizeCommand(addressed ?? trimmed);
+  if (!normalized) return undefined;
+  if (HOLD_PHRASES.has(normalized)) return "hold";
+  if (RESUME_PHRASES.has(normalized)) return "resume";
+  if (STOP_PHRASES.has(normalized) || (addressed !== undefined && ADDRESSED_STOP_PHRASES.has(normalized))) return "stop";
+  if (APPROVE_PHRASES.has(normalized)) return "approve";
+  if (DECLINE_PHRASES.has(normalized)) return "decline";
+  return undefined;
+}

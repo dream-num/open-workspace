@@ -1,23 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegationLists } from "@open-workspace/core/agent-delegation";
+import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE, callOver, hosts, type CallView, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentSettings, type MayAppoint } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentAdmitRule, type CallAgentSettings, type CallHostActNotice, type CallPendingConfirmation, type HostActKind, type MayAppoint } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { AgentDelegations, HostActs } from "@open-workspace/server-core/agent-delegations";
+import { withAppointment, type AgentDelegations, type DelegationPolicy, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
-import type { Calls } from "@open-workspace/server-core/calls";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { CallRestrictionNotice, Calls } from "@open-workspace/server-core/calls";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { Requests } from "@open-workspace/server-core/requests";
 import type { Audiences } from "@open-workspace/server-core/audiences";
 import { LIVE_CAPTIONS_USE } from "./captions.ts";
-import type { AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
+import type { AgentActRecord, AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
 
 /*
  * The agent that hosts a meeting (MA1; requirements-agent-host, AGH-001 to AGH-005, AGH-100 to AGH-105, AGH-175,
@@ -65,8 +67,14 @@ export interface MeetAgentOptions {
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
   audiences?(): Audiences | undefined;
-  memberships?: Pick<Memberships, "people">;
+  registry?(): Pick<CapabilityRegistry, "execute"> | undefined;
+  requests?(): Pick<Requests, "get" | "list"> | undefined;
+  delegationPolicy?(): DelegationPolicy | undefined;
+  notifications?: Pick<Notifications, "notify">;
+  memberships?: Pick<Memberships, "people" | "roles">;
   events?: Pick<Events, "publish">;
+  /** Whether the organization allows guests in meetings (RTC-022). */
+  guestsAllowed?(workspace: string): Promise<boolean>;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
   log(error: unknown, message: string): void;
@@ -81,10 +89,13 @@ interface Answer {
   settings?: CallAgentSettings;
   waiting?: boolean;
   appoint?: MayAppoint;
+  pending?: CallPendingConfirmation[];
+  activity?: CallHostActNotice[];
+  actPolicies?: Record<string, { ruling: ListedRuling; rule?: { key: string; level: string } }>;
 }
 type Which = { call?: string; meeting?: string };
-type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; lists?: DelegationLists };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; lists?: DelegationLists };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean };
 
 export function meetAgent(options: MeetAgentOptions) {
   const { repository, calls, events, log, now = Date.now } = options;
@@ -98,7 +109,244 @@ export function meetAgent(options: MeetAgentOptions) {
   const settingsOf = (row: AgentAppointmentRecord | undefined): CallAgentSettings | undefined => row && {
     series: row.series, ...(row.settings.notes !== undefined && { notes: row.settings.notes }), ...(row.settings.voice !== undefined && { voice: row.settings.voice }),
     ...(row.settings.language !== undefined && { language: row.settings.language }), ...(row.settings.quiet !== undefined && { quiet: row.settings.quiet }),
+    ...(row.settings.admitRule !== undefined && { admitRule: row.settings.admitRule }), ...(row.settings.attendance !== undefined && { attendance: row.settings.attendance }),
   };
+
+  /** Builds a marked ExecutionContext for the appointed hosting agent in its call. */
+  async function agentContext(workspace: string, delegation: AgentDelegation, idempotencyKey?: string): Promise<ExecutionContext> {
+    const person = (await options.memberships?.people(workspace, [delegation.appointedBy]).catch(() => []))?.[0];
+    const role = (await options.memberships?.roles?.(workspace, [delegation.appointedBy]).catch(() => undefined))?.get(delegation.appointedBy);
+    const account = await options.accounts()?.forPerson(workspace, delegation.appointedBy).catch(() => undefined);
+    const label = account?.label ?? `${delegation.agent.name} · ${person?.name ?? delegation.appointedBy}'s agent`;
+    return withAppointment({
+      workspace,
+      ...(role ? { role } : {}),
+      actor: { id: delegation.appointedBy, name: person?.name ?? delegation.appointedBy, kind: "person", agent: { id: delegation.agent.id, name: label, onItsOwn: true } },
+      scopes: ["read", "write"],
+      channel: "mcp",
+      requestId: randomUUID(),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    }, delegation);
+  }
+
+  /**
+   * Guard for `rtc.participant.admit` (AGH-172, HAT-56):
+   * - Hard invariant: the agent NEVER turns anyone away (`admit !== true` -> `"never"`).
+   * - Respects meeting policy (`RTC-022`: never admits a guest when guests are disabled).
+   * - Admits without asking (`"free"`) when the waiting participant matches the host's admission rule
+   *   (invited, organization member, or named guest); asks the host (`"ask"`) otherwise.
+   */
+  const admitGuard: NonNullable<HostAct["guard"]> = async (input, context, delegation) => {
+    if (input.admit !== true) return "never";
+    const callId = typeof input.call === "string" ? input.call : undefined;
+    const participantId = typeof input.participant === "string" ? input.participant : undefined;
+    if (!callId || !participantId) return "ask";
+    const row = await repository.agentAppointmentOfCall(delegation.workspace, callId);
+    if (!row || row.delegation !== delegation.id) return "never";
+    const meeting = await repository.meeting(delegation.workspace, row.meeting);
+    if (!meeting) return "never";
+    const participants = await calls.participants?.(context, callId).catch(() => undefined);
+    const target = participants?.find((each) => each.id === participantId);
+    if (!target || target.admission !== "waiting") return "ask";
+    // Never admit someone the meeting's or organization's policy refuses (RTC-022).
+    const guestsAllowed = options.guestsAllowed ? await options.guestsAllowed(delegation.workspace).catch(() => true) : true;
+    const orgRole = (await options.memberships?.roles?.(delegation.workspace, [target.user.id]).catch(() => undefined))?.get(target.user.id);
+    const isGuest = target.role === "guest" || orgRole === "guest";
+    if (isGuest && (!meeting.guests || !guestsAllowed)) return "never";
+    const rule: CallAgentAdmitRule = { invited: true, organization: true, ...row.settings.admitRule };
+    const isInvited = meeting.host === target.user.id || meeting.cohosts.includes(target.user.id) || meeting.invitees.includes(target.user.id);
+    if (rule.invited !== false && isInvited) return "free";
+    const isOrgMember = !isGuest && orgRole !== undefined;
+    if (rule.organization !== false && isOrgMember) return "free";
+    const named = (rule.namedGuests ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+    if (named.length && (named.includes(target.user.id.toLowerCase()) || (target.user.name && named.includes(target.user.name.trim().toLowerCase())))) {
+      return "free";
+    }
+    return "ask";
+  };
+
+  /** Evaluates a waiting-room participant under the active hosting appointment (AGH-172, HAT-56). */
+  async function handleWaiting(workspace: string, callId: string, participantId: string) {
+    const registry = options.registry?.();
+    if (!registry) return;
+    const current = await inForce(workspace, callId);
+    if (!current || current.delegation.never.includes("rtc.participant.admit")) return;
+    const there = await options.agents()?.get(workspace, callId, current.delegation.id).catch(() => undefined);
+    if (!there || there.held) return;
+    const acting = await agentContext(workspace, current.delegation);
+    const participants = await calls.participants?.(acting, callId).catch(() => undefined);
+    const target = participants?.find((each) => each.id === participantId && each.admission === "waiting");
+    if (!target) return;
+    try {
+      await registry.execute("rtc.participant.admit", { call: callId, participant: participantId, admit: true }, acting);
+    } catch (error) {
+      // If the guard asked the host (stranger / external guest), the pipeline created the AP3 confirmation request.
+      const body = isWorkspaceError(error) ? error.toBody() : undefined;
+      const waitingReq = (body?.detail as { request?: { id?: string; state?: string } } | undefined)?.request;
+      if (waitingReq?.id && waitingReq.state === "waiting") {
+        await options.agents()?.state(workspace, callId, current.delegation.id, "waiting").catch(() => undefined);
+        const meeting = await repository.meeting(workspace, current.row.meeting).catch(() => undefined);
+        await options.notifications?.notify(acting, {
+          recipients: [current.delegation.appointedBy], includeActor: true, app: "meet", category: "reminder",
+          key: `meet.agent.waiting:${callId}:${participantId}`,
+          link: meeting ? `/meet/${meeting.code}` : `/meet/call/${callId}`,
+          title: { id: "meet.notify.waitingGuest", params: { name: target.user.name, agent: acting.actor.agent?.name ?? current.delegation.agent.name } },
+        }).catch(() => undefined);
+      }
+    }
+  }
+
+  /** Enables attendance tracking automatically when the host's appointment rule enables it (AGH-174). */
+  async function enableAttendanceIfConfigured(workspace: string, callId: string, meetingId: string, delegation: AgentDelegation) {
+    const registry = options.registry?.();
+    if (!registry) return;
+    const acting = await agentContext(workspace, delegation);
+    try {
+      const current = await registry.execute("meet.attendance.get", { meeting: meetingId, call: callId }, acting) as { enabled?: boolean; version?: number };
+      if (!current?.enabled && typeof current?.version === "number") {
+        await registry.execute("meet.attendance.set", { meeting: meetingId, call: callId, enabled: true, expectedVersion: current.version }, acting);
+      }
+    } catch (error) {
+      log(error, "Enabling attendance tracking for a hosting agent failed");
+    }
+  }
+
+  const executingApprovals = new Set<string>();
+  /** Executes a pending host-act confirmation once the host approves it (AGH-171, HAT-58, HAT-59). */
+  async function executeApprovedRequest(workspace: string, requestId: string, askerId: string) {
+    if (executingApprovals.has(requestId)) return;
+    const requests = options.requests?.(), registry = options.registry?.(), delegations = options.delegations();
+    if (!requests || !registry || !delegations) return;
+    executingApprovals.add(requestId);
+    try {
+      const reader: ExecutionContext = { workspace, actor: { id: askerId, name: askerId, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() };
+      const req = await requests.get(reader, requestId).catch(() => undefined);
+      if (!req || req.kind !== "confirmation" || req.state !== "approved" || req.usedAt !== undefined || !req.capability || !req.input) return;
+      const callId = typeof req.input.call === "string" ? req.input.call : undefined;
+      if (!callId) return;
+      const current = await inForce(workspace, callId);
+      if (!current || current.delegation.appointedBy !== askerId) return;
+      const bound = await delegations.boundRequests?.(workspace, current.delegation.id) ?? [];
+      if (!bound.includes(requestId)) return;
+      const there = await options.agents()?.get(workspace, callId, current.delegation.id).catch(() => undefined);
+      if (!there || there.held) return;
+      const acting = await agentContext(workspace, current.delegation);
+      await registry.execute(req.capability, req.input, acting);
+      await restoreAgentState(workspace, callId, current.delegation.id);
+    } catch (error) {
+      log(error, `Executing approved host-act request ${requestId} failed`);
+    } finally {
+      executingApprovals.delete(requestId);
+    }
+  }
+
+  async function restoreAgentState(workspace: string, callId: string, delegationId: string) {
+    const agents = options.agents();
+    if (!agents) return;
+    const there = await agents.get(workspace, callId, delegationId).catch(() => undefined);
+    if (!there || there.held || there.state !== "waiting") return;
+    const running = await calls.get(system(workspace), callId).catch(() => undefined);
+    const listens = Boolean(running?.listening?.some((entry) => entry.participant === there.participant.id));
+    await agents.state(workspace, callId, delegationId, listens ? "listening" : "idle").catch(() => undefined);
+  }
+
+  /**
+   * Persists a private agent restriction notice (mute/restrict) and sends a private notification to the affected
+   * participant without publishing private details on call-wide SSE events (AGH-173, AGH-176, HAT-57).
+   */
+  async function recordPrivateRestriction(notice: CallRestrictionNotice) {
+    if (!notice.byAgent || !notice.stopped.length) return;
+    const current = await repository.agentAppointmentOfCall(notice.workspace, notice.call);
+    const delegationId = notice.byAgent.delegation ?? current?.delegation ?? "";
+    if (!delegationId) return;
+    const action: HostActKind = notice.stopped.includes("audio") ? "mute" : "restrict";
+    const record: AgentActRecord = {
+      id: `act-${randomUUID()}`,
+      workspace: notice.workspace,
+      call: notice.call,
+      delegation: delegationId,
+      action,
+      capability: "rtc.participant.restrict",
+      agent: { id: notice.byAgent.id, name: notice.byAgent.name, of: notice.byAgent.of, ofName: notice.byAgent.ofName },
+      target: { participant: notice.target, user: notice.targetUser, name: notice.targetName },
+      ...(notice.reason ? { reason: notice.reason } : {}),
+      private: true,
+      recipient: notice.targetUser,
+      at: now(),
+    };
+    await repository.putAgentAct(record);
+    if (action === "mute") {
+      const meeting = current ? await repository.meeting(notice.workspace, current.meeting).catch(() => undefined) : undefined;
+      await options.notifications?.notify(system(notice.workspace), {
+        recipients: [notice.targetUser], includeActor: true, app: "meet", category: "reminder",
+        key: `meet.agent.muted:${record.id}`,
+        link: meeting ? `/meet/${meeting.code}` : `/meet/call/${notice.call}`,
+        title: notice.reason
+          ? { id: "meet.notify.agentMuted", params: { agent: record.agent.name, reason: notice.reason } }
+          : { id: "meet.notify.agentMutedDefault", params: { agent: record.agent.name } },
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Persists and broadcasts a non-private agent-attributed host-act notice (AGH-176, HAT-60). */
+  async function recordHostAct(event: EventEnvelope) {
+    const data = (event.data ?? {}) as {
+      call?: string;
+      byAgent?: { id: string; name: string; of: string; ofName: string; delegation?: string };
+      participant?: string; user?: string; name?: string;
+      locked?: boolean; enabled?: boolean; state?: string;
+    };
+    if (!data.call || !data.byAgent) return;
+    const callId = data.call;
+    const current = await repository.agentAppointmentOfCall(event.workspace, callId);
+    const delegationId = data.byAgent.delegation ?? current?.delegation ?? "";
+    if (!delegationId) return;
+    let action: HostActKind | undefined;
+    let capability: string | undefined;
+    let target: AgentActRecord["target"];
+    if (event.type === "rtc.call.changed" && data.locked !== undefined) {
+      action = data.locked ? "lock" : "unlock";
+      capability = "rtc.call.update";
+    } else if (event.type === "rtc.participant.admitted" && data.user) {
+      action = "admit";
+      capability = "rtc.participant.admit";
+      target = { ...(data.participant ? { participant: data.participant } : {}), user: data.user, ...(data.name ? { name: data.name } : {}) };
+    } else if (event.type === "rtc.participant.removed" && data.user) {
+      action = "remove";
+      capability = "rtc.participant.remove";
+      target = { ...(data.participant ? { participant: data.participant } : {}), user: data.user, ...(data.name ? { name: data.name } : {}) };
+    } else if (event.type === "rtc.participant.hand" && data.participant) {
+      action = "lower_hand";
+      capability = "rtc.hand.lower";
+      target = { participant: data.participant, ...(data.user ? { user: data.user } : {}), ...(data.name ? { name: data.name } : {}) };
+    } else if (event.type === "rtc.call.ended") {
+      action = "end";
+      capability = "rtc.call.end";
+    } else if (event.type === "rtc.call.attendance") {
+      action = "attendance";
+      capability = "meet.attendance.set";
+    } else if (event.type === "recording.call.changed" && (data.state === "requested" || data.state === "finalizing")) {
+      action = data.state === "requested" ? "recording_start" : "recording_stop";
+      capability = data.state === "requested" ? "recording.recording.start" : "recording.recording.stop";
+    }
+    if (!action || !capability) return;
+    const record: AgentActRecord = {
+      id: `act-${event.id}`,
+      workspace: event.workspace,
+      call: callId,
+      delegation: delegationId,
+      action,
+      capability,
+      agent: { id: data.byAgent.id, name: data.byAgent.name, of: data.byAgent.of, ofName: data.byAgent.ofName },
+      ...(target ? { target } : {}),
+      at: now(),
+    };
+    await repository.putAgentAct(record);
+    await publish(system(event.workspace), "meet.agent.acted", callId, {
+      id: record.id, delegation: delegationId, action, capability, agent: record.agent.id, agentName: record.agent.name, onBehalfOf: record.agent.of,
+      ...(target?.participant ? { target: target.participant } : {}), ...(target?.user ? { targetUser: target.user } : {}),
+    });
+  }
 
   /** The meeting a request is about and its running call, as the caller may see them. */
   async function place(context: ExecutionContext, which: Which): Promise<{ meeting?: MeetingRecord; call?: CallView }> {
@@ -177,16 +425,19 @@ export function meetAgent(options: MeetAgentOptions) {
 
   /**
    * An appointment ended, whoever ended it: the agent leaves the call from this process, now, the meeting's row says so,
-   * and everyone is told once. A series keeps waiting for its next call where the call simply ended.
+   * and everyone is told once. A recurring series keeps waiting for future occurrences unless `keepSeries: false` or
+   * the host lost host standing (`appointer_left`, confirmed owner default).
    */
-  async function finished(delegation: AgentDelegation, by?: ExecutionContext) {
+  async function finished(delegation: AgentDelegation, by?: ExecutionContext, opts?: { keepSeries?: boolean }) {
     if (delegation.place.type !== CALL_RESOURCE) return;
     const call = delegation.place.id;
     const beforePlace = await options.agents()?.get(delegation.workspace, call, delegation.id).catch(() => undefined);
     const row = await repository.atomically(async (store) => {
       const found = await store.agentAppointmentOfCall(delegation.workspace, call);
       if (!found || found.delegation !== delegation.id) return undefined;
-      const goesOn = found.series && (delegation.ended === "place_ended" || delegation.ended === "expired");
+      const occurrenceEnd = delegation.ended === "place_ended" || delegation.ended === "expired"
+        || (opts?.keepSeries !== false && (delegation.ended === "stopped" || delegation.ended === "removed"));
+      const goesOn = found.series && occurrenceEnd;
       if (goesOn) await store.putAgentAppointment({ workspace: found.workspace, meeting: found.meeting, host: found.host, state: "waiting", series: true, settings: found.settings, revision: found.revision + 1, updatedAt: now() });
       else await store.removeAgentAppointment(found.workspace, found.meeting);
       return found;
@@ -231,6 +482,13 @@ export function meetAgent(options: MeetAgentOptions) {
       series: chosen.series, settings: chosen.settings, revision: (current?.revision ?? 0) + 1, updatedAt: now() });
     if (before?.delegation !== delegation.id) {
       await publish(as, "meet.agent.appointed", call.id, { delegation: delegation.id, account: account.id, by: meeting.host, ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }) });
+      // Apply attendance rule and process anyone already waiting when the agent joins (AGH-172, AGH-174).
+      if (chosen.settings.attendance) await enableAttendanceIfConfigured(as.workspace, call.id, meeting.id, delegation);
+      if (!delegation.never.includes("rtc.participant.admit")) {
+        const acting = await agentContext(as.workspace, delegation);
+        const waiting = (await calls.participants?.(acting, call.id).catch(() => []))?.filter((p) => p.admission === "waiting") ?? [];
+        for (const each of waiting) await handleWaiting(as.workspace, call.id, each.id);
+      }
     }
     return delegation;
   }
@@ -255,6 +513,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const existing = await repository.agentAppointment(context.workspace, meeting.id);
     const settings: AgentAppointmentRecord["settings"] = {
       ...existing?.settings, ...(input.lists && { lists: input.lists }), ...(input.hear !== undefined && { hear: input.hear }), ...(input.notes !== undefined && { notes: input.notes }),
+      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }),
     };
     const series = input.series ?? existing?.series ?? false;
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
@@ -293,10 +552,51 @@ export function meetAgent(options: MeetAgentOptions) {
     const row = await repository.agentAppointment(context.workspace, meeting.id);
     const current = call && !callOver(call.state) ? await inForce(context.workspace, call.id) : undefined;
     const there = current && await options.agents()?.get(context.workspace, call!.id, current.delegation.id);
+    const isHost = meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id);
+    // Pending confirmation requests for this call's appointment, visible to the appointer (AGH-171).
+    let pending: CallPendingConfirmation[] | undefined;
+    if (current && current.delegation.appointedBy === context.actor.id) {
+      const requests = options.requests?.();
+      const bound = await options.delegations()?.boundRequests?.(context.workspace, current.delegation.id) ?? [];
+      if (requests && bound.length) {
+        const items: CallPendingConfirmation[] = [];
+        for (const reqId of bound) {
+          const req = await requests.get(context, reqId).catch(() => undefined);
+          if (req && req.state === "waiting" && req.capability) {
+            items.push({
+              id: req.id, capability: req.capability, title: req.description ?? req.capability, message: req.message ?? req.description ?? req.capability,
+              ...(req.input ? { input: req.input } : {}), createdAt: req.createdAt, ...(req.expiresAt ? { expiresAt: req.expiresAt } : {}),
+            });
+          }
+        }
+        if (items.length) pending = items;
+      }
+    }
+    // Agent-attributed host acts in this call: private mute notices go only to their recipient and hosts (AGH-173, AGH-176).
+    let activity: CallHostActNotice[] | undefined;
+    if (call && repository.agentActs) {
+      const rows = await repository.agentActs(context.workspace, call.id, 100);
+      const visible = rows
+        .filter((entry) => !entry.private || isHost || entry.recipient === context.actor.id)
+        .map(({ workspace: _ws, ...notice }) => notice);
+      if (visible.length) activity = visible;
+    }
+    // Organization policy limits on host acts so the UI can disable forbidden choices with their reason (AGH-030, HAT-16).
+    let actPolicies: Answer["actPolicies"];
+    const policyPort = options.delegationPolicy?.();
+    if (current && isHost && policyPort) {
+      const found: NonNullable<Answer["actPolicies"]> = {};
+      for (const act of offer) {
+        const ceiling = await policyPort.most(context.workspace, current.delegation.appointedBy, "host", act.capability).catch(() => undefined);
+        if (ceiling) found[act.capability] = ceiling;
+      }
+      if (Object.keys(found).length) actPolicies = found;
+    }
     return {
       ...(current && { delegation: current.delegation }), ...(there && { participant: there.participant, state: there.state }), listening: call?.listening ?? [],
       // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts and how it stands.
-      ...(row && (meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id)) && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint,
+      ...(row && isHost && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint,
+      ...(pending ? { pending } : {}), ...(activity ? { activity } : {}), ...(actPolicies ? { actPolicies } : {}),
     };
   }
 
@@ -338,9 +638,13 @@ export function meetAgent(options: MeetAgentOptions) {
     const lists = input.lists ?? { free: current.delegation.free, ask: current.delegation.ask, never: current.delegation.never };
     const delegation = await needs(options.delegations()).update(context, current.delegation.id, input.revision, lists);
     const settings = { ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
-      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }) };
+      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }),
+      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }) };
     const row = { ...current.row, settings, revision: current.row.revision + 1, updatedAt: now() };
     await repository.putAgentAppointment(row);
+    if (input.attendance === true && call && !callOver(call.state)) {
+      await enableAttendanceIfConfigured(context.workspace, input.call, current.row.meeting, delegation);
+    }
     // If the agent is already listening, changing `notes` updates the live listening notice and kept transcript immediately (AGH-114).
     if (input.notes !== undefined && call && !callOver(call.state)) {
       const agents = options.agents();
@@ -395,6 +699,10 @@ export function meetAgent(options: MeetAgentOptions) {
     const before = await agents.get(context.workspace, call, current.delegation.id);
     if (!before) throw none();
     await agents.hold(context.workspace, call, current.delegation.id, held);
+    // Taking over immediately cancels any pending confirmation requests waiting on this appointment (AGH-175, AGH-302).
+    if (held) {
+      await options.delegations()?.withdrawRequests?.(context.workspace, current.delegation.id, "A host took over from the agent. What it asked about was cancelled.").catch(() => undefined);
+    }
     if (before.held !== held) await publish(context, "meet.agent.held", call, { delegation: current.delegation.id, account: current.delegation.agent.id, by: context.actor.id, held });
     return { state: (await agents.get(context.workspace, call, current.delegation.id))?.state ?? (held ? "held" : "idle") };
   }
@@ -416,10 +724,13 @@ export function meetAgent(options: MeetAgentOptions) {
     if (current.delegation.appointedBy !== context.actor.id && !administrator && !await runs(context, meeting, call!.id)) {
       throw new WorkspaceError("forbidden", "The one who appointed the agent, a host of the call or an administrator stops it.");
     }
+    // Stopping by call stops ONLY this occurrence (confirmed owner default); stopping by meeting stops the series too.
+    const keepSeries = Boolean(which.call);
     // The delegation's end is what refuses the agent's next act; its leaving the call follows in this same request.
     const ended = await needs(options.delegations()).end(context, current.delegation.id, "stopped");
-    await finished(ended, context);
-    return { delegation: ended, waiting: false };
+    await finished(ended, context, { keepSeries });
+    const after = await repository.agentAppointment(context.workspace, meeting.id);
+    return { delegation: ended, waiting: after?.state === "waiting" };
   }
 
   /** A meeting's call started: an appointment that waited becomes this call's, in the host's name, whoever started the call. */
@@ -479,12 +790,23 @@ export function meetAgent(options: MeetAgentOptions) {
 
   /** What Meet does about what happened elsewhere. Failures are logged: an agent never holds up a call (AGH-105). */
   function observe(event: EventEnvelope) {
-    const data = event.data as { call?: string; origin?: string; originId?: string; meeting?: string; role?: string };
-    const work = event.type === "rtc.call.created" && data.origin === MEETING_CALLS && data.call && data.originId ? started(event.workspace, data.call, data.originId)
-      : event.type === "rtc.call.ended" && data.call ? ends(event.workspace, data.call, "place_ended")
-      : event.type === "rtc.participant.admitted" && data.role === "guest" && data.call ? guestJoined(event.workspace, data.call)
-      : event.type === "meet.meeting.changed" && data.meeting ? hostChanged(event.workspace, data.meeting) : undefined;
-    void work?.catch((error) => log(error, `Following ${event.type} for a meeting's agent failed`));
+    const data = (event.data ?? {}) as { call?: string; origin?: string; originId?: string; meeting?: string; role?: string; participant?: string; byAgent?: unknown; id?: string; kind?: string; asker?: string; resource?: { type?: string; id?: string } };
+    const tasks: Promise<unknown>[] = [];
+    if (data.byAgent && data.call) tasks.push(recordHostAct(event));
+    if (event.type === "rtc.call.created" && data.origin === MEETING_CALLS && data.call && data.originId) tasks.push(started(event.workspace, data.call, data.originId));
+    else if (event.type === "rtc.call.ended" && data.call) tasks.push(ends(event.workspace, data.call, "place_ended"));
+    else if (event.type === "rtc.participant.waiting" && data.call && data.participant) tasks.push(handleWaiting(event.workspace, data.call, data.participant));
+    else if (event.type === "rtc.participant.admitted" && data.role === "guest" && data.call) tasks.push(guestJoined(event.workspace, data.call));
+    else if (event.type === "meet.meeting.changed" && data.meeting) tasks.push(hostChanged(event.workspace, data.meeting));
+    else if (event.type === "workspace.request.approved" && data.kind === "confirmation" && data.id && data.asker) tasks.push(executeApprovedRequest(event.workspace, data.id, data.asker));
+    else if ((event.type === "workspace.request.declined" || event.type === "workspace.request.cancelled" || event.type === "workspace.request.lapsed") && data.kind === "confirmation" && data.resource?.type === CALL_RESOURCE && data.resource.id) {
+      const callId = data.resource.id;
+      tasks.push((async () => {
+        const current = await inForce(event.workspace, callId);
+        if (current) await restoreAgentState(event.workspace, callId, current.delegation.id);
+      })());
+    }
+    for (const work of tasks) void work.catch((error) => log(error, `Following ${event.type} for a meeting's agent failed`));
   }
   async function hostChanged(workspace: string, meetingId: string) {
     const row = await repository.agentAppointment(workspace, meetingId), meeting = await repository.meeting(workspace, meetingId);
@@ -506,16 +828,20 @@ export function meetAgent(options: MeetAgentOptions) {
   ];
 
   return {
-    capabilities, observe, finished, appoint, get, update, hold, stop, listen,
+    capabilities, observe, recordPrivateRestriction, finished, appoint, get, update, hold, stop, listen, admitGuard,
     async activeAppointment(workspace: string, call: string) {
       const current = await inForce(workspace, call);
       if (!current) return undefined;
       const meeting = await repository.meeting(workspace, current.row.meeting);
       return { ...current, ...(meeting ? { meeting } : {}) };
     },
-    /** What the delegations ask of the place's module: why a call's appointment no longer holds, and who else may stop it. */
+    /** What the delegations ask of the place's module: why a call's appointment no longer holds, who else may stop it, and whether it is held. */
     rules: {
       place: "rtc.call" as const,
+      async held(delegation: AgentDelegation) {
+        const there = await options.agents()?.get(delegation.workspace, delegation.place.id, delegation.id).catch(() => undefined);
+        return Boolean(there?.held);
+      },
       async ended(delegation: AgentDelegation) {
         const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);
         if (!row || row.delegation !== delegation.id) return undefined;

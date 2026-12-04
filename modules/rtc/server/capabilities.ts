@@ -113,18 +113,21 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, participant }, context) => ({ participant: await service.remove(context, call, participant) }),
   };
-  const restrict: Capability<{ call: string; participant: string; stop: ("audio" | "video" | "screen")[] }> = {
+  const restrict: Capability<{ call: string; participant: string; stop: ("audio" | "video" | "screen")[]; reason?: string }> = {
     definition: {
       ...all, ...command, id: "rtc.participant.restrict", version: 1, module: "rtc", effect: "write", idempotent: true,
       acts: [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }],
       description: "Stops someone's microphone, camera or screen share, as a host. Their media stops at once; turning it on again is their own act, where the call's rules let them. Nobody's microphone is ever turned on remotely.",
       input: {
         type: "object", required: ["call", "participant", "stop"], additionalProperties: false,
-        properties: { call: callId, participant: participantId, stop: { type: "array", minItems: 1, items: { enum: ["audio", "video", "screen"] } } },
+        properties: {
+          call: callId, participant: participantId, stop: { type: "array", minItems: 1, items: { enum: ["audio", "video", "screen"] } },
+          reason: { type: "string", minLength: 1, maxLength: 300, description: "Optional private explanation for the muted participant (e.g. background noise, AGH-173)." },
+        },
       },
       output: one("participant", participantViewSchema),
     },
-    run: async ({ call, participant, stop }, context) => ({ participant: await service.restrict(context, call, participant, stop) }),
+    run: async ({ call, participant, stop, reason }, context) => ({ participant: await service.restrict(context, call, participant, stop, reason) }),
   };
   return [get, list, ringing, join, answer, leave, end, update, hand, lowerHands, admit, remove, restrict];
 }

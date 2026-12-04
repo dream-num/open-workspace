@@ -1,6 +1,6 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type {
-  AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
+  AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
   CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, PollRecord, PollVoteRecord, QuestionRecord,
 } from "./repository.ts";
 
@@ -10,6 +10,7 @@ export function memoryMeet(): MeetRepository {
     meetings: new Map<string, MeetingRecord>(),
     messages: [] as MessageRecord[],
     appointments: new Map<string, AgentAppointmentRecord>(),
+    acts: [] as AgentActRecord[],
     agendas: new Map<string, { scopeKey: string; agenda: MeetingAgenda }>(),
     answers: [] as CallAnswerRecord[],
     openQuestions: [] as CallOpenQuestionRecord[],
@@ -168,6 +169,13 @@ export function memoryMeet(): MeetRepository {
     },
     async putCallInteractionSettings(settings) {
       state.interactionSettings.set(key(settings.workspace, settings.call), copy(settings));
+    },
+    async putAgentAct(entry) {
+      if (!state.acts.some((each) => each.id === entry.id)) state.acts.push(copy(entry));
+    },
+    async agentActs(workspace, call, limit) {
+      return state.acts.filter((each) => each.workspace === workspace && each.call === call)
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

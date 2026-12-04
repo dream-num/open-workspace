@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Caption } from "@open-workspace/core/call-agent";
-import { decideTurn, introduceFirstSpeech, SpeakingTracker, splitSentences } from "./call-turn.ts";
+import { callAgentLoop } from "./call-loop.ts";
+import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker, splitSentences } from "./call-turn.ts";
 
 const caption = (overrides: Partial<Caption> = {}): Caption => ({
   id: "c1",
@@ -67,5 +68,165 @@ describe("call turn-taking rules", () => {
 
     assert.deepEqual(splitSentences("Hello team! Ready to begin? Let's go."), ["Hello team!", "Ready to begin?", "Let's go."]);
     assert.deepEqual(splitSentences("\u7b2c\u4e00\u53e5\u3002\u7b2c\u4e8c\u53e5\uff1f"), ["\u7b2c\u4e00\u53e5\u3002", "\u7b2c\u4e8c\u53e5\uff1f"]);
+  });
+
+  it("parses spoken host commands and confirmations in English and Chinese", () => {
+    assert.equal(parseSpokenHostCommand("Mochi, hold on, I'll take it from here", "Mochi"), "hold");
+    assert.equal(parseSpokenHostCommand("I'll take over", "Mochi"), "hold");
+    assert.equal(parseSpokenHostCommand("Mochi, resume hosting", "Mochi"), "resume");
+    assert.equal(parseSpokenHostCommand("Mochi, stop hosting", "Mochi"), "stop");
+    assert.equal(parseSpokenHostCommand("Mochi, leave the call", "Mochi"), "stop");
+    assert.equal(parseSpokenHostCommand("Mochi, stop", "Mochi"), "stop");
+    assert.equal(parseSpokenHostCommand("stop", "Mochi"), undefined);
+    assert.equal(parseSpokenHostCommand("Yes, go ahead", "Mochi"), "approve");
+    assert.equal(parseSpokenHostCommand("Mochi, approve", "Mochi"), "approve");
+    assert.equal(parseSpokenHostCommand("No, cancel", "Mochi"), "decline");
+    assert.equal(parseSpokenHostCommand("Mochi, don't do that", "Mochi"), "decline");
+    // Chinese phrases (\u escapes in code)
+    assert.equal(parseSpokenHostCommand("Mochi\uff0c\u6211\u6765\u63a5\u7ba1", "Mochi"), "hold");
+    assert.equal(parseSpokenHostCommand("Mochi\uff0c\u7ee7\u7eed\u4e3b\u6301", "Mochi"), "resume");
+    assert.equal(parseSpokenHostCommand("Mochi\uff0c\u505c\u6b62\u4e3b\u6301", "Mochi"), "stop");
+    assert.equal(parseSpokenHostCommand("\u597d\u7684\uff0c\u540c\u610f", "Mochi"), "approve");
+    assert.equal(parseSpokenHostCommand("\u4e0d\u8981", "Mochi"), "decline");
+    // Ordinary speech is not matched
+    assert.equal(parseSpokenHostCommand("Let's review the Q3 roadmap.", "Mochi"), undefined);
+    assert.equal(parseSpokenHostCommand("Mochi, summarize the notes so far.", "Mochi"), undefined);
+  });
+
+  it("executes spoken host commands and confirmations only from authorized speaker tracks (AGH-171, AGH-175)", async () => {
+    const executed: { capability: string; input: Record<string, unknown>; actorId: string }[] = [];
+    let isHeld = false;
+    let pending: { id: string; capability: string }[] = [{ id: "req-1", capability: "rtc.participant.remove" }];
+
+    const captionQueue: Caption[] = [
+      // Non-host participant ("cho") tries to approve, hold, and stop -> MUST ALL BE IGNORED!
+      { id: "c-1", participant: "p-cho", text: "Yes, go ahead", final: true, startAt: 100 },
+      { id: "c-2", participant: "p-cho", text: "Mochi, I'll take over", final: true, startAt: 200 },
+      { id: "c-3", participant: "p-cho", text: "Mochi, stop hosting", final: true, startAt: 300 },
+      // Appointer ("ada") approves pending confirmation -> MUST EXECUTE workspace.request.decide approve!
+      { id: "c-4", participant: "p-ada", text: "Yes, go ahead", final: true, startAt: 400 },
+      // Co-host ("bob") takes over -> MUST EXECUTE meet.agent.hold!
+      { id: "c-5", participant: "p-bob", text: "Mochi, take over", final: true, startAt: 500 },
+      // Co-host ("bob") tries to resume -> MUST BE IGNORED (only appointer resumes)!
+      { id: "c-6", participant: "p-bob", text: "Mochi, resume hosting", final: true, startAt: 600 },
+      // Appointer ("ada") resumes -> MUST EXECUTE meet.agent.resume!
+      { id: "c-7", participant: "p-ada", text: "Mochi, resume hosting", final: true, startAt: 700 },
+      // Appointer ("ada") stops -> MUST EXECUTE meet.agent.stop!
+      { id: "c-8", participant: "p-ada", text: "Mochi, stop hosting", final: true, startAt: 800 },
+    ];
+
+    const controller = new AbortController();
+    const loop = callAgentLoop({
+      runs: { background: async () => ({ id: "run-1", said: "" }) } as any,
+      registry: {
+        execute: async (capability: string, input: Record<string, unknown>, context: { actor: { id: string } }) => {
+          executed.push({ capability, input, actorId: context.actor.id });
+          if (capability === "meet.agent.get") return { pending, settings: { quiet: true } };
+          if (capability === "workspace.request.decide") { pending = []; return { id: input.id, state: "approved" }; }
+          if (capability === "meet.agent.hold") { isHeld = true; return { state: "held" }; }
+          if (capability === "meet.agent.resume") { isHeld = false; return { state: "idle" }; }
+          if (capability === "meet.agent.stop") { controller.abort("stopped"); return {}; }
+          return {};
+        },
+      } as any,
+      models: { available: async () => false, generate: async () => ({ text: "" }) } as any,
+      configuration: { value: async () => undefined } as any,
+      log: () => {},
+    });
+
+    const session = {
+      workspace: "default",
+      call: { id: "call-1" },
+      delegation: { id: "dlg-1", appointedBy: "ada", agent: { id: "agent-1", name: "Mochi" } },
+      participant: { id: "p-agent" },
+      signal: controller.signal,
+      held: () => isHeld,
+      acting: async () => ({ workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r-0" }),
+      roster: async () => [
+        { id: "p-ada", user: { id: "ada", name: "Ada" }, role: "host", admission: "admitted" },
+        { id: "p-bob", user: { id: "bob", name: "Bob" }, role: "cohost", admission: "admitted" },
+        { id: "p-cho", user: { id: "cho", name: "Cho" }, role: "participant", admission: "admitted" },
+        { id: "p-agent", user: { id: "agent-1", name: "Mochi" }, kind: "agent", role: "cohost", admission: "admitted" },
+      ],
+      state: () => {},
+      started: () => {},
+      timed: () => {},
+      voices: async function* () {},
+      spoken: async function* () {},
+      captionsAfter: async () => [],
+      captions: async function* () {
+        for (const item of captionQueue) {
+          yield item;
+        }
+      },
+    } as any;
+
+    await loop.run(session);
+
+    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get");
+    assert.deepEqual(commands, [
+      { capability: "workspace.request.decide", input: { id: "req-1", decision: "approve" }, actorId: "ada" },
+      { capability: "meet.agent.hold", input: { call: "call-1" }, actorId: "bob" },
+      { capability: "meet.agent.resume", input: { call: "call-1" }, actorId: "ada" },
+      { capability: "meet.agent.stop", input: { call: "call-1" }, actorId: "ada" },
+    ]);
+  });
+
+  it("ignores spoken commands from non-admitted co-hosts and skips spoken approval when multiple requests are pending", async () => {
+    const executed: { capability: string; input: Record<string, unknown>; actorId: string }[] = [];
+    const controller = new AbortController();
+    const loop = callAgentLoop({
+      runs: { background: async () => ({ id: "run-2", said: "" }) } as any,
+      registry: {
+        execute: async (capability: string, input: Record<string, unknown>, context: { actor: { id: string } }) => {
+          executed.push({ capability, input, actorId: context.actor.id });
+          if (capability === "meet.agent.get") {
+            return {
+              pending: [
+                { id: "req-a", capability: "rtc.participant.remove" },
+                { id: "req-b", capability: "rtc.call.update" },
+              ],
+              settings: { quiet: true },
+            };
+          }
+          return {};
+        },
+      } as any,
+      models: { available: async () => false, generate: async () => ({ text: "" }) } as any,
+      configuration: { value: async () => undefined } as any,
+      log: () => {},
+    });
+
+    const session = {
+      workspace: "default",
+      call: { id: "call-2" },
+      delegation: { id: "dlg-2", appointedBy: "ada", agent: { id: "agent-1", name: "Mochi" } },
+      participant: { id: "p-agent" },
+      signal: controller.signal,
+      held: () => false,
+      acting: async () => ({ workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r-0" }),
+      roster: async () => [
+        { id: "p-ada", user: { id: "ada", name: "Ada" }, role: "host", admission: "admitted" },
+        { id: "p-bob-left", user: { id: "bob", name: "Bob" }, role: "cohost", admission: "left" },
+        { id: "p-eve-wait", user: { id: "eve", name: "Eve" }, role: "cohost", admission: "waiting" },
+      ],
+      state: () => {},
+      started: () => {},
+      timed: () => {},
+      voices: async function* () {},
+      spoken: async function* () {},
+      captionsAfter: async () => [],
+      captions: async function* () {
+        yield { id: "c-1", participant: "p-bob-left", text: "Mochi, take over", final: true, startAt: 100 };
+        yield { id: "c-2", participant: "p-eve-wait", text: "Mochi, stop hosting", final: true, startAt: 200 };
+        yield { id: "c-3", participant: "p-ada", text: "Yes, go ahead", final: true, startAt: 300 };
+        yield { id: "c-4", participant: "p-ada", text: "No, cancel", final: true, startAt: 400 };
+      },
+    } as any;
+
+    await loop.run(session);
+
+    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get");
+    assert.deepEqual(commands, [], "neither non-admitted co-hosts nor ambiguous multi-pending approvals execute");
   });
 });

@@ -496,7 +496,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       stopped: "it was stopped", expired: "its time ran out", place_ended: "its call or space ended", appointer_left: "whoever appointed the agent may no longer appoint there",
       agent_paused: "the agent was paused", removed: "the agent was removed from the place", replaced: "another appointment took its place",
     };
-    const message = answer.because !== "unappointed"
+    const message = answer.because === "held"
+      ? "A host took over from the agent: it cannot act while held."
+      : answer.because !== "unappointed"
       ? answer.policy ? "The organization's rules do not let an appointed agent do this." : "The agent's appointment says it never does this."
       : answer.ended ? `The agent's appointment has ended: ${ends[answer.ended]}. It does no act of its role there any more.`
         : "Only an agent appointed to this place does this, in the run its appointment started, and no appointment in force covers this call.";

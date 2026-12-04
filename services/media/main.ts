@@ -37,13 +37,15 @@ function ports(): number | [number, number] {
 }
 
 /** Where exits may send tracks to a recorder (R5; RTC-038): addresses and IPv4 networks, by commas. `none` makes no exits. */
-function exitAddresses(): string[] {
-  const text = env.WORKSPACE_RTC_EXIT_ADDRESSES?.trim();
-  if (!text) return [...DEFAULT_EXIT_ADDRESSES];
+function addressList(name: string, fallback: () => string[]): string[] {
+  const text = env[name]?.trim();
+  if (!text) return fallback();
   if (text === "none") return [];
   const entries = text.split(",").map((entry) => entry.trim()).filter(Boolean);
-  return entries.every(exitAddressEntry) ? entries : fail("WORKSPACE_RTC_EXIT_ADDRESSES lists IP addresses and IPv4 networks such as 10.0.0.0/8, by commas, or is none.");
+  return entries.every(exitAddressEntry) ? entries : fail(`${name} lists IP addresses and IPv4 networks such as 10.0.0.0/8, by commas, or is none.`);
 }
+const exitAddresses = () => addressList("WORKSPACE_RTC_EXIT_ADDRESSES", () => [...DEFAULT_EXIT_ADDRESSES]);
+const entryAddresses = (exits: string[]) => addressList("WORKSPACE_RTC_ENTRY_ADDRESSES", () => [...exits]);
 
 const log = (line: string) => console.error(line);
 const engine = await createMediasoupEngine({
@@ -52,9 +54,11 @@ const engine = await createMediasoupEngine({
   announcedAddress: env.WORKSPACE_RTC_ANNOUNCED_ADDRESS?.trim() || undefined,
   ports: ports(), log,
 });
+const exits = exitAddresses();
 const service = createMediaService({
   engine, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
-  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), singleRouterReceivers: whole("WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS", 16), exitAddresses: exitAddresses(),
+  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), singleRouterReceivers: whole("WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS", 16),
+  exitAddresses: exits, entryAddresses: entryAddresses(exits),
 });
 const app = serveMedia({ service, secret, log });
 const port = await app.listen(whole("PORT", 3030, 0), env.HOST ?? "127.0.0.1");

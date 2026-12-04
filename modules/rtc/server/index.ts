@@ -13,6 +13,7 @@ import { createAttendance } from "./attendance.ts";
 import { createVoiceSessions } from "./voice-session.ts";
 import { createCaptions } from "./captions.ts";
 import { createHearing } from "./hearing.ts";
+import { createCallVoice, type CallVoice } from "./voice.ts";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CALL_ATTENDANCE, CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
@@ -92,14 +93,26 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         wake: (ws, id) => voice.registry.wake(ws, id) });
       const hearing = createHearing({
         repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(),
-        onChange: running.onChange, poke: running.poke, wake: (ws, id) => voice.registry.wake(ws, id), settle: (ws, id) => voice.settle(ws, id), log,
+        onChange: running.onChange, poke: (ws, id) => { running.poke(ws, id); callVoice?.poke(ws, id); },
+        wake: (ws, id) => voice.registry.wake(ws, id), settle: (ws, id) => voice.settle(ws, id), log,
       });
-      // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
-      const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call), clearVoice: hearing.clearVoice });
+      // The agents' leaving asks the voice sessions whether anything still needs the call's session, and clears voice directly.
+      let callVoice: CallVoice | undefined;
+      const agents = createCallAgents({
+        repository, events: bus, media: running, meetingLimit, log,
+        settle: (workspace, call) => voice.settle(workspace, call),
+        clearVoice: (workspace, call, delegation, hold) => callVoice ? callVoice.clear(workspace, call, delegation, hold) : Promise.resolve(),
+      });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
       const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,
-        delegations: () => services.find(AGENT_DELEGATIONS), carry: hearing.carry });
+        delegations: () => services.find(AGENT_DELEGATIONS), carry: (held) => callVoice!.carry(held) });
+      callVoice = createCallVoice({
+        repository, media: running, exits: running.exits, configuration, captions, hearing,
+        bus: services.find(BUS), memberships: members, delegations: () => services.find(AGENT_DELEGATIONS),
+        parts: () => voice.parts(), callsAvailable: available, setState: agents.state,
+        wake: (ws, id) => voice.registry.wake(ws, id), emitStage: voice.emitStage, log,
+      });
       // Hearing keeps the call's session while someone reads captions or an agent hears, with no agent in the call too.
       voice.registry.need({ name: "rtc.hearing", wanted: (ws, id) => hearing.needed(repository, ws, id), on: (ws) => server.isOn(ws) });
       keeper?.add(voice.source);
@@ -109,8 +122,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           const callsReady = await available(ctx);
           return callsReady.state === "ready" ? hearing.available() : callsReady;
         },
+        speakingAvailable: (ctx) => callVoice!.speakingAvailable(ctx),
         listening: (ctx, id, delegation, on, notes, options) => hearing.setListening(ctx, id, delegation, on, notes, options),
-        clear: (workspace, id) => hearing.clearVoice(workspace, id),
+        say: (ws, id, delegation, utterance) => callVoice!.say(ws, id, delegation, utterance),
+        clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
       });
@@ -217,6 +232,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);
           unlisten();
+          callVoice.close();
           captions.close();
           await signaling.close();
           await running.close();

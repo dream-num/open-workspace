@@ -47,7 +47,7 @@ interface Session extends MediaSession {
   /** The revision of each agent's state this client was told, by its appointment: a newer one is told as a live message. */
   agents: Map<string, number>;
   /** Serialized listening state last told to this client: a change is sent as a live message (AGH-111). */
-  listening: string;
+  listening?: string;
 }
 interface Watch {
   workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;

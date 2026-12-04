@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import type { TestContext } from "node:test";
 import {
-  CALL_VOICE_RPC, CALL_VOICE_STREAM_METHOD, OPUS_SILENCE, VOICE_FRAME_HEADER, callVoiceSigningText, callVoiceStatus, encodeVoiceFrame, readVoiceStreamMessage, streamOpening,
+  CALL_VOICE_RPC, CALL_VOICE_STREAM_METHOD, OPUS_SILENCE, VOICE_FRAME_HEADER, callVoiceSigningText, callVoiceStatus, decodeVoiceFrame, encodeVoiceFrame, opusPacketMs, readVoiceStreamMessage, streamOpening,
   voiceStreamSigned, type CallVoiceErrorCode, type CallVoiceRpcMethod, type VoiceFormat, type VoiceStreamMessage,
 } from "@open-workspace/core/call-voice-service";
 import type { MediaExitTarget } from "@open-workspace/core/media-service";
@@ -39,13 +39,24 @@ class Refusal extends Error {
   constructor(code: CallVoiceErrorCode, message: string) { super(message); this.code = code; }
 }
 interface Track { trackId: string; number: number; participant: string; format: VoiceFormat; target: MediaExitTarget; started: boolean; stopped?: string; sequence: number }
-interface Session { sessionId: string; workspace: string; callId: string; epoch: number; fence: number; tracks: Map<string, Track>; next: number; stream?: WebSocketConnection; socket?: Duplex; held: boolean }
+interface SpokenUtterance { sessionId: string; utterance: number; format: VoiceFormat; sampleRate?: number; frames: number; totalMs: number; playedMs: number; done: boolean; cleared: boolean }
+interface QueuedPlay { utterance: number; format: VoiceFormat; sampleRate?: number; frames: number; pendingMs: number; totalMs: number; playedMs: number; ended: boolean; record: SpokenUtterance }
+interface Session {
+  sessionId: string; workspace: string; callId: string; epoch: number; fence: number; tracks: Map<string, Track>; next: number;
+  stream?: WebSocketConnection; socket?: Duplex; held: boolean;
+  voice: "none" | "allocated" | "ready"; voiceSource?: MediaExitTarget; voiceTarget?: MediaExitTarget;
+  queue: QueuedPlay[]; byUtterance: Map<number, QueuedPlay>;
+}
 
 export interface CallVoiceStandInOptions {
   /** Whether the media service sends to this address now: the media stand-in's `sendsTo`. */
   sendsTo(target: MediaExitTarget): boolean;
   /** What the stand-in hears in: without `pcm16` it says it has no codec. */
   hears?: VoiceFormat[];
+  /** What the stand-in speaks from: defaults to `hears`. */
+  speaks?: VoiceFormat[];
+  /** Milliseconds played per 20 ms tick (default 20 = real time). */
+  paceMs?: number;
   capacity?: { sessions: number; tracks: number };
   /** The address it asks the media service to send tracks to: a loopback address unless a test says otherwise. */
   targetIp?: string;
@@ -60,11 +71,14 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
   const openings: { sessionId: string; fence: number; answer: "taken" | "replaced" | "stale_fence" | "not_found" | "unauthenticated" }[] = [];
   let port = 50_000, refused = 0;
   const hears = options.hears ?? ["opus", "pcm16"];
+  const speaks = options.speaks ?? hears;
+  const paceMs = options.paceMs ?? 20;
   const capacity = options.capacity ?? { sessions: 16, tracks: 64 };
+  const spoken: SpokenUtterance[] = [];
   const live = (track: Track) => !track.stopped;
   const trackCount = () => [...sessions.values()].reduce((sum, session) => sum + [...session.tracks.values()].filter(live).length, 0);
   const describe = (session: Session) => ({
-    sessionId: session.sessionId, callId: session.callId, epoch: session.epoch, fence: session.fence, voice: "none" as const,
+    sessionId: session.sessionId, callId: session.callId, epoch: session.epoch, fence: session.fence, voice: session.voice,
     tracks: [...session.tracks.values()].map((track) => ({ trackId: track.trackId, track: track.number, participant: track.participant, format: track.format, state: track.stopped ? "stopped" : track.started ? "receiving" : "allocated", ...(track.stopped ? { reason: track.stopped } : {}) })),
   });
   const sessionOf = (request: Record<string, unknown>) => {
@@ -73,16 +87,25 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
     return session;
   };
   const say = (session: Session, message: VoiceStreamMessage) => session.stream?.open && session.stream.send(JSON.stringify(message));
+  const clearQueue = (session: Session, notify: boolean) => {
+    if (!session.queue.length) return { cleared: false, playedMs: 0 };
+    const active = session.queue[0];
+    for (const item of session.queue) item.record.cleared = true;
+    session.queue = [];
+    session.byUtterance.clear();
+    if (notify) say(session, { type: "played", utterance: active.utterance, playedMs: Math.round(active.playedMs), done: false });
+    return { cleared: true, utterance: active.utterance, playedMs: Math.round(active.playedMs) };
+  };
 
   const methods: Record<CallVoiceRpcMethod, (request: Record<string, unknown>) => unknown> = {
     "node.describe": () => ({ protocol: 1, nodeId: "stand-in", bootId: "boot", codec: hears.includes("pcm16") ? { name: "stand-in", version: "0" } : { name: "none", version: "0" },
-      hears, speaks: [], sessions: sessions.size, tracks: trackCount(), capacity }),
+      hears, speaks, sessions: sessions.size, tracks: trackCount(), capacity }),
     "session.open"(request) {
       const sessionId = String(request.sessionId);
       const existing = sessions.get(sessionId);
       if (existing) return describe(existing);
       if (sessions.size >= capacity.sessions) throw new Refusal("capacity", "Full.");
-      const session: Session = { sessionId, workspace: String(request.workspace), callId: String(request.callId), epoch: Number(request.epoch), fence: 0, tracks: new Map(), next: 1, held: false };
+      const session: Session = { sessionId, workspace: String(request.workspace), callId: String(request.callId), epoch: Number(request.epoch), fence: 0, tracks: new Map(), next: 1, held: false, voice: "none", queue: [], byUtterance: new Map() };
       sessions.set(sessionId, session);
       return describe(session);
     },
@@ -114,12 +137,29 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
       track.stopped = String(request.reason);
       return { stopped: true };
     },
-    "voice.open"() { throw new Refusal("unsupported", "It does not speak yet."); },
-    "voice.start"() { throw new Refusal("unsupported", "It does not speak yet."); },
+    "voice.open"(request) {
+      const session = sessionOf(request);
+      if (!session.voiceSource) {
+        session.voiceSource = { ip: options.targetIp ?? "127.0.0.1", port: port++ };
+        session.voice = "allocated";
+      }
+      return {
+        source: session.voiceSource,
+        rtpParameters: { codecs: [{ kind: "audio", mimeType: "audio/opus", payloadType: 111, clockRate: 48000, channels: 2 }], encodings: [{ ssrc: 123456 }] },
+      };
+    },
+    "voice.start"(request) {
+      const session = sessionOf(request);
+      if (session.voice === "none") throw new Refusal("not_found", "Open voice first.");
+      session.voiceTarget = request.target as MediaExitTarget;
+      session.voice = "ready";
+      return { ready: true };
+    },
     "voice.clear"(request) {
       const session = sessionOf(request);
       if (typeof request.hold === "boolean") session.held = request.hold;
-      return { cleared: false, playedMs: 0, held: session.held };
+      const cut = clearQueue(session, true);
+      return { cleared: cut.cleared, ...(cut.utterance !== undefined ? { utterance: cut.utterance } : {}), playedMs: cut.playedMs, held: session.held };
     },
   };
 
@@ -171,13 +211,65 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
     session.fence = fence;
     session.stream = websocket;
     session.socket = socket;
-    websocket.on("message", (text) => { const read = readVoiceStreamMessage(text); if ("problem" in read) websocket.close(1002, read.problem); });
-    websocket.on("close", () => { if (session.stream === websocket) session.stream = undefined; });
+    websocket.on("message", (text) => {
+      const read = readVoiceStreamMessage(text);
+      if ("problem" in read) return void websocket.close(1002, read.problem);
+      const message = read.message;
+      if (message.type === "clear") {
+        clearQueue(session, true);
+      } else if (message.type === "utterance") {
+        if (session.held || session.voice !== "ready") return;
+        const record: SpokenUtterance = { sessionId: session.sessionId, utterance: message.utterance, format: message.format, sampleRate: message.sampleRate, frames: 0, totalMs: 0, playedMs: 0, done: false, cleared: false };
+        spoken.push(record);
+        const item: QueuedPlay = { utterance: message.utterance, format: message.format, sampleRate: message.sampleRate, frames: 0, pendingMs: 0, totalMs: 0, playedMs: 0, ended: false, record };
+        session.queue.push(item);
+        session.byUtterance.set(item.utterance, item);
+      } else if (message.type === "end") {
+        const item = session.byUtterance.get(message.utterance);
+        if (item) item.ended = true;
+      }
+    });
+    websocket.on("binary", (bytes: Buffer) => {
+      const read = decodeVoiceFrame(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      if ("problem" in read) return void websocket.close(1002, read.problem);
+      if (read.frame.direction !== "say" || session.held) return;
+      const item = session.byUtterance.get(read.frame.stream);
+      if (!item || item.ended) return;
+      const ms = read.frame.format === "opus"
+        ? (opusPacketMs(read.frame.payload) ?? 20)
+        : Math.max(20, Math.round((read.frame.payload.byteLength / 2 / (item.sampleRate ?? 24_000)) * 1000));
+      item.frames++;
+      item.pendingMs += ms;
+      item.totalMs += ms;
+      item.record.frames = item.frames;
+      item.record.totalMs = item.totalMs;
+    });
+    websocket.on("close", () => { if (session.stream === websocket) { session.stream = undefined; clearQueue(session, false); } });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const pings = setInterval(() => { for (const session of sessions.values()) say(session, { type: "ping" }); }, 500);
+  const pacer = setInterval(() => {
+    for (const session of sessions.values()) {
+      if (session.held || session.voice !== "ready" || !session.queue.length) continue;
+      const current = session.queue[0];
+      if (current.pendingMs > 0) {
+        const step = Math.min(current.pendingMs, paceMs);
+        current.pendingMs -= step;
+        current.playedMs += step;
+        current.record.playedMs = current.playedMs;
+      }
+      if (current.pendingMs <= 0 && current.ended) {
+        session.queue.shift();
+        session.byUtterance.delete(current.utterance);
+        current.record.done = true;
+        say(session, { type: "played", utterance: current.utterance, playedMs: Math.round(current.playedMs), done: true });
+      }
+    }
+  }, 20);
+  pacer.unref();
   context.after(async () => {
     clearInterval(pings);
+    clearInterval(pacer);
     for (const session of sessions.values()) session.stream?.terminate();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -194,8 +286,26 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
     openings,
     refused: () => refused,
     sessions: () => [...sessions.values()].map(describe),
+    /** Every utterance the agent sent to this stand-in to speak, in order. */
+    spoken: () => spoken.map((entry) => ({ ...entry })),
     /** Whether the participant's microphone would be heard now. */
     hears: (participant: string) => heardTracks(participant).length > 0,
+    /** Marks a participant's voice as active (speaking: true) on their heard tracks, without ending it yet. */
+    voiceStart(participant: string) {
+      const found = heardTracks(participant);
+      for (const { session, track } of found) {
+        say(session, { type: "voice", track: track.number, speaking: true, atMs: track.sequence * 20 });
+      }
+      return found.length;
+    },
+    /** Marks a participant's voice as stopped (speaking: false) on their heard tracks. */
+    voiceStop(participant: string) {
+      const found = heardTracks(participant);
+      for (const { session, track } of found) {
+        say(session, { type: "voice", track: track.number, speaking: false, atMs: track.sequence * 20 });
+      }
+      return found.length;
+    },
     /**
      * The participant speaks for `ms`: on each of their tracks heard now, the voice starts, frames of 20 ms come, and
      * the voice ends. Answers how many tracks it was sent on: 0 for a muted microphone or one nobody hears.

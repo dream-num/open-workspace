@@ -138,7 +138,7 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
     },
 
     /** The final captions after a position for the agent's loop after a takeover: everything the call kept. */
-    kept: async (workspace: string, call: string, after = 0, limit = CAPTION_LIMITS.page) =>
+    kept: async (workspace: string, call: string, after = 0, limit: number = CAPTION_LIMITS.page) =>
       (await repository.captions(workspace, call, after, limit)).map(({ workspace: _w, call: _c, ...caption }) => caption),
 
     /** Forgets what a call's hearing kept: the call is over (AGH-114). */

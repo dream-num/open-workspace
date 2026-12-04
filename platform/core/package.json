@@ -80,6 +80,7 @@
     "./call-agent": "./src/call-agent.ts",
     "./space-agent": "./src/space-agent.ts",
     "./transport": "./src/transport.ts",
-    "./trusted-domains": "./src/trusted-domains.ts"
+    "./trusted-domains": "./src/trusted-domains.ts",
+    "./wake-name": "./src/wake-name.ts"
   }
 }

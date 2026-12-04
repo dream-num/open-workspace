@@ -62,6 +62,7 @@ import { serveCapabilities } from "@open-workspace/protocol-http";
 import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
+import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MENTION_TASK_RECORD, TASK_BEARER, type AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
@@ -763,6 +764,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await closeData();
     throw error;
   }
+  // Observe call agent turn and barge-in latency stages for Prometheus metrics (AGH-300, AGH-301).
+  const stopCallStages = started?.find(CALL_VOICE_SESSIONS)?.onStage?.((event) => {
+    gauges.callAgentStage.observe({ stage: event.stage }, event.ms / 1000);
+  });
 
   // Whether the process serves, and whether it can do its work, for whatever runs it. Neither says anything about
   // the workspace's contents, so neither needs anyone signed in.
@@ -980,6 +985,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // Out of the roster only now: until here it was a machine whose tasks were in hand.
       await member?.close();
       await journal?.flush();
+      stopCallStages?.();
       await host.close();
       servicesOff.close();
       notices.close();

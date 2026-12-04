@@ -13,7 +13,9 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Audiences } from "@open-workspace/server-core/audiences";
 import { LIVE_CAPTIONS_USE } from "./captions.ts";
 import type { AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
 
@@ -61,6 +63,8 @@ export interface MeetAgentOptions {
   accounts(): AgentAccounts | undefined;
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
+  audiences?(): Audiences | undefined;
+  memberships?: Pick<Memberships, "people">;
   events?: Pick<Events, "publish">;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
@@ -293,10 +297,34 @@ export function meetAgent(options: MeetAgentOptions) {
 
   async function update(context: ExecutionContext, input: Update): Promise<Answer> {
     inPerson(context);
-    const { call } = await place(context, { call: input.call });
+    const { meeting, call } = await place(context, { call: input.call });
     const current = await inForce(context.workspace, input.call);
     if (!current) throw none();
     if (current.delegation.appointedBy !== context.actor.id) throw new WorkspaceError("forbidden", "Only the one who appointed the agent changes its appointment.");
+    if (input.voice !== undefined) {
+      const chosen = input.voice.trim();
+      if (!chosen) throw new WorkspaceError("invalid_input", "Choose a voice of the workspace's speech model.");
+      const normalized = chosen.toLowerCase();
+      // No member's voice is offered or imitated (AGH-124, HAT-37).
+      const ids = new Set<string>([context.actor.id, current.delegation.appointedBy]);
+      if (meeting) {
+        ids.add(meeting.host);
+        for (const id of meeting.cohosts) ids.add(id);
+        for (const id of meeting.invitees) ids.add(id);
+      }
+      const audience = await options.audiences?.()?.of({ workspace: context.workspace, type: CALL_RESOURCE, id: input.call }).catch(() => undefined);
+      if (audience) for (const principal of audience.principals) ids.add(principal.id);
+      const people = await options.memberships?.people(context.workspace, [...ids]).catch(() => []) ?? [];
+      const blocked = new Set<string>([context.actor.id.toLowerCase(), context.actor.name.trim().toLowerCase()]);
+      for (const id of ids) blocked.add(id.toLowerCase());
+      for (const person of people) {
+        blocked.add(person.id.toLowerCase());
+        if (person.name.trim()) blocked.add(person.name.trim().toLowerCase());
+      }
+      if (blocked.has(normalized)) {
+        throw new WorkspaceError("invalid_input", "A voice cannot imitate a member of the organization. Choose a voice of the workspace's speech model.");
+      }
+    }
     if (input.lists) {
       const problems = delegationListProblems(input.lists, offer);
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
@@ -474,6 +502,12 @@ export function meetAgent(options: MeetAgentOptions) {
 
   return {
     capabilities, observe, finished, appoint, get, update, hold, stop, listen,
+    async activeAppointment(workspace: string, call: string) {
+      const current = await inForce(workspace, call);
+      if (!current) return undefined;
+      const meeting = await repository.meeting(workspace, current.row.meeting);
+      return { ...current, ...(meeting ? { meeting } : {}) };
+    },
     /** What the delegations ask of the place's module: why a call's appointment no longer holds, and who else may stop it. */
     rules: {
       place: "rtc.call" as const,

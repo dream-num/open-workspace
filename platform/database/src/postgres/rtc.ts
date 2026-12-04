@@ -1,7 +1,8 @@
-import type { AttendanceInterval, CaptionReaderRecord, CaptionRecord, ListeningRecord, RtcRepository } from "@open-workspace/rtc-server/repository";
+import type { AttendanceInterval, CaptionReaderRecord, CaptionRecord, ListeningRecord, RtcRepository, VoiceUtteranceRecord } from "@open-workspace/rtc-server/repository";
 import {
   captionColumns, captionReaderColumns, captionReaderRow, captionReaderValues, captionRow, captionValues, listeningColumns, listeningRow, listeningUpdate, listeningValues,
-  type CaptionReaderRow, type CaptionRow, type ListeningRow,
+  voiceUtteranceColumns, voiceUtteranceRow, voiceUtteranceUpdate, voiceUtteranceValues,
+  type CaptionReaderRow, type CaptionRow, type ListeningRow, type VoiceUtteranceRow,
 } from "../schema/rtc-hearing.ts";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
@@ -147,12 +148,22 @@ const postgresHearing = {
   async putCaption(on: Queryable, entry: CaptionRecord) {
     await on.query(`INSERT INTO rtc_captions (${captionColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, captionValues(entry));
   },
+  async putVoiceUtterance(on: Queryable, entry: VoiceUtteranceRecord) {
+    await on.query(`INSERT INTO rtc_voice_utterances (${voiceUtteranceColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, call_id, id) DO UPDATE SET ${voiceUtteranceUpdate}`, voiceUtteranceValues(entry));
+  },
+  async voiceUtterance(on: Queryable, workspace: string, call: string, id: string) {
+    const row = (await on.query<VoiceUtteranceRow>("SELECT * FROM rtc_voice_utterances WHERE workspace_id = $1 AND call_id = $2 AND id = $3", [workspace, call, id])).rows[0];
+    return row && voiceUtteranceRow(row);
+  },
+  async queuedVoiceUtterances(on: Queryable, workspace: string, call: string) {
+    return (await on.query<VoiceUtteranceRow>("SELECT * FROM rtc_voice_utterances WHERE workspace_id = $1 AND call_id = $2 AND state = 'queued' ORDER BY created_at, id", [workspace, call])).rows.map(voiceUtteranceRow);
+  },
   async forgetHearing(on: Queryable, workspace: string, call: string) {
-    for (const table of ["rtc_captions", "rtc_caption_readers", "rtc_listening"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND call_id = $2`, [workspace, call]);
+    for (const table of ["rtc_captions", "rtc_caption_readers", "rtc_listening", "rtc_voice_utterances"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND call_id = $2`, [workspace, call]);
   },
   async heardCallsOver(on: Queryable, limit: number) {
     return (await on.query<{ workspace_id: string; call_id: string }>(`SELECT DISTINCT h.workspace_id, h.call_id FROM (
-        SELECT workspace_id, call_id FROM rtc_captions UNION SELECT workspace_id, call_id FROM rtc_caption_readers UNION SELECT workspace_id, call_id FROM rtc_listening) h
+        SELECT workspace_id, call_id FROM rtc_captions UNION SELECT workspace_id, call_id FROM rtc_caption_readers UNION SELECT workspace_id, call_id FROM rtc_listening UNION SELECT workspace_id, call_id FROM rtc_voice_utterances) h
       JOIN rtc_calls c ON c.workspace_id = h.workspace_id AND c.id = h.call_id WHERE c.state IN ('ending', 'ended', 'failed') LIMIT $1`, [limit])).rows
       .map((row) => ({ workspace: row.workspace_id, call: row.call_id }));
   },

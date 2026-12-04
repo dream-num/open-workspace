@@ -441,6 +441,6 @@ export function createHearing({ repository, exits, configuration, captions, part
     }
   }
 
-  return { available, needed, admit, carry, listeningAgents, setListening, clearVoice };
+  return { available, needed, admit, carry, listeningAgents, keptSource, setListening, clearVoice };
 }
 export type Hearing = ReturnType<typeof createHearing>;

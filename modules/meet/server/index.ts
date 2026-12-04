@@ -9,6 +9,7 @@ import { meetAgent } from "./agent.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -18,6 +19,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
+import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
@@ -52,16 +54,26 @@ const events: EventDefinition[] = [
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
-  // The hosting agent's appointment, hold, end and room hearing (MA1, MA2).
+  // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3).
   ...callAgentEvents,
 ];
 
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, AGENT_ACCOUNTS,
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, AGENT_ACCOUNTS,
       { ...CALL_AGENTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }],
     configuration: settings, events,
+    models: [{
+      id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
+      sends: ["typed", "messages", "documents"],
+      description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
+    }],
+    aiFeatures: [{
+      id: "meet.agentSpeech", name: "Meeting host agent voice",
+      description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
+      uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
+    }],
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);
@@ -140,7 +152,8 @@ export const meet: ServerModule = {
     };
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
-      models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), log: (error, message) => context.app.log.error(error, message),
+      models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {
           hosting: await configuration.value<boolean>("meet.agentHosting", placesOf(workspace)) ?? true,
@@ -152,9 +165,15 @@ export const meet: ServerModule = {
     });
     delegations();
     const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
-    // Captions a person reads for themselves (MA2), where calls can be heard.
+    // Captions a person reads for themselves (MA2), and speech by the hosting agent (MA3).
+    const speech = speechCapabilities({
+      agents: () => services.find(CALL_AGENTS),
+      models: () => services.find(MODELS),
+      audiences: () => services.find(AUDIENCES),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+    });
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities],
+      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech],
       async close() { unlisten?.(); unheard?.(); },
     };
   },

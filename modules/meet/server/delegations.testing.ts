@@ -5,7 +5,7 @@ import type { AgentDelegations, DelegationPlaceRules } from "@open-workspace/ser
 
 /*
  * A stand-in keeper of agent delegations, for the packages that build against the port before AX1's keeper is merged
- * (docs/design/agent-host.md, section 14). It keeps appointments in memory and does what the port's contract says of
+ * (docs/design/agent-host.md, section 14), for the API's tests and the testing module of fixture.ts. It keeps appointments in memory and does what the port's contract says of
  * appointing, changing and ending them; it rules on no call, since the pipeline's rule is AX1's. A test that used it
  * moves to the real keeper once Identity provides one.
  */

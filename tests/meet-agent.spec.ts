@@ -71,8 +71,8 @@ test("the host appoints their agent before the meeting; it hosts as a co-host ma
     await expect(tile.locator("video")).toHaveCount(0);
     // A worker holds it: until then it is reconnecting, then ready (AGH-104).
     await expect(tile.getByRole("status")).toHaveText("Ready", { timeout: 30_000 });
-    await expect(page.locator(".mh-pill")).toHaveText(`AI${agent.label} is hosting`);
-    const tileBox = await box(page, '[data-kind="agent"][data-testid="tile"]'), markBox = await box(page, '[data-kind="agent"] .mh-mark'), pillBox = await box(page, ".mh-pill");
+    await expect(page.locator(".mc-agent-pill")).toHaveText(`AI${agent.label} is hosting`);
+    const tileBox = await box(page, '[data-kind="agent"][data-testid="tile"]'), markBox = await box(page, '[data-kind="agent"] .mh-mark'), pillBox = await box(page, ".mc-agent-pill");
     await info.attach("hosting-agent-tile", { body: await page.screenshot(), contentType: "image/png" });
 
     // Programs read the same: the kind agent, a co-host, an endpoint the server holds.
@@ -102,7 +102,7 @@ test("the host appoints their agent before the meeting; it hosts as a co-host ma
     await expect(tile.getByRole("status")).toHaveText("Ready", { timeout: 5000 });
     await controls.getByRole("button", { name: "Stop" }).click();
     await expect(tile).toHaveCount(0, { timeout: 5000 });
-    await expect(page.locator(".mh-pill")).toHaveCount(0);
+    await expect(page.locator(".mc-agent-pill")).toHaveCount(0);
     await expect(controls.getByRole("button", { name: "Let my agent host" })).toBeEnabled();
 
     // The organization turns hosting agents off: appointing is disabled, and says why (HAT-28, AGH-105).

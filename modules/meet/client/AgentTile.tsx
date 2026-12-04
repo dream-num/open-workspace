@@ -102,7 +102,7 @@ export function AgentPerson({ person, state }: { person: ParticipantView; state?
 export function AgentPill({ agent }: { agent?: HostingAgent }) {
   const t = useT();
   if (!agent?.participant || !agent.delegation) return null;
-  return <div className="mh-pill" role="status"><AgentMark/>{t("meet.hosting.pill", { name: agent.participant.user.name })}</div>;
+  return <div className="mc-agent-pill" role="status"><AgentMark/>{t("meet.hosting.pill", { name: agent.participant.user.name })}</div>;
 }
 
 /** Why the caller cannot appoint, as the page says it. */
@@ -137,7 +137,7 @@ export function HostingAgentControls({ call, agent, me, refresh }: { call: strin
       <div className="mp-person mp-agent">
         <AgentFaceOf person={person} size={32} state={agent.state} still/>
         <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
-          <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state !== "connected"))}</small></span>
+          <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
       </div>
       <div className="mh-actions">
         {held

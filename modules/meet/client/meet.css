@@ -366,7 +366,7 @@ audio.mr-player { background: transparent; }
 .mc-agent-mark { position: absolute; top: 12px; left: 16px; }
 .mh-mark { display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; background: #a8c7fa; color: #062e6f;
   font: 500 11px/16px var(--ow-font-family-body); letter-spacing: .5px; }
-.mh-pill { position: absolute; z-index: 5; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 8px;
+.mc-agent-pill { position: absolute; z-index: 5; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 8px;
   border-radius: 48px; background: #3c4043; color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
 .mp-agent-name { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; }
 .mh-controls { margin-top: 8px; }

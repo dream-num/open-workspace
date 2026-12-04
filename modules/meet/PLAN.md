@@ -70,7 +70,7 @@ Proves: RAT-22, RAT-26 and RAT-27 for what Meet shows.
 By [the agent as a call participant](../../docs/design/agent-host.md), sections 2, 5, 8 and 11; requirements AGH-100 to AGH-105, with AGH-302 for the stop.
 
 - [x] The appointment's capabilities and events on the server: `meet.agent.appoint`, `.get`, `.update`, `.hold`, `.resume`, `.stop`, with who may each, the appointment that waits for a meeting's next call, the series, the ends by the call, a stop and a revocation, and the refusals with their reasons. HAT-25 and HAT-28 as far as the server goes, and HAT-01 and HAT-02 as Meet sees them, pass over HTTP and MCP on both databases in [`meet-agent.test.ts`](../../apps/api/src/meet-agent.test.ts), against a stand-in keeper of delegations and the stand-in media service.
-- [ ] The page: appointing from the host's controls and the meeting's settings, the tile with the agent's face and the "AI" mark, the roster line, hold, resume and stop, with browser scenarios.
+- [x] The page: appointing from the lobby card and Host controls, the tile with the agent's face and the "AI" mark, the hosting status pill, the People roster line, and taking over, resuming and stopping in Host controls; browser scenarios HAT-25 and HAT-28 pass in Chrome in [`tests/meet-agent.spec.ts`](../../tests/meet-agent.spec.ts) against the stand-in media service and Meet's testing fixture.
 - [ ] HAT-01 to HAT-04 end to end through Meet on AX1's keeper and the pipeline's rule, once AX1 is merged.
 
 ## Every step

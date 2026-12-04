@@ -1,7 +1,8 @@
 import type { JsonSchema } from "./capability.ts";
 import type { ResourceRef } from "./resource.ts";
 import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
-import { liveTranscriptSourceSchema, transcriptSources, type LiveTranscriptSource } from "./call-agent.ts";
+import { parkedItemSchema, type ParkedItem } from "./call-agenda.ts";
+import { callOpenQuestionSchema, liveTranscriptSourceSchema, transcriptSources, type CallOpenQuestion, type LiveTranscriptSource } from "./call-agent.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
 export const recordingTranscriptionStates = ["follows", "not_configured", "not_for_partial", "not_requested", "queue_full"] as const;
@@ -98,6 +99,8 @@ export interface SummaryItem {
   todo?: string;
   /** A deadline quoted from a cited passage. Only an editor can set the confirmed dueDate. */
   suggestedDue?: { phrase: string; segmentId: string; date?: string };
+  /** True when stated aloud and confirmed during the meeting (AGH-146). */
+  confirmedInMeeting?: boolean;
   edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
@@ -108,6 +111,10 @@ export interface MeetingSummary {
   state: ProcessingState;
   revision: number;
   structuredResult: SummaryItem[];
+  /** Off-topic points parked during the meeting, with who raised them (AGH-145, HAT-45). */
+  parkedItems?: ParkedItem[];
+  /** Public unanswered questions noted during the call (MA6; AGH-153, HAT-49). Never contains private questions (AGH-154). */
+  openQuestions?: CallOpenQuestion[];
   documentRef?: ResourceRef;
   you?: { edit: boolean; export: boolean; createDocument?: boolean; proposeTodos?: boolean; shareEvidence?: boolean };
 }
@@ -178,9 +185,12 @@ export const summarySchema = object({
     suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), ownerCleared: { type: "boolean" }, dueCleared: { type: "boolean" }, todo: id,
     actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
+    confirmedInMeeting: { type: "boolean" },
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),
+  parkedItems: array(parkedItemSchema),
+  openQuestions: array(callOpenQuestionSchema),
 }, ["id", "transcriptRef", "sourceRevision", "state", "revision", "structuredResult"]);
 
 /*
@@ -235,6 +245,8 @@ export interface RecordingView extends Recording {
   origin: { type: string; id: string };
   title?: string;
   startedBy: { id: string; name: string };
+  /** Present when an appointed agent started this recording (AGH-171, AGH-176). */
+  startedByAgent?: { id: string; name: string; delegation?: string };
   requestedAt: number;
   endedAt?: number;
   /** Why it stopped, or why it is partial or failed, in words. */
@@ -260,7 +272,7 @@ export interface RecordingView extends Recording {
 /** Whether a call is being recorded, as everyone in it sees it, without any right on the recording (RTC-037). */
 export interface CallRecordingStatus {
   call: string;
-  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string } };
+  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string }; startedByAgent?: { id: string; name: string; delegation?: string } };
   /** What the caller may do now, and why not. */
   start: { allowed: boolean; reason?: string };
   stop: { allowed: boolean; reason?: string };
@@ -275,9 +287,10 @@ const trackSchema = object({
   segments: array(object({ index: number, startMs: number, endMs: number, state: { enum: ["valid", "interrupted", "invalid"] }, reason: text, object: id }, ["index", "startMs", "endMs", "state"])),
   gaps: array(span2), object: id, reason: text,
 }, ["id", "sourceTrack", "source", "kind", "participant", "user", "endpoint", "mediaEpoch", "state", "segments", "gaps"]);
+const startedByAgentSchema = object({ id, name: text, delegation: id }, ["id", "name"]);
 export const recordingViewSchema = object({
   ...((recordingSchema as { properties: Record<string, JsonSchema> }).properties),
-  workspace: id, origin: object({ type: id, id }), title: text, startedBy: object({ id, name: text }), requestedAt: number, endedAt: number, reason: text,
+  workspace: id, origin: object({ type: id, id }), title: text, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema, requestedAt: number, endedAt: number, reason: text,
   encryption: { const: "transport" }, tracks: array(trackSchema),
   marks: array(object({ atMs: number, kind: { enum: recordingMarkKinds }, track: id, epoch: number, detail: text }, ["atMs", "kind"])),
   objects: array(object({ name: id, track: id, mediaType: id, size: number, sha256: id, durationMs: number }, ["name", "mediaType", "size", "sha256", "durationMs"])),
@@ -287,6 +300,6 @@ export const recordingViewSchema = object({
 }, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);
 const permission = object({ allowed: { type: "boolean" }, reason: text }, ["allowed"]);
 export const callRecordingStatusSchema = object({
-  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }) }, ["id", "state", "mode", "startedBy"]),
+  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema }, ["id", "state", "mode", "startedBy"]),
   start: permission, stop: permission, encryption: { const: "transport" },
 }, ["call", "start", "stop", "encryption"]);

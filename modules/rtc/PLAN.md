@@ -19,3 +19,11 @@ RAT-36 covers installation with and without this feature. See the [requirements 
 
 - [x] Media service audio entry (`entry.create`/`entry.close`) and `CallMedia.openEntry`/`closeEntry` producing a recordable producer row in `rtc_media_objects`.
 - [x] Unified voice session (`server/voice.ts`): lazy call-voice connection, Ogg Opus unwrapping & PCM16 framing, `byAgent` captions, `bargeInMs` barge-in detection, direct `voice.clear` on hold/stop, `CallAgentLoop` runner with AX1 `AGENT_DELEGATIONS.bind` and `withAppointment`, `listening` live messages and `CallView.listening`, stage latency emitter (`onStage`), and migration 334 (`rtc_voice_utterances` on SQLite and PostgreSQL). Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts), [`rtc-hearing.test.ts`](../../platform/database/src/testing/rtc-hearing.test.ts), [`move.test.ts`](../../platform/database/src/tools/move.test.ts), and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).
+
+## MA5: Agenda support in RTC
+
+- [x] Exposed `CALLS.participants` for raised-hand queue ordering and serialized `ensureVoiceOpen`/`play` handoff in `server/voice.ts`. Verified in [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts) on SQLite and PostgreSQL.
+
+## MA7: Calls port hooks for interaction
+
+- [x] `CALLS.participants`, `CALLS.closeCall` and `CALLS.broadcastLive` (signaling + `BUS` `"rtc.live"` fan-out) backing Meet's breakout rooms and ephemeral emoji reactions. Verified in [`meet-interaction.test.ts`](../../apps/api/src/meet-interaction.test.ts) on SQLite and PostgreSQL.

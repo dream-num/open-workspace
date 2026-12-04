@@ -2,8 +2,9 @@ import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
-import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
+import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { SpaceMeetingSlot, SpaceMeetingState } from "@open-workspace/core/space-meeting";
+import type { ChatSurveyQuestion, ChatSurveyQuestionSummary, PollState, StandupAnswerEntry, StandupRoundState } from "@open-workspace/core/space-async";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -157,6 +158,14 @@ export interface StoredSpaceAgent {
   tone?: string;
   /** Who answers what, the managers' list the agent hands a question over to (AGH-213). */
   contacts?: SpaceAgentContact[];
+  /** Written rules of the space, shared in welcomes and checked when flagging violations to managers (AGH-220, AGH-225). */
+  rules?: string[];
+  /** Optional welcome greeting and where-to-start guidance for new members (AGH-220). */
+  welcome?: SpaceAgentWelcome;
+  /** Other spaces to suggest once for off-topic questions (AGH-223). */
+  relatedSpaces?: Pick<SpaceAgentRoute, "conversation" | "topic">[];
+  /** Optional directory group ids whose active members match the space's admission rule for join requests (AGH-221). */
+  admitGroups?: string[];
   appointedBy?: string;
   appointedAt?: number;
   expiresAt?: number;
@@ -287,7 +296,183 @@ export interface StoredSpaceMeeting {
   version: number;
 }
 
+/** A message pinned in a conversation (CHAT-014, AGH-224). */
+export interface StoredPin { workspace: string; conversation: string; message: string; pinnedBy: string; pinnedAt: number; note?: string; byAgent?: string }
+/** A member waiting to be welcomed together with others who joined within the batch window (AGH-220). */
+export interface PendingWelcome { workspace: string; conversation: string; user: string; joinedAt: number; batchId: string }
+/** A rule violation flagged privately by the space agent to the space's managers (AGH-225). */
+export interface StoredFlag {
+  workspace: string; id: string; conversation: string; message: string; rule: string; reason: string;
+  state: "open" | "dismissed" | "acknowledged"; flaggedBy: string; flaggedAt: number; resolvedBy?: string; resolvedAt?: number;
+}
+/** An inactive member proposed for removal to the space's managers (AGH-226). */
+export interface StoredInactiveProposal {
+  workspace: string; id: string; conversation: string; user: string; lastActiveAt: number; inactiveDays: number;
+  state: "proposed" | "removed" | "dismissed"; proposedBy: string; proposedAt: number; decidedBy?: string; decidedAt?: number;
+}
+/** Each active member's latest post and read times in a conversation, for inactivity checks (AGH-226). */
+export interface MemberActivity { user: string; lastMessageAt: number; lastReadAt: number }
+
+/** A poll in Chat (CA7; AGH-260). */
+export interface StoredPoll {
+  workspace: string;
+  id: string;
+  conversation: string;
+  thread?: string;
+  messageId: string;
+  question: string;
+  options: string[];
+  multiple: boolean;
+  anonymous: boolean;
+  state: PollState;
+  createdBy: string;
+  createdByAgent?: boolean;
+  closesAt?: number;
+  closedAt?: number;
+  closedBy?: string;
+  resultMessageId?: string;
+  createdAt: number;
+  version: number;
+}
+
+/** A vote in a NAMED poll (never used for anonymous polls). */
+export interface StoredPollVote {
+  workspace: string;
+  poll: string;
+  user: string;
+  optionIndex: number;
+  votedAt: number;
+}
+
+/** An unlinked vote in an ANONYMOUS poll: carries NO user id and NO timestamp. */
+export interface StoredPollAnonVote {
+  workspace: string;
+  poll: string;
+  id: string;
+  optionIndex: number;
+}
+
+/** A short survey in Chat (CA7; AGH-261). */
+export interface StoredSurvey {
+  workspace: string;
+  id: string;
+  conversation: string;
+  thread?: string;
+  messageId: string;
+  title: string;
+  description?: string;
+  anonymous: boolean;
+  state: PollState;
+  questions: ChatSurveyQuestion[];
+  createdBy: string;
+  createdByAgent?: boolean;
+  closesAt?: number;
+  closedAt?: number;
+  closedBy?: string;
+  resultMessageId?: string;
+  compiled?: ChatSurveyQuestionSummary[];
+  overview?: string;
+  createdAt: number;
+  version: number;
+}
+
+/** One submitted answer for a survey question. */
+export interface StoredSurveyAnswer {
+  questionId: string;
+  choiceIndices?: number[];
+  text?: string;
+}
+
+/**
+ * A survey submission row. For anonymous surveys (`survey.anonymous === true`), `respondent` and `submittedAt` are
+ * ALWAYS omitted (`NULL` in SQL) and `id` is a random UUID so no query or export can link a response to a person.
+ */
+export interface StoredSurveyResponse {
+  workspace: string;
+  survey: string;
+  id: string;
+  respondent?: string;
+  answers: StoredSurveyAnswer[];
+  submittedAt?: number;
+}
+
+/** Daily stand-up configuration for a space (CA7; AGH-262). */
+export interface StoredStandupConfig {
+  workspace: string;
+  conversation: string;
+  enabled: boolean;
+  time: string;
+  cutoffMinutes: number;
+  remindAfterMinutes: number;
+  questions: string[];
+  participants: string[];
+  businessCalendar?: string;
+  timeZone?: string;
+  updatedBy?: string;
+  updatedAt: number;
+  version: number;
+}
+
+/** One working-day stand-up round for a space (CA7; AGH-262). */
+export interface StoredStandupRound {
+  workspace: string;
+  id: string;
+  conversation: string;
+  date: string;
+  state: StandupRoundState;
+  questions: string[];
+  expected: string[];
+  /** Active members who were off by their calendar on this date (never shown publicly or reminded). */
+  off: string[];
+  messageId?: string;
+  askedAt: number;
+  remindAt: number;
+  cutoffAt: number;
+  compiledAt?: number;
+  digest?: string;
+  createdAt: number;
+  version: number;
+}
+
+/** One participant's prompt, reminder, and check-in answers for a stand-up round. */
+export interface StoredStandupPrompt {
+  workspace: string;
+  round: string;
+  conversation: string;
+  user: string;
+  promptedAt: number;
+  remindedAt?: number;
+  submittedAt?: number;
+  answers?: StandupAnswerEntry[];
+  blockers?: string;
+}
+
 export interface ChatRepository {
+  /** Pinned messages of a conversation, newest pin first (CHAT-014, AGH-224). */
+  pins(workspace: string, conversation: string): Promise<StoredPin[]>;
+  pin(workspace: string, conversation: string, message: string): Promise<StoredPin | undefined>;
+  putPin(entry: StoredPin): Promise<void>;
+  removePin(workspace: string, conversation: string, message: string): Promise<boolean>;
+  /** Pending welcome joins in a space, oldest join first (AGH-220). */
+  pendingWelcomes(workspace: string, conversation: string, batchId?: string): Promise<PendingWelcome[]>;
+  putPendingWelcome(entry: PendingWelcome): Promise<void>;
+  clearPendingWelcomes(workspace: string, conversation: string, batchId: string): Promise<PendingWelcome[]>;
+  /** Rule violation flags for a space, newest first (AGH-225). */
+  flags(workspace: string, conversation: string): Promise<StoredFlag[]>;
+  flag(workspace: string, id: string): Promise<StoredFlag | undefined>;
+  /** Inserts a flag once per (workspace, conversation, message, rule); answers false if already flagged. */
+  putFlag(entry: StoredFlag): Promise<boolean>;
+  updateFlag(entry: StoredFlag): Promise<void>;
+  /** Inactive member removal proposals for a space, newest first (AGH-226). */
+  inactiveProposals(workspace: string, conversation: string): Promise<StoredInactiveProposal[]>;
+  inactiveProposal(workspace: string, id: string): Promise<StoredInactiveProposal | undefined>;
+  /** Inserts a proposal once while an open proposal exists for the user; answers false if already open. */
+  putInactiveProposal(entry: StoredInactiveProposal): Promise<boolean>;
+  updateInactiveProposal(entry: StoredInactiveProposal): Promise<void>;
+  /** Latest non-removed human post and read times per user in a conversation (AGH-226). */
+  memberActivity(workspace: string, conversation: string): Promise<MemberActivity[]>;
+  /** Forgets pins and flags for removed messages or a deleted conversation, plus pending welcomes and inactive proposals for a deleted conversation. */
+  forgetManagementRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<void>;
   /** Who asked for a space's digest in private, in the order they asked. */
   digestSubscribers(workspace: string, conversation: string): Promise<DigestSubscriber[]>;
   putDigestSubscriber(entry: DigestSubscriber): Promise<void>;
@@ -328,6 +513,57 @@ export interface ChatRepository {
   putSpaceMeeting(entry: StoredSpaceMeeting): Promise<void>;
   /** Atomically updates a space meeting only if its stored version still equals `expectedVersion` (CAS). */
   swapSpaceMeeting(entry: StoredSpaceMeeting, expectedVersion: number): Promise<boolean>;
+  // Polls (CA7; AGH-260).
+  poll(workspace: string, id: string): Promise<StoredPoll | undefined>;
+  pollsByMessages(workspace: string, messages: string[]): Promise<StoredPoll[]>;
+  polls(workspace: string, conversation: string, limit?: number): Promise<StoredPoll[]>;
+  putPoll(entry: StoredPoll): Promise<void>;
+  swapPoll(entry: StoredPoll, expectedVersion: number): Promise<boolean>;
+  /** Named poll votes only. */
+  pollVotes(workspace: string, poll: string): Promise<StoredPollVote[]>;
+  pollVotesByPolls(workspace: string, polls: string[]): Promise<StoredPollVote[]>;
+  /** Replaces one user's votes in a NAMED poll. */
+  replacePollVotes(workspace: string, poll: string, user: string, optionIndices: number[], votedAt: number): Promise<void>;
+  /** Anonymous poll duplicate-prevention receipt (no timestamp, no option): returns false if already voted. */
+  putPollReceipt(workspace: string, poll: string, user: string): Promise<boolean>;
+  hasPollReceipt(workspace: string, poll: string, user: string): Promise<boolean>;
+  pollReceiptUsers(workspace: string, poll: string): Promise<string[]>;
+  pollReceiptCount(workspace: string, poll: string): Promise<number>;
+  pollReceiptsForUser(workspace: string, polls: string[], user: string): Promise<string[]>;
+  /** Anonymous poll unlinked votes (no user id, no timestamp). */
+  addPollAnonVotes(workspace: string, entries: StoredPollAnonVote[]): Promise<void>;
+  pollAnonVotes(workspace: string, poll: string): Promise<StoredPollAnonVote[]>;
+  pollAnonVotesByPolls(workspace: string, polls: string[]): Promise<StoredPollAnonVote[]>;
+  // Short surveys (CA7; AGH-261).
+  survey(workspace: string, id: string): Promise<StoredSurvey | undefined>;
+  surveysByMessages(workspace: string, messages: string[]): Promise<StoredSurvey[]>;
+  surveys(workspace: string, conversation: string, limit?: number): Promise<StoredSurvey[]>;
+  putSurvey(entry: StoredSurvey): Promise<void>;
+  swapSurvey(entry: StoredSurvey, expectedVersion: number): Promise<boolean>;
+  /** Duplicate-prevention receipt (no timestamp, no response link): returns false if already submitted. */
+  putSurveyReceipt(workspace: string, survey: string, user: string): Promise<boolean>;
+  hasSurveyReceipt(workspace: string, survey: string, user: string): Promise<boolean>;
+  surveyReceiptCount(workspace: string, survey: string): Promise<number>;
+  surveyReceiptsForUser(workspace: string, surveys: string[], user: string): Promise<string[]>;
+  /** Stores one survey response (respondent and submittedAt MUST be omitted for anonymous surveys). */
+  addSurveyResponse(entry: StoredSurveyResponse): Promise<void>;
+  /** Ordered by random UUID `id` so insertion order never leaks respondent identity. */
+  surveyResponses(workspace: string, survey: string): Promise<StoredSurveyResponse[]>;
+  surveyResponseCounts(workspace: string, surveys: string[]): Promise<Map<string, number>>;
+  // Daily stand-ups (CA7; AGH-262).
+  standupConfig(workspace: string, conversation: string): Promise<StoredStandupConfig | undefined>;
+  putStandupConfig(entry: StoredStandupConfig): Promise<void>;
+  standupRound(workspace: string, id: string): Promise<StoredStandupRound | undefined>;
+  standupRoundByDate(workspace: string, conversation: string, date: string): Promise<StoredStandupRound | undefined>;
+  standupRounds(workspace: string, conversation: string, limit?: number): Promise<StoredStandupRound[]>;
+  /** Inserts a round once per (workspace, conversation, date); returns false if one already exists. */
+  putStandupRound(entry: StoredStandupRound): Promise<boolean>;
+  swapStandupRound(entry: StoredStandupRound, expectedVersion: number): Promise<boolean>;
+  standupPrompts(workspace: string, round: string): Promise<StoredStandupPrompt[]>;
+  standupPrompt(workspace: string, round: string, user: string): Promise<StoredStandupPrompt | undefined>;
+  putStandupPrompt(entry: StoredStandupPrompt): Promise<void>;
+  /** Atomically marks a prompt reminded once; returns false if already reminded or already submitted. */
+  markStandupReminded(workspace: string, round: string, user: string, at: number): Promise<boolean>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

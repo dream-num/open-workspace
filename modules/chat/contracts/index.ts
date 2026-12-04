@@ -7,6 +7,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import type { SpaceAgentDuty, SpaceAgentMode } from "@open-workspace/core/space-agent";
 import { CHAT_SPACE_TODOS_USE, type SpaceTodoReminderKind } from "@open-workspace/core/space-todos";
 import type { SpaceMeetingView } from "@open-workspace/core/space-meeting";
+import { CHAT_SPACE_ASYNC_USE, type ChatPollView, type ChatSurveyView } from "@open-workspace/core/space-async";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import { snippet, type Mention } from "./text.ts";
@@ -285,6 +286,10 @@ export interface ChatMessage {
   todoReminder?: TodoReminderCard;
   /** For a meeting poll posted by the space's agent: the proposal, its candidate slots, votes, and confirmed event (AGH-250, AGH-251). */
   meetingProposal?: SpaceMeetingView;
+  /** For a poll message in Chat: live tallies, voting controls, and closing state (CA7; AGH-260). */
+  poll?: ChatPollView;
+  /** For a short survey message in Chat: private submission entry, response count, and compiled results (CA7; AGH-261). */
+  survey?: ChatSurveyView;
 }
 
 /**
@@ -322,11 +327,12 @@ export interface ConversationPermissions {
 
 /**
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
- * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA4 todos, CA5 summaries, CA6 meetings.
+ * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA3 welcoming and
+ * housekeeping, CA4 todos, CA5 summaries, CA6 meetings.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "todos", "summaries", "meetings"];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "welcoming", "housekeeping", "todos", "summaries", "meetings", "polls", "standups"];
 
-export { CHAT_SPACE_TODOS_USE };
+export { CHAT_SPACE_TODOS_USE, CHAT_SPACE_ASYNC_USE };
 
 /** Live card attached to a space agent's reminder message for a space to-do (CA4; AGH-232, AGH-234). */
 export interface TodoReminderCard {
@@ -366,6 +372,54 @@ export interface SpaceTodoBoardView {
   remindInPrivate: boolean;
 }
 
+/** A pinned message in a conversation (CHAT-014, AGH-224). */
+export interface PinView {
+  conversation: string;
+  message: string;
+  thread?: string;
+  text: string;
+  sender: ChatAuthor;
+  sentAt: number;
+  pinnedBy: string;
+  pinnedAt: number;
+  note?: string;
+  byAgent?: string;
+}
+
+/** A rule violation flagged privately by the space agent to the space's managers (AGH-225). */
+export interface FlagView {
+  id: string;
+  conversation: string;
+  message: string;
+  thread?: string;
+  messageText?: string;
+  messageSender?: ChatAuthor;
+  rule: string;
+  reason: string;
+  state: "open" | "dismissed" | "acknowledged";
+  flaggedBy: string;
+  flaggedAt: number;
+  resolvedBy?: string;
+  resolvedAt?: number;
+}
+
+/** An inactive member proposed for removal to the space's managers (AGH-226). The agent removes nobody. */
+export interface InactiveMemberView {
+  id: string;
+  conversation: string;
+  user: string;
+  name: string;
+  email?: string;
+  external?: boolean;
+  lastActiveAt: number;
+  inactiveDays: number;
+  state: "proposed" | "removed" | "dismissed";
+  proposedBy: string;
+  proposedAt: number;
+  decidedBy?: string;
+  decidedAt?: number;
+}
+
 /** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
 export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
 
@@ -391,6 +445,10 @@ export interface ConversationAgent {
   todos?: true;
   /** Its duty of arranging meetings is on (AGH-250): members can ask it to find a time and arrange a meeting. */
   meetings?: true;
+  /** Its duty of polls and surveys is on (AGH-260, AGH-261): members can ask it to run polls and compile surveys. */
+  polls?: true;
+  /** Its duty of daily stand-ups is on (AGH-262): the agent runs working-day stand-ups and compiles check-ins. */
+  standups?: true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,6 +520,8 @@ export interface SpaceSettings {
   agentMessageAnswers?: boolean;
   /** Let the configured knowledge worker extract cited topics from this internal space's messages. */
   knowledgeTopics?: boolean;
+  /** Require a manager's approval (via AP3 join request) before a member joins this discoverable space (AGH-221). */
+  joinApproval?: boolean;
 }
 export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyone: "members" };
 

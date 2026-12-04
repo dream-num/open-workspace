@@ -39,6 +39,11 @@ export const SPACE_ROLE_ACTS = [
   { capability: "chat.agent.todos.weekly", starts: "free", most: "free", only: true },
   // The decision log (CA5, AGH-243): appending a decision is a proposal to the managers until they set it to "do" (AGH-227).
   { capability: "chat.agent.decision", starts: "ask", most: "free", only: true },
+  // Managing the group (CA3, AGH-220 to AGH-227): welcome starts on "do"; pin, unpin and admitting on a join request start as proposals.
+  { capability: "chat.agent.welcome", starts: "free", most: "free", only: true },
+  { capability: "chat.message.pin", starts: "ask", most: "free" },
+  { capability: "chat.message.unpin", starts: "ask", most: "free" },
+  { capability: "chat.join.admit", starts: "ask", most: "free", only: true, guarded: "The person matches the space's written admission group rule; otherwise a manager decides." },
   { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },
   { capability: "chat.member.add", starts: "ask", most: "ask", guarded: "The person is a member of the organization; a guest is never added by the agent." },
   { capability: "chat.member.remove", starts: "never", most: "never" },
@@ -51,6 +56,15 @@ export const SPACE_ROLE_ACTS = [
   { capability: "chat.agent.mode.set", starts: "never", most: "never" },
   // Confirming a space meeting sends calendar invitations to guests: the asker confirms in person, never the agent (AGH-251, AGP-031).
   { capability: "chat.meeting.confirm", starts: "never", most: "never" },
+  // Asynchronous work (CA7, AGH-260 to AGH-262, AGH-227): polls, surveys and stand-up runs are free; changing the stand-up configuration is a manager setting (never).
+  { capability: "chat.poll.create", starts: "free", most: "free" },
+  { capability: "chat.poll.close", starts: "free", most: "free" },
+  { capability: "chat.poll.remind", starts: "free", most: "free" },
+  { capability: "chat.survey.create", starts: "free", most: "free" },
+  { capability: "chat.survey.close", starts: "free", most: "free" },
+  { capability: "chat.standup.run", starts: "free", most: "free" },
+  { capability: "chat.standup.compile", starts: "free", most: "free" },
+  { capability: "chat.standup.set", starts: "never", most: "never" },
 ] as const satisfies readonly DelegatedAct[];
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, changes its duties or turns managed mode on. */
 export const SPACE_REFUSES_AGENTS = ["chat.agent.appoint", "chat.agent.update", "chat.agent.mode.set"] as const;
@@ -82,6 +96,24 @@ export interface SpaceAgentSource {
 /** A person the managers name for a topic, by user id: the agent hands a question on that topic over to them once (AGH-213). */
 export interface SpaceAgentContact { topic: string; person: string }
 
+/** How the agent welcomes new members (AGH-220): an optional greeting and where to start. */
+export interface SpaceAgentWelcome { intro?: string; startHere?: string }
+
+/** Another space where off-topic questions on a topic belong (AGH-223). */
+export interface SpaceAgentRoute { conversation: string; topic: string; name?: string }
+
+/** One act's rule in managed mode, as a manager sets it (AGH-227). */
+export interface SpaceAgentActRule { capability: string; ruling: "free" | "ask" | "never" }
+
+/** One act of the space agent's managed-mode rules table, with what it may be moved to (AGH-227). */
+export interface SpaceAgentActView {
+  capability: string;
+  ruling: "free" | "ask" | "never";
+  starts: "free" | "ask" | "never";
+  most: "free" | "ask" | "never";
+  guarded?: string;
+}
+
 export interface SpaceAgentView {
   conversation: string;
   /** The appointing manager's own agent, by its agent account, or the organization's, by its service account. */
@@ -94,6 +126,16 @@ export interface SpaceAgentView {
   tone?: string;
   /** Who answers what, kept by the managers: whom the agent names when its sources do not answer (AGH-213). */
   contacts?: SpaceAgentContact[];
+  /** The space's written rules, shown in welcomes and checked for private violation flags to managers (AGH-220, AGH-225). */
+  rules?: string[];
+  /** Optional greeting and where-to-start guidance sent with the space's rules when new members join (AGH-220). */
+  welcome?: SpaceAgentWelcome;
+  /** Other spaces to suggest once when an off-topic question arrives (AGH-223). */
+  relatedSpaces?: SpaceAgentRoute[];
+  /** Optional organization group ids whose active members match the space's admission rule for join requests (AGH-221). */
+  admitGroups?: string[];
+  /** The managed-mode rules table: each act's current ruling and its strictest/laxest bounds (AGH-227). */
+  acts?: SpaceAgentActView[];
   appointedBy: string;
   appointedAt: number;
   /** When the appointment ends unless renewed, in milliseconds since 1970; absent for one that lasts until revoked. */
@@ -117,6 +159,10 @@ export const MANAGED_DEFAULTS = {
   perThread: 1,
   /** A space's appointment lasts 90 days, among the durations of AGP-032 (AGH-003). */
   appointmentDays: 90,
+  /** Joins within this many seconds are welcomed in one message: 600 (10 minutes; AGH-220, section 8). */
+  welcomeBatchSeconds: 600,
+  /** Days without reading or posting before a member is counted inactive (AGH-226, section 8). */
+  inactiveDays: 90,
 } as const;
 
 /** What the rules know of a message before any model is asked (AGH-306). */
@@ -181,6 +227,41 @@ const contacts = {
   type: "array", maxItems: 50, description: "Who answers what: the person the agent names, once, for a question on the topic that its sources do not answer.",
   items: { type: "object", required: ["topic", "person"], additionalProperties: false, properties: { topic: { type: "string", minLength: 1, maxLength: 100 }, person: { ...id, description: "A member of the space, by user id." } } },
 } as const;
+const rules = {
+  type: "array", maxItems: 20, description: "Written rules of the space, shared with new members when welcoming and checked when flagging violations to managers.",
+  items: { type: "string", minLength: 1, maxLength: 500 },
+} as const;
+const welcome = {
+  type: "object", additionalProperties: false, description: "Optional greeting note and where-to-start instructions sent when new members join.",
+  properties: {
+    intro: { type: "string", maxLength: 500, description: "Optional opening line for welcome messages." },
+    startHere: { type: "string", maxLength: 1000, description: "Where new members should start in this space." },
+  },
+} as const;
+const relatedSpaces = {
+  type: "array", maxItems: 30, description: "Other spaces the agent suggests once when an off-topic question matches their topic.",
+  items: { type: "object", required: ["conversation", "topic"], additionalProperties: false, properties: {
+    conversation, topic: { type: "string", minLength: 1, maxLength: 200 }, name: { type: "string", maxLength: 200 },
+  } },
+} as const;
+const admitGroups = {
+  type: "array", maxItems: 20, uniqueItems: true, description: "Optional organization group ids whose active non-guest members match the space's admission rule for join requests.",
+  items: id,
+} as const;
+const actRules = {
+  type: "array", maxItems: 50, description: "Managed-mode rules for the agent's acts: move an act between free (do), ask (propose) and never (off), within what the role allows.",
+  items: { type: "object", required: ["capability", "ruling"], additionalProperties: false, properties: {
+    capability: { type: "string", minLength: 1, maxLength: 120 }, ruling: { enum: ["free", "ask", "never"] },
+  } },
+} as const;
+const actView = {
+  type: "object", required: ["capability", "ruling", "starts", "most"], additionalProperties: false,
+  properties: {
+    capability: { type: "string" }, ruling: { enum: ["free", "ask", "never"] },
+    starts: { enum: ["free", "ask", "never"] }, most: { enum: ["free", "ask", "never"] },
+    guarded: { type: "string" },
+  },
+} as const;
 
 export const spaceAgentViewSchema = {
   type: "object", required: ["conversation", "agent", "mode", "duties", "sources", "appointedBy", "appointedAt", "revision"], additionalProperties: false,
@@ -191,7 +272,8 @@ export const spaceAgentViewSchema = {
       properties: { kind: { enum: ["personal", "organization"], description: "personal: the appointing manager's own agent; organization: the organization's agent." }, id, name: id, person: id, face: agentFaceSchema },
     },
     mode: { enum: [...spaceAgentModes], description: "mentioned: it acts only when mentioned. managed: it also answers and does its duties by itself." },
-    duties, sources, tone, contacts,
+    duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups,
+    acts: { type: "array", items: actView, description: "The managed-mode rules table for this appointment." },
     appointedBy: { ...id, description: "The manager who appointed it, by user id." },
     appointedAt: { type: "integer", minimum: 0 }, expiresAt: { type: "integer", minimum: 0 }, revision: { type: "integer", minimum: 1 },
   },
@@ -241,7 +323,7 @@ export const spaceAgentCapabilities = {
       properties: {
         conversation, agent: { ...id, description: "The organization's agent, by its service account id; your own agent when left out." },
         duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
-        duties, sources, tone, contacts,
+        duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
       },
     },
     output: answer,
@@ -258,7 +340,7 @@ export const spaceAgentCapabilities = {
     description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
-      properties: { conversation, revision, duties, sources, tone, contacts, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
+      properties: { conversation, revision, duties, sources, tone, contacts, rules, welcome, relatedSpaces, admitGroups, actRules, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
     },
     output: answer,
   },

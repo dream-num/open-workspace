@@ -1,4 +1,6 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
+import type { CallAgentAdmitRule, CallAnswerChannel, CallAnswerStatus, CallHostActNotice, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -43,6 +45,8 @@ export interface MeetingRecord {
   access: MeetingAccess;
   /** The languages of its captions and its transcript (G7); absent when neither was chosen. */
   languages?: MeetingLanguages;
+  /** Drive file IDs attached to the meeting for grounding answers; still checked against every participant (MA6). */
+  files?: string[];
   /** Whether the organization's guests may ask to join. */
   guests: boolean;
   createdBy: string;
@@ -57,7 +61,49 @@ export interface MessageRecord {
   call: string;
   author: string;
   authorName: string;
+  /** True when posted by the hosting agent, so clients show the AI mark (AGH-100, AGH-150). */
+  byAgent?: boolean;
   text: string;
+  at: number;
+}
+
+/**
+ * One grounded answer given by the hosting agent during a call (MA6; AGH-150 to AGH-154):
+ * - `visibility: "public"`: shown to everyone in the call's Sources panel (with per-reader access checks on links).
+ * - `visibility: "private"`: visible ONLY to `recipient` (never spoken, never in public Sources or minutes).
+ */
+export interface CallAnswerRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  visibility: "public" | "private";
+  recipient?: string;
+  channel: CallAnswerChannel;
+  status: CallAnswerStatus;
+  askedBy: string;
+  askedByName: string;
+  agentId: string;
+  agentName: string;
+  question: string;
+  answer: string;
+  citations: CallSourceCitation[];
+  offeredOpenQuestion?: boolean;
+  openQuestionId?: string;
+  messageId?: string;
+  utteranceId?: string;
+  at: number;
+}
+
+/** A public unanswered question noted for the meeting's minutes (MA6; AGH-153, HAT-49). Never stores private questions. */
+export interface CallOpenQuestionRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  question: string;
+  askedBy: string;
+  askedByName: string;
+  notedBy: string;
+  notedByName: string;
   at: number;
 }
 
@@ -78,10 +124,110 @@ export interface AgentAppointmentRecord {
   delegation?: string;
   /** For a recurring meeting: every occurrence's call gets an appointment of its own (AGH-003). */
   series: boolean;
-  /** What the host chose: the lists, and what the agent's hearing and voice follow once they exist (MA2, MA3). */
-  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+  /** What the host chose: the lists, admission rule, attendance, and what the agent's hearing and voice follow (MA2, MA3, MA8). */
+  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean };
   revision: number;
   updatedAt: number;
+}
+
+export interface PollOptionRecord {
+  id: string;
+  text: string;
+}
+
+export interface PollRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  kind: "poll" | "quiz";
+  question: string;
+  options: PollOptionRecord[];
+  correctOptions?: string[];
+  explanation?: string;
+  multipleChoice: boolean;
+  anonymous: boolean;
+  showResults: boolean;
+  state: "open" | "closed";
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+  closedAt?: number;
+  closedBy?: string;
+}
+
+export interface PollVoteRecord {
+  id: string;
+  workspace: string;
+  poll: string;
+  /** Always absent for anonymous polls/quizzes so ballots cannot be linked to voters. */
+  voterId?: string;
+  voterName?: string;
+  optionIds: string[];
+  isCorrect?: boolean;
+  votedAt: number;
+}
+
+export interface QuestionRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  authorId?: string;
+  authorName?: string;
+  anonymous: boolean;
+  text: string;
+  state: "open" | "answered" | "hidden";
+  answerText?: string;
+  answeredBy?: string;
+  answeredByName?: string;
+  assignedTo?: string;
+  assignedToName?: string;
+  answeredAt?: number;
+  createdAt: number;
+}
+
+export interface BreakoutRoomRecord {
+  id: string;
+  name: string;
+  breakoutCallId?: string;
+  participants: string[];
+  /** Host/co-host user IDs of the main call, stored so breakout admission never re-enters RTC authorization. */
+  hostIds?: string[];
+  helpRequestedAt?: number;
+  helpRequestedBy?: string;
+  helpRequestedByName?: string;
+  helpMessage?: string;
+}
+
+export interface BreakoutBroadcastRecord {
+  id: string;
+  text: string;
+  by: string;
+  byName: string;
+  at: number;
+}
+
+export interface BreakoutSessionRecord {
+  workspace: string;
+  call: string;
+  state: "draft" | "open" | "closing" | "closed";
+  rooms: BreakoutRoomRecord[];
+  broadcasts: BreakoutBroadcastRecord[];
+  openedAt?: number;
+  endsAt?: number;
+  countdownSeconds: number;
+  closedAt?: number;
+  updatedAt: number;
+}
+
+export interface CallInteractionSettingsRecord {
+  workspace: string;
+  call: string;
+  reactionsEnabled: boolean;
+  updatedAt: number;
+}
+
+export interface AgentActRecord extends CallHostActNotice {
+  workspace: string;
 }
 
 export interface MeetRepository {
@@ -90,6 +236,17 @@ export interface MeetRepository {
   agentAppointmentOfCall(workspace: string, call: string): Promise<AgentAppointmentRecord | undefined>;
   putAgentAppointment(appointment: AgentAppointmentRecord): Promise<void>;
   removeAgentAppointment(workspace: string, meeting: string): Promise<void>;
+  /** A meeting's planned agenda (`meeting:<id>`) or a specific call's agenda (`call:<id>`). */
+  agenda(workspace: string, scopeKey: string): Promise<MeetingAgenda | undefined>;
+  /** The agenda recorded for a specific call, if any. */
+  agendaByCall(workspace: string, call: string): Promise<MeetingAgenda | undefined>;
+  /** The most recent call's agenda for a meeting (excluding `excludeCall`), to recall open items on recurrence (AGH-016). */
+  previousCallAgenda(workspace: string, meeting: string, excludeCall?: string): Promise<MeetingAgenda | undefined>;
+  putAgenda(scopeKey: string, agenda: MeetingAgenda): Promise<void>;
+  /** Records one host-control act performed by an appointed agent in a call (AGH-173, AGH-176). */
+  putAgentAct(entry: AgentActRecord): Promise<void>;
+  /** Lists agent-attributed host-control acts for a call, oldest first. */
+  agentActs(workspace: string, call: string, limit: number): Promise<AgentActRecord[]>;
   meeting(workspace: string, id: string): Promise<MeetingRecord | undefined>;
   meetingByCode(code: string): Promise<MeetingRecord | undefined>;
   /** Reserve a new meeting. A collision on its id or public code leaves both existing meetings untouched. */
@@ -99,6 +256,38 @@ export interface MeetRepository {
   meetingsOf(workspace: string, user: string, limit: number): Promise<MeetingRecord[]>;
   messages(workspace: string, call: string, limit: number): Promise<MessageRecord[]>;
   putMessage(message: MessageRecord): Promise<void>;
+  /** Records a public or private grounded answer for a call (MA6). */
+  putCallAnswer(answer: CallAnswerRecord): Promise<void>;
+  callAnswer(workspace: string, call: string, id: string): Promise<CallAnswerRecord | undefined>;
+  /** Lists public answers, or one user's own private answers when `privateFor` is set (never another user's). */
+  callAnswers(workspace: string, call: string, options?: { visibility?: "public" | "private"; privateFor?: string; limit?: number }): Promise<CallAnswerRecord[]>;
+  setAnswerOpenQuestion(workspace: string, call: string, answerId: string, openQuestionId: string): Promise<void>;
+  /** Notes a public open question for a call's minutes (MA6; AGH-153, HAT-49). */
+  putOpenQuestion(entry: CallOpenQuestionRecord): Promise<void>;
+  openQuestions(workspace: string, call: string, limit?: number): Promise<CallOpenQuestionRecord[]>;
+  /** Polls and quick quizzes of a call (MA7). */
+  polls(workspace: string, call: string): Promise<PollRecord[]>;
+  poll(workspace: string, id: string): Promise<PollRecord | undefined>;
+  putPoll(poll: PollRecord): Promise<void>;
+  /** Atomically records that a user voted in a poll (separate from ballots); returns false if already voted. */
+  recordPollVoter(workspace: string, poll: string, userId: string, votedAt: number): Promise<boolean>;
+  pollVoters(workspace: string, poll: string): Promise<string[]>;
+  putPollVote(vote: PollVoteRecord): Promise<void>;
+  pollVotes(workspace: string, poll: string): Promise<PollVoteRecord[]>;
+  /** Q&A queue of a call (MA7). */
+  questions(workspace: string, call: string): Promise<QuestionRecord[]>;
+  question(workspace: string, id: string): Promise<QuestionRecord | undefined>;
+  putQuestion(question: QuestionRecord): Promise<void>;
+  questionVotes(workspace: string, call: string): Promise<{ question: string; userId: string }[]>;
+  setQuestionVote(workspace: string, question: string, userId: string, upvote: boolean, at: number): Promise<void>;
+  /** Breakout room sessions (MA7). */
+  breakout(workspace: string, call: string): Promise<BreakoutSessionRecord | undefined>;
+  breakoutByRoom(workspace: string, roomId: string): Promise<BreakoutSessionRecord | undefined>;
+  putBreakout(session: BreakoutSessionRecord): Promise<void>;
+  expiredBreakouts(at: number): Promise<BreakoutSessionRecord[]>;
+  /** Per-call interaction toggles (such as reactionsEnabled). */
+  callInteractionSettings(workspace: string, call: string): Promise<CallInteractionSettingsRecord | undefined>;
+  putCallInteractionSettings(settings: CallInteractionSettingsRecord): Promise<void>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

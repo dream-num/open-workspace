@@ -228,3 +228,11 @@ A call that is heard is one session at the call voice service and one exit per p
 - **A policy that changes during a call.** The region is asked at every join, so nobody new gets media in a region the policy no longer allows; media already flowing in a running call goes on until the call is placed again. Whether a change of the residency policy should end the media of running calls is not settled.
 - **Several providers at once.** One provider is chosen per deployment. Choosing one per organization, or a second for calls in another region, needs a list of media services with their regions, which comes with a second media node (RTC-051).
 - **Turning RTC off for an organization does not turn Meet off.** Meet stays in the launcher and its meetings work, with what holds one disabled with the reason. Whether turning a service off should turn off the services that require it (`module.json`'s `requires`) is a question for the platform.
+
+## MA5: Participant queue snapshot and serialized speech handoff
+
+`CALLS.participants` exposes admitted participant views (including `handRaisedAt` timestamps) to Meet's agenda service without crossing module boundaries. In `server/voice.ts`, concurrent calls to `play()` (for instance a direct `meet.agent.decide` announcement overlapping a call-loop turn) serialize `ensureVoiceOpen` via a shared promise and reserve `activeSpeech` synchronously before awaiting `voice.clear`, bounding the previous turn's settle wait so rapid handoffs never deadlock.
+
+## MA7: Port hooks for Meet interaction
+
+`Calls` (`platform/server-core/src/calls.ts`, implemented in `server/call-service.ts` and `server/signaling.ts`) provides three internal hooks used by Meet's interaction service: `participants(workspaceOrContext, call)` to list active admitted people for breakout room assignment, `closeCall(workspace, call, reason)` to end breakout room RTC calls cleanly when rooms close or expire, and `broadcastLive(workspace, call, message)` to push ephemeral `CallLiveMessage` payloads (`reaction`, `reactions.state`) to connected signaling sessions locally and across processes over `BUS` channel `"rtc.live"` without database persistence or business events.

@@ -3,6 +3,9 @@ import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
+  StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
+  StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
+  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -370,6 +373,186 @@ const spaceMeetings = (big: string) => `
   CREATE INDEX chat_agent_meetings_poll ON chat_agent_meetings (workspace_id, poll_message_id);
 `;
 
+// Managing the group in a space (CA3; AGH-220 to AGH-227): pinned messages for people and agents, pending welcome
+// batches for joins within the batch window, private rule violation flags for space managers, and inactive-member
+// removal proposals that managers decide in person.
+const spaceManagement = (big: string) => `
+  CREATE TABLE chat_pins (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    pinned_by TEXT NOT NULL,
+    pinned_at ${big} NOT NULL,
+    note TEXT,
+    by_agent TEXT,
+    PRIMARY KEY (workspace_id, conversation_id, message_id)
+  );
+  CREATE INDEX chat_pins_space ON chat_pins (workspace_id, conversation_id, pinned_at);
+  CREATE TABLE chat_welcome_pending (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    joined_at ${big} NOT NULL,
+    batch_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, user_id)
+  );
+  CREATE INDEX chat_welcome_pending_batch ON chat_welcome_pending (workspace_id, conversation_id, batch_id);
+  CREATE TABLE chat_agent_flags (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    rule_text TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    state TEXT NOT NULL,
+    flagged_by TEXT NOT NULL,
+    flagged_at ${big} NOT NULL,
+    resolved_by TEXT,
+    resolved_at ${big},
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX chat_agent_flags_once ON chat_agent_flags (workspace_id, conversation_id, message_id, rule_text);
+  CREATE INDEX chat_agent_flags_space ON chat_agent_flags (workspace_id, conversation_id, state, flagged_at);
+  CREATE TABLE chat_agent_inactive (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    last_active_at ${big} NOT NULL,
+    inactive_days INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    proposed_by TEXT NOT NULL,
+    proposed_at ${big} NOT NULL,
+    decided_by TEXT,
+    decided_at ${big},
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX chat_agent_inactive_open ON chat_agent_inactive (workspace_id, conversation_id, user_id) WHERE state = 'proposed';
+  CREATE INDEX chat_agent_inactive_space ON chat_agent_inactive (workspace_id, conversation_id, state, proposed_at);
+`;
+
+// Asynchronous work in a space (CA7; AGH-260 to AGH-262):
+// - Polls: named votes live in chat_poll_votes; anonymous polls separate duplicate prevention (chat_poll_receipts,
+//   no timestamp or option) from unlinked votes (chat_poll_anon_votes, no user_id or timestamp, random UUID).
+// - Surveys: chat_survey_receipts tracks participation without any timestamp or response foreign key; anonymous
+//   chat_survey_responses rows store respondent_id = NULL, submitted_at = NULL, and a random UUID id.
+// - Daily stand-ups: per-space schedule config, working-day rounds, and per-participant prompts/answers.
+const spaceAsyncWork = (big: string) => `
+  CREATE TABLE chat_polls (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT,
+    message_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    anonymous INTEGER NOT NULL,
+    closes_at ${big},
+    record TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_polls_conversation ON chat_polls (workspace_id, conversation_id, created_at);
+  CREATE INDEX chat_polls_message ON chat_polls (workspace_id, message_id);
+
+  CREATE TABLE chat_poll_votes (
+    workspace_id TEXT NOT NULL,
+    poll_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    option_index INTEGER NOT NULL,
+    voted_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, poll_id, user_id, option_index)
+  );
+  CREATE INDEX chat_poll_votes_poll ON chat_poll_votes (workspace_id, poll_id);
+
+  CREATE TABLE chat_poll_receipts (
+    workspace_id TEXT NOT NULL,
+    poll_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, poll_id, user_id)
+  );
+
+  CREATE TABLE chat_poll_anon_votes (
+    workspace_id TEXT NOT NULL,
+    poll_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    option_index INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, poll_id, id)
+  );
+
+  CREATE TABLE chat_surveys (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT,
+    message_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    anonymous INTEGER NOT NULL,
+    closes_at ${big},
+    record TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_surveys_conversation ON chat_surveys (workspace_id, conversation_id, created_at);
+  CREATE INDEX chat_surveys_message ON chat_surveys (workspace_id, message_id);
+
+  CREATE TABLE chat_survey_receipts (
+    workspace_id TEXT NOT NULL,
+    survey_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, survey_id, user_id)
+  );
+
+  CREATE TABLE chat_survey_responses (
+    workspace_id TEXT NOT NULL,
+    survey_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    respondent_id TEXT,
+    answers TEXT NOT NULL,
+    submitted_at ${big},
+    PRIMARY KEY (workspace_id, survey_id, id)
+  );
+
+  CREATE TABLE chat_standups (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    config TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id)
+  );
+
+  CREATE TABLE chat_standup_rounds (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    state TEXT NOT NULL,
+    message_id TEXT,
+    record TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, conversation_id, date)
+  );
+  CREATE INDEX chat_standup_rounds_space ON chat_standup_rounds (workspace_id, conversation_id, created_at);
+
+  CREATE TABLE chat_standup_prompts (
+    workspace_id TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    prompted_at ${big} NOT NULL,
+    reminded_at ${big},
+    submitted_at ${big},
+    answers TEXT,
+    PRIMARY KEY (workspace_id, round_id, user_id)
+  );
+  CREATE INDEX chat_standup_prompts_space ON chat_standup_prompts (workspace_id, conversation_id, user_id);
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -388,12 +571,15 @@ export const chatMigrations: Migration[] = [
   { id: 339, name: "chat: a space agent's digests, who asks for them, and its decision log", sqlite: summaries("INTEGER"), postgres: summaries("BIGINT") },
   { id: 360, name: "chat: a space's to-do reminders, private-reminder preferences, and weekly open lists", sqlite: spaceTodos("INTEGER"), postgres: spaceTodos("BIGINT") },
   { id: 365, name: "chat: meetings arranged from a space thread", sqlite: spaceMeetings("INTEGER"), postgres: spaceMeetings("BIGINT") },
+  { id: 385, name: "chat: pinned messages, batched welcomes, rule violation flags and inactive member proposals", sqlite: spaceManagement("INTEGER"), postgres: spaceManagement("BIGINT") },
+  { id: 390, name: "chat: polls, anonymous surveys, and daily stand-ups in a space", sqlite: spaceAsyncWork("INTEGER"), postgres: spaceAsyncWork("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
-  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings"] as const;
+  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
+  "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -477,6 +663,27 @@ const todoWeeklyRow = (row: Row): StoredTodoWeekly => ({
   ...(row.message_id !== null && row.message_id !== undefined ? { message: String(row.message_id) } : {}),
   sentAt: Number(row.sent_at),
 });
+const pinRow = (row: Row): StoredPin => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id),
+  pinnedBy: String(row.pinned_by), pinnedAt: Number(row.pinned_at),
+  ...(row.note != null ? { note: String(row.note) } : {}), ...(row.by_agent != null ? { byAgent: String(row.by_agent) } : {}),
+});
+const welcomeRow = (row: Row): PendingWelcome => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id),
+  joinedAt: Number(row.joined_at), batchId: String(row.batch_id),
+});
+const flagRow = (row: Row): StoredFlag => ({
+  workspace: String(row.workspace_id), id: String(row.id), conversation: String(row.conversation_id), message: String(row.message_id),
+  rule: String(row.rule_text), reason: String(row.reason), state: row.state as StoredFlag["state"],
+  flaggedBy: String(row.flagged_by), flaggedAt: Number(row.flagged_at),
+  ...(row.resolved_by != null ? { resolvedBy: String(row.resolved_by) } : {}), ...(row.resolved_at != null ? { resolvedAt: Number(row.resolved_at) } : {}),
+});
+const inactiveRow = (row: Row): StoredInactiveProposal => ({
+  workspace: String(row.workspace_id), id: String(row.id), conversation: String(row.conversation_id), user: String(row.user_id),
+  lastActiveAt: Number(row.last_active_at), inactiveDays: Number(row.inactive_days), state: row.state as StoredInactiveProposal["state"],
+  proposedBy: String(row.proposed_by), proposedAt: Number(row.proposed_at),
+  ...(row.decided_by != null ? { decidedBy: String(row.decided_by) } : {}), ...(row.decided_at != null ? { decidedAt: Number(row.decided_at) } : {}),
+});
 
 // -----------------------------------------------------------------------------------------------------------------
 // The statements.
@@ -496,6 +703,96 @@ const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r 
 const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
 
 export const chatStatements: ChatStatements = {
+  *pins(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? ORDER BY pinned_at DESC, message_id ASC", workspace, conversation)).map(pinRow);
+  },
+  *pin(workspace, conversation, message) {
+    const [row] = yield q("SELECT * FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? AND message_id = ?", workspace, conversation, message);
+    return row && pinRow(row);
+  },
+  *putPin(entry) {
+    yield q(`INSERT INTO chat_pins (workspace_id, conversation_id, message_id, pinned_by, pinned_at, note, by_agent) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, message_id) DO UPDATE SET pinned_by = excluded.pinned_by, pinned_at = excluded.pinned_at, note = excluded.note, by_agent = excluded.by_agent`,
+    entry.workspace, entry.conversation, entry.message, entry.pinnedBy, entry.pinnedAt, entry.note, entry.byAgent);
+  },
+  *removePin(workspace, conversation, message) {
+    const removed = yield q("DELETE FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? AND message_id = ? RETURNING message_id", workspace, conversation, message);
+    return removed.length > 0;
+  },
+  *pendingWelcomes(workspace, conversation, batchId) {
+    return (batchId === undefined
+      ? yield q("SELECT * FROM chat_welcome_pending WHERE workspace_id = ? AND conversation_id = ? ORDER BY joined_at ASC, user_id ASC", workspace, conversation)
+      : yield q("SELECT * FROM chat_welcome_pending WHERE workspace_id = ? AND conversation_id = ? AND batch_id = ? ORDER BY joined_at ASC, user_id ASC", workspace, conversation, batchId)
+    ).map(welcomeRow);
+  },
+  *putPendingWelcome(entry) {
+    yield q(`INSERT INTO chat_welcome_pending (workspace_id, conversation_id, user_id, joined_at, batch_id) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET joined_at = excluded.joined_at, batch_id = excluded.batch_id`,
+    entry.workspace, entry.conversation, entry.user, entry.joinedAt, entry.batchId);
+  },
+  *clearPendingWelcomes(workspace, conversation, batchId) {
+    const rows = yield q("SELECT * FROM chat_welcome_pending WHERE workspace_id = ? AND conversation_id = ? AND batch_id = ? ORDER BY joined_at ASC, user_id ASC", workspace, conversation, batchId);
+    yield q("DELETE FROM chat_welcome_pending WHERE workspace_id = ? AND conversation_id = ? AND batch_id = ?", workspace, conversation, batchId);
+    return rows.map(welcomeRow);
+  },
+  *flags(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_agent_flags WHERE workspace_id = ? AND conversation_id = ? ORDER BY flagged_at DESC, id ASC", workspace, conversation)).map(flagRow);
+  },
+  *flag(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_agent_flags WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && flagRow(row);
+  },
+  *putFlag(entry) {
+    const made = yield q(`INSERT INTO chat_agent_flags (workspace_id, id, conversation_id, message_id, rule_text, reason, state, flagged_by, flagged_at, resolved_by, resolved_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, conversation_id, message_id, rule_text) DO NOTHING RETURNING id`,
+    entry.workspace, entry.id, entry.conversation, entry.message, entry.rule, entry.reason, entry.state, entry.flaggedBy, entry.flaggedAt, entry.resolvedBy, entry.resolvedAt);
+    return made.length > 0;
+  },
+  *updateFlag(entry) {
+    yield q(`UPDATE chat_agent_flags SET state = ?, resolved_by = ?, resolved_at = ? WHERE workspace_id = ? AND id = ?`,
+      entry.state, entry.resolvedBy, entry.resolvedAt, entry.workspace, entry.id);
+  },
+  *inactiveProposals(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_agent_inactive WHERE workspace_id = ? AND conversation_id = ? ORDER BY proposed_at DESC, id ASC", workspace, conversation)).map(inactiveRow);
+  },
+  *inactiveProposal(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_agent_inactive WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && inactiveRow(row);
+  },
+  *putInactiveProposal(entry) {
+    const made = yield q(`INSERT INTO chat_agent_inactive (workspace_id, id, conversation_id, user_id, last_active_at, inactive_days, state, proposed_by, proposed_at, decided_by, decided_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, conversation_id, user_id) WHERE state = 'proposed' DO NOTHING RETURNING id`,
+    entry.workspace, entry.id, entry.conversation, entry.user, entry.lastActiveAt, entry.inactiveDays, entry.state, entry.proposedBy, entry.proposedAt, entry.decidedBy, entry.decidedAt);
+    return made.length > 0;
+  },
+  *updateInactiveProposal(entry) {
+    yield q(`UPDATE chat_agent_inactive SET state = ?, decided_by = ?, decided_at = ? WHERE workspace_id = ? AND id = ?`,
+      entry.state, entry.decidedBy, entry.decidedAt, entry.workspace, entry.id);
+  },
+  *memberActivity(workspace, conversation) {
+    const posted = yield q(`SELECT sender AS user_id, MAX(sent_at) AS last_at FROM chat_messages
+      WHERE workspace_id = ? AND conversation_id = ? AND removed_at IS NULL AND app IS NULL AND notice IS NULL GROUP BY sender`, workspace, conversation);
+    const reads = yield q(`SELECT user_id, MAX(at) AS last_at FROM chat_reads
+      WHERE workspace_id = ? AND conversation_id = ? GROUP BY user_id`, workspace, conversation);
+    const map = new Map<string, MemberActivity>();
+    const touch = (user: string) => map.get(user) ?? map.set(user, { user, lastMessageAt: 0, lastReadAt: 0 }).get(user)!;
+    for (const row of posted) touch(String(row.user_id)).lastMessageAt = Number(row.last_at);
+    for (const row of reads) touch(String(row.user_id)).lastReadAt = Number(row.last_at);
+    return [...map.values()].sort((left, right) => left.user < right.user ? -1 : 1);
+  },
+  *forgetManagementRecords(workspace, conversation, messages) {
+    if (messages !== undefined) {
+      if (!messages.length) return;
+      const ids = [...messages];
+      yield q(`DELETE FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? AND message_id IN (${list(ids)})`, workspace, conversation, ...ids);
+      yield q(`DELETE FROM chat_agent_flags WHERE workspace_id = ? AND conversation_id = ? AND message_id IN (${list(ids)})`, workspace, conversation, ...ids);
+      return;
+    }
+    yield q("DELETE FROM chat_pins WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+    yield q("DELETE FROM chat_agent_flags WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+    yield q("DELETE FROM chat_welcome_pending WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+    yield q("DELETE FROM chat_agent_inactive WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+  },
   *resolution(workspace, thread) {
     const [row] = yield q("SELECT * FROM chat_thread_resolutions WHERE workspace_id = ? AND thread_id = ?", workspace, thread);
     return row && { workspace: String(row.workspace_id), conversation: String(row.conversation_id), thread: String(row.thread_id), by: String(row.resolved_by), at: Number(row.at) } satisfies ThreadResolution;
@@ -591,6 +888,251 @@ export const chatStatements: ChatStatements = {
       WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
     entry.state, entry.meetId ?? null, entry.pollMessageId ?? null, entry.calendarEventId ?? null, JSON.stringify(entry), entry.version,
     entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
+  },
+  // Polls (CA7).
+  *poll(workspace, id) {
+    const [row] = yield q("SELECT record FROM chat_polls WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && JSON.parse(String(row.record)) as StoredPoll;
+  },
+  *pollsByMessages(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT record FROM chat_polls WHERE workspace_id = ? AND message_id IN (${list(messages)})`, workspace, ...messages))
+      .map((row) => JSON.parse(String(row.record)) as StoredPoll);
+  },
+  *polls(workspace, conversation, limit = 50) {
+    return (yield q("SELECT record FROM chat_polls WHERE workspace_id = ? AND conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", workspace, conversation, limit))
+      .map((row) => JSON.parse(String(row.record)) as StoredPoll);
+  },
+  *putPoll(entry) {
+    yield q(`INSERT INTO chat_polls (workspace_id, id, conversation_id, thread_id, message_id, state, anonymous, closes_at, record, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, closes_at = excluded.closes_at, record = excluded.record, version = excluded.version`,
+    entry.workspace, entry.id, entry.conversation, entry.thread ?? null, entry.messageId, entry.state, flag(entry.anonymous), entry.closesAt ?? null, JSON.stringify(entry), entry.version, entry.createdAt);
+  },
+  *swapPoll(entry, expectedVersion) {
+    const rows = yield q(`UPDATE chat_polls SET state = ?, closes_at = ?, record = ?, version = ?
+      WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
+    entry.state, entry.closesAt ?? null, JSON.stringify(entry), entry.version, entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
+  },
+  *pollVotes(workspace, poll) {
+    return (yield q("SELECT * FROM chat_poll_votes WHERE workspace_id = ? AND poll_id = ? ORDER BY option_index, user_id", workspace, poll))
+      .map((row): StoredPollVote => ({
+        workspace: String(row.workspace_id), poll: String(row.poll_id), user: String(row.user_id),
+        optionIndex: Number(row.option_index), votedAt: Number(row.voted_at),
+      }));
+  },
+  *pollVotesByPolls(workspace, polls) {
+    if (!polls.length) return [];
+    return (yield q(`SELECT * FROM chat_poll_votes WHERE workspace_id = ? AND poll_id IN (${list(polls)}) ORDER BY option_index, user_id`, workspace, ...polls))
+      .map((row): StoredPollVote => ({
+        workspace: String(row.workspace_id), poll: String(row.poll_id), user: String(row.user_id),
+        optionIndex: Number(row.option_index), votedAt: Number(row.voted_at),
+      }));
+  },
+  *replacePollVotes(workspace, poll, user, optionIndices, votedAt) {
+    yield q("DELETE FROM chat_poll_votes WHERE workspace_id = ? AND poll_id = ? AND user_id = ?", workspace, poll, user);
+    for (const optionIndex of optionIndices) {
+      yield q("INSERT INTO chat_poll_votes (workspace_id, poll_id, user_id, option_index, voted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, poll_id, user_id, option_index) DO NOTHING",
+        workspace, poll, user, optionIndex, votedAt);
+    }
+  },
+  *putPollReceipt(workspace, poll, user) {
+    const rows = yield q("INSERT INTO chat_poll_receipts (workspace_id, poll_id, user_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, poll_id, user_id) DO NOTHING RETURNING user_id",
+      workspace, poll, user);
+    return rows.length > 0;
+  },
+  *hasPollReceipt(workspace, poll, user) {
+    const rows = yield q("SELECT 1 AS ok FROM chat_poll_receipts WHERE workspace_id = ? AND poll_id = ? AND user_id = ?", workspace, poll, user);
+    return rows.length > 0;
+  },
+  *pollReceiptUsers(workspace, poll) {
+    return (yield q("SELECT user_id FROM chat_poll_receipts WHERE workspace_id = ? AND poll_id = ? ORDER BY user_id", workspace, poll))
+      .map((row) => String(row.user_id));
+  },
+  *pollReceiptCount(workspace, poll) {
+    const [row] = yield q("SELECT COUNT(*) AS n FROM chat_poll_receipts WHERE workspace_id = ? AND poll_id = ?", workspace, poll);
+    return row ? Number(row.n) : 0;
+  },
+  *pollReceiptsForUser(workspace, polls, user) {
+    if (!polls.length) return [];
+    return (yield q(`SELECT poll_id FROM chat_poll_receipts WHERE workspace_id = ? AND user_id = ? AND poll_id IN (${list(polls)})`, workspace, user, ...polls))
+      .map((row) => String(row.poll_id));
+  },
+  *addPollAnonVotes(_workspace, entries) {
+    for (const entry of entries) {
+      yield q("INSERT INTO chat_poll_anon_votes (workspace_id, poll_id, id, option_index) VALUES (?, ?, ?, ?)",
+        entry.workspace, entry.poll, entry.id, entry.optionIndex);
+    }
+  },
+  *pollAnonVotes(workspace, poll) {
+    return (yield q("SELECT * FROM chat_poll_anon_votes WHERE workspace_id = ? AND poll_id = ? ORDER BY id", workspace, poll))
+      .map((row): StoredPollAnonVote => ({
+        workspace: String(row.workspace_id), poll: String(row.poll_id), id: String(row.id), optionIndex: Number(row.option_index),
+      }));
+  },
+  *pollAnonVotesByPolls(workspace, polls) {
+    if (!polls.length) return [];
+    return (yield q(`SELECT * FROM chat_poll_anon_votes WHERE workspace_id = ? AND poll_id IN (${list(polls)}) ORDER BY id`, workspace, ...polls))
+      .map((row): StoredPollAnonVote => ({
+        workspace: String(row.workspace_id), poll: String(row.poll_id), id: String(row.id), optionIndex: Number(row.option_index),
+      }));
+  },
+  // Surveys (CA7).
+  *survey(workspace, id) {
+    const [row] = yield q("SELECT record FROM chat_surveys WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && JSON.parse(String(row.record)) as StoredSurvey;
+  },
+  *surveysByMessages(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT record FROM chat_surveys WHERE workspace_id = ? AND message_id IN (${list(messages)})`, workspace, ...messages))
+      .map((row) => JSON.parse(String(row.record)) as StoredSurvey);
+  },
+  *surveys(workspace, conversation, limit = 50) {
+    return (yield q("SELECT record FROM chat_surveys WHERE workspace_id = ? AND conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", workspace, conversation, limit))
+      .map((row) => JSON.parse(String(row.record)) as StoredSurvey);
+  },
+  *putSurvey(entry) {
+    yield q(`INSERT INTO chat_surveys (workspace_id, id, conversation_id, thread_id, message_id, state, anonymous, closes_at, record, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, closes_at = excluded.closes_at, record = excluded.record, version = excluded.version`,
+    entry.workspace, entry.id, entry.conversation, entry.thread ?? null, entry.messageId, entry.state, flag(entry.anonymous), entry.closesAt ?? null, JSON.stringify(entry), entry.version, entry.createdAt);
+  },
+  *swapSurvey(entry, expectedVersion) {
+    const rows = yield q(`UPDATE chat_surveys SET state = ?, closes_at = ?, record = ?, version = ?
+      WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
+    entry.state, entry.closesAt ?? null, JSON.stringify(entry), entry.version, entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
+  },
+  *putSurveyReceipt(workspace, survey, user) {
+    const rows = yield q("INSERT INTO chat_survey_receipts (workspace_id, survey_id, user_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, survey_id, user_id) DO NOTHING RETURNING user_id",
+      workspace, survey, user);
+    return rows.length > 0;
+  },
+  *hasSurveyReceipt(workspace, survey, user) {
+    const rows = yield q("SELECT 1 AS ok FROM chat_survey_receipts WHERE workspace_id = ? AND survey_id = ? AND user_id = ?", workspace, survey, user);
+    return rows.length > 0;
+  },
+  *surveyReceiptCount(workspace, survey) {
+    const [row] = yield q("SELECT COUNT(*) AS n FROM chat_survey_receipts WHERE workspace_id = ? AND survey_id = ?", workspace, survey);
+    return row ? Number(row.n) : 0;
+  },
+  *surveyReceiptsForUser(workspace, surveys, user) {
+    if (!surveys.length) return [];
+    return (yield q(`SELECT survey_id FROM chat_survey_receipts WHERE workspace_id = ? AND user_id = ? AND survey_id IN (${list(surveys)})`, workspace, user, ...surveys))
+      .map((row) => String(row.survey_id));
+  },
+  *addSurveyResponse(entry) {
+    yield q("INSERT INTO chat_survey_responses (workspace_id, survey_id, id, respondent_id, answers, submitted_at) VALUES (?, ?, ?, ?, ?, ?)",
+      entry.workspace, entry.survey, entry.id, entry.respondent ?? null, JSON.stringify(entry.answers), entry.submittedAt ?? null);
+  },
+  *surveyResponses(workspace, survey) {
+    return (yield q("SELECT * FROM chat_survey_responses WHERE workspace_id = ? AND survey_id = ? ORDER BY id", workspace, survey))
+      .map((row): StoredSurveyResponse => ({
+        workspace: String(row.workspace_id),
+        survey: String(row.survey_id),
+        id: String(row.id),
+        ...(row.respondent_id !== null && row.respondent_id !== undefined ? { respondent: String(row.respondent_id) } : {}),
+        answers: JSON.parse(String(row.answers)) as StoredSurveyAnswer[],
+        ...(row.submitted_at !== null && row.submitted_at !== undefined ? { submittedAt: Number(row.submitted_at) } : {}),
+      }));
+  },
+  *surveyResponseCounts(workspace, surveys) {
+    const counts = new Map<string, number>();
+    if (!surveys.length) return counts;
+    const rows = yield q(`SELECT survey_id, COUNT(*) AS n FROM chat_survey_responses WHERE workspace_id = ? AND survey_id IN (${list(surveys)}) GROUP BY survey_id`, workspace, ...surveys);
+    for (const row of rows) counts.set(String(row.survey_id), Number(row.n));
+    return counts;
+  },
+  // Daily stand-ups (CA7).
+  *standupConfig(workspace, conversation) {
+    const [row] = yield q("SELECT * FROM chat_standups WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+    if (!row) return undefined;
+    const cfg = JSON.parse(String(row.config)) as Omit<StoredStandupConfig, "workspace" | "conversation" | "enabled" | "version" | "updatedAt">;
+    return {
+      workspace: String(row.workspace_id),
+      conversation: String(row.conversation_id),
+      enabled: Boolean(Number(row.enabled)),
+      ...cfg,
+      version: Number(row.version),
+      updatedAt: Number(row.updated_at),
+    };
+  },
+  *putStandupConfig(entry) {
+    const { workspace, conversation, enabled, version, updatedAt, ...cfg } = entry;
+    yield q(`INSERT INTO chat_standups (workspace_id, conversation_id, enabled, config, version, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id) DO UPDATE SET enabled = excluded.enabled, config = excluded.config, version = excluded.version, updated_at = excluded.updated_at`,
+    workspace, conversation, flag(enabled), JSON.stringify(cfg), version, updatedAt);
+  },
+  *standupRound(workspace, id) {
+    const [row] = yield q("SELECT record FROM chat_standup_rounds WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && JSON.parse(String(row.record)) as StoredStandupRound;
+  },
+  *standupRoundByDate(workspace, conversation, date) {
+    const [row] = yield q("SELECT record FROM chat_standup_rounds WHERE workspace_id = ? AND conversation_id = ? AND date = ?", workspace, conversation, date);
+    return row && JSON.parse(String(row.record)) as StoredStandupRound;
+  },
+  *standupRounds(workspace, conversation, limit = 20) {
+    return (yield q("SELECT record FROM chat_standup_rounds WHERE workspace_id = ? AND conversation_id = ? ORDER BY date DESC, created_at DESC LIMIT ?", workspace, conversation, limit))
+      .map((row) => JSON.parse(String(row.record)) as StoredStandupRound);
+  },
+  *putStandupRound(entry) {
+    const rows = yield q(`INSERT INTO chat_standup_rounds (workspace_id, id, conversation_id, date, state, message_id, record, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, conversation_id, date) DO NOTHING RETURNING id`,
+    entry.workspace, entry.id, entry.conversation, entry.date, entry.state, entry.messageId ?? null, JSON.stringify(entry), entry.version, entry.createdAt);
+    return rows.length > 0;
+  },
+  *swapStandupRound(entry, expectedVersion) {
+    const rows = yield q(`UPDATE chat_standup_rounds SET state = ?, message_id = ?, record = ?, version = ?
+      WHERE workspace_id = ? AND id = ? AND version = ? RETURNING id`,
+    entry.state, entry.messageId ?? null, JSON.stringify(entry), entry.version, entry.workspace, entry.id, expectedVersion);
+    return rows.length > 0;
+  },
+  *standupPrompts(workspace, round) {
+    return (yield q("SELECT * FROM chat_standup_prompts WHERE workspace_id = ? AND round_id = ? ORDER BY user_id", workspace, round))
+      .map((row): StoredStandupPrompt => {
+        const parsed = row.answers !== null && row.answers !== undefined ? JSON.parse(String(row.answers)) as { answers: StoredStandupPrompt["answers"]; blockers?: string } : undefined;
+        return {
+          workspace: String(row.workspace_id),
+          round: String(row.round_id),
+          conversation: String(row.conversation_id),
+          user: String(row.user_id),
+          promptedAt: Number(row.prompted_at),
+          ...(row.reminded_at !== null && row.reminded_at !== undefined ? { remindedAt: Number(row.reminded_at) } : {}),
+          ...(row.submitted_at !== null && row.submitted_at !== undefined ? { submittedAt: Number(row.submitted_at) } : {}),
+          ...(parsed?.answers ? { answers: parsed.answers } : {}),
+          ...(parsed?.blockers ? { blockers: parsed.blockers } : {}),
+        };
+      });
+  },
+  *standupPrompt(workspace, round, user) {
+    const [row] = yield q("SELECT * FROM chat_standup_prompts WHERE workspace_id = ? AND round_id = ? AND user_id = ?", workspace, round, user);
+    if (!row) return undefined;
+    const parsed = row.answers !== null && row.answers !== undefined ? JSON.parse(String(row.answers)) as { answers: StoredStandupPrompt["answers"]; blockers?: string } : undefined;
+    return {
+      workspace: String(row.workspace_id),
+      round: String(row.round_id),
+      conversation: String(row.conversation_id),
+      user: String(row.user_id),
+      promptedAt: Number(row.prompted_at),
+      ...(row.reminded_at !== null && row.reminded_at !== undefined ? { remindedAt: Number(row.reminded_at) } : {}),
+      ...(row.submitted_at !== null && row.submitted_at !== undefined ? { submittedAt: Number(row.submitted_at) } : {}),
+      ...(parsed?.answers ? { answers: parsed.answers } : {}),
+      ...(parsed?.blockers ? { blockers: parsed.blockers } : {}),
+    };
+  },
+  *putStandupPrompt(entry) {
+    const payload = entry.answers || entry.blockers ? JSON.stringify({ answers: entry.answers ?? [], ...(entry.blockers ? { blockers: entry.blockers } : {}) }) : null;
+    yield q(`INSERT INTO chat_standup_prompts (workspace_id, round_id, user_id, conversation_id, prompted_at, reminded_at, submitted_at, answers)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, round_id, user_id) DO UPDATE SET reminded_at = excluded.reminded_at, submitted_at = excluded.submitted_at, answers = excluded.answers`,
+    entry.workspace, entry.round, entry.user, entry.conversation, entry.promptedAt, entry.remindedAt ?? null, entry.submittedAt ?? null, payload);
+  },
+  *markStandupReminded(workspace, round, user, at) {
+    const rows = yield q(`UPDATE chat_standup_prompts SET reminded_at = ?
+      WHERE workspace_id = ? AND round_id = ? AND user_id = ? AND reminded_at IS NULL AND submitted_at IS NULL RETURNING user_id`,
+    at, workspace, round, user);
     return rows.length > 0;
   },
   *digests(workspace, conversation, reader, limit) {

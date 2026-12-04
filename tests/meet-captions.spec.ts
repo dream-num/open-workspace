@@ -107,6 +107,7 @@ test("one person reads captions with the speakers' names, the other sees none, a
 
   // At a phone's width the band keeps 16px on each side and stays above the bar.
   await ada.setViewportSize({ width: 390, height: 844 });
+  await expect(ada.locator(".meet-phone")).toBeVisible();
   await expect(line).toBeVisible();
   const phone = await box(region);
   expect(phone).toMatchObject({ x: 16, width: 358 });

@@ -118,6 +118,17 @@ An admitted participant with screen-sharing permission can present a workspace p
 | Stage & header | Replaces the tile grid alongside the `25%` participant strip (`mc-presenting`, radius `8px`, `#202124`). Header bar (`min-height: 44px`, `#282a2c`) shows the file name, presenter or following status, "Following presenter" badge / "Follow the presenter" re-sync button (`32px`, `#a8c7fa`), host "Take over" action and "Stop presenting" button | Manual local scroll or slide/sheet navigation detaches the follower until they press "Follow the presenter". Stopping closes every viewer's editor and revokes temporary view access immediately (AGH-131) |
 | Deck controls (presenter only) | Footer bar (`44px`, `#282a2c`) with previous/next (`32×32`), slide counter, and toggles for the `280px` slide list and private speaker notes drawer (`AGH-134`) | Built for people first; never rendered for followers. Verified in desktop Chrome by [the browser scenario](../../tests/meet-present.spec.ts). Side-by-side measurement against Google Meet's Slides in-call drawer is still outstanding |
 
+### In-call interaction (MA7)
+
+Polls, Q&A queue, emoji reactions, breakout rooms and quick quizzes (AGH-160 to AGH-165), built for people and programs with no model and operable by the hosting agent through the same capabilities. Measured in Chrome on 2026-12-05 by [`tests/meet-interaction.spec.ts`](../../tests/meet-interaction.spec.ts) at 1440×900 (desktop) and 390×844 (phone), taking Google Meet's recorded values above for the control bar, reactions strip, side panel, Polls, Q&A, Breakout rooms and Host controls.
+
+| Part | Open Workspace (measured in Chrome) | From Google Meet above |
+| --- | --- | --- |
+| Control bar | Desktop `1440×80`, phone `390×176` (`0px` horizontal overflow on both `.mc-bar` and the document). Reactions button `56×48` (radius `24px`, `#333537`, active `#a8c7fa` with `#062e6f`, radius `12px`); disabled with reason when the host turns reactions off | Button `56×48` and active colours match Google Meet's control bar; phone wraps controls inside `390px` |
+| Reactions strip & overlay | 9 emoji strip (`👍 👎 ❤️ 😂 😮 😢 🎉 👏 🤔`) above the bar: desktop `370×44`, phone `366×44` on `#282a2c`, radius `36px`. Sent reactions rise over the stage for 4.5 s with sender name; kept ephemeral off the database and business event bus | Google Meet measured `360×40` on `#282a2c`, radius `36px`, with rising reactions; "more emoji" is omitted in favor of the fixed 9-emoji set |
+| Activities panel | `360×772` at 1440×900 (`border-radius: 16px`, light panel matching the other call side panels), with tabs **Polls**, **Q&A**, **Breakouts** and **Quizzes**. Anonymous polls and quizzes show aggregate bars and scores with zero voter identity; open quizzes hide correct answers from non-hosts | Width matches the workspace's `360×772` side panel (Google Meet's dark panel measured `358px` wide); Google Meet's light-vs-dark panel difference and lack of an independent Quizzes tab are noted |
+| Breakout banner & Host toggle | Banner above the stage shows active breakout rooms, countdown, latest host broadcast and help alerts; Host controls adds the **Let participants send reactions** switch | Google Meet's breakout controls and Host controls reactions switch (live breakout room stage itself was listed under "Not measured" above) |
+
 ## The hosting agent
 
 MA1, 2026-12-04. Google Meet has no agent that joins a call as a participant: Gemini takes notes and answers from the side, and is never on a tile or in People. What is built for a meeting's hosting agent ([requirements](../requirements-agent-host.md), AGH-100 to AGH-105) therefore takes Google Meet's measured parts, recorded above, and says which. No Google account was opened for this package, and nothing was measured anew in Google Meet.
@@ -224,3 +235,29 @@ The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a 
 ## A participant's private search
 
 The participant opens **Search privately with** their secretary from the call controls, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)
+
+## Hosting by the agenda (MA5)
+
+Google Meet does not ship a built-in live agenda sidebar with per-item time budgets, parked items and host-to-agent instructions, so Open Workspace places **Agenda** in the existing call side panel alongside People and Chat and surfaces the current item and timer as a compact stage pill.
+
+Measured in production Chrome by [the agenda browser scenario](../../tests/meet-agenda.spec.ts):
+
+| Surface | Desktop (`1440 × 900`) | Phone (`390 × 844`) | Notes |
+| --- | --- | --- | --- |
+| Stage agenda pill (`.mc-agenda-pill`) | `221.7 × 36 px` at `(1202.3, 12)` | `221.7 × 36 px` at `(152.3, 12)` | Shows current item title and elapsed/allocated minutes; turns amber at the warning threshold (`meet.agendaWarningPercent`, default `80%`) and red on overrun |
+| Agenda panel (`.mc-panel`) | `360 × 772 px` at `(1064, 40)` | `390 × 844 px` at `(0, 0)` | Full-height side panel on desktop and full-screen sheet on phone with zero horizontal overflow (`scrollWidth <= innerWidth`) |
+
+The panel shows the meeting goal, progress bar, item list with allocated budgets, status badges (`Upcoming`, `Current`, `Done`, `Parked`), recorded decisions and action items (keeping missing owners or dates explicit), the raised-hand queue in raise-time order with **Call next**, parked items with who raised them and an add form, carried-over open items from the previous call, and a host-only instruction box (`meet.agent.instruct`) for the appointed hosting agent. Non-hosts see the live agenda read-only and do not see host mutation controls.
+
+## Sources panel (MA6)
+
+2026-12-04. Google Meet's [Ask Gemini](#gemini-in-the-call) panel (measured above at 360px wide with an "Only you" notice) answers only the asker privately and shows no shared citations for the room. Open Workspace's **Sources** side panel (`modules/meet/client/SourcesPanel.tsx`, requirements [AGH-150 to AGH-154](../requirements-agent-host.md)) sits beside People and In-call messages in the call's 360px panel slot, showing everyone in the call the hosting agent's grounded public answers, clickable citations (each checked against the reader's own current access), open questions noted for minutes, and — in a separate **Only you** section — the signed-in reader's own private answers (never spoken aloud, never shown to other participants, and never included in minutes). In-call chat replies posted by the hosting agent carry the same "AI" mark as its tile.
+
+| Viewport | Part | Measured (Chrome) | Notes |
+| --- | --- | --- | --- |
+| Desktop 1440×900 | Sources side panel (`.mc-panel`) | 360×772 CSS px | Same 360px width as In-call messages and People (Google Meet reference: 358px), using `--ow-color-surface`, `--ow-color-surface-container-low`, `--ow-color-outline-variant`, `--ow-color-primary`, and `--ow-color-on-surface-variant` tokens |
+| Desktop 1440×900 | Ask form (`sources-ask-form`) | 312×162 CSS px | 24px horizontal padding, Public / Private (only you) mode toggle, link to personal agent in private mode |
+| Desktop 1440×900 | Cited answer card (`source-answer`) | 312×216 CSS px | Agent name + "AI" mark, channel + timestamp, question, grounded answer, clickable citation cards (`#/file/<id>`) or "Note for minutes" action when no source matched |
+| Phone 390×844 | Sources full-screen sheet (`.mc-panel`) | 390×844 CSS px | Full-screen sheet over the call with zero horizontal overflow; ask form 342×106 CSS px, cited answer card 342×188 CSS px; `.mc-bar` wraps panel buttons cleanly inside the viewport |
+
+Verified in production Chrome on both viewports by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) (HAT-47 to HAT-50), which attaches desktop and phone captures. No new Google Meet measurement was taken because Google Meet has no room-wide shared Sources panel.

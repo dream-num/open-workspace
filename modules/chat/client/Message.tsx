@@ -9,7 +9,7 @@ import { appById, kindById } from "@open-workspace/client-core/apps";
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -18,6 +18,8 @@ import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
 import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
+import { PollCard } from "./SpacePolls";
+import { SurveyCard } from "./SpaceSurveys";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -304,6 +306,7 @@ export interface MessageActions {
   cancelTask(message: ChatMessage, task: string): Promise<void>;
   quote?(message: ChatMessage): void;
   forward?(message: ChatMessage): void;
+  pin?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
 }
 
@@ -413,6 +416,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
+        {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
+        {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
@@ -435,9 +440,10 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}
-      {(actions.quote || actions.forward) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
+      {(actions.quote || actions.forward || actions.pin) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
         {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
         {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
+        {actions.pin && conversation.kind !== "self" && <button type="button" onClick={() => actions.pin!(message)}><Bookmark size={18}/>{t("chat.pin.action")}</button>}
       </Popover>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}

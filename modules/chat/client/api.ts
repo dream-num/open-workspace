@@ -1,6 +1,8 @@
-import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
-import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
+import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, FlagView, InactiveMemberView, PinView, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
+import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
@@ -30,7 +32,17 @@ const capability = (id: string) => id;
 
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
 export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
-export interface SpaceAgentSettings { duties?: SpaceAgentDuty[]; sources?: { type: string; id: string }[]; tone?: string; contacts?: SpaceAgentContact[] }
+export interface SpaceAgentSettings {
+  duties?: SpaceAgentDuty[];
+  sources?: { type: string; id: string }[];
+  tone?: string;
+  contacts?: SpaceAgentContact[];
+  rules?: string[];
+  welcome?: SpaceAgentWelcome;
+  relatedSpaces?: { conversation: string; topic: string }[];
+  admitGroups?: string[];
+  actRules?: SpaceAgentActRule[];
+}
 
 export const chatApi = {
   /** The space's agent (CA1): which, whose, its mode, duties and sources, as this reader may see them. */
@@ -71,8 +83,19 @@ export const chatApi = {
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.update", input),
   remove: (conversation: string) => callCapability("chat.conversation.delete", { conversation }),
-  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; memberCount: number }[]>("chat.conversation.browse"),
+  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; joinApproval?: boolean; memberCount: number }[]>("chat.conversation.browse"),
   join: (conversation: string) => callCapability<ConversationView>("chat.conversation.join", { conversation }),
+  requestJoin: (conversation: string, message?: string) => callCapability<{ admitted: boolean; request?: WorkspaceRequest }>("chat.join.request", { conversation, ...(message ? { message } : {}) }),
+  pins: (conversation: string) => callCapability<{ pins: PinView[] }>("chat.pin.list", { conversation }),
+  pin: (conversation: string, message: string, note?: string) => callCapability<{ pin: PinView }>("chat.message.pin", { conversation, message, ...(note ? { note } : {}) }),
+  unpin: (conversation: string, message: string) => callCapability<{ conversation: string; message: string; pinned: boolean }>("chat.message.unpin", { conversation, message }),
+  flags: (conversation: string) => callCapability<{ flags: FlagView[] }>("chat.flag.list", { conversation }),
+  resolveFlag: (conversation: string, flag: string, action: "acknowledge" | "dismiss") => callCapability<{ flag: FlagView }>("chat.flag.resolve", { conversation, flag, action }),
+  inactive: (conversation: string) => callCapability<{ thresholdDays: number; proposals: InactiveMemberView[] }>("chat.inactive.list", { conversation }),
+  scanInactive: (conversation: string) => callCapability<{ thresholdDays: number; proposed: number; proposals: InactiveMemberView[] }>("chat.inactive.scan", { conversation }),
+  decideInactive: (conversation: string, proposal: string, decision: "remove" | "dismiss") => callCapability("chat.inactive.decide", { conversation, proposal, decision }),
+  pendingRequests: () => callCapability<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"], limit: 50 }),
+  decideRequest: (id: string, decision: "approve" | "decline", reason?: string) => callCapability<WorkspaceRequest>("workspace.request.decide", { id, decision, ...(reason ? { reason } : {}) }),
   leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
@@ -132,6 +155,44 @@ export const chatApi = {
     callCapability<{ meetings: SpaceMeetingView[] }>("chat.meeting.list", { conversation, ...(thread ? { thread } : {}) }),
   postMeetingMinutes: (conversation: string, meeting: string, input: { file?: string; summary?: string; decisions?: string[]; actionItems?: SpaceMeetingActionItem[]; share?: SharedRole }) =>
     callCapability<{ meeting: SpaceMeetingView; message: string; file?: string }>("chat.meeting.minutes.post", { conversation, meeting, ...input }),
+  /** Asynchronous work in Chat (CA7; AGH-260 to AGH-262): polls, anonymous surveys, and daily stand-ups. */
+  createPoll: (conversation: string, input: { thread?: string; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; closesAt?: string; closeInMinutes?: number }) =>
+    callCapability<{ poll: ChatPollView; message: string }>("chat.poll.create", { conversation, ...input }),
+  votePoll: (conversation: string, poll: string, options: number[]) =>
+    callCapability<{ poll: ChatPollView }>("chat.poll.vote", { conversation, poll, options }),
+  closePoll: (conversation: string, poll: string) =>
+    callCapability<{ poll: ChatPollView; resultMessage?: string }>("chat.poll.close", { conversation, poll }),
+  getPoll: (conversation: string, poll: string) =>
+    callCapability<{ poll: ChatPollView }>("chat.poll.get", { conversation, poll }),
+  listPolls: (conversation: string, state?: "open" | "closed") =>
+    callCapability<{ polls: ChatPollView[] }>("chat.poll.list", { conversation, ...(state ? { state } : {}) }),
+  remindPoll: (conversation: string, poll: string) =>
+    callCapability<{ reminded: string[]; pendingCount: number; message?: string }>("chat.poll.remind", { conversation, poll }),
+  createSurvey: (conversation: string, input: {
+    thread?: string; title: string; description?: string; anonymous?: boolean;
+    questions: { id?: string; prompt: string; kind: "choice" | "text"; options?: string[]; multiple?: boolean; required?: boolean }[];
+    closesAt?: string; closeInMinutes?: number;
+  }) => callCapability<{ survey: ChatSurveyView; message: string }>("chat.survey.create", { conversation, ...input }),
+  answerSurvey: (conversation: string, survey: string, answers: { questionId: string; choiceIndices?: number[]; text?: string }[]) =>
+    callCapability<{ survey: ChatSurveyView }>("chat.survey.answer", { conversation, survey, answers }),
+  closeSurvey: (conversation: string, survey: string) =>
+    callCapability<{ survey: ChatSurveyView; resultMessage?: string }>("chat.survey.close", { conversation, survey }),
+  getSurvey: (conversation: string, survey: string) =>
+    callCapability<{ survey: ChatSurveyView }>("chat.survey.get", { conversation, survey }),
+  listSurveys: (conversation: string, state?: "open" | "closed") =>
+    callCapability<{ surveys: ChatSurveyView[] }>("chat.survey.list", { conversation, ...(state ? { state } : {}) }),
+  setStandup: (conversation: string, input: {
+    enabled: boolean; time?: string; cutoffMinutes?: number; remindAfterMinutes?: number;
+    questions?: string[]; participants?: string[]; businessCalendar?: string; timeZone?: string;
+  }) => callCapability<{ standup: SpaceStandupConfigView }>("chat.standup.set", { conversation, ...input }),
+  getStandup: (conversation: string) =>
+    callCapability<{ standup?: SpaceStandupConfigView; activeRound?: SpaceStandupRoundView; recentRounds: SpaceStandupRoundView[] }>("chat.standup.get", { conversation }),
+  submitStandup: (conversation: string, input: { round?: string; answers: StandupAnswerEntry[]; blockers?: string }) =>
+    callCapability<{ round: SpaceStandupRoundView }>("chat.standup.submit", { conversation, ...input }),
+  runStandup: (conversation: string, date?: string) =>
+    callCapability<{ started: boolean; skipped?: boolean; reason?: string; round?: SpaceStandupRoundView }>("chat.standup.run", { conversation, ...(date ? { date } : {}) }),
+  compileStandup: (conversation: string, round?: string) =>
+    callCapability<{ round: SpaceStandupRoundView; message?: string }>("chat.standup.compile", { conversation, ...(round ? { round } : {}) }),
   digestAvailability: () => chatApi.availabilityOf(capability("chat.digest.set")),
   /** A space's shared task board, reminder preference, and direct to-do actions (CA4; AGH-230 to AGH-234). */
   spaceTodos: (conversation: string) => callCapability<SpaceTodoBoardView>("chat.todos.board", { conversation }),

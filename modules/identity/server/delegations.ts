@@ -341,6 +341,7 @@ export function agentDelegations(options: DelegationsOptions) {
       acts,
       delegation: async (workspace, wanted) => { const found = await repository.get(wanted); return found?.workspace === workspace ? found : undefined; },
       bound: (workspace, key) => repository.bound(workspace, key),
+      held: (delegation) => places.get(delegation.place.type)?.held?.(delegation) ?? Promise.resolve(false),
       policy: options.policy, now,
     }, context, definition, input, resumes),
 
@@ -359,6 +360,24 @@ export function agentDelegations(options: DelegationsOptions) {
     async get(workspace, id) {
       const found = await repository.get(id);
       return found?.workspace === workspace ? found : undefined;
+    },
+
+    async withdrawRequests(workspace, delegationId, reason) {
+      const requests = options.requests?.();
+      if (!requests) return 0;
+      const found = await repository.get(delegationId);
+      if (!found || found.workspace !== workspace) return 0;
+      let withdrawn = 0;
+      for (const id of await repository.requests(found.id)) {
+        if (await requests.withdraw(workspace, id, reason)) withdrawn++;
+      }
+      return withdrawn;
+    },
+
+    async boundRequests(workspace, delegationId) {
+      const found = await repository.get(delegationId);
+      if (!found || found.workspace !== workspace) return [];
+      return repository.requests(found.id);
     },
   };
 

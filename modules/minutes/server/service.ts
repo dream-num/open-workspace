@@ -5,7 +5,9 @@ import type { PeopleSearchResult } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createTimeService, isPlainDate } from "@open-workspace/intl/time";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { CallAgendaNotes } from "@open-workspace/server-core/call-agents";
 import type { ArtifactPermissions, MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
+import type { CallOpenQuestions } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
@@ -54,7 +56,9 @@ function cite(draft: Draft, transcript: Transcript, day: ReturnType<typeof meeti
 
 export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingTranscriptSource, permissions: ArtifactPermissions, tasks: Tasks,
   events: Events, models: ModelService, region?: RegionPolicyService, memberships?: Memberships,
-  ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>) {
+  ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>,
+  agendaNotes?: () => CallAgendaNotes | undefined,
+  openQuestions?: () => CallOpenQuestions | undefined) {
   const time = createTimeService();
   permissions.register("minutes.summary", { async get(workspace, id) {
     const row = await store.get(workspace, id);
@@ -85,7 +89,22 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       if (!task || task.state === "failed") state = "failed";
       if (task?.state === "cancelled" || task?.state === "running") state = task.state;
     }
-    return { id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult: row.structuredResult, revision: row.revision, state };
+    const notes = row.call ? await agendaNotes?.()?.forCall(context.workspace, row.call).catch(() => undefined) : undefined;
+    const confirmedDecisions = new Set((notes?.decisions ?? []).filter((d) => d.confirmed).map((d) => d.text.trim().toLowerCase()));
+    const confirmedActions = new Set((notes?.actions ?? []).filter((a) => a.confirmed).map((a) => a.text.trim().toLowerCase()));
+    const structuredResult = row.structuredResult.map((item) => {
+      const key = item.text.trim().toLowerCase();
+      if ((item.kind === "decision" && confirmedDecisions.has(key)) || (item.kind === "action" && confirmedActions.has(key))) {
+        return { ...item, confirmedInMeeting: true };
+      }
+      return item;
+    });
+    const noted = row.call ? await openQuestions?.()?.list(context.workspace, row.call).catch(() => []) ?? [] : [];
+    return {
+      id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult, revision: row.revision, state,
+      ...(notes?.parked.length ? { parkedItems: notes.parked } : {}),
+      ...(noted.length ? { openQuestions: noted } : {}),
+    };
   }
   async function find(context: ExecutionContext, id: string, revision?: number, shared?: {
     organizer(recording: string): Promise<string | undefined>; check(summary: string): Promise<boolean>;

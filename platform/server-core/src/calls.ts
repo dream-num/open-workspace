@@ -1,8 +1,10 @@
 import type {
   AdmissionDecision, CallMode, CallOrigin, CallPolicy, CallView, InvitationView, JoinAnswer, ParticipantView,
 } from "@open-workspace/core/call";
+import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
+import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -41,9 +43,23 @@ export interface StartCall {
   operationId?: string;
 }
 
+/** Private moderation notice delivered internally from RTC to the origin's module without publishing private reasons on call-wide events. */
+export interface CallRestrictionNotice {
+  workspace: string;
+  call: string;
+  target: string;
+  targetUser: string;
+  targetName: string;
+  stopped: ("audio" | "video" | "screen")[];
+  reason?: string;
+  byAgent?: { id: string; name: string; of: string; ofName: string; delegation?: string };
+}
+
 export interface Calls {
   /** Registers the rules of an origin type, while the origin's module starts. */
   origin(rules: CallOriginRules): void;
+  /** Subscribes internally to private participant restriction notices (e.g. mute reason) without broadcasting them on call-wide SSE events. */
+  onRestrict?(listener: (notice: CallRestrictionNotice) => void | Promise<void>): () => void;
   /**
    * Starts a call for an origin the calling module has checked, with the context's actor as its host, and rings the
    * invitees. A call of the same origin that is running already is answered instead, for a meeting.
@@ -65,6 +81,12 @@ export interface Calls {
   originOf?(workspace: string, call: string): Promise<CallOrigin | undefined>;
   /** Who the context is in a call, or `undefined` when they are not in it. */
   participant(context: ExecutionContext, call: string): Promise<ParticipantView | undefined>;
+  /** Participants of a call: pass a workspace id for internal server lookups (all recorded rows) or an ExecutionContext for caller-visible participants (including waiting participants for hosts). */
+  participants?(workspaceOrContext: string | ExecutionContext, call: string): Promise<ParticipantView[]>;
+  /** Ends a call cleanly as the system (MA7 closing breakout room calls when the host closes breakouts or the main call ends). */
+  closeCall?(workspace: string, call: string, reason?: string): Promise<void>;
+  /** Broadcasts an ephemeral live message (such as an emoji reaction) to connected signaling sessions of a call, off the business bus (AGH-046). */
+  broadcastLive?(workspace: string, call: string, message: CallLiveMessage): Promise<void>;
   /** The invitations of a call, as its participants see them. */
   invitations(context: ExecutionContext, call: string): Promise<InvitationView[]>;
   /**
@@ -136,6 +158,17 @@ export const CALL_SCHEDULES = token<OriginSchedules>("calls.schedules", "who org
 /** An event something was attached to, with the people it invites by user id. */
 export interface OriginEvent { calendar: string; event: string; attendees: string[] }
 
+export interface OriginEventAgenda {
+  calendar: string;
+  event: string;
+  title: string;
+  description?: string;
+  agenda?: CalendarEventAgenda;
+  start?: number;
+  end?: number;
+  attendees: string[];
+}
+
 export interface OriginEvents {
   /**
    * Adds `file` to the attachments of each event of `context`'s actor's own calendars that links `origin` and has an
@@ -143,6 +176,11 @@ export interface OriginEvents {
    * adds nothing twice and answers the same events. Being invited to an event gives no access to what it links.
    */
   attach(context: ExecutionContext, input: { origin: CallOrigin; at: number; file: { type: string; id: string } }): Promise<OriginEvent[]>;
+  /**
+   * Finds the organizer's Calendar event that links `origin` (around `at`, or the nearest scheduled event) and returns
+   * its title, description, optional structured agenda and attendees so Meet can seed the meeting's agenda (MA5).
+   */
+  agenda?(workspace: string, organizer: string, origin: CallOrigin, at?: number): Promise<OriginEventAgenda | undefined>;
 }
 
 /** The calendar module provides it; the recording module names it under `optional`. */

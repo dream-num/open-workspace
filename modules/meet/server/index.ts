@@ -1,18 +1,26 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { AGENDA_DEFAULTS, callAgendaEvents } from "@open-workspace/core/call-agenda";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
+import { interactionEvents } from "@open-workspace/core/call-interaction";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
-import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
+import { epochMilliseconds } from "@open-workspace/intl/time";
+import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
-import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { meetAgent } from "./agent.ts";
+import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
+import { createMeetAnswers } from "./answers.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
-import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
+import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_EVENTS, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -24,6 +32,7 @@ import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { MODELS } from "@open-workspace/server-core/models";
+import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
@@ -51,6 +60,7 @@ const settings: ServerConfigDefinition[] = [
     description: "Whether a meeting's host may turn on room hearing for an appointed agent. Turned off, no agent hears a call." },
   { ...organization, key: "meet.agentHearingWithGuests", type: "boolean", default: true, narrows: true, label: "Agents hear meetings with guests",
     description: "Whether an appointed agent may hear a meeting while a guest is present. Allowed by default; turned off, hearing is refused with guests present and turns off if a guest joins." },
+  ...meetAgendaSettings,
 ];
 
 const events: EventDefinition[] = [
@@ -61,18 +71,22 @@ const events: EventDefinition[] = [
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
   ...presentationEvents,
-  // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3).
+  // In-call interaction (MA7: polls, quick quizzes, Q&A queue, breakout rooms; reactions stay off the business bus).
+  ...interactionEvents,
+  // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3), and agenda hosting (MA5).
   ...callAgentEvents,
+  ...callAgendaEvents,
 ];
 
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
-      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, NOTIFICATIONS,
+      { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
     models: [{
@@ -105,8 +119,23 @@ export const meet: ServerModule = {
         return placements;
       },
     });
+    let answersService: ReturnType<typeof createMeetAnswers> | undefined;
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("meet", {
+      "en-US": {
+        "meet.notify.agentMuted": "{agent} muted your microphone ({reason}). You can unmute yourself at any time.",
+        "meet.notify.agentMutedDefault": "{agent} muted your microphone. You can unmute yourself at any time.",
+        "meet.notify.waitingGuest": "{name} is waiting to join the meeting. Review {agent}'s request to admit them.",
+      },
+      "zh-CN": {
+        "meet.notify.agentMuted": "{agent} 已将你的麦克风静音（{reason}）。你可以随时自行取消静音。",
+        "meet.notify.agentMutedDefault": "{agent} 已将你的麦克风静音。你可以随时自行取消静音。",
+        "meet.notify.waitingGuest": "{name} 正在等候室等待加入会议。请审批 {agent} 的准入请求。",
+      },
+    });
     const service = createMeetService({
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
+      onMessagePosted: (caller, callId, message) => answersService?.onMessagePosted(caller, callId, message),
       async defaults(workspace) {
         return {
           access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
@@ -133,15 +162,25 @@ export const meet: ServerModule = {
       "rtc.participant.restrict": "Mute or restrict a participant's microphone or camera during the call.",
       "rtc.hand.lower": "Lower a participant's raised hand after calling on them.",
       "meet.message.post": "Post an in-call message to the meeting's chat.",
+      "meet.agenda.update": "Update the meeting's agenda, propose items, or extend an item's time when the host asks.",
+      "meet.agenda.advance": "Open the agenda, advance to the next agenda item, or move to closing.",
+      "meet.agenda.park": "Park an off-topic point on the agenda with who raised it so it goes to the minutes.",
+      "meet.agenda.decide": "Record, correct, or confirm a decision or action item (keeping unnamed owners/dates open) and state it aloud.",
+      "meet.hand.next": "Call on the next participant strictly in raised-hand order and lower their hand.",
+      "meet.openquestion.add": "Note an unanswered public question as open for the meeting's minutes.",
       "rtc.participant.admit": "Admit someone from the waiting room according to the host's admission rule.",
       "rtc.participant.remove": "Remove a disruptive participant from the call.",
       "rtc.call.end": "End the call for everyone when the meeting concludes.",
+      "rtc.call.update": "Lock or unlock the meeting or adjust who may publish audio, video or screens.",
       "recording.recording.start": "Start recording the call when asked.",
       "recording.recording.stop": "Stop a recording of the call.",
+      "meet.attendance.set": "Turn attendance tracking on or off during the call according to the host's rule.",
+      "meet.attendance.get": "Read the call's attendance tracking state and report.",
       "meet.meeting.update": "Never: only a person changes a meeting's settings.",
       "meet.agent.appoint": "Never: an agent never appoints an agent.",
       "meet.agent.update": "Never: only the appointer changes an appointment.",
       "meet.agent.resume": "Never: only the appointer lifts a hold.",
+      "meet.agent.instruct": "Never: only the host in person sends hosting instructions.",
       "meet.listening.set": "Never: only the host turns hearing on or off.",
     };
     const delegations = () => {
@@ -149,10 +188,17 @@ export const meet: ServerModule = {
       if (acts && acts !== offeredTo) {
         offeredTo = acts;
         for (const act of CALL_ROLE_ACTS.host) {
-          try { acts.register({ ...act, role: "host", placeOf: callOf, when: whenHost[act.capability] ?? "Never: only a person does this." }); }
+          try {
+            acts.register({
+              ...act, role: "host", placeOf: callOf,
+              ...(act.capability === "rtc.participant.admit" ? { guard: agent.admitGuard } : {}),
+              when: whenHost[act.capability] ?? "Never: only a person does this.",
+            });
+          }
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
         presentation.registerHostActs(acts);
+        interaction.registerHostActs(acts);
       }
       const found = services.find(AGENT_DELEGATIONS);
       if (found && found !== bound) {
@@ -177,9 +223,23 @@ export const meet: ServerModule = {
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
     });
     services.provide(CALL_PRESENTATIONS, presentation.port);
+    const interaction = createInteractionService({
+      repository,
+      calls,
+      events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS),
+      agents: () => services.find(CALL_AGENTS),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      onUse: () => { delegations(); },
+      available,
+      log: (error, message) => context.app.log.error(error, message),
+    });
+    calls.origin(interaction.breakoutRules);
     const agent = meetAgent({
-      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
+      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, hostActs: () => { delegations(); return services.find(HOST_ACTS); }, accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
+      registry: () => services.find(CAPABILITIES), requests: () => services.find(REQUESTS), delegationPolicy: () => services.find(DELEGATION_POLICY), notifications,
+      guestsAllowed: async (workspace) => (await configuration.value<boolean>("meet.guests", placesOf(workspace))) ?? true,
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {
@@ -190,18 +250,72 @@ export const meet: ServerModule = {
         };
       },
     });
+    const timeService = services.find(TIME);
+    const agenda = meetAgenda({
+      repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
+      calendarEvents: () => services.find(CALL_EVENTS),
+      agents: () => services.find(CALL_AGENTS),
+      audiences: () => services.find(AUDIENCES),
+      capabilities: () => services.find(CAPABILITIES),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      now: timeService ? () => epochMilliseconds(timeService.now()) : Date.now,
+      log: (error, message) => context.app.log.error(error, message),
+      async settings(workspace) {
+        const places = placesOf(workspace);
+        return {
+          warningPercent: await configuration.value<number>("meet.agendaWarningPercent", places) ?? AGENDA_DEFAULTS.warningPercent,
+          closingMinutes: await configuration.value<number>("meet.agendaClosingMinutes", places) ?? AGENDA_DEFAULTS.closingMinutes,
+          offTopicSeconds: await configuration.value<number>("meet.agendaOffTopicSeconds", places) ?? AGENDA_DEFAULTS.offTopicSeconds,
+        };
+      },
+    });
+    services.provide(CALL_AGENDA_NOTES, agenda.notes);
+    let promptedTo: CallVoiceSessions | undefined;
+    const registerPrompt = () => {
+      const sessions = services.find(CALL_VOICE_SESSIONS);
+      if (sessions && sessions !== promptedTo) {
+        promptedTo = sessions;
+        try { sessions.prompt(agenda.promptSource); }
+        catch (error) { context.app.log.error(error, "Registering meet.agenda prompt source failed"); }
+      }
+    };
     delegations();
-    const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
-    // Captions a person reads for themselves (MA2), and speech by the hosting agent (MA3).
+    registerPrompt();
+    const unlisten = services.find(EVENTS)?.listen((event) => {
+      delegations();
+      registerPrompt();
+      agent.observe(event);
+      if (event.type === "rtc.participant.hand" && typeof event.subject === "string") {
+        agenda.wake(event.workspace, event.subject);
+      }
+    });
+    const unrestrict = calls.onRestrict?.((notice) => {
+      void agent.recordPrivateRestriction(notice).catch((error) => context.app.log.error(error, "Recording private restriction notice failed"));
+    });
+    // Captions a person reads for themselves (MA2), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
     const speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
       audiences: () => services.find(AUDIENCES),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      recordAnswer: (caller, record) => answersService!.recordPublicAnswer(caller, record),
     });
+    answersService = createMeetAnswers({
+      repository, calls,
+      agents: () => services.find(CALL_AGENTS),
+      audiences: () => services.find(AUDIENCES),
+      callAnswers: () => services.find(CALL_AGENT_ANSWERS),
+      documents: () => services.find(DOCUMENTS),
+      memberships: services.find(MEMBERSHIPS),
+      events: services.find(EVENTS),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      capabilities: () => services.find(CAPABILITIES),
+      log: (error, message) => context.app.log.error(error, message),
+    });
+    services.provide(CALL_OPEN_QUESTIONS, answersService.openQuestionsPort);
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech, ...presentation.capabilities],
-      async close() { unlisten?.(); unheard?.(); presentation.close(); },
+      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech.capabilities, ...presentation.capabilities, ...agenda.capabilities, ...answersService.capabilities, ...interaction.capabilities],
+      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); interaction.close(); },
     };
   },
 };

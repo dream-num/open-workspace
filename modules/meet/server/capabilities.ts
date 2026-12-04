@@ -51,6 +51,7 @@ const meetingSchema = {
       properties: { start: instantSchema, end: instantSchema, local: localDateTimeSchema },
     },
     languages: languagesSchema,
+    files: { type: "array", items: text, description: "Drive file ids attached to the meeting; still checked per participant before use." },
     access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
@@ -58,7 +59,7 @@ const meetingSchema = {
 } as const;
 const messageSchema = {
   type: "object", required: ["id", "call", "author", "text", "at"],
-  properties: { id: text, call: text, author: { type: "object", properties: { id: text, name: text } }, text, at: { type: "integer" } },
+  properties: { id: text, call: text, author: { type: "object", properties: { id: text, name: text } }, byAgent: { type: "boolean" }, text, at: { type: "integer" } },
 } as const;
 const fields = {
   title: { type: "string", maxLength: 200, description: "What the meeting is about." },
@@ -71,6 +72,7 @@ const fields = {
   invitees: { type: "array", maxItems: 200, items: { type: "string" }, description: "User ids of members invited by name, who join without asking." },
   cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
   languages: { ...languagesSchema, description: "The languages of its captions and its transcript, each its own. Given on a change, it replaces both; {} clears them." },
+  files: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 100 }, description: "Drive file ids attached to the meeting for grounding agent answers; access is still checked for every participant." },
 } as const;
 const which = {
   meeting: { type: "string", description: "The meeting's id, from meet.meeting.list or meet.meeting.create." },

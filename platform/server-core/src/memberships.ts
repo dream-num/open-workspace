@@ -62,6 +62,8 @@ export interface Memberships {
   administeredGroups?(workspace: string, userId: string): Promise<string[]>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
+  /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */
+  groupNames?(workspace: string, groupIds: string[]): Promise<Map<string, string>>;
   /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.

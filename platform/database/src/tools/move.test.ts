@@ -265,6 +265,29 @@ async function seeded() {
     slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }], votes: { "0": ["u-ada"] },
     chosenSlot: 0, meetId: "meet-studio", calendarEventId: "evt-studio", pollMessageId: "report", createdAt: now, updatedAt: now, version: 1,
   });
+  await chat.putPoll({
+    workspace: "default", id: "studio-poll", conversation: "studio", messageId: "report", question: "Launch day?",
+    options: ["Monday", "Tuesday"], multiple: false, anonymous: false, state: "open", createdBy: "u-ada", createdAt: now, version: 1,
+  });
+  await chat.replacePollVotes("default", "studio-poll", "u-ada", [0], now);
+  await chat.putPollReceipt("default", "studio-poll", "u-ada");
+  await chat.addPollAnonVotes("default", [{ workspace: "default", poll: "studio-poll", id: "anon-vote-move", optionIndex: 0 }]);
+  await chat.putSurvey({
+    workspace: "default", id: "studio-survey", conversation: "studio", messageId: "report", title: "Pulse",
+    anonymous: true, state: "open", questions: [{ id: "q1", prompt: "Feedback", kind: "text" }], createdBy: "u-ada", createdAt: now, version: 1,
+  });
+  await chat.putSurveyReceipt("default", "studio-survey", "u-ada");
+  await chat.addSurveyResponse({ workspace: "default", survey: "studio-survey", id: "anon-resp-move", answers: [{ questionId: "q1", text: "Solid" }] });
+  await chat.putStandupConfig({
+    workspace: "default", conversation: "studio", enabled: true, time: "09:30", cutoffMinutes: 60, remindAfterMinutes: 30,
+    questions: ["Yesterday?", "Today?", "Blockers?"], participants: [], updatedBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await chat.putStandupRound({
+    workspace: "default", id: "studio-standup-1", conversation: "studio", date: "2026-12-07", state: "collecting",
+    questions: ["Yesterday?", "Today?", "Blockers?"], expected: ["u-ada"], off: [],
+    askedAt: now, remindAt: now + 1800_000, cutoffAt: now + 3600_000, createdAt: now, version: 1,
+  });
+  await chat.putStandupPrompt({ workspace: "default", round: "studio-standup-1", conversation: "studio", user: "u-ada", promptedAt: now });
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
     model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
@@ -338,6 +361,14 @@ async function seeded() {
   const meet = sqliteMeet(database);
   await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
   await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
+  await meet.putAgenda("call:call", {
+    workspace: "default", meeting: "moved-meeting", call: "call", goal: "Q4 launch", phase: "closed", autoAdvance: false,
+    items: [{ id: "a1", title: "Budget", minutes: 10, status: "done", decisions: [{ id: "d1", text: "Approved", confirmed: true, recordedAt: now, recordedBy: "u-ada" }], actions: [] }],
+    parked: [{ id: "pk1", text: "Hiring timeline", raisedBy: "grace", raisedByName: "Grace", at: now }],
+    revision: 2, updatedAt: now,
+  });
+  await meet.putCallAnswer({ id: "ans", workspace: "default", call: "call", visibility: "public", channel: "voice", status: "answered", askedBy: "grace", askedByName: "Grace", agentId: "agent-ada", agentName: "Mochi · Ada's agent", question: "What is the budget?", answer: "Budget is 100.", citations: [{ id: "c1", kind: "file", title: "Budget", excerpt: "Item Cost" }], at: now + 50 });
+  await meet.putOpenQuestion({ id: "oq", workspace: "default", call: "call", question: "When do we ship?", askedBy: "grace", askedByName: "Grace", notedBy: "u-ada", notedByName: "Ada", at: now + 60 });
   const rtc = sqliteRtc(database);
   await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
     createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
@@ -401,7 +432,10 @@ function expectedTables() {
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
     { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
-    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 }, { table: "meet_agendas", rows: 1 }, { table: "meet_call_answers", rows: 1 }, { table: "meet_open_questions", rows: 1 },
+    { table: "meet_polls", rows: 0 }, { table: "meet_poll_voters", rows: 0 }, { table: "meet_poll_votes", rows: 0 },
+    { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },
+    { table: "meet_agent_acts", rows: 0 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
@@ -409,6 +443,10 @@ function expectedTables() {
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
     { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
     { table: "chat_agent_todo_reminders", rows: 0 }, { table: "chat_space_todo_prefs", rows: 0 }, { table: "chat_agent_todo_weekly", rows: 0 }, { table: "chat_agent_meetings", rows: 1 },
+    { table: "chat_pins", rows: 0 }, { table: "chat_welcome_pending", rows: 0 }, { table: "chat_agent_flags", rows: 0 }, { table: "chat_agent_inactive", rows: 0 },
+    { table: "chat_polls", rows: 1 }, { table: "chat_poll_votes", rows: 1 }, { table: "chat_poll_receipts", rows: 1 }, { table: "chat_poll_anon_votes", rows: 1 },
+    { table: "chat_surveys", rows: 1 }, { table: "chat_survey_receipts", rows: 1 }, { table: "chat_survey_responses", rows: 1 },
+    { table: "chat_standups", rows: 1 }, { table: "chat_standup_rounds", rows: 1 }, { table: "chat_standup_prompts", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
@@ -574,6 +612,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await attendance.attendanceSetting("another", "call"), undefined);
   assert.deepEqual(await attendance.attendanceIntervals("another", "call"), []);
   assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
+  assert.deepEqual(await postgresMeet(target).agendaByCall("default", "call"), await sqliteMeet(source).agendaByCall("default", "call"));
+  assert.deepEqual(await postgresMeet(target).callAnswers("default", "call", { visibility: "public" }), await sqliteMeet(source).callAnswers("default", "call", { visibility: "public" }));
+  assert.deepEqual(await postgresMeet(target).openQuestions("default", "call"), await sqliteMeet(source).openQuestions("default", "call"));
   assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
   assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
   assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);

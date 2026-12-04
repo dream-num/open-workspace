@@ -59,6 +59,8 @@ export interface MeetingView {
   occurrence?: { start: Instant; end?: Instant; local: LocalDateTime };
   /** The languages of its captions and its transcript, each its own; neither is anyone's interface language. */
   languages: MeetingLanguages;
+  /** Drive file IDs attached to the meeting for grounding answers; still checked per participant (MA6). */
+  files?: string[];
   access: MeetingAccess;
   guests: boolean;
   createdAt: number;
@@ -69,10 +71,10 @@ export interface MeetingView {
   call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
 }
 
-export interface MessageView { id: string; call: string; author: { id: string; name: string }; text: string; at: number }
+export interface MessageView { id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 /** What a meeting is made or changed with. */
-export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages">>;
+export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages" | "files">>;
 
 export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
@@ -134,6 +136,8 @@ export function createMeetService(options: {
   now?: () => number;
   /** The zone rules; the system's own when none is given. */
   time?: ITimeService;
+  /** Optional hook notified after a person posts an in-call message (MA6; HAT-48). */
+  onMessagePosted?(context: ExecutionContext, call: string, message: MessageRecord): void;
 }): MeetService {
   const { repository, calls } = options;
   const now = options.now ?? Date.now;
@@ -186,6 +190,7 @@ export function createMeetService(options: {
       ...(meeting.start !== undefined ? { startAt: instant(meeting.start) } : {}), ...(meeting.end !== undefined ? { endAt: instant(meeting.end) } : {}),
       ...(meeting.start !== undefined ? { local: { start: time.toLocal(instant(meeting.start), meeting.timeZone), ...(meeting.end !== undefined ? { end: time.toLocal(instant(meeting.end), meeting.timeZone) } : {}) } } : {}),
       ...(occurrence ? { occurrence } : {}), languages: meeting.languages ?? {},
+      ...(meeting.files?.length ? { files: meeting.files } : {}),
       access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
       you,
       ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}), ...(running.listening?.length ? { listening: running.listening } : {}) } } : {}),
@@ -265,12 +270,14 @@ export function createMeetService(options: {
     // Its own zone, the organizer's when it is made (GLB-050); never the server's.
     const timeZone = zoneOf(input.timeZone ?? context.localization?.timeZone ?? "UTC");
     const languages = languagesOf(input.languages);
+    const files = input.files ? [...new Set(input.files.map((id) => id.trim()).filter(Boolean))].slice(0, 20) : undefined;
     return async (store: MeetRepository) => {
       const made: MeetingRecord = {
         id: randomUUID(), workspace: context.workspace, code: newCode(), ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
         cohosts: cohosts.filter((id) => id !== context.actor.id), invitees: invitees.filter((id) => id !== context.actor.id),
         ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}),
         timeZone, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(languages ? { languages } : {}),
+        ...(files?.length ? { files } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
       while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
@@ -318,10 +325,13 @@ export function createMeetService(options: {
           ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}), ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
           ...(cohosts ? { cohosts: cohosts.filter((user) => user !== current.host) } : {}), ...(change.start !== undefined ? { start: change.start } : {}),
           ...(change.end !== undefined ? { end: change.end } : {}), ...(change.timeZone ? { timeZone: change.timeZone } : {}),
-          ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), ...(languages ? { languages } : {}), revision: current.revision + 1,
+          ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), ...(languages ? { languages } : {}),
+          ...(change.files !== undefined ? { files: [...new Set(change.files.map((fileId) => fileId.trim()).filter(Boolean))].slice(0, 20) } : {}),
+          revision: current.revision + 1,
         };
         if (next.start !== undefined && next.end !== undefined && next.end <= next.start) throw new WorkspaceError("invalid_input", "A meeting ends after it starts.");
         if (!next.title) delete next.title;
+        if (change.files !== undefined && !next.files?.length) delete next.files;
         // Languages given and none chosen in them clear both.
         if (change.languages && !languages) delete next.languages;
         await store.putMeeting(next);
@@ -376,19 +386,20 @@ export function createMeetService(options: {
       if (call.state === "ended" || call.state === "failed") throw new WorkspaceError("precondition_failed", "This call has ended.");
       const message: MessageRecord = {
         id: randomUUID(), workspace: context.workspace, meeting: call.origin.type === MEETING_ORIGIN ? call.origin.id : "", call: callId, author: context.actor.id,
-        authorName: context.actor.name, text: body.slice(0, 4_000), at: now(),
+        authorName: context.actor.name, ...(context.actor.agent ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
       };
       await repository.atomically(async (store) => {
         await store.putMessage(message);
         await options.events?.publish(context, "meet.message.posted", { call: callId, message: message.id }, { subject: callId });
       });
-      return { id: message.id, call: callId, author: { id: message.author, name: message.authorName }, text: message.text, at: message.at };
+      options.onMessagePosted?.(context, callId, message);
+      return { id: message.id, call: callId, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, at: message.at };
     },
     async messages(context, callId) {
       const participant = await calls.participant(context, callId);
       if (!participant || (participant.admission !== "admitted" && participant.admission !== "left")) throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
       return (await repository.messages(context.workspace, callId, 500)).map((message) => ({
-        id: message.id, call: message.call, author: { id: message.author, name: message.authorName }, text: message.text, at: message.at,
+        id: message.id, call: message.call, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, at: message.at,
       }));
     },
   };

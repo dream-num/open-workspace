@@ -3,6 +3,7 @@ import type { AttendanceChange, AttendanceReport, AttendanceRow, AttendanceSelec
 import { callOver } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import type { CallAttendance } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { AttendanceInterval, CallRecord, EndpointRecord, RtcRepository } from "./repository.ts";
@@ -49,7 +50,10 @@ export function createAttendance(repository: RtcRepository, events: Pick<Events,
           if (setting.enabled) {
             for (const e of await store.endpoints(ctx.workspace, c.id)) if (e.state === "connected") await store.openAttendance(e, randomUUID(), at);
           } else await store.closeAttendance(ctx.workspace, c.id, at);
-          await events.publish(ctx, "rtc.call.attendance", { call: c.id, ...setting }, { subject: c.id });
+          const byAgent = ctx.actor.agent
+            ? { id: ctx.actor.agent.id, name: ctx.actor.agent.name, of: ctx.actor.id, ofName: ctx.actor.name, ...(appointmentMark(ctx) ? { delegation: appointmentMark(ctx) } : {}) }
+            : undefined;
+          await events.publish(ctx, "rtc.call.attendance", { call: c.id, ...setting, ...(byAgent ? { byAgent } : {}) }, { subject: c.id });
         }
       }
       const base = { meeting: input.meeting, call: c.id, ...setting };

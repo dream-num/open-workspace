@@ -121,8 +121,9 @@ export interface AgentDelegations {
   end(context: ExecutionContext, delegation: string, reason: DelegationEnd): Promise<AgentDelegation>;
   /**
    * Binds a run or a request to a delegation in force, so that its calls are known as the appointment's where the mark
-   * is gone: the place's module binds the run's id when it starts the run, and the keeper binds each request made
-   * under the delegation. A binding ends with its delegation.
+   * is gone: the place's module binds the run's id when it starts the run, and the pipeline binds each request made
+   * under the delegation. A key is bound once. A binding rules nothing once its delegation ended, and is kept: a
+   * late call by it is known as the appointment's and refused, where without it the agent's ordinary rules would decide.
    */
   bind(delegation: string, binding: AppointmentBinding): Promise<void>;
   /** Told of every end, whoever made it. Answers the function that stops listening. */

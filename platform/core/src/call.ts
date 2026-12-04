@@ -264,6 +264,8 @@ export type CallAgentRole = (typeof callAgentRoles)[number];
 export interface AgentParticipant {
   /** The person the agent acts for, by user id; its own `user` is its agent account. */
   of: string;
+  /** The display name of the person the agent acts for, shown as "Attending for <Name>" (AGH-190). */
+  forName?: string;
   /** Whether a hosting appointment of this call is in force for it. */
   hosting: boolean;
   /** Whether this agent hosts the call or attends for an invitee (AGH-025). */
@@ -447,6 +449,7 @@ export const agentParticipantSchema = {
   type: "object", required: ["of", "hosting"], description: "The agent a participant is, when its kind is agent.",
   properties: {
     of: { type: "string", minLength: 1, description: "The person the agent acts for, by user id." },
+    forName: { type: "string", minLength: 1, description: "The display name of the person the agent acts for." },
     hosting: { type: "boolean", description: "Whether a hosting appointment of this call is in force for it." },
     role: { enum: [...callAgentRoles], description: "Whether this agent hosts the call or attends for an invitee." },
     appointedBy: { type: "string", minLength: 1, description: "Who appointed this agent to the call, by user id." },

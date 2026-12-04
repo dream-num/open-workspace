@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appointmentBindingKey, appointmentOf, delegationRules, roleActRuling, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { appointmentMark, carryAppointment, withAppointment } from "./agent-delegations.ts";
+import { appointmentMark, carryAppointment, delegationRuling, hostActs, withAppointment } from "./agent-delegations.ts";
 
 const run: ExecutionContext = {
   workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person", agent: { id: "agent-ada", name: "Mochi" } }, scopes: ["read", "write"], channel: "mcp", requestId: "r1",
@@ -58,4 +58,32 @@ test("a restored run has no mark and is the appointment's by its binding, read a
   // Outside, an appointment's run is refused and an ordinary run is left to the ordinary rules.
   assert.equal(roleActRuling({ most: "free" }, { listed: "outside", appointed: under(later, "q9") !== undefined }), "never");
   assert.equal(roleActRuling({ most: "free" }, { listed: "outside", appointed: under(later) !== undefined }), undefined);
+});
+
+test("an attending agent delegation strictly refuses any non-read capability outside its role acts (AGH-192, HAT-66)", async () => {
+  const acts = hostActs();
+  acts.register({
+    capability: "meet.agent.say", role: "attendee", starts: "free", most: "free", only: true,
+    placeOf: (input) => typeof input.call === "string" ? { type: "rtc.call", id: input.call } : undefined,
+    when: "Speak prepared update on floor.",
+  });
+  const attending: AgentDelegation = {
+    id: "d-att", workspace: "acme", place: { type: "rtc.call", id: "call-1" }, role: "attendee",
+    agent: { kind: "personal", id: "agent-carol", name: "Pico", person: "carol" },
+    appointedBy: "carol", free: ["meet.agent.say"], ask: [], never: [], source: "consent", startsAt: 0, expiresAt: 10_000, revision: 1,
+  };
+  const attCtx = withAppointment({
+    workspace: "acme", actor: { id: "carol", name: "Carol", kind: "person", agent: { id: "agent-carol", name: "Pico" } },
+    scopes: ["read", "write"], channel: "page", requestId: "r-att",
+  }, attending);
+  const reads = { acts, delegation: async (_ws: string, id: string) => id === attending.id ? attending : undefined, bound: async () => undefined, now: () => 5_000 };
+  const vote = await delegationRuling(reads, attCtx, { id: "meet.poll.vote", effect: "write" }, { call: "call-1", option: 0 });
+  assert.equal(vote?.ruling, "never");
+  assert.equal(vote?.because, "unappointed");
+  const commit = await delegationRuling(reads, attCtx, { id: "todos.item.confirm", effect: "write" }, { item: "t1" });
+  assert.equal(commit?.ruling, "never");
+  const read = await delegationRuling(reads, attCtx, { id: "meet.agent.get", effect: "none" }, { call: "call-1" });
+  assert.equal(read, undefined, "read-only queries remain allowed");
+  const say = await delegationRuling(reads, attCtx, { id: "meet.agent.say", effect: "write" }, { call: "call-1", text: "Update" });
+  assert.equal(say?.ruling, "free");
 });

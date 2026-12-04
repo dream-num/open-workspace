@@ -1,7 +1,7 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentParticipant, CallAgentRole, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
-import type { AgentBlock, AgentState, CallAgentFloor, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
+import type { AgentBlock, AgentState, AttendeeLeaveReason, AttendeeNoteKind, AttendeeNotesView, CallAgentFloor, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -185,6 +185,8 @@ export interface CallAgentSession extends SessionBase {
   started(run: string): Promise<void>;
   /** Whether the agent is held now: it hears and notes, and neither speaks nor acts (AGH-175). */
   held(): boolean;
+  /** The agent currently holding the speaking floor in this call, if any (AGH-025, AGH-192). */
+  floor?(): Promise<CallAgentFloor | undefined>;
   state(state: AgentState, detail?: { utterance?: string; reason?: string }): void;
 }
 export interface CallAgentLoop {
@@ -317,3 +319,27 @@ export interface CallOpenQuestions {
 }
 
 export const CALL_OPEN_QUESTIONS = token<CallOpenQuestions>("meet.open-questions", "public open questions noted in a call for its meeting minutes", "on-use");
+
+/**
+ * Private notes and prepared update coordination for an attending agent (MA10; AGH-190 to AGH-193).
+ * Meet provides it; Copilot's attending call loop reads the prepared update and appends private note items
+ * scoped strictly to the attending agent's person.
+ */
+export interface CallAttendeeNotes {
+  preparedUpdate(workspace: string, call: string, person: string): Promise<{ update?: string; personName?: string; meeting?: string; meetingTitle?: string } | undefined>;
+  recordNoteItem(workspace: string, call: string, person: string, delegation: string, item: { kind: AttendeeNoteKind; speaker?: string; text: string; at: number }): Promise<void>;
+  markSpokeUpdate(workspace: string, call: string, person: string, spokenText: string): Promise<void>;
+  finalizeNotes(workspace: string, call: string, person: string, reason: AttendeeLeaveReason): Promise<AttendeeNotesView | undefined>;
+}
+
+export const CALL_ATTENDEE_NOTES = token<CallAttendeeNotes>("meet.attendee-notes", "prepared updates and private notes for an attending agent", "on-use");
+
+/**
+ * Delivers finalized private attending-agent notes exclusively to its person's private Workspace Agent conversation
+ * and notification feed (MA10; AGH-193, HAT-66, HAT-67). Provided by Copilot; optional in Meet.
+ */
+export interface AttendeeNotesDelivery {
+  deliver(workspace: string, notes: AttendeeNotesView): Promise<void>;
+}
+
+export const ATTENDEE_NOTES_DELIVERY = token<AttendeeNotesDelivery>("copilot.attendee-notes-delivery", "delivers private attending-agent meeting notes exclusively to its person", "on-use");

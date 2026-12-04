@@ -60,14 +60,15 @@ export const CALL_ROLE_ACTS = {
     { capability: "meet.agent.resume", starts: "never", most: "never" },
     { capability: "meet.agent.instruct", starts: "never", most: "never" },
     { capability: "meet.listening.set", starts: "never", most: "never" },
+    { capability: "meet.attendee.agent.set", starts: "never", most: "never" },
   ],
   attendee: [
     { capability: "meet.agent.say", starts: "free", most: "free", only: true },
   ],
 } as const satisfies Partial<Record<DelegationRole, readonly DelegatedAct[]>>;
 
-/** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */
-export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.agent.instruct", "meet.listening.set"] as const;
+/** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold, configures attending agents or turns hearing on. */
+export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.agent.instruct", "meet.listening.set", "meet.attendee.agent.set"] as const;
 /** Capabilities only a person calls for themselves, signed in to the page or an app's own session (`personInPerson`): no agent and no app reads the room through captions. */
 export const CALL_PERSON_ONLY = ["meet.captions.set", "meet.captions.list"] as const;
 
@@ -91,6 +92,14 @@ export const CALL_AGENT_DEFAULTS = {
   renewSeconds: 2,
   /** The longest text one `meet.agent.say` takes, in characters. */
   sayCharacters: 4000,
+} as const;
+
+/** Defaults and bounds for an attending agent sent by an absent invitee (MA10; AGH-190 to AGH-193). */
+export const CALL_ATTEND_DEFAULTS = {
+  /** Maximum characters in a person's prepared update text read aloud by their attending agent (AGH-192). */
+  maxUpdateCharacters: 1000,
+  /** Maximum note entries kept per attending agent session for its person (AGH-191, AGH-193). */
+  maxNoteItems: 100,
 } as const;
 
 /** What must hold, by the requirement that says so. None is a setting. */
@@ -492,6 +501,152 @@ export interface CallAgentFloor {
   grantedBy?: string;
 }
 
+/*
+ * Attend for me (MA10; requirements-agent-host, AGH-190 to AGH-193; HAT-65 to HAT-67):
+ * - An invited org member (never a guest) configures their personal agent to attend a meeting for them,
+ *   optionally with a short prepared update read verbatim when called upon.
+ * - While attending, the agent hears the room with a visible listening notice and records private notes
+ *   delivered ONLY to its person (never visible to other participants or cross-workspace).
+ */
+export const attendeeNoteKinds = ["relevant", "question", "decision", "proposal"] as const;
+export type AttendeeNoteKind = (typeof attendeeNoteKinds)[number];
+
+export const attendeeLeaveReasons = ["person_joined", "call_ended", "stopped", "disallowed"] as const;
+export type AttendeeLeaveReason = (typeof attendeeLeaveReasons)[number];
+
+export interface AttendeeAgentView {
+  meeting: string;
+  person: string;
+  personName?: string;
+  agentId?: string;
+  agentName?: string;
+  /** Shown as "Pico · attending for Carol" on events and meetings (AGH-190, HAT-65). */
+  label?: string;
+  enabled: boolean;
+  /** Visible ONLY to the person who wrote it (`person === caller`). */
+  update?: string;
+  call?: string;
+  delegation?: string;
+  updatedAt: number;
+}
+
+export interface AttendeeNoteItem {
+  id: string;
+  kind: AttendeeNoteKind;
+  speaker?: string;
+  text: string;
+  at: number;
+}
+
+export interface AttendeeNotesView {
+  id: string;
+  workspace: string;
+  call: string;
+  meeting?: string;
+  meetingTitle?: string;
+  person: string;
+  agentId: string;
+  agentName: string;
+  preparedUpdate?: string;
+  spokeUpdate: boolean;
+  spokenText?: string;
+  leftReason?: AttendeeLeaveReason;
+  items: AttendeeNoteItem[];
+  summary: string;
+  createdAt: number;
+  updatedAt: number;
+  deliveredAt?: number;
+}
+
+/** Deterministic safe pass-on response when someone asks an attending agent a question (AGH-192, HAT-66). */
+export function attendeePassOnText(personName: string, language?: string): string {
+  const clean = personName.trim() || "my person";
+  if (language?.toLowerCase().startsWith("zh")) {
+    return `\u6211\u4f1a\u628a\u8fd9\u4e2a\u95ee\u9898\u8f6c\u8fbe\u7ed9${clean}\u3002`;
+  }
+  return `I will pass that question on to ${clean}.`;
+}
+
+/** Normalizes whitespace for exact prepared-update verification (AGH-192). */
+const normalizeSpeech = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/**
+ * Verifies whether `text` is strictly permitted for an attending agent to speak aloud (AGH-192, HAT-66):
+ * ONLY its person's prepared update verbatim, or the fixed pass-on response for a question.
+ * Never improvises opinions, votes or commitments.
+ */
+export function isAttendeeSpeechAllowed(
+  text: string,
+  options: { preparedUpdate?: string; personName?: string; language?: string; passOn?: boolean },
+): { allowed: true; kind: "update" | "pass_on" } | { allowed: false } {
+  const spoken = normalizeSpeech(text);
+  if (!spoken) return { allowed: false };
+  const person = options.personName?.trim() || "my person";
+  const passOnEn = normalizeSpeech(attendeePassOnText(person, "en"));
+  const passOnZh = normalizeSpeech(attendeePassOnText(person, "zh"));
+  if (spoken === passOnEn || spoken === passOnZh) {
+    return { allowed: true, kind: "pass_on" };
+  }
+  if (!options.passOn && options.preparedUpdate) {
+    const prepared = normalizeSpeech(options.preparedUpdate);
+    if (prepared && spoken === prepared) {
+      return { allowed: true, kind: "update" };
+    }
+  }
+  return { allowed: false };
+}
+
+export const attendeeAgentViewSchema = {
+  type: "object", required: ["meeting", "person", "enabled", "updatedAt"], additionalProperties: false,
+  properties: {
+    meeting: id,
+    person: { type: "string", minLength: 1, maxLength: 200 },
+    personName: { type: "string", maxLength: 200 },
+    agentId: { type: "string", minLength: 1, maxLength: 200 },
+    agentName: { type: "string", maxLength: 200 },
+    label: { type: "string", maxLength: 300 },
+    enabled: { type: "boolean" },
+    update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters },
+    call: id,
+    delegation: { type: "string", minLength: 1, maxLength: 200 },
+    updatedAt: time,
+  },
+} as const satisfies JsonSchema;
+
+export const attendeeNoteItemSchema = {
+  type: "object", required: ["id", "kind", "text", "at"], additionalProperties: false,
+  properties: {
+    id,
+    kind: { enum: [...attendeeNoteKinds] },
+    speaker: { type: "string", maxLength: 200 },
+    text: { type: "string", minLength: 1, maxLength: 2000 },
+    at: time,
+  },
+} as const satisfies JsonSchema;
+
+export const attendeeNotesViewSchema = {
+  type: "object", required: ["id", "workspace", "call", "person", "agentId", "agentName", "spokeUpdate", "items", "summary", "createdAt", "updatedAt"], additionalProperties: false,
+  properties: {
+    id,
+    workspace: { type: "string", minLength: 1, maxLength: 200 },
+    call: id,
+    meeting: id,
+    meetingTitle: { type: "string", maxLength: 300 },
+    person: { type: "string", minLength: 1, maxLength: 200 },
+    agentId: { type: "string", minLength: 1, maxLength: 200 },
+    agentName: { type: "string", maxLength: 200 },
+    preparedUpdate: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters },
+    spokeUpdate: { type: "boolean" },
+    spokenText: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters },
+    leftReason: { enum: [...attendeeLeaveReasons] },
+    items: { type: "array", items: attendeeNoteItemSchema },
+    summary: { type: "string", maxLength: 8000 },
+    createdAt: time,
+    updatedAt: time,
+    deliveredAt: time,
+  },
+} as const satisfies JsonSchema;
+
 export const callAgentSummarySchema = {
   type: "object", required: ["delegation", "role", "appointedBy", "participant", "state", "held"], additionalProperties: false,
   properties: {
@@ -541,6 +696,7 @@ export const callAgentCapabilities = {
       properties: {
         call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         role: { enum: [...callAgentRoles], description: "Whether to appoint as the call's single hosting agent ('host', default) or as an attending agent for an invitee ('attending')." },
+        update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters, description: "Optional short prepared update for an attending agent to read aloud verbatim when given the floor (AGH-192)." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
@@ -646,6 +802,7 @@ export const callAgentCapabilities = {
       properties: {
         call, text: { type: "string", minLength: 1, maxLength: CALL_AGENT_DEFAULTS.sayCharacters, description: "What to say, as plain text everyone in the call may hear." },
         delegation: { type: "string", minLength: 1, maxLength: 200, description: "Optional delegation id when an attending agent speaks during its granted floor turn." },
+        passOn: { type: "boolean", description: "True when an attending agent states that it will pass a question on to its person (AGH-192)." },
         sources: { type: "array", maxItems: 40, items: resourceRefSchema, description: "What the text was made from, beside what was said in the call. Each is checked again against everyone present before anything is said (AGH-011)." },
         audience: { type: "string", minLength: 1, maxLength: 200, description: "The audience's revision the sources were checked for; when it has changed the check is made anew." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The text's language as a tag; the appointment's when left out." },
@@ -716,6 +873,62 @@ export const callAgentCapabilities = {
     },
     output: { type: "object", required: ["openQuestion"], properties: { openQuestion: callOpenQuestionSchema } },
   },
+  attendeeSet: {
+    ...all, id: "meet.attendee.agent.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [
+      { act: "read", resource: "meet.meeting", target: "meeting", when: "meeting" },
+      { act: "read", resource: "rtc.call", target: "call", when: "call" },
+      { act: "enable", resource: "copilot.agent" },
+    ],
+    description: "Configures or cancels sending your own Workspace Agent to attend a meeting or running call on your behalf when you cannot come, with an optional short prepared update read verbatim when called upon (AGH-190 to AGH-192). Invited organization members only; guests, agents and apps acting for a person are refused, and a host or organization may disallow attending agents.",
+    input: {
+      type: "object", required: ["enabled"], additionalProperties: false,
+      properties: {
+        meeting: { ...meeting, description: "The meeting's id, to configure attending before or during its call." },
+        call,
+        enabled: { type: "boolean", description: "True to send your personal agent to attend for you; false to cancel or withdraw it." },
+        update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters, description: "Optional short prepared update for your attending agent to read aloud verbatim when given the floor (AGH-192)." },
+      },
+    },
+    output: {
+      type: "object", required: ["attending"],
+      properties: {
+        attending: attendeeAgentViewSchema,
+        delegation: agentDelegationSchema,
+      },
+    },
+  },
+  attendeeNotesGet: {
+    ...all, id: "meet.attendee.notes.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "meet.session" }],
+    description: "Reads the private meeting notes prepared exclusively for you by your attending agent for a call or meeting (AGH-191, AGH-193). Never returns another person's private notes.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        call,
+        meeting: { ...meeting, description: "The meeting's id, to read the latest private attending notes for that meeting." },
+      },
+    },
+    output: {
+      type: "object",
+      properties: { notes: attendeeNotesViewSchema },
+    },
+  },
+  attendeeNotesList: {
+    ...all, id: "meet.attendee.notes.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "meet.session" }],
+    description: "Lists your own private meeting notes collected by your attending agent across recent meetings (AGH-191, AGH-193). Strictly scoped to the signed-in person.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Maximum number of note records to return (default 20)." },
+      },
+    },
+    output: {
+      type: "object", required: ["notes"],
+      properties: { notes: { type: "array", items: attendeeNotesViewSchema } },
+    },
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 const ref = { type: "string", description: "The call's id; read it with rtc.call.get." } as const;
@@ -755,5 +968,23 @@ export const callAgentEvents: EventDefinition[] = [
   }),
   event("meet.openquestion.noted", "An unanswered public question was noted as open for the call's minutes.", {
     question: { type: "string", description: "The open question's id; read it with meet.sources.list." },
+  }),
+  {
+    type: "meet.attendee.agent.changed", version: 1, resource: "meet.meeting",
+    description: "An invited organization member enabled or cancelled sending their personal agent to attend a meeting.",
+    data: {
+      type: "object", required: ["meeting", "person", "enabled"],
+      properties: {
+        meeting: { type: "string", description: "The meeting's id." },
+        call: ref,
+        person: user,
+        enabled: { type: "boolean" },
+      },
+    },
+  },
+  event("meet.attendee.notes.ready", "Private attending notes were finalized for an invitee whose agent attended a call; readable only by that invitee.", {
+    meeting: { type: "string", description: "The meeting's id, when known." },
+    person: user,
+    noteId: { type: "string", description: "The private note record id; read with meet.attendee.notes.get." },
   }),
 ];

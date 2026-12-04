@@ -1,8 +1,9 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { PlaceMemoryCategory, PlaceMemoryKind, PlaceMemoryProvenance } from "@open-workspace/core/place-memory";
 import type { RunState, RunStep, RunTarget, RunTime, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
 import type { UsedSkill } from "@open-workspace/core/skills";
-import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredPlaceMemory, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
@@ -176,6 +177,30 @@ const threadNotices = (big: string) => `
   CREATE INDEX copilot_thread_notices_recent ON copilot_thread_notices (workspace_id, session_id, at, id);
 `;
 
+/*
+ * Place-scoped memory (AX3; AGH-015, AGH-016): kept per meeting series (`meeting_series`) and per Chat space
+ * (`space`), completely separate from personal memory (`copilot_agent_notes`).
+ */
+const placeMemories = (big: string) => `
+  CREATE TABLE copilot_place_memories (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    place_kind TEXT NOT NULL,
+    place_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    text TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    expires_at ${big},
+    archived_at ${big},
+    PRIMARY KEY (workspace_id, place_kind, place_id, id)
+  );
+  CREATE INDEX copilot_place_memories_place ON copilot_place_memories (workspace_id, place_kind, place_id, updated_at);
+  CREATE INDEX copilot_place_memories_expires ON copilot_place_memories (workspace_id, expires_at);
+`;
+
 // Before renames shared a transaction, a rejected profile edit could still change its identity account's name.
 const reconcileAgentNames = `
   UPDATE agent_accounts AS account SET name = profile.name
@@ -205,6 +230,7 @@ export const copilotMigrations: Migration[] = [
     // It drops the table, which this release no longer reads.
     removes: { since: "0.1.0" },
   },
+  { id: 405, name: "memory per meeting series and per space (AX3)", sqlite: placeMemories("INTEGER"), postgres: placeMemories("BIGINT") },
 ];
 
 /** A row whose whole is its JSON body. */
@@ -228,6 +254,40 @@ export const agentRow = (row: AgentRow): StoredAgent => ({
 export interface NoteRow { workspace_id: string; id: string; person_id: string; text: string; created_at: number | string; updated_at: number | string }
 export const noteRow = (row: NoteRow): StoredNote => ({
   workspace: row.workspace_id, person: row.person_id, id: row.id, text: row.text, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface PlaceMemoryRow {
+  workspace_id: string;
+  place_kind: string;
+  place_id: string;
+  id: string;
+  category: string;
+  text: string;
+  provenance: string;
+  version: number | string;
+  created_at: number | string;
+  updated_at: number | string;
+  expires_at: number | string | null;
+  archived_at: number | string | null;
+}
+export const placeMemoryColumns = "workspace_id, place_kind, place_id, id, category, text, provenance, version, created_at, updated_at, expires_at, archived_at";
+export const placeMemoryValues = (entry: StoredPlaceMemory) => [
+  entry.workspace, entry.placeKind, entry.placeId, entry.id, entry.category, entry.text, JSON.stringify(entry.provenance),
+  entry.version, entry.createdAt, entry.updatedAt, entry.expiresAt ?? null, entry.archivedAt ?? null,
+];
+export const placeMemoryRow = (row: PlaceMemoryRow): StoredPlaceMemory => ({
+  workspace: row.workspace_id,
+  placeKind: row.place_kind as PlaceMemoryKind,
+  placeId: row.place_id,
+  id: row.id,
+  category: row.category as PlaceMemoryCategory,
+  text: row.text,
+  provenance: JSON.parse(row.provenance) as PlaceMemoryProvenance,
+  version: Number(row.version),
+  createdAt: Number(row.created_at),
+  updatedAt: Number(row.updated_at),
+  ...(row.expires_at !== null && row.expires_at !== undefined ? { expiresAt: Number(row.expires_at) } : {}),
+  ...(row.archived_at !== null && row.archived_at !== undefined ? { archivedAt: Number(row.archived_at) } : {}),
 });
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);

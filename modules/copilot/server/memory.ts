@@ -1,16 +1,18 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredNotice, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredNotice, StoredPlaceMemory, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
   let state = {
     notices: new Map<string, Map<string, StoredNotice>>(), sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
+    placeMemories: new Map<string, StoredPlaceMemory>(),
     work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(),
     activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
     skills: new Map<string, StoredSkill>(), skillStates: new Map<string, StoredSkillState>(),
   };
   const mine = <T extends { workspace: string; person: string }>(entry: T, workspace: string, person: string) => entry.workspace === workspace && entry.person === person;
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
+  const placeKey = (workspace: string, placeKind: string, placeId: string, id: string) => `${workspace}\n${placeKind}\n${placeId}\n${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   let queue = Promise.resolve();
   const store: CopilotRepository = {
@@ -92,6 +94,64 @@ export function memoryCopilot(): CopilotRepository {
       let removed = 0;
       for (const [at, note] of state.notes) {
         if (note.workspace === workspace && note.person === person && (id === undefined || note.id === id)) { state.notes.delete(at); removed++; }
+      }
+      return removed;
+    },
+    async placeMemories(workspace, placeKind, placeId, options = {}) {
+      const includeArchived = Boolean(options.includeArchived);
+      const nowAt = options.now;
+      return [...state.placeMemories.values()]
+        .filter((entry) =>
+          entry.workspace === workspace
+          && entry.placeKind === placeKind
+          && entry.placeId === placeId
+          && (!options.category || entry.category === options.category)
+          && (includeArchived || entry.archivedAt === undefined)
+          && (nowAt === undefined || entry.expiresAt === undefined || entry.expiresAt > nowAt))
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.id.localeCompare(left.id))
+        .map(copy);
+    },
+    async placeMemory(workspace, placeKind, placeId, id) {
+      const found = state.placeMemories.get(placeKey(workspace, placeKind, placeId, id));
+      return found && copy(found);
+    },
+    async putPlaceMemory(entry, expectedVersion) {
+      const at = placeKey(entry.workspace, entry.placeKind, entry.placeId, entry.id);
+      const previous = state.placeMemories.get(at);
+      if (expectedVersion === undefined || expectedVersion === 0) {
+        if (previous) return false;
+        state.placeMemories.set(at, copy(entry));
+        return true;
+      }
+      if (!previous || previous.version !== expectedVersion) return false;
+      state.placeMemories.set(at, copy({ ...entry, createdAt: previous.createdAt }));
+      return true;
+    },
+    async removePlaceMemory(workspace, placeKind, placeId, id) {
+      return state.placeMemories.delete(placeKey(workspace, placeKind, placeId, id));
+    },
+    async clearPlaceMemories(workspace, placeKind, placeId, category) {
+      let removed = 0;
+      for (const [at, entry] of state.placeMemories) {
+        if (entry.workspace === workspace && entry.placeKind === placeKind && entry.placeId === placeId && (!category || entry.category === category)) {
+          state.placeMemories.delete(at);
+          removed++;
+        }
+      }
+      return removed;
+    },
+    async purgePlaceMemories(workspace, placeKind, options = {}) {
+      let removed = 0;
+      for (const [at, entry] of state.placeMemories) {
+        if (entry.workspace !== workspace || entry.placeKind !== placeKind) continue;
+        if (options.placeId !== undefined && entry.placeId !== options.placeId) continue;
+        const removeAllForPlace = options.before === undefined && options.now === undefined && options.placeId !== undefined;
+        const tooOld = options.before !== undefined && entry.updatedAt < options.before;
+        const expired = options.now !== undefined && entry.expiresAt !== undefined && entry.expiresAt <= options.now;
+        if (removeAllForPlace || tooOld || expired) {
+          state.placeMemories.delete(at);
+          removed++;
+        }
       }
       return removed;
     },

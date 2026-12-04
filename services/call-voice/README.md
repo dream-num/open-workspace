@@ -34,7 +34,7 @@ WORKSPACE_RTC_CALL_VOICE_SECRET=… pnpm start
 
 The control endpoint speaks plain HTTP and belongs on a private network. Its stream carries what people say, so off its own host it stands behind TLS: the workspace refuses an address that is neither `https` nor a loopback address. The media node must be allowed to send to the receiving address (`WORKSPACE_RTC_EXIT_ADDRESSES` there, `rtc.callVoiceAddresses` in the workspace).
 
-In a container, from the repository root: `docker build -f services/call-voice/Dockerfile -t open-workspace-call-voice .`, then run it with the secret and the receiving address, the control port on the private network and `53000-53199/udp` reachable by the media service.
+In a container, from the repository root: `docker build -f services/call-voice/Dockerfile -t open-workspace-call-voice .`, then run it with the secret and the receiving address, the control port on the private network and `53000-53199/udp` reachable by the media service. The image accepts the prebuilt Opus addon only by its SHA-256, which [`check-opus.mjs`](check-opus.mjs) records for Node 22 on Debian bookworm, x64 and arm64; for another platform, check the binary and give its digest as the build argument `OPUS_SHA256`.
 
 ## Protocol
 
@@ -73,7 +73,7 @@ A request is signed with HMAC-SHA-256 over `open-workspace-call-voice-rpc-v1`, t
 node --experimental-strip-types --test
 ```
 
-`service.test.ts` runs the registry and the signed endpoint with a stand-in for each side: the workspace as a signed client and a WebSocket, a media service's exit as a UDP socket sending Opus made in code (20 ms of silence is three fixed bytes, and a "voiced" packet differs only in the level its header extension carries), and a codec that decodes nothing. `rtp.test.ts` reads and writes packets and orders them. `srtp.test.ts` opens and seals libsrtp's own reference packets, the library mediasoup's worker is built on. `opus.test.ts` runs the service on libopus itself and is skipped where the addon was not built. None of them starts a media service: no packet of a real call passes in them.
+`service.test.ts` runs the registry and the signed endpoint with a stand-in for each side: the workspace as a signed client and a WebSocket, a media service's exit as a UDP socket sending Opus made in code (20 ms of silence is three fixed bytes, and a "voiced" packet differs only in the level its header extension carries), and a codec that decodes nothing. `rtp.test.ts` reads and writes packets and orders them. `srtp.test.ts` opens and seals libsrtp's own reference packets, the library mediasoup's worker is built on. `opus.test.ts` runs the service on libopus itself and is skipped where the addon was not built. `check-opus.test.mjs` tests the image's check of the addon. None of them starts a media service: no packet of a real call passes in them.
 
 ## Not here yet
 

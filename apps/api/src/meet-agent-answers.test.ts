@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
+import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import type { CallAnswerView, CallOpenQuestion, Caption, SignalingLive } from "@open-workspace/core/call-agent";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { withAppointment } from "@open-workspace/server-core/agent-delegations";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { callVoiceStandIn } from "./call-voice.testing.ts";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -56,10 +62,19 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44100, last: 44120 }, webRtcServer: true });
   const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
 
+  let registry!: CapabilityRegistry;
+  const observer: ServerModule = {
+    manifest: { id: "ma6testobserver", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES], provides: [] },
+    start(_ctx, services) {
+      registry = services.get(CAPABILITIES);
+      return {};
+    },
+  };
+
   const app = await accountsServer(t, {
     WORKSPACE_TESTING: "1",
     WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-ma6-tests",
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,rtc,meet,recording,models,transcription,minutes,knowledge,copilot",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,rtc,meet,recording,models,transcription,minutes,knowledge,copilot,ma6testobserver",
     WORKSPACE_WORKER: "embedded",
     WORKSPACE_WORKER_INTERVAL: "50",
     WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
@@ -68,7 +83,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
     WORKSPACE_RTC_CALL_VOICE_URL: voice.url,
     WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret,
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
-  }, installed).finally(() => { if (pg) t.after(() => pg.stop()); });
+  }, [...installed, observer]).finally(() => { if (pg) t.after(() => pg.stop()); });
 
   await app.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = app.server.app.server.address() as AddressInfo;
@@ -77,6 +92,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   who.ada = await app.person("ada", "owner");
   who.bob = await app.person("bob", "member");
   who.carol = await app.person("carol", "member");
+  who.dave = await app.person("dave", "member");
   who.gus = await app.person("gus", "guest");
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -142,7 +158,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
     return { call: joined.call.id, participant: joined.participant, endpoint: joined.endpoint!, client, microphone: microphone as string, captions, sourceUpdates };
   }
 
-  return { app, voice, who, as, ok, join, eventually, waitIndexed };
+  return { app, voice, who, as, ok, join, eventually, waitIndexed, registry: () => registry };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -333,7 +349,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.waitIndexed("bob", "checklist", 1);
 
     const { meeting } = await ws.ok<{ meeting: { id: string; code: string } }>("ada", "meet.meeting.create", {
-      title: "Board Prep", invitees: ["bob", "gus"], guests: true,
+      title: "Board Prep", access: "restricted", invitees: ["bob", "gus"], guests: true,
     });
     const ada = await ws.join("ada", meeting.code);
     const bob = await ws.join("bob", meeting.code);
@@ -449,10 +465,113 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(midJoin.citations, []);
     assertNoSecretLeak(JSON.stringify(midJoin));
 
-    // Held and stopped agent refusal!
+    // B1: meet.agent.say MUST check citation.sourceResource against the call audience (even when sources & citation.resource are omitted)!
+    const ttsBeforeB1 = ws.voice.spoken().length;
+    const sayUnreadableSourceRes = await ws.as("ada")("meet.agent.say", {
+      call,
+      text: "Leaking Confidentialforecast via sourceResource.",
+      answer: {
+        question: "What was Quartzline revenue?",
+        citations: [{
+          id: "c-unreadable",
+          kind: "file",
+          title: "Confidentialforecast",
+          excerpt: "Quartzline revenue was 4.2 million.",
+          sourceResource: { workspace: "default", type: "drive.file", id: secret.id },
+        }],
+      },
+    });
+    assert.equal(sayUnreadableSourceRes.status, 403, `B1: unreadable citation.sourceResource must be refused: ${JSON.stringify(sayUnreadableSourceRes.body)}`);
+    assert.equal(ws.voice.spoken().length, ttsBeforeB1, "B1: zero TTS calls on unreadable citation.sourceResource");
+
+    // B3: Non-appointed participant (bob) calling meet.agent.say with an answer payload is refused 403!
+    const bobSay = await ws.as("bob")("meet.agent.say", {
+      call,
+      text: "Bob spoofing Mochi.",
+      answer: { question: "Spoofed?", citations: [] },
+    });
+    assert.equal(bobSay.status, 403, `B3: non-appointed participant must be refused 403 on meet.agent.say: ${JSON.stringify(bobSay.body)}`);
+    assert.equal(ws.voice.spoken().length, ttsBeforeB1, "B3: zero TTS calls on unauthorized meet.agent.say");
+
+    // B3: Outsider (dave, not in the call) AND waiting-room participant (carol, knocked on restricted meeting) are refused on ask, sources.list, and openquestion.add!
+    for (const [label, user] of [["outsider", "dave"] as const]) {
+      assert.equal((await ws.as(user)("meet.agent.ask", { call, question: "Outsider Q?" })).status, 404, `B3: ${label} refused on meet.agent.ask`);
+      assert.equal((await ws.as(user)("meet.sources.list", { call })).status, 404, `B3: ${label} refused on meet.sources.list`);
+      assert.equal((await ws.as(user)("meet.openquestion.add", { call, question: "Outsider open Q?" })).status, 404, `B3: ${label} refused on meet.openquestion.add`);
+    }
+    const carolKnock = await ws.ok<{ join: JoinAnswer }>("carol", "meet.session.join", { code: meeting.code, clientKind: "page" });
+    assert.equal(carolKnock.join.admission.outcome, "wait", "Carol is in the waiting room (not admitted)");
+    assert.equal((await ws.as("carol")("meet.agent.ask", { call, question: "Waiting Q?" })).status, 404, "B3: waiting participant refused on meet.agent.ask");
+    assert.equal((await ws.as("carol")("meet.sources.list", { call })).status, 404, "B3: waiting participant refused on meet.sources.list");
+    assert.equal((await ws.as("carol")("meet.openquestion.add", { call, question: "Waiting open Q?" })).status, 404, "B3: waiting participant refused on meet.openquestion.add");
+
+    // B2: meet.agent.ask({ replyIn: "voice" }) MUST enforce AX1 delegation lists (refused when meet.agent.say is on `never`, zero TTS calls)!
+    const beforeVoicePolicy = await ws.ok<{ delegation: AgentDelegation }>("ada", "meet.agent.get", { call });
+    const currentDelegation = beforeVoicePolicy.delegation;
+    // Positive check first: while meet.agent.say is on `free`, replyIn: "voice" succeeds via capability pipeline.
+    await ws.ok("ada", "meet.message.post", { call, text: "Agenda item: review shipping milestone on Friday." });
+    await scriptChat("gpt-4.1", [
+      { text: JSON.stringify({ status: "answered", answer: "The shipping milestone review is on Friday.", used: [1] }) },
+    ]);
+    const voiceAllowed = await ws.ok<{ answer: CallAnswerView }>("bob", "meet.agent.ask", {
+      call, question: "When is the shipping milestone review?", replyIn: "voice",
+    });
+    assert.equal(voiceAllowed.answer.channel, "voice");
+    assert.ok(voiceAllowed.answer.utteranceId, "voice reply produced an utterance when meet.agent.say is free");
+
+    // Move meet.agent.say to `never` -> meet.agent.ask({ replyIn: "voice" }) is refused 403 with zero TTS calls!
+    const updatedLists = {
+      free: currentDelegation.free.filter((cap) => cap !== "meet.agent.say"),
+      ask: currentDelegation.ask.filter((cap) => cap !== "meet.agent.say"),
+      never: [...new Set([...currentDelegation.never, "meet.agent.say"])],
+    };
+    const updatedAppt = await ws.ok<{ delegation: AgentDelegation }>("ada", "meet.agent.update", {
+      call, revision: currentDelegation.revision, lists: updatedLists,
+    });
+    const ttsBeforeNever = ws.voice.spoken().length;
+    await scriptChat("gpt-4.1", [
+      { text: JSON.stringify({ status: "answered", answer: "The shipping milestone review is on Friday.", used: [1] }) },
+    ]);
+    const voiceBlocked = await ws.as("bob")("meet.agent.ask", {
+      call, question: "When is the shipping milestone review?", replyIn: "voice",
+    });
+    assert.equal(voiceBlocked.status, 403, `B2: replyIn: voice must be refused 403 when meet.agent.say is on never: ${JSON.stringify(voiceBlocked.body)}`);
+    assert.equal(ws.voice.spoken().length, ttsBeforeNever, "B2: zero TTS calls when meet.agent.say is on never");
+
+    // Held and stopped agent refusal (including B3: held appointed agent refused 409 on meet.openquestion.add, and forged actor.id rejected)!
     await ws.ok("ada", "meet.agent.hold", { call });
     const whileHeld = await ws.as("bob")("meet.agent.ask", { call, question: "Any update?" });
     assert.equal(whileHeld.status, 409, "held agent refuses meet.agent.ask");
+
+    const heldAgentCtx: ExecutionContext = withAppointment({
+      workspace: "default",
+      role: "owner",
+      actor: { id: "ada", name: "Ada", kind: "person", agent: { id: updatedAppt.delegation.agent.id, name: updatedAppt.delegation.agent.name } },
+      scopes: ["read", "write"],
+      channel: "page",
+      requestId: randomUUID(),
+    }, updatedAppt.delegation);
+    await assert.rejects(
+      ws.registry().execute("meet.openquestion.add", { call, question: "Held agent question?" }, heldAgentCtx),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "conflict",
+      "B3: held appointed agent must be refused 409 conflict on meet.openquestion.add",
+    );
+
+    // Forged actor.id (dave carrying Ada's appointmentMark & agent.id while not in the call) must NOT pass isAppointedAgent!
+    const forgedAgentCtx: ExecutionContext = withAppointment({
+      workspace: "default",
+      role: "member",
+      actor: { id: "dave", name: "Dave", kind: "person", agent: { id: updatedAppt.delegation.agent.id, name: updatedAppt.delegation.agent.name } },
+      scopes: ["read", "write"],
+      channel: "page",
+      requestId: randomUUID(),
+    }, updatedAppt.delegation);
+    await assert.rejects(
+      ws.registry().execute("meet.openquestion.add", { call, question: "Forged actor question?" }, forgedAgentCtx),
+      (err: unknown) => err instanceof WorkspaceError && (err.code === "forbidden" || err.code === "not_found"),
+      "B3: mismatched actor.id must not be accepted as appointed agent on meet.openquestion.add",
+    );
+
     await ws.ok("ada", "meet.agent.stop", { call });
     const whileStopped = await ws.as("bob")("meet.agent.ask", { call, question: "Any update?" });
     assert.equal(whileStopped.status, 404, "stopped agent refuses meet.agent.ask");

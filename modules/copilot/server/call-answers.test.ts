@@ -145,3 +145,35 @@ test("createCallAnswers private mode uses only what both host and requester can 
   assert.equal(result.offeredOpenQuestion, undefined);
   assert.equal(result.citations.length, 1);
 });
+
+test("createCallAnswers skips protected attached files in both public and private modes (EN2 defense-in-depth)", async () => {
+  let modelCalls = 0;
+  const audiences = {
+    register() {}, registerReader() {},
+    async of(place: ResourceRef) { return { workspace: place.workspace, place: { type: "rtc.call" as const, id: place.id }, revision: "r1", principals: [{ id: "ada", role: "owner" as const }, { id: "bob", role: "member" as const }] }; },
+    async readable(_audience: unknown, resources: readonly ResourceRef[]) { return resources.map((resource) => ({ resource, readable: true })); },
+  } as Audiences;
+  const audienceAnswers: AudienceAnswers = {
+    async search() { return { passages: [], checked: [], revision: "r1", withheld: false }; },
+    async searchBetween() { return { passages: [], withheld: false }; },
+    async answer() { throw new Error("not used"); },
+  };
+  const documents: Pick<Documents, "allowed" | "entry" | "find"> = {
+    async allowed() { return true; },
+    async entry(_ws, id) { return { id, name: "Protected Secret", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 100, protected: true }; },
+    async find(_caller, id) { return { id, name: "Protected Secret", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 100, protected: true, preview: "Top secret protected bytes." }; },
+  };
+  const models = {
+    async available() { return { state: "ready" as const }; },
+    async generate() { modelCalls++; return { output: { status: "answered", answer: "Leaked.", used: [1] } }; },
+  } as unknown as ModelService;
+
+  const service = createCallAnswers({ models, audiences: () => audiences, audienceAnswers: () => audienceAnswers, documents });
+  const pub = await service.answer(baseRequest({ files: ["f-protected"], private: false }));
+  assert.equal(pub.status, "unknown");
+  assert.deepEqual(pub.citations, []);
+  const priv = await service.answer(baseRequest({ files: ["f-protected"], private: true }));
+  assert.equal(priv.status, "unknown");
+  assert.deepEqual(priv.citations, []);
+  assert.equal(modelCalls, 0, "protected attached file preview never reaches the model");
+});

@@ -512,7 +512,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    let outside = live.setup || live.bounded || live.flowProposal ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
+    let outside = live.setup || live.bounded || live.flowProposal || live.shared ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
     if (sources && outside.length > MAX_TOOLS - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
       const counts = new Map<OutsideTool["selected"], number>();
@@ -1039,8 +1039,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       },
       event(event) {
         const sources = selectedSources(live.record);
-        // A source can be revoked while the model is already writing. The completed turn is reopened through readView.
-        if (sources && (event.type === "text.delta" || event.type === "text.done")) return;
+        // A source can be revoked or a place's audience can change while the model is already writing. Nothing is streamed before the final check.
+        if ((sources || live.shared) && (event.type === "text.delta" || event.type === "text.done")) return;
         if (event.type === "text.delta") {
           live.texts.set(event.message, (live.texts.get(event.message) ?? "") + event.delta);
           live.record.answer = answerOf(live);
@@ -1066,7 +1066,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
           const reason = sources && outcome !== "done" ? sourceUnavailable : gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
           if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
-          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !sources && !live.bounded?.captureDocument && !live.bounded?.omitReadSummary ? { summary: clip(event.text, 300) } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !sources && !live.shared && !live.bounded?.captureDocument && !live.bounded?.omitReadSummary ? { summary: clip(event.text, 300) } : {}) });
           void save(live);
         }
       },
@@ -1700,6 +1700,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.shared && !await stillForEveryone(live)) {
             live.shared.withheld = true;
             live.shared.checked.clear();
+            live.texts.clear();
+            live.record.answer = "";
+            live.sharedRevision = undefined;
             result = { ...result, answer: "" };
             if (live.answer) live.answer = { given: false };
           }

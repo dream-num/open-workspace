@@ -64,11 +64,13 @@ const budgetSchema: JsonSchema = {
     spentMicros: { type: "integer", description: "The estimated cost of the organization's calls this month, in millionths of a US dollar." },
     meters: {
       type: "object", required: [...modelMeters], additionalProperties: false,
-      description: "The same month's cost by whose it is, in millionths of a US dollar (AGP-073): people's conversations with their Workspace Agent, the agents working on their own, the organization's agent, and the workspace's services people, programs and flows called. They add up to `spentMicros`. Outside agents bring their own models: only the workspace services they call are here.",
+      description: "The same month's cost by whose it is, in millionths of a US dollar (AGP-073, AGH-031): people's conversations with their Workspace Agent, the agents working on their own, meeting hosting agents, space managing agents, the organization's agent, and the workspace's services people, programs and flows called. They add up to `spentMicros`. Outside agents bring their own models: only the workspace services they call are here.",
       properties: Object.fromEntries(modelMeters.map((meter) => [meter, { type: "integer" }])),
     },
     limitMicros: { type: "integer", description: "The organization's monthly budget, in millionths of a US dollar. Absent: none." },
     personLimitMicros: { type: "integer", description: "Each person's monthly quota, in millionths of a US dollar. Absent: none." },
+    meetingLimitMicros: { type: "integer", description: "The budget per meeting for a hosting agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
+    spaceMonthlyLimitMicros: { type: "integer", description: "The monthly budget per space for a managing agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
     state: { enum: ["ok", "warning", "reached"], description: "Below the soft limit, past it, or at the budget." },
     warnPercent: { type: "integer" }, interactive: { enum: ["refuse", "warn"] },
   },
@@ -191,12 +193,17 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       const limit = budget.limitMicros;
       const state = limit === undefined ? "ok" : spentMicros >= limit ? "reached" : spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
+      const meetingUsd = settings.find((entry) => entry.key === policyKeys.meetingLimit)?.value as number | undefined;
+      const spaceUsd = settings.find((entry) => entry.key === policyKeys.spaceMonthlyLimit)?.value as number | undefined;
       return {
         settings, dataKinds: [...dataKinds],
         budget: {
           month, spentMicros, meters,
           ...(limit !== undefined ? { limitMicros: limit } : {}),
-          ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}), state, warnPercent: budget.warnPercent, interactive: budget.interactive,
+          ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}),
+          ...(meetingUsd !== undefined ? { meetingLimitMicros: Math.round(meetingUsd * 1e6) } : {}),
+          ...(spaceUsd !== undefined ? { spaceMonthlyLimitMicros: Math.round(spaceUsd * 1e6) } : {}),
+          state, warnPercent: budget.warnPercent, interactive: budget.interactive,
         },
         models: (await repository.models()).map((model) => {
           const connection = connections.get(model.connection);

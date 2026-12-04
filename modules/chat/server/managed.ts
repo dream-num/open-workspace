@@ -1,7 +1,10 @@
 import { managedSkip, type ManagedMessage, type ManagedSkip } from "@open-workspace/core/space-agent";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { DelegationPolicy } from "@open-workspace/server-core/agent-delegations";
+import type { Events } from "@open-workspace/server-core/events";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { asksSomething } from "./answers.ts";
 import { systemContext } from "./projection.ts";
@@ -30,7 +33,9 @@ export interface ManagedDeps {
   agents: Pick<SpaceAgents, "wakeFor" | "managers">;
   /** Queues the task that waits for people to answer first; the same key queues it once. */
   schedule(task: ManagedTask, runAfter: number, key: string, cause: EventEnvelope): Promise<void>;
+  events?: Pick<Events, "publish">;
   notifications?: Pick<Notifications, "notify">;
+  delegationPolicy?: () => DelegationPolicy | undefined;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -46,6 +51,7 @@ export function managedWake(deps: ManagedDeps) {
   async function decide(workspace: string, conversation: string, message: string): Promise<ManagedSkip | "question" | "gone" | undefined> {
     const record = await repository.spaceAgent(workspace, conversation);
     if (!appointed(record) || (!record.duties.includes("answering") && !record.duties.includes("housekeeping"))) return "mode";
+    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.appointedBy))?.managedMode === false) return "mode";
     const space = await repository.conversation(workspace, conversation);
     const stored = await repository.message(workspace, message);
     if (!space || space.deletedAt || space.kind !== "space" || !stored || stored.conversation !== conversation || stored.removedAt) return "gone";
@@ -87,7 +93,9 @@ export function managedWake(deps: ManagedDeps) {
     // Hard invariant (AGH-027, HAT-15, CHAT-105): a message posted by any agent or app never wakes a space agent.
     if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { conversation, message } = event.data as { conversation: string; message: string };
-    if (await decide(event.workspace, conversation, message)) return;
+    const skip = await decide(event.workspace, conversation, message);
+    if (skip === "hour" || skip === "day") await limited(event.workspace, conversation, skip);
+    if (skip) return;
     const { waitSeconds } = await deps.settings.agents(event.workspace);
     await deps.schedule({ conversation, message }, now() + waitSeconds * 1000, `chat-managed:${event.workspace}:${message}`, event);
   }
@@ -125,17 +133,29 @@ export function managedWake(deps: ManagedDeps) {
     if (skip === "hour" || skip === "day") await limited(workspace, task.conversation, skip);
     if (skip) return { woken: false, skip };
     let woken = false;
-    try { woken = await deps.agents.wakeFor(workspace, task.conversation, task.message, cause); }
-    finally { if (!woken) await repository.releaseUnprompted(workspace, task.message).catch((error) => deps.log?.(error)); }
+    try {
+      woken = await deps.agents.wakeFor(workspace, task.conversation, task.message, cause);
+    } catch (error) {
+      if (isWorkspaceError(error) && error.code === "rate_limited") {
+        await limited(workspace, task.conversation, "budget");
+        return { woken: false, skip: "budget" as const };
+      }
+      throw error;
+    } finally {
+      if (!woken) await repository.releaseUnprompted(workspace, task.message).catch((error) => deps.log?.(error));
+    }
     return { woken };
   }
 
-  /** Past a limit the agent stays quiet, and its appointer and the managers are told once in the window (AGH-032, HAT-18). */
-  async function limited(workspace: string, conversation: string, skip: "hour" | "day") {
+  /** Past a limit the agent stays quiet, emits `chat.agent.limited`, and tells its appointer and managers once in the window (AGH-032, HAT-18). */
+  async function limited(workspace: string, conversation: string, skip: "hour" | "day" | "budget") {
     const record = await repository.spaceAgent(workspace, conversation);
-    if (!appointed(record) || !deps.notifications) return;
+    if (!appointed(record)) return;
+    await deps.events?.publish(systemContext(workspace), "chat.agent.limited", { conversation, agent: record.agent.id, reason: skip }, { subject: conversation })
+      .catch((error) => deps.log?.(error));
+    if (!deps.notifications) return;
     const recipients = [...new Set([record.appointedBy, ...await deps.agents.managers(workspace, conversation)])];
-    const window = Math.floor(now() / (skip === "hour" ? 3_600_000 : 86_400_000));
+    const window = Math.floor(now() / (skip === "day" ? 86_400_000 : 3_600_000));
     await deps.notifications.notify(systemContext(workspace), {
       recipients, app: "chat", category: "agent", key: `chat-agent-limit:${conversation}:${skip}:${window}`, title: { id: "chat.agentLimit.title" },
       body: { id: "chat.agentLimit.body" }, link: `/#${conversationRoute(conversation)}`, resource: { type: "chat.conversation", id: conversation },

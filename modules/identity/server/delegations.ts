@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   agentDelegationSchema, appointmentBindingKey, delegationEnds, delegationInForce, delegationListProblems, delegationPlaces, delegationRoles, delegationSources, namesAgent, personInPerson,
-  type AgentDelegation, type DelegationEnd, type DelegationLists, type DelegationPlaceType, type DelegationRole,
+  RULING_ORDER, type AgentDelegation, type DelegationEnd, type DelegationLists, type DelegationPlaceType, type DelegationRole,
 } from "@open-workspace/core/agent-delegation";
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -174,6 +174,22 @@ export function agentDelegations(options: DelegationsOptions) {
     return { free: [...lists.free], ask: [...lists.ask], never: [...lists.never] };
   }
 
+  /** Refuses placing any act on a list laxer than the 4-level policy allows (AGH-030, HAT-16). */
+  async function checkPolicyLists(workspace: string, person: string, role: DelegationRole, lists: DelegationLists) {
+    const policy = options.policy?.();
+    if (!policy) return;
+    for (const [ruling, capabilities] of [["free", lists.free], ["ask", lists.ask]] as const) {
+      for (const capability of capabilities) {
+        const held = await policy.most(workspace, person, role, capability);
+        if (held && RULING_ORDER[ruling] > RULING_ORDER[held.ruling]) {
+          throw new WorkspaceError("forbidden", `Policy rule ${held.rule.key} (set by ${held.rule.level}) allows at most ${held.ruling} for ${capability}.`, {
+            detail: { resolution: "forbidden_by_policy", rule: held.rule.key, level: held.rule.level }, retryable: false,
+          });
+        }
+      }
+    }
+  }
+
   /** Whether the agent may be appointed now, and by this person: their own, active and not paused, or an active service account of the organization. */
   async function checkAgent(workspace: string, given: NewDelegation) {
     const { agent, appointedBy } = given;
@@ -232,6 +248,7 @@ export function agentDelegations(options: DelegationsOptions) {
       }
       const lists = listsOf(given.role, given);
       await checkAppointer(context.workspace, given.appointedBy, given.role);
+      await checkPolicyLists(context.workspace, given.appointedBy, given.role, lists);
       await checkAgent(context.workspace, given);
       const at = now();
       if (given.startsAt !== undefined && (!Number.isInteger(given.startsAt) || given.startsAt < 0)) throw new WorkspaceError("invalid_input", "An appointment's start is a whole number of milliseconds since 1970.");
@@ -287,6 +304,7 @@ export function agentDelegations(options: DelegationsOptions) {
       const at = now();
       if (!delegationInForce(current, at) && current.startsAt <= at) throw new WorkspaceError("conflict", "This appointment has ended. Appoint the agent anew.", { retryable: false });
       const lists = listsOf(current.role, { free: change.free ?? current.free, ask: change.ask ?? current.ask, never: change.never ?? current.never });
+      await checkPolicyLists(current.workspace, current.appointedBy, current.role, lists);
       const expiresAt = change.expiresAt === undefined ? current.expiresAt : await endOf(current.workspace, current.place.type, current.startsAt, at, change.expiresAt);
       if (expiresAt !== undefined && expiresAt <= at) throw new WorkspaceError("invalid_input", "An appointment's end is in the future. To end it now, stop it.");
       const { expiresAt: _before, ...rest } = current;
@@ -437,7 +455,22 @@ export function agentDelegations(options: DelegationsOptions) {
   /** The place's name as the reader may see it, where its module says. */
   const placeName = (delegation: AgentDelegation, reader: ExecutionContext) => places.get(delegation.place.type)?.name?.(delegation, reader).catch(() => undefined) ?? Promise.resolve(undefined);
 
-  return { port, rules, onEvent, onEnded, sweep, placeName, events: Object.values(delegationEvents) };
+  /** Whether this signed-in person may read or undo the activity of this appointment (AGH-033, HAT-19). */
+  async function mayReadPlace(delegation: AgentDelegation, reader: ExecutionContext): Promise<boolean> {
+    if (reader.actor.kind !== "person" || reader.actor.agent || reader.delegation) return false;
+    if (delegation.workspace !== reader.workspace) return false;
+    if (delegation.appointedBy === reader.actor.id || delegation.agent.person === reader.actor.id) return true;
+    if (administers(reader.role) || reader.scopes.includes("admin")) return true;
+    const placeRules = places.get(delegation.place.type);
+    if (!placeRules) return false;
+    if (placeRules.mayReadActivity) return await placeRules.mayReadActivity(reader, delegation).catch(() => false);
+    return await placeRules.mayStop(reader, delegation).catch(() => false);
+  }
+
+  /** All delegations (active or recently ended) recorded for one place in this organization. */
+  const atPlace = (workspace: string, place: { type: DelegationPlaceType; id: string }) => repository.at(workspace, place);
+
+  return { port, rules, onEvent, onEnded, sweep, placeName, mayReadPlace, atPlace, events: Object.values(delegationEvents) };
 }
 
 /** Where no store keeps delegations: nobody is appointed, and an act that is a role's alone is still refused. */

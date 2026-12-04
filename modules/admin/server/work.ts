@@ -54,6 +54,10 @@ const auditSchema: JsonSchema = {
         acts: { type: "array", items: { type: "object", properties: { act: { type: "string" }, resource: { type: "string" } } }, description: "For an agent's or app's call: the acts it was, on which kinds of resource." },
         reaches: { type: "array", items: { type: "string" } }, recipients: { type: "array", items: { type: "string" } },
         refusal: { type: "object", properties: { resolution: { type: "string" }, request: { type: "string" } }, description: "For a call refused: the way out it named, and the request that waits." },
+        rule: { type: "object", properties: { key: { type: "string" }, level: { type: "string" } }, description: "The policy rule and level that decided this call." },
+        appointment: { type: "string", description: "The agent appointment (delegation) id under which the act ran (AGH-005, AGH-034)." },
+        meter: { type: "string", description: "The model spend meter line (AGP-073, AGH-031)." },
+        place: { type: "object", properties: { type: { type: "string" }, id: { type: "string" } }, description: "The meeting or space served by an appointed agent." },
         queued: { type: "string", description: "The task the call was answered with." }, undoes: { type: "string", description: "For an undo: the operation it undid." },
       },
     },
@@ -98,7 +102,7 @@ export function auditCsv(records: AuditRecord[]) {
   const rows = records.map((record) => [
     new Date(record.at).toISOString(), record.actor.id, record.actor.name, record.actor.kind, record.delegation?.name, record.channel, record.capability, record.outcome,
     record.operation?.resource?.type, record.operation?.resource?.id, record.requestId, record.correlationId, record.taskId,
-    record.task, record.operationId, record.delegation?.grant,
+    record.task, record.operationId, record.delegation?.grant ?? record.operation?.appointment,
   ].map(csvField).join(","));
   return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
 }

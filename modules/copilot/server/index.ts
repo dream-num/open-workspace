@@ -198,7 +198,7 @@ export const copilot: ServerModule = {
       id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself", meter: "onItsOwn",
       description: "Each person's agent works on its own, on a schedule within working hours and when something concerns its person, sending what changed and what the workspace's tools give back for them.",
     }, {
-      id: CALL_HOSTING_FEATURE, name: "Hosting meetings as an agent", uses: [CALL_HOST_USE, CALL_TURN_USE], runs: "itself", meter: "onItsOwn",
+      id: CALL_HOSTING_FEATURE, name: "Hosting meetings as an agent", uses: [CALL_HOST_USE, CALL_TURN_USE], runs: "itself", meter: "meetingHost",
       description: "Runs an appointed Workspace Agent in a live call so it takes turns, answers questions from shared sources and speaks through the call's voice.",
     }],
   },
@@ -266,11 +266,13 @@ export const copilot: ServerModule = {
     const policy = createPolicy(configuration, (capability) => registry.definitions().find((entry) => entry.id === capability)?.effect);
     const memberships = services.find(MEMBERSHIPS);
     registry.registerAgentPolicy(policy);
-    // The organization's rules for agents appointed to a place (AX1, MA8): whether a person's agent may be appointed in a
-    // role and per-act ceilings for hosting acts (AGH-030, AGH-171, HAT-16, HAT-58).
+    // The organization's rules for agents appointed to a place (AX1, AX6): whether a person's agent may be appointed
+    // in a role, the most each act may do at four narrowing levels, and meeting hearing / space mode rules.
     services.provide(DELEGATION_POLICY, {
-      most: (workspace, person, role, capability) => policy.hostActMost(workspace, person, role, capability),
+      most: (workspace, person, role, capability) => policy.delegationMost(workspace, person, role, capability),
       appointing: (workspace, person, role) => policy.appointing(workspace, person, role),
+      hearing: (workspace, person) => policy.hearing(workspace, person),
+      space: (workspace, person) => policy.space(workspace, person),
     });
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });

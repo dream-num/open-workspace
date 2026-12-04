@@ -1,4 +1,4 @@
-import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type DelegationRole } from "./agent-delegation.ts";
+import { agentDelegationSchema, delegationListsSchema, delegationRulings, type DelegatedAct, type DelegationRole, type ListedRuling } from "./agent-delegation.ts";
 import { callAgentRoles, listeningStateSchema, participantViewSchema, type CallAgentRole, type CallOrigin, type ListeningState, type ParticipantView, type Transitions } from "./call.ts";
 import { callReactionSchema, type CallReaction } from "./call-interaction.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
@@ -96,6 +96,10 @@ export const CALL_AGENT_DEFAULTS = {
   renewSeconds: 2,
   /** The longest text one `meet.agent.say` takes, in characters. */
   sayCharacters: 4000,
+  /** Maximum unprompted spoken turns of a hosting agent in one call per hour (AGH-032). */
+  unpromptedPerHour: 12,
+  /** Minimum seconds between unprompted spoken turns of a hosting agent in a call (AGH-032). */
+  unpromptedCooldownSeconds: 15,
 } as const;
 
 /** What must hold, by the requirement that says so. None is a setting. */
@@ -624,10 +628,28 @@ export const callAgentSettingsSchema = {
  */
 export const appointRefusals = ["not_host", "not_meeting", "organization", "no_media", "not_installed", "no_agent", "agent_paused", "another_agent", "agent", "not_in_person"] as const;
 export type AppointRefusal = (typeof appointRefusals)[number];
-export interface MayAppoint { allowed: boolean; reason?: AppointRefusal; message?: string }
+export interface MayAppoint { allowed: boolean; reason?: AppointRefusal; message?: string; rule?: { key: string; level: string } }
+export interface CallActPolicy {
+  capability: string;
+  most: ListedRuling;
+  rule?: { key: string; level: string };
+  locked?: { level: string; reason: string };
+}
 const mayAppointSchema = {
   type: "object", required: ["allowed"], description: "Whether you can appoint your agent to this call now, and why not.",
-  properties: { allowed: { type: "boolean" }, reason: { enum: [...appointRefusals] }, message: { type: "string", description: "The reason in words, in English." } },
+  properties: {
+    allowed: { type: "boolean" }, reason: { enum: [...appointRefusals] }, message: { type: "string", description: "The reason in words, in English." },
+    rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
+  },
+} as const satisfies JsonSchema;
+export const callActPolicySchema = {
+  type: "object", required: ["capability", "most"], additionalProperties: false,
+  properties: {
+    capability: { type: "string" },
+    most: { enum: [...delegationRulings] },
+    rule: { type: "object", required: ["key", "level"], additionalProperties: false, properties: { key: { type: "string" }, level: { type: "string" } } },
+    locked: { type: "object", required: ["level", "reason"], additionalProperties: false, properties: { level: { type: "string" }, reason: { type: "string" } } },
+  },
 } as const satisfies JsonSchema;
 
 /*
@@ -748,16 +770,7 @@ export const callAgentCapabilities = {
         waiting: appointment.properties.waiting, appoint: mayAppointSchema,
         pending: { type: "array", items: callPendingConfirmationSchema, description: "Pending host-act confirmations waiting for the appointer in this call (AGH-171)." },
         activity: { type: "array", items: callHostActNoticeSchema, description: "Host acts performed by the appointed agent in this call, with private notices scoped to their recipient and hosts (AGH-173, AGH-176)." },
-        actPolicies: {
-          type: "object", description: "Organization policy limits on host acts for this appointment, where narrower than free (AGH-030, AGH-171).",
-          additionalProperties: {
-            type: "object", required: ["ruling"],
-            properties: {
-              ruling: { enum: ["free", "ask", "never"] },
-              rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
-            },
-          },
-        },
+        actPolicies: { type: "array", items: callActPolicySchema, description: "Effective organization/group policy ceilings and locks for each hosting act (AGH-030, HAT-16)." },
       },
     },
   },

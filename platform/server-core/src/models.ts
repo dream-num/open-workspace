@@ -79,7 +79,7 @@ export type ModelRun = (typeof modelRuns)[number];
  * a person's `conversation`s with their agent, or the agent working `onItsOwn`. The models module meters every call
  * by it, by the inside agent the call's actor names, or as a workspace service (modules/models).
  */
-export const agentMeters = ["conversation", "onItsOwn"] as const;
+export const agentMeters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent"] as const;
 export type AgentMeter = (typeof agentMeters)[number];
 
 /** One AI feature of a module, declared in its manifest beside its uses. */

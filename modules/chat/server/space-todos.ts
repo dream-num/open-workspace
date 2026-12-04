@@ -17,6 +17,7 @@ import {
 } from "@open-workspace/core/space-todos";
 import { addDays, epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
 import type { Audiences } from "@open-workspace/server-core/audiences";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -347,6 +348,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
       title: extracted.title, ...(extracted.due ? { due: extracted.due } : {}),
       message: stored.id, ...(stored.thread ? { thread: stored.thread } : {}),
     });
+    noteAudit(context, { resource: { workspace, type: "todos.todo", id: item.id } });
     if (created) {
       await events?.publish(context, "chat.todos.proposed", {
         conversation: id, message: stored.id, todo: item.id, owner: item.owner.id,
@@ -818,7 +820,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     propose: {
       id: "chat.agent.todos.propose", module: "chat", version: 1, kind: "command", effect: "write", idempotent: true, execution: "inline", openWorld: false,
       ...agentOnly, requires: { scopes: ["write"] },
-      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "create", resource: "todos.todo", reaches: ["people"] }],
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "create", resource: "todos.todo", reaches: ["people"], undo: "todos.item.dismiss" }],
       description: "Extracts a member's commitment from a space message and proposes a pending to-do to that member under the space agent's appointment. Nothing appears on the board until the owner confirms.",
       input: object({
         conversation: id, message: id, prompted: { type: "boolean", description: "true when explicitly triggered by a mention." },

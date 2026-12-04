@@ -34,12 +34,12 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, version, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
-  const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(21).fill("?").join(", ")})`);
-  const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(22).fill("?").join(", ")})`);
+  const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(23).fill("?").join(", ")})`);
+  const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(24).fill("?").join(", ")})`);
   const totals = sql(budgetTotalsSql("sqlite"));
   const allowanceUsed = sql(allowanceUsedSql("sqlite"));
   const holdById = sql("SELECT * FROM models_budget_reservations WHERE id = ?");
-  const putHold = sql("INSERT INTO models_budget_reservations (" + budgetColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const putHold = sql("INSERT INTO models_budget_reservations (" + budgetColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const receipt = sql("SELECT * FROM models_usage WHERE budget_reservation_id = ?");
   const removeHold = sql("DELETE FROM models_budget_reservations WHERE id = ?");
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
@@ -84,11 +84,16 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     use: (workspace, id) => { const row = use.get(workspace, id) as UseRow | undefined; return row && useRow(row); },
     putUse: (entry) => void putUse.run(...useValues(entry)),
     audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
-    spent: (workspace, since, actor, meter) => {
+    spent: (workspace, since, actor, meter, place) => {
       const predicates = ["workspace_id = ?", "at >= ?"];
       const values: (string | number)[] = [workspace, since];
       if (actor !== undefined) { predicates.push("json_extract(actor, '$.id') = ?"); values.push(actor); }
-      if (meter !== undefined) { predicates.push("meter = ?"); values.push(meter); }
+      if (meter !== undefined) {
+        const list = Array.isArray(meter) ? meter : [meter];
+        if (list.length === 1) { predicates.push("meter = ?"); values.push(list[0]); }
+        else if (list.length > 1) { predicates.push(`meter IN (${list.map(() => "?").join(", ")})`); values.push(...list); }
+      }
+      if (place !== undefined) { predicates.push("place_type = ?", "place_id = ?"); values.push(place.type, place.id); }
       return (sql(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE ${predicates.join(" AND ")}`).get(...values) as { micros: number }).micros;
     },
     spentByMeter: (workspace, since) => Object.fromEntries((spentByMeter.all(workspace, since) as { meter: string; micros: number }[]).map((row) => [row.meter, Number(row.micros)])),
@@ -103,12 +108,14 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putArrival: (entry) => void putArrival.run(...arrivalValues(entry)),
     pendingMoves: () => (pendingMoves.all() as { workspace_id: string }[]).map((row) => row.workspace_id),
     moved: (workspace) => void moved.run(workspace),
-    usage: (workspace, { use: useId, outcome, meter, before, limit }) => {
+    usage: (workspace, { use: useId, outcome, meter, placeType, placeId, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (useId) { where.push("use_id = ?"); values.push(useId); }
       if (outcome) { where.push("outcome = ?"); values.push(outcome); }
       if (meter) { where.push("meter = ?"); values.push(meter); }
+      if (placeType) { where.push("place_type = ?"); values.push(placeType); }
+      if (placeId) { where.push("place_id = ?"); values.push(placeId); }
       if (typeof before === "number") { where.push("at < ?"); values.push(before); }
       else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);

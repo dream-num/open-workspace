@@ -60,6 +60,8 @@ export const delegationSources = ["consent", "administrator", "policy"] as const
 /** The three lists of capability ids, in rising strictness: done without asking, asked about first, never done. */
 export const delegationRulings = ["free", "ask", "never"] as const;
 export type ListedRuling = (typeof delegationRulings)[number];
+/** Laxness rank of each ruling (`never` = 0, `ask` = 1, `free` = 2) for policy ceiling comparisons. */
+export const RULING_ORDER: Readonly<Record<ListedRuling, number>> = { never: 0, ask: 1, free: 2 };
 export interface DelegationLists { free: string[]; ask: string[]; never: string[] }
 
 export interface AgentDelegation extends DelegationLists {

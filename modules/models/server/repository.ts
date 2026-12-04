@@ -27,6 +27,8 @@ export type ModelCapability = (typeof modelCapabilities)[number];
 export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
 export type ModelMeter = (typeof modelMeters)[number];
 
+export interface UsagePlace { type: "rtc.call" | "chat.conversation"; id: string }
+
 export interface ModelAllowanceLimit {
   id: ModelAllowance;
   limit: number;
@@ -36,10 +38,11 @@ export interface ModelAllowanceLimit {
 export interface ModelBudgetReservation {
   id: string; workspace: string; actor: string; meter: ModelMeter; month: number; at: number; expiresAt: number; estimateMicros: number;
   allowance?: ModelAllowance;
+  place?: UsagePlace;
 }
-export interface ModelBudgetLimits { organization?: number; person?: number; line?: number; allowance?: ModelAllowanceLimit }
+export interface ModelBudgetLimits { organization?: number; person?: number; line?: number; place?: number; allowance?: ModelAllowanceLimit }
 export type ModelBudgetLimit = keyof ModelBudgetLimits;
-export type ModelBudgetTotals = Record<"organization" | "person" | "line", number>;
+export type ModelBudgetTotals = Record<"organization" | "person" | "line" | "place", number>;
 
 /** A model of a connection, as a use points at it. */
 export interface ModelRef { connection: string; model: string }
@@ -140,6 +143,11 @@ export interface UseSetting {
   changedBy: string;
 }
 
+/** Meters that share a person's `models.budget.ownWorkMonthlyLimit` pool (AGH-031): own work, meeting hosting, and space managing. */
+export const ownWorkPoolMeters = ["onItsOwn", "meetingHost", "spaceAgent"] as const;
+export const linePoolMeters = (meter: ModelMeter): readonly ModelMeter[] =>
+  (ownWorkPoolMeters as readonly string[]).includes(meter) ? ownWorkPoolMeters : [meter];
+
 /** How one attempt at a call ended. */
 export type UsageOutcome = "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled";
 
@@ -184,6 +192,8 @@ export interface UsageRecord {
    * agent, or a workspace service someone called. Fixed when the call is made, by its feature and its actor.
    */
   meter: ModelMeter;
+  /** The meeting or Chat space this call was metered for under an appointment (AGH-031). */
+  place?: UsagePlace;
   /** The outside app the call was made through, by the grant its person gave it: a workspace service it called. */
   app?: { id: string; name: string };
   /** The per-person AI allowance this call counted against, if any (BP19, GEN-013). */
@@ -194,6 +204,8 @@ export interface UsageFilter {
   use?: string;
   outcome?: UsageOutcome;
   meter?: ModelMeter;
+  placeType?: UsagePlace["type"];
+  placeId?: string;
   /** An earlier time, or the row after which the next page starts. */
   before?: number | { at: number; id: string };
   limit: number;
@@ -243,7 +255,7 @@ export interface ModelsRepository {
    * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
    * when `actor` names them: what its budgets are held against (A2).
    */
-  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter): Promise<number>;
+  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter | readonly ModelMeter[], place?: UsagePlace): Promise<number>;
   /**
    * How many requests of an allowance one person has completed or currently holds in flight during [periodStart, periodEnd)
    * at `now` (BP19, GEN-013).
@@ -302,7 +314,7 @@ export function modelsWithBudgets(store: ModelStore): ModelsRepository {
     addUsage: usage => store.atomically([part(usage.workspace, usage.at)], inside => inside.addUsage(usage)),
     async reserveBudget(hold, limits) {
       const allowance = limits.allowance;
-      const badDollar = [limits.organization, limits.person, limits.line].some(value => value !== undefined && !money(value));
+      const badDollar = [limits.organization, limits.person, limits.line, limits.place].some(value => value !== undefined && !money(value));
       const badAllowance = allowance !== undefined && (!money(allowance.limit) || !Number.isSafeInteger(allowance.periodStart)
         || !Number.isSafeInteger(allowance.periodEnd) || allowance.periodEnd <= allowance.periodStart
         || hold.at < allowance.periodStart || hold.at >= allowance.periodEnd || hold.allowance !== allowance.id
@@ -316,15 +328,16 @@ export function modelsWithBudgets(store: ModelStore): ModelsRepository {
         if (existing) {
           if (existing.workspace !== hold.workspace || existing.actor !== hold.actor || existing.meter !== hold.meter || existing.at !== hold.at
             || existing.month !== hold.month || existing.expiresAt !== hold.expiresAt || existing.estimateMicros !== hold.estimateMicros
-            || existing.allowance !== hold.allowance) {
+            || existing.allowance !== hold.allowance
+            || existing.place?.type !== hold.place?.type || existing.place?.id !== hold.place?.id) {
             conflict("This reservation identifier belongs to a different model attempt.");
           }
           return;
         }
         if (await inside.receipt(hold, hold.id)) conflict("This model attempt is already settled.");
-        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined) {
+        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined) {
           const totals = await inside.totals(hold);
-          for (const line of ["organization", "person", "line"] as const) {
+          for (const line of ["organization", "person", "line", "place"] as const) {
             const limit = limits[line];
             if (limit !== undefined && (totals[line] >= limit || hold.estimateMicros > limit - totals[line])) return line;
           }

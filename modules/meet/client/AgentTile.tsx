@@ -9,7 +9,7 @@ import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
+import type { AgentState, CallActPolicy, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { ROLE_INSTRUCTIONS_LIMIT, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
@@ -53,7 +53,7 @@ export interface HostingAgent {
   appoint?: MayAppoint;
   pending?: CallPendingConfirmation[];
   activity?: CallHostActNotice[];
-  actPolicies?: Record<string, { ruling: ListedRuling; rule?: { key: string; level: string } }>;
+  actPolicies?: CallActPolicy[];
 }
 
 /** The hosting agent of a call or a meeting, read again whenever `tick` changes or an appointment, request or listening state changes. */
@@ -441,9 +441,9 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
       <div className="mh-perms">
         <h4>{t("meet.hosting.perm.title")}</h4>
         {CONFIGURABLE_HOST_ACTS.map(({ capability: cap, labelKey }) => {
-          const policyCeiling = agent.actPolicies?.[cap];
-          const forbiddenByOrg = policyCeiling?.ruling === "never";
-          const askOnlyByOrg = policyCeiling?.ruling === "ask";
+          const policyCeiling = agent.actPolicies?.find((entry) => entry.capability === cap);
+          const forbiddenByOrg = policyCeiling?.most === "never";
+          const askOnlyByOrg = policyCeiling?.most === "ask";
           const value = forbiddenByOrg ? "never" : rulingOf(agent.delegation!, cap);
           const disabledReason = forbiddenByOrg ? t("meet.hosting.perm.forbiddenByOrg") : notAppointer;
           return <label key={cap} className="mh-perm-row" title={disabledReason}>

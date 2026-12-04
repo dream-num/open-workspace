@@ -3,7 +3,7 @@ import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
-  CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
+  CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -17,6 +17,7 @@ import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatCalls } from "./calls.ts";
 import { spaceMeetingViewSchema } from "./meetings.ts";
@@ -460,8 +461,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }
       // Under its appointment to the space, the agent posts a message of its own, labeled as the agent's (CA1; AGH-210).
       const appointment = await deps.agents?.posting(context, String(input.conversation));
-      if (appointment) return deps.agents!.post(context, input, appointment);
-      return chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
+      const sent = appointment
+        ? await deps.agents!.post(context, input, appointment)
+        : await chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
+      if (sent?.id) noteAudit(context, { resource: { workspace: context.workspace, type: MESSAGE, id: sent.id } });
+      return sent;
     })),
     posting(command({
       id: "chat.voice.send", version: 2, idempotent: true,
@@ -503,10 +507,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
-      description: "Removes a message for everyone, leaving \"message removed\" in its place so that a thread under it stays readable. Its author, or a manager of the space. Files it carried stay in Drive.",
-      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      description: "Removes a message for everyone, leaving \"message removed\" in its place so that a thread under it stays readable. Its author, a manager of the space, or an administrator removing an agent message. Files it carried stay in Drive.",
+      input: object({ conversation: { ...conversationId, description: "Optional conversation id; looked up from the message when omitted." }, message: messageId }, ["message"]),
       output: { type: "object", required: ["conversation", "message", "removed"], properties: { conversation: { type: "string" }, message: { type: "string" }, removed: { type: "boolean" } } },
-    }, (input, context) => chat.removeMessage(context, input as { conversation: string; message: string })),
+    }, (input, context) => chat.removeMessage(context, input as { conversation?: string; message: string })),
     command({
       id: "chat.reaction.add", version: 2, idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
       acts: [{ act: "react", resource: "chat.message", target: "message", reaches: ["people"] }],

@@ -121,7 +121,7 @@ export const meet: ServerModule = {
       {
         id: "meet.agentSpeech", name: "Meeting host agent voice",
         description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
-        uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
+        uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "meetingHost",
       },
       {
         id: "meet.interpretation", name: "Meeting spoken interpretation",

@@ -56,6 +56,16 @@ export const callHostingSettings: ServerConfigDefinition[] = [
     label: "Maximum agent speaking share (%)",
     description: "The maximum share of speaking time a hosting agent takes outside presenting, in percent.",
   },
+  {
+    ...orgScope, key: "copilot.callUnpromptedPerHour", type: "integer", default: CALL_AGENT_DEFAULTS.unpromptedPerHour, minimum: 0, maximum: 120, narrows: true,
+    label: "Hosting agent unprompted turns per hour",
+    description: "Maximum unprompted spoken turns a hosting agent may take in one call per hour (AGH-032). Direct questions addressed to the agent still answer.",
+  },
+  {
+    ...orgScope, key: "copilot.callUnpromptedCooldownSeconds", type: "integer", default: CALL_AGENT_DEFAULTS.unpromptedCooldownSeconds, minimum: 0, maximum: 600,
+    label: "Hosting agent unprompted cooldown (seconds)",
+    description: "Minimum seconds between unprompted spoken turns of a hosting agent in a call (AGH-032).",
+  },
 ];
 
 const HISTORY_LIMIT = 20;
@@ -94,6 +104,30 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       let activeTurnStart: number | undefined;
       let pauseTimer: ReturnType<typeof setTimeout> | undefined;
       let pending: { caption: Caption; receivedAt: number } | undefined;
+      const unpromptedTurns: number[] = [];
+      let floodNoticedHour: number | undefined;
+      let budgetStopped = false;
+
+      const isBudgetExhausted = (error: unknown): boolean => {
+        if (!isWorkspaceError(error) || error.code !== "rate_limited") return false;
+        const detail = error.toBody().detail;
+        return typeof detail === "object" && (detail.state === "budget" || detail.state === "agentBudget");
+      };
+
+      async function postNotice(acting: ExecutionContext, text: string) {
+        const ctx = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+        await registry.execute("meet.message.post", { call: session.call.id, text }, ctx, session.signal).catch((error) => {
+          if (!session.signal.aborted) log(error, "Posting call agent limit/budget notice failed");
+        });
+      }
+
+      async function stopForBudget(acting: ExecutionContext) {
+        if (budgetStopped) return;
+        budgetStopped = true;
+        activeTurnStart = undefined;
+        session.state("idle");
+        await postNotice(acting, "This meeting's agent budget has been reached. Model replies have stopped for this call; captions and host controls continue.");
+      }
 
       // Seed recent captions if this worker took over an existing call.
       const initialRoster = await session.roster().catch(() => [] as ParticipantView[]);
@@ -119,11 +153,37 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = undefined; }
       };
 
-      async function settingsOf(): Promise<{ pauseMs: number; maxShare: number }> {
+      async function settingsOf(): Promise<{ pauseMs: number; maxShare: number; unpromptedPerHour: number; unpromptedCooldownSeconds: number }> {
         const places = placesOf(session.workspace);
-        const pauseMs = await configuration.value<number>("copilot.callTurnPauseMs", places) ?? CALL_AGENT_DEFAULTS.turnPauseMs;
-        const maxShare = await configuration.value<number>("copilot.callSpeakingShare", places) ?? CALL_AGENT_DEFAULTS.speakingShare;
-        return { pauseMs, maxShare };
+        const [pauseMs, maxShare, unpromptedPerHour, unpromptedCooldownSeconds] = await Promise.all([
+          configuration.value<number>("copilot.callTurnPauseMs", places),
+          configuration.value<number>("copilot.callSpeakingShare", places),
+          configuration.value<number>("copilot.callUnpromptedPerHour", places),
+          configuration.value<number>("copilot.callUnpromptedCooldownSeconds", places),
+        ]);
+        return {
+          pauseMs: pauseMs ?? CALL_AGENT_DEFAULTS.turnPauseMs,
+          maxShare: maxShare ?? CALL_AGENT_DEFAULTS.speakingShare,
+          unpromptedPerHour: unpromptedPerHour ?? CALL_AGENT_DEFAULTS.unpromptedPerHour,
+          unpromptedCooldownSeconds: unpromptedCooldownSeconds ?? CALL_AGENT_DEFAULTS.unpromptedCooldownSeconds,
+        };
+      }
+
+      /** Enforces per-call unprompted turn flood & cooldown limits (AGH-032). Returns false when capped. */
+      async function admitUnprompted(acting: ExecutionContext, limits: { unpromptedPerHour: number; unpromptedCooldownSeconds: number }): Promise<boolean> {
+        const nowMs = Date.now();
+        while (unpromptedTurns.length && unpromptedTurns[0] < nowMs - 3_600_000) unpromptedTurns.shift();
+        const last = unpromptedTurns.at(-1);
+        if (last !== undefined && limits.unpromptedCooldownSeconds > 0 && nowMs - last < limits.unpromptedCooldownSeconds * 1000) return false;
+        if (unpromptedTurns.length >= limits.unpromptedPerHour) {
+          const hour = Math.floor(nowMs / 3_600_000);
+          if (floodNoticedHour !== hour) {
+            floodNoticedHour = hour;
+            await postNotice(acting, "Unprompted remarks paused for this hour after reaching the call limit. Address the agent by name if you need a reply.");
+          }
+          return false;
+        }
+        return true;
       }
 
       async function appointmentSettings(acting: ExecutionContext): Promise<CallAgentSettings | undefined> {
@@ -176,13 +236,14 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           }, acting);
           const verdict = (result.output ?? (result.text ? JSON.parse(result.text) : undefined)) as { speak?: boolean } | undefined;
           return verdict?.speak === true;
-        } catch {
+        } catch (error) {
+          if (isBudgetExhausted(error)) await stopForBudget(acting);
           return false;
         }
       }
 
       async function executeTurn(caption: Caption, receivedAt: number) {
-        if (session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
+        if (session.signal.aborted || session.held() || activeSpeakers.size > 0 || budgetStopped) return;
         // Hard invariant (AGH-027, HAT-14): an agent's caption NEVER triggers any agent turn or model call.
         if (caption.byAgent || agentParticipants.has(caption.participant)) return;
         const roster = await session.roster().catch(() => [] as ParticipantView[]);
@@ -193,7 +254,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const speaker = roster.find((p) => p.id === caption.participant);
         if (speaker?.kind === "agent") return;
         const acting = await session.acting();
-        const { maxShare } = await settingsOf();
+        const limits = await settingsOf();
         const appt = await appointmentSettings(acting);
         const decision = decideTurn({
           agentName: session.delegation.agent.name,
@@ -203,9 +264,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           expectingReply,
           presenting: false,
           speakingShare: tracker.share(),
-          maxSpeakingShare: maxShare,
+          maxSpeakingShare: limits.maxShare,
         });
         if (decision.action === "ignore") return;
+        const unprompted = decision.action === "ask_model";
+        if (unprompted && !await admitUnprompted(acting, limits)) return;
 
         currentTurnAbort?.abort("replaced");
         const turnAbort = new AbortController();
@@ -254,29 +317,39 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         });
 
         const thinkStart = performance.now();
-        const outcome = await runs.background({
-          prompt: "",
-          source: { kind: instructs ? "person" : "conversation", resource: callRef },
-          use: CALL_HOST_USE,
-          beside: true,
-          maxTurns: 4,
-          started: (runId) => session.started(runId),
-          ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
-          systemExtra: [
-            "You are speaking aloud in a live meeting. Keep replies concise and conversational.",
-            "When answering from a source returned by the sources tool, briefly name its title in a few words.",
-            "Never fabricate any organization figure, date or decision from general knowledge; when no source answers, say you do not know and offer to note the question as open for the minutes.",
-            ...(agendaNote ? [agendaNote.trim()] : []),
-            ...(languageNote ? [languageNote.trim()] : []),
-            ...(skillNote ? [skillNote] : []),
-          ].join("\n\n"),
-          shared: {
-            turn: { place: callRef, before, said, instructs },
-            acts: (entry) => hostActIds.has(entry.id) || entry.id === "copilot.place.memory.add",
-            ...(seriesId ? { placeMemory: { kind: "meeting_series" as const, id: seriesId } } : {}),
-          },
-        }, runContext, turnSignal);
+        let outcome;
+        try {
+          outcome = await runs.background({
+            prompt: "",
+            source: { kind: instructs ? "person" : "conversation", resource: callRef },
+            use: CALL_HOST_USE,
+            beside: true,
+            maxTurns: 4,
+            started: (runId) => session.started(runId),
+            ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
+            systemExtra: [
+              "You are speaking aloud in a live meeting. Keep replies concise and conversational.",
+              "When answering from a source returned by the sources tool, briefly name its title in a few words.",
+              "Never fabricate any organization figure, date or decision from general knowledge; when no source answers, say you do not know and offer to note the question as open for the minutes.",
+              ...(agendaNote ? [agendaNote.trim()] : []),
+              ...(languageNote ? [languageNote.trim()] : []),
+              ...(skillNote ? [skillNote] : []),
+            ].join("\n\n"),
+            shared: {
+              turn: { place: callRef, before, said, instructs },
+              acts: (entry) => hostActIds.has(entry.id) || entry.id === "copilot.place.memory.add",
+              ...(seriesId ? { placeMemory: { kind: "meeting_series" as const, id: seriesId } } : {}),
+            },
+          }, runContext, turnSignal);
+        } catch (error) {
+          if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
+          throw error;
+        }
         session.timed(turnId, "think", Math.max(0, performance.now() - thinkStart));
+        if (outcome.state === "failed" && outcome.error && /budget/i.test(outcome.error)) {
+          await stopForBudget(acting);
+          return;
+        }
 
         if (turnSignal.aborted || session.held() || activeSpeakers.size > 0) {
           activeTurnStart = undefined;
@@ -343,7 +416,9 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
               skill: roleSkillRef,
             }).catch(() => undefined);
           }
+          if (unprompted) unpromptedTurns.push(Date.now());
         } catch (error) {
+          if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
           // If an unauthorized participant joined right before speaking, withhold cleanly without leaking sources (AGH-011, HAT-05).
           if (!turnSignal.aborted && sources.length > 0 && isWorkspaceError(error) && error.code === "forbidden") {
             const withheldReply = isZh ? WITHHELD_ZH : WITHHELD_EN;
@@ -429,10 +504,12 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             session.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
           });
         }
-        if (session.signal.aborted || session.held()) return;
+        if (session.signal.aborted || session.held() || budgetStopped) return;
         const acting = await session.acting();
+        const limits = await settingsOf();
         const appt = await appointmentSettings(acting);
         if (appt?.quiet && item.kind !== "instruct") return;
+        if (item.kind !== "instruct" && !await admitUnprompted(acting, limits)) return;
 
         currentTurnAbort?.abort("replaced");
         const turnAbort = new AbortController();
@@ -459,28 +536,38 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           requestId: randomUUID(),
         });
 
-        const outcome = await runs.background({
-          prompt: "",
-          source: { kind: "person", resource: callRef },
-          use: CALL_HOST_USE,
-          beside: true,
-          maxTurns: 4,
-          started: (runId) => session.started(runId),
-          ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
-          systemExtra: [
-            `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
-            ...(skillNote ? [skillNote] : []),
-          ].join("\n\n"),
-          shared: {
-            turn: {
-              place: callRef,
-              before: history.slice(-HISTORY_LIMIT),
-              said: { by: { id: item.kind === "instruct" ? session.delegation.appointedBy : "meet.agenda", name: item.kind === "instruct" ? acting.actor.name : "Meeting agenda" }, text: item.prompt },
-              instructs: item.instructs ?? true,
+        let outcome;
+        try {
+          outcome = await runs.background({
+            prompt: "",
+            source: { kind: "person", resource: callRef },
+            use: CALL_HOST_USE,
+            beside: true,
+            maxTurns: 4,
+            started: (runId) => session.started(runId),
+            ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
+            systemExtra: [
+              `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
+              ...(skillNote ? [skillNote] : []),
+            ].join("\n\n"),
+            shared: {
+              turn: {
+                place: callRef,
+                before: history.slice(-HISTORY_LIMIT),
+                said: { by: { id: item.kind === "instruct" ? session.delegation.appointedBy : "meet.agenda", name: item.kind === "instruct" ? acting.actor.name : "Meeting agenda" }, text: item.prompt },
+                instructs: item.instructs ?? true,
+              },
+              acts: (entry) => hostActIds.has(entry.id) || entry.id === "copilot.place.memory.add",
             },
-            acts: (entry) => hostActIds.has(entry.id),
-          },
-        }, runContext, turnSignal);
+          }, runContext, turnSignal);
+        } catch (error) {
+          if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
+          throw error;
+        }
+        if (outcome.state === "failed" && outcome.error && /budget/i.test(outcome.error)) {
+          await stopForBudget(acting);
+          return;
+        }
 
         if (turnSignal.aborted || session.held() || activeSpeakers.size > 0) return;
 
@@ -523,7 +610,9 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
               skill: roleSkillRef,
             }).catch(() => undefined);
           }
+          if (item.kind !== "instruct") unpromptedTurns.push(Date.now());
         } catch (error) {
+          if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
           if (!turnSignal.aborted) {
             log(error, "Hosting agent failed to speak agenda prompt reply");
             session.state("listening");

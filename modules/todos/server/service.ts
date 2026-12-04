@@ -5,6 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { MentionCreated } from "@open-workspace/core/mention";
+import { administers } from "@open-workspace/core/organization";
 import { spaceIdOfTodoList, spaceTodoListId, type TodoListSubject } from "@open-workspace/core/space-todos";
 import { localOccurrences, parseRecurrence } from "@open-workspace/intl/recurrence";
 import {
@@ -692,8 +693,11 @@ export function todoService(options: {
   async function dismiss(context: ExecutionContext, input: { item: string }) {
     const record = await repository.todo(context.workspace, input.item);
     if (!record) throw notFound();
-    if (record.state === "dismissed" && record.owner === context.actor.id) return one(context, record, "manage");
-    const mine = record.state === "pending" && (record.assignedTo ? record.assignedTo === context.actor.id : record.owner === context.actor.id);
+    const canWithdrawProposal = Boolean(record.spaceProposal && context.actor.kind === "person" && !context.actor.agent && !context.delegation && (
+      record.createdBy.for === context.actor.id || record.createdBy.id === context.actor.id || administers(context.role)
+    ));
+    if (record.state === "dismissed" && (record.owner === context.actor.id || canWithdrawProposal)) return one(context, record, "manage");
+    const mine = record.state === "pending" && ((record.assignedTo ? record.assignedTo === context.actor.id : record.owner === context.actor.id) || canWithdrawProposal);
     if (!mine) {
       if (await levelOf(context, record)) throw new WorkspaceError("conflict", "Only a pending to-do is declined, by whoever it waits for.");
       throw notFound();

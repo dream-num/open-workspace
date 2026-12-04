@@ -939,4 +939,10 @@ export default {
   "identity.ssoPage.issuerPlaceholder": "https://idp.acme.example",
   "identity.ssoPage.idpEntityPlaceholder": "https://idp.acme.example/metadata",
   "identity.ssoPage.ssoUrlPlaceholder": "https://idp.acme.example/sso",
+  "identity.agents.place": "Place",
+  "identity.agents.appointedBy": "Appointed by",
+  "identity.agents.delegationId": "Delegation ID",
+  "identity.agents.filterPlace": "Filter activity by place",
+  "identity.agents.filterAll": "All activity",
+  "identity.agents.filterPlaces": "Meetings & spaces",
 };

@@ -5,7 +5,7 @@ import type { ModelUsage } from "@open-workspace/server-core/models";
 import { allowanceRefused } from "./allowances.ts";
 import { monthStart } from "./policy.ts";
 import type { GenerateRequest, Provider } from "./providers/index.ts";
-import type { ModelBudgetLimits, ModelEntry, ModelMeter, ModelsRepository, UsageRecord } from "./repository.ts";
+import type { ModelBudgetLimits, ModelEntry, ModelMeter, ModelsRepository, UsagePlace, UsageRecord } from "./repository.ts";
 
 /** A priced call reserves a bounded response even when its caller left the length up to the provider. */
 const defaultOutputLimit = 4096;
@@ -13,13 +13,13 @@ export const budgetRefused = (message: string, providerContacted?: boolean) => n
   detail: { state: "budget", ...(providerContacted !== undefined ? { providerContacted } : {}) }, retryable: false,
 });
 
-export function createAttemptBudget(repository: ModelsRepository, context: ExecutionContext, meter: ModelMeter, model: ModelEntry, limits: ModelBudgetLimits, at: number, onDispatch?: () => void) {
+export function createAttemptBudget(repository: ModelsRepository, context: ExecutionContext, meter: ModelMeter, model: ModelEntry, limits: ModelBudgetLimits, at: number, onDispatch?: () => void, place?: UsagePlace) {
   const id = randomUUID();
   const month = monthStart(at);
   const date = new Date(month);
   // A lost acknowledgement can mean the provider billed the call. Keep its estimate against its originating month.
   const nextMonth = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
-  const dollarCapped = limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined;
+  const dollarCapped = limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined;
   const expiresAt = !dollarCapped && limits.allowance ? limits.allowance.periodEnd : nextMonth;
   let estimateMicros: number | undefined;
   let reported: ModelUsage | undefined;
@@ -33,7 +33,7 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
     const estimate = price && inputTokens !== undefined ? Math.ceil(inputTokens * price.input + outputTokens * price.output) : 0;
     if (!Number.isSafeInteger(estimate) || estimate < 0) throw budgetRefused("The model call has no usable cost estimate.");
     const limit = await repository.reserveBudget({
-      id, workspace: context.workspace, actor: context.actor.id, meter, at, month, expiresAt, estimateMicros: estimate,
+      id, workspace: context.workspace, actor: context.actor.id, meter, ...(place ? { place } : {}), at, month, expiresAt, estimateMicros: estimate,
       ...(limits.allowance ? { allowance: limits.allowance.id } : {}),
     }, limits);
     if (limit === "allowance" && limits.allowance) {
@@ -41,8 +41,10 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
     }
     if (limit) {
       const name = limit === "organization" ? "your organization's AI budget" : limit === "person" ? "your AI quota"
-        : meter === "onItsOwn" ? "your autonomous work budget" : "your conversation budget";
-      throw budgetRefused(`This call would exceed ${name} for the month, including calls already in progress.`);
+        : limit === "place" ? (meter === "meetingHost" ? "this meeting's agent budget" : "this space's monthly agent budget")
+        : meter === "onItsOwn" ? "your autonomous work budget" : meter === "meetingHost" ? "your meeting hosting budget"
+        : meter === "spaceAgent" ? "your space managing budget" : "your conversation budget";
+      throw budgetRefused(`This call would exceed ${name}, including calls already in progress.`);
     }
     estimateMicros = estimate;
     onDispatch?.();

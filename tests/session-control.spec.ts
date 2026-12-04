@@ -12,6 +12,8 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, signInAs, visit, workI
 const form = (values: Record<string, string>) => ({ headers: { "Content-Type": "application/x-www-form-urlencoded" }, data: new URLSearchParams(values).toString() });
 const DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
 const own = { headers: { origin: PAGE } };
+/** A phone's browser, as it names itself: the list of sessions tells it from a laptop's Chrome by that. */
+const PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 const signedIn = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
 const askedToSignIn = (page: Page) => page.getByRole("link", { name: "Continue with Test directory" });
 
@@ -21,8 +23,8 @@ async function openSessionControl(hedy: Page) {
   await expect(hedy.getByRole("heading", { name: "Session control", level: 1 })).toBeVisible();
 }
 /** A second device of someone: a browser of its own, signed in and working in the first organization. */
-async function secondDevice(browser: Browser, person: string) {
-  const context = await browser.newContext();
+async function secondDevice(browser: Browser, person: string, userAgent?: string) {
+  const context = await browser.newContext(userAgent ? { userAgent } : {});
   const page = await context.newPage();
   await signInAs(page, person);
   await workIn(page);
@@ -142,13 +144,12 @@ test("an administrator signs a member out of one device and then of the organiza
   await call(hedy, "identity.session.end", { user: id, all: true });
   await signInAs(katherine, "Katherine Johnson");
   await workIn(katherine);
-  const phone = await secondDevice(browser, "Katherine Johnson");
+  const phone = await secondDevice(browser, "Katherine Johnson", PHONE);
   try {
     const app = await connect(katherine, `Notebook ${Date.now()}`);
     const program = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${app.access_token}` } })).request;
     expect((await program.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(200);
-    // Her phone was last signed in on a while ago, so the list tells the two apart by when they began.
-    await age(phone.page, 2);
+    // The sign-out above is a time: a session made older than it would count as signed out, so none is aged here.
 
     await openSessionControl(hedy);
     await hedy.getByLabel("Member", { exact: true }).selectOption(id);
@@ -156,8 +157,9 @@ test("an administrator signs a member out of one device and then of the organiza
     await expect(sessions.getByRole("row")).toHaveCount(3);
     await expect(hedy.getByText(/^\d+ connected apps? in this organization\.$/)).toBeVisible();
 
-    // The older one is the phone: the newest is listed first. Hedy signs it out.
-    await sessions.getByRole("row").nth(2).getByRole("button", { name: /^Sign Katherine Johnson out of / }).click();
+    // The list names each browser: Hedy signs the phone out.
+    await expect(sessions.getByRole("row").filter({ hasText: "Safari on iOS" })).toHaveCount(1);
+    await sessions.getByRole("button", { name: "Sign Katherine Johnson out of Safari on iOS", exact: true }).click();
     await expect(hedy.getByRole("status").filter({ hasText: "Katherine Johnson was signed out of that device." })).toBeVisible();
     await expect(sessions.getByRole("row")).toHaveCount(2);
     await visit(phone.page, "#/files");

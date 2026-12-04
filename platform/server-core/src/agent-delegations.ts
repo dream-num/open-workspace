@@ -72,7 +72,17 @@ export interface DelegationPlaceRules {
   ended(delegation: AgentDelegation): Promise<Extract<DelegationEnd, "place_ended" | "appointer_left"> | undefined>;
   /** Whether this person may stop a delegation of the place besides its appointer and an administrator: a call's co-hosts, a space's managers. */
   mayStop(context: ExecutionContext, delegation: AgentDelegation): Promise<boolean>;
+  /** The place's name as this reader may see it, for My agents; `undefined` where they may not, and the place is shown by its kind. */
+  name?(delegation: AgentDelegation, reader: ExecutionContext): Promise<string | undefined>;
 }
+
+/** Whether a person may have an agent appointed in a role now, and why not: what a place shows before appointing (HAT-04). */
+export type Appointing = { allowed: true } | {
+  allowed: false;
+  because: string;
+  /** The organization's rule that forbids it, and the level that set it, where a rule does (AGH-030). */
+  rule?: { key: string; level: string };
+};
 
 /**
  * What a module asks for when it appoints: everything of a delegation the keeper does not make itself. `appointedBy`
@@ -156,6 +166,12 @@ export interface AgentDelegations {
   /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
   of(workspace: string, agent: string): Promise<AgentDelegation[]>;
   /**
+   * Whether the caller may have their agent appointed in this role now, by who they are and the organization's rules:
+   * a place shows appointing disabled with the answer's reason, and the rule and level where a rule says so (HAT-04).
+   * `appoint` refuses the same, whatever the place showed. The place's own check of who may appoint there is its own.
+   */
+  mayAppoint(context: ExecutionContext, role: DelegationRole): Promise<Appointing>;
+  /**
    * One delegation of the organization by its id, as it is now, ended or not; `undefined` where it has none. A place's
    * module reads it to tell an appointment that ended, and how, from one that has not begun.
    */
@@ -176,6 +192,11 @@ export interface DelegationPolicy {
    * and the level that set it; `undefined` where no rule narrows the act below its `most`.
    */
   most(workspace: string, appointer: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: string } } | undefined>;
+  /**
+   * The rule that forbids this person to have an agent appointed in the role now, with the level that set it and why
+   * in words, or `undefined` where none does: an organization may forbid hosting agents for a group (AGH-030, HAT-04).
+   */
+  appointing?(workspace: string, appointer: string, role: DelegationRole): Promise<{ rule: { key: string; level: string }; because: string } | undefined>;
 }
 /** Looked up when asked: the module that provides it starts after the keeper. */
 export const DELEGATION_POLICY = token<DelegationPolicy>("workspace.delegation-policy", "the organization's rules for agents appointed to a place", "on-use");

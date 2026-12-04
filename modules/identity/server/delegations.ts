@@ -10,7 +10,7 @@ import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event"
 import { grantEnd, type GrantDuration } from "@open-workspace/core/grant";
 import { administers } from "@open-workspace/core/organization";
 import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
-import { delegationRuling, type AgentDelegations, type DelegationPlaceRules, type DelegationPolicy, type HostActs, type NewDelegation } from "@open-workspace/server-core/agent-delegations";
+import { delegationRuling, type AgentDelegations, type Appointing, type DelegationPlaceRules, type DelegationPolicy, type HostActs, type NewDelegation } from "@open-workspace/server-core/agent-delegations";
 import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import type { AppointmentRules } from "@open-workspace/server-core/capabilities";
 import type { ConfigReader } from "@open-workspace/server-core/config/service";
@@ -191,11 +191,22 @@ export function agentDelegations(options: DelegationsOptions) {
     }
   }
 
-  async function checkAppointer(workspace: string, appointer: string) {
-    if (!options.memberships?.roles) return;
-    const role = (await options.memberships.roles(workspace, [appointer])).get(appointer);
-    if (!role) throw new WorkspaceError("forbidden", "Only an active member of the organization appoints an agent.", { retryable: false });
-    if (role === "guest") throw new WorkspaceError("forbidden", "A guest appoints no agent.", { retryable: false });
+  /** Why this person may not have an agent appointed in the role now, by who they are and the organization's rules; `undefined` where they may. */
+  async function appointerProblem(workspace: string, appointer: string, role: DelegationRole): Promise<Exclude<Appointing, { allowed: true }> | undefined> {
+    if (options.memberships?.roles) {
+      const membership = (await options.memberships.roles(workspace, [appointer])).get(appointer);
+      if (!membership) return { allowed: false, because: "Only an active member of the organization appoints an agent." };
+      if (membership === "guest") return { allowed: false, because: "A guest appoints no agent." };
+    }
+    // The organization's rule for the role, at the appointer's levels (AGH-030, HAT-04).
+    const forbidden = await options.policy?.()?.appointing?.(workspace, appointer, role);
+    return forbidden && { allowed: false, because: forbidden.because, rule: forbidden.rule };
+  }
+  async function checkAppointer(workspace: string, appointer: string, role: DelegationRole) {
+    const problem = await appointerProblem(workspace, appointer, role);
+    if (!problem) return;
+    throw new WorkspaceError("forbidden", problem.because, { retryable: false,
+      ...(problem.rule && { detail: { resolution: "forbidden_by_policy", rule: problem.rule.key, level: problem.rule.level } }) });
   }
 
   const port: AgentDelegations = {
@@ -220,7 +231,7 @@ export function agentDelegations(options: DelegationsOptions) {
         throw new WorkspaceError("forbidden", "Only an administrator of the organization appoints in someone else's name.", { detail: { resolution: "ask_admin" }, retryable: false });
       }
       const lists = listsOf(given.role, given);
-      await checkAppointer(context.workspace, given.appointedBy);
+      await checkAppointer(context.workspace, given.appointedBy, given.role);
       await checkAgent(context.workspace, given);
       const at = now();
       if (given.startsAt !== undefined && (!Number.isInteger(given.startsAt) || given.startsAt < 0)) throw new WorkspaceError("invalid_input", "An appointment's start is a whole number of milliseconds since 1970.");
@@ -338,6 +349,13 @@ export function agentDelegations(options: DelegationsOptions) {
       return (await repository.ofAgent(workspace, agent)).filter((each) => delegationInForce(each, time));
     },
 
+    async mayAppoint(context, role) {
+      if (!delegationRoles.includes(role)) throw new WorkspaceError("invalid_input", `${role} is not a role an agent is appointed to.`);
+      if (namesAgent(context) || context.actor.kind !== "person") return { allowed: false, because: "An agent appoints no agent: only a person does, themselves." };
+      if (!personInPerson(context)) return { allowed: false, because: "A person appoints an agent in person, signed in to the workspace: not through an app acting for them." };
+      return await appointerProblem(context.workspace, context.actor.id, role) ?? { allowed: true };
+    },
+
     async get(workspace, id) {
       const found = await repository.get(id);
       return found?.workspace === workspace ? found : undefined;
@@ -397,7 +415,10 @@ export function agentDelegations(options: DelegationsOptions) {
     }
   }
 
-  return { port, rules, onEvent, onEnded, sweep, events: Object.values(delegationEvents) };
+  /** The place's name as the reader may see it, where its module says. */
+  const placeName = (delegation: AgentDelegation, reader: ExecutionContext) => places.get(delegation.place.type)?.name?.(delegation, reader).catch(() => undefined) ?? Promise.resolve(undefined);
+
+  return { port, rules, onEvent, onEnded, sweep, placeName, events: Object.values(delegationEvents) };
 }
 
 /** Where no store keeps delegations: nobody is appointed, and an act that is a role's alone is still refused. */
@@ -407,6 +428,7 @@ export function noDelegations(acts: HostActs, now: () => number = Date.now): { p
   const port: AgentDelegations = {
     register() {}, appoint: async () => { throw none(); }, inForce: async () => [], update: async () => { throw none(); }, end: async () => { throw none(); },
     bind: async () => { throw none(); }, runAppointment: async () => undefined, onEnd: () => () => {}, rule, of: async () => [], get: async () => undefined,
+    mayAppoint: async () => ({ allowed: false, because: "This workspace keeps no appointments of agents: its store of apps and grants is not set up." }),
   };
   return { port, rules: { offers: (capability) => acts.act(capability).length > 0, rule, bind: port.bind } };
 }

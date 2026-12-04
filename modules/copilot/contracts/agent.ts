@@ -114,10 +114,19 @@ export const MEMORY_RULE = "copilot.agentMemory";
 export const OUTSIDE_MAIL_RULE = "copilot.agentOutsideMail";
 export const NAMES_SETTING = "copilot.agentNames";
 
+/**
+ * Whether a person's agent may be appointed to a place in a role (AGH-030, HAT-04): hosting a call, attending one for
+ * its absent person, managing a Chat space. Each is a rule at decision 0042's levels, on unless a level turns it off,
+ * and the strictest of a person's groups wins. The keeper of appointments asks it before each appointment.
+ */
+export const APPOINTMENT_RULES = { host: "copilot.agentHosts", attendee: "copilot.agentAttends", spaceAgent: "copilot.agentManagesSpaces" } as const;
+/** The capabilities that appoint a person's agent in a role, so that explaining one names the role's rule. */
+export const appointingCapabilities: Record<string, keyof typeof APPOINTMENT_RULES> = { "meet.agent.appoint": "host", "chat.agent.appoint": "spaceAgent" };
+
 /** Every rule's setting, in the order the settings show them. */
 export const agentRuleKeys = [
   AUTONOMY_RULE, PROACTIVE_RULE, MEMORY_RULE, ...Object.values(actRuleKeys), OUTSIDE_MAIL_RULE,
-  ...agentChannels.map(speakRuleKey), ...agentApps.map(appRuleKey),
+  ...agentChannels.map(speakRuleKey), ...agentApps.map(appRuleKey), ...Object.values(APPOINTMENT_RULES),
 ];
 
 /** Who set a rule: the deployment, the organization, the person's groups or the person; `default` when nobody did. */

@@ -15,9 +15,15 @@ const transcription = { type: "string", enum: [...recordingTranscriptionStates],
 const event = (type: string, description: string, properties: Record<string, unknown>, required: string[], resource = "recording.recording"): EventDefinition =>
   ({ type, version: 1, description, resource, data: { type: "object", properties, required } });
 
+const byAgent = {
+  type: "object",
+  description: "Present when an appointed agent performed this recording action (AGH-176).",
+  properties: { id: { type: "string" }, name: { type: "string" }, of: { type: "string" }, ofName: { type: "string" }, delegation: { type: "string" } },
+} as const;
+
 export const recordingEvents: EventDefinition[] = [
   event("recording.call.changed", "Whether a call is being recorded changed: recording was asked for, started, stopped and is being finished, or failed. Everyone in the call is told.",
-    { call, recording, state: { type: "string", enum: [...recordingStates] } }, ["call", "recording", "state"], CALL_RESOURCE),
+    { call, recording, state: { type: "string", enum: [...recordingStates] }, byAgent }, ["call", "recording", "state"], CALL_RESOURCE),
   event("recording.recording.ready", "A recording was finished and checked whole: every track it captured plays, with no segment lost.",
     { recording, call, state: { const: "ready" }, revision, reason, transcription }, ["recording", "call", "state", "revision"]),
   event("recording.recording.partial", "A recording was finished with some of it lost: what was kept plays, and its gaps are marked on the timeline.",

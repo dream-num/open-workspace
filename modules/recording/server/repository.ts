@@ -42,6 +42,8 @@ export interface RecordingRecord {
   mode: "audio" | "tracks";
   state: RecordingState;
   startedBy: { id: string; name: string };
+  /** Present when an appointed agent started this recording (AGH-171, AGH-176). */
+  startedByAgent?: { id: string; name: string; delegation?: string };
   operationId: string;
   requestedAt: number;
   /** When capture began, by this server's clock in UTC: every offset of the timeline counts from it. */

@@ -261,9 +261,12 @@ export const copilot: ServerModule = {
     const policy = createPolicy(configuration, (capability) => registry.definitions().find((entry) => entry.id === capability)?.effect);
     const memberships = services.find(MEMBERSHIPS);
     registry.registerAgentPolicy(policy);
-    // The organization's rules for agents appointed to a place (AX1): whether a person's agent may be appointed in a
-    // role. Which acts an appointed agent does directly, asks about or never does, by policy, is AX6's (`most`).
-    services.provide(DELEGATION_POLICY, { most: async () => undefined, appointing: (workspace, person, role) => policy.appointing(workspace, person, role) });
+    // The organization's rules for agents appointed to a place (AX1, MA8): whether a person's agent may be appointed in a
+    // role and per-act ceilings for hosting acts (AGH-030, AGH-171, HAT-16, HAT-58).
+    services.provide(DELEGATION_POLICY, {
+      most: (workspace, person, role, capability) => policy.hostActMost(workspace, person, role, capability),
+      appointing: (workspace, person, role) => policy.appointing(workspace, person, role),
+    });
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);

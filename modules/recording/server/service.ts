@@ -10,6 +10,7 @@ import { exitAddressAllowed, loopbackAddress, type MediaRtpParameters, type Medi
 import { RECORDER_RPC, type RecorderManifest, type RecorderObject, type RecorderTrackResult } from "@open-workspace/core/recorder-service";
 import { fileRef } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { ArtifactPermissions, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
@@ -197,7 +198,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     const blocked = may && !(shown && inProgress.includes(shown.state)) ? await unavailable(context.workspace, call) ?? await options.residency?.refusal(context, call, false) : undefined;
     return {
       call, encryption: "transport",
-      ...(shown ? { recording: { id: shown.id, state: shown.state, mode: shown.mode, ...(shown.startedAt ? { startedAt: shown.startedAt } : {}), startedBy: shown.startedBy } } : {}),
+      ...(shown ? { recording: { id: shown.id, state: shown.state, mode: shown.mode, ...(shown.startedAt ? { startedAt: shown.startedAt } : {}), startedBy: shown.startedBy, ...(shown.startedByAgent ? { startedByAgent: shown.startedByAgent } : {}) } } : {}),
       start: shown && inProgress.includes(shown.state) ? { allowed: false, reason: "This call is being recorded." }
         : blocked ? { allowed: false, reason: blocked.message } : may ? { allowed: true } : { allowed: false, reason: why! },
       stop: shown && inProgress.includes(shown.state) ? (may ? { allowed: true } : { allowed: false, reason: why ?? "Only the meeting's hosts can stop recording." })
@@ -205,10 +206,15 @@ export function createRecordings(options: RecordingServiceOptions) {
     };
   }
 
+  const agentAttribution = (context?: ExecutionContext) => context?.actor.agent
+    ? { id: context.actor.agent.id, name: context.actor.agent.name, of: context.actor.id, ofName: context.actor.name, ...(appointmentMark(context) ? { delegation: appointmentMark(context) } : {}) }
+    : undefined;
+
   async function changed(store: RecordingRepository, recording: RecordingRecord, expected: number, context?: ExecutionContext) {
     if (!await store.put(recording, expected)) return false;
+    const byAgent = agentAttribution(context);
     await events.publish(context ?? system(recording.workspace), "recording.call.changed",
-      { call: recording.call, recording: recording.id, state: recording.state }, { subject: recording.call });
+      { call: recording.call, recording: recording.id, state: recording.state, ...(byAgent ? { byAgent } : {}) }, { subject: recording.call });
     return true;
   }
 
@@ -229,10 +235,15 @@ export function createRecordings(options: RecordingServiceOptions) {
         return undefined;
       });
       const timeZone = schedule?.timeZone ?? schedule?.scheduled?.timeZone;
+      const startedByAgent = context.actor.agent
+        ? { id: context.actor.agent.id, name: context.actor.agent.name, ...(appointmentMark(context) ? { delegation: appointmentMark(context) } : {}) }
+        : undefined;
+      const byAgent = agentAttribution(context);
       const record: RecordingRecord = {
         ...(timeZone && { originTimeZone: timeZone }),
         workspace: context.workspace, id: randomUUID(), call: input.call, origin: view.origin, ...(view.title ? { title: view.title } : {}),
         mode: input.mode ?? "audio", state: "requested", startedBy: { id: context.actor.id, name: context.actor.name },
+        ...(startedByAgent ? { startedByAgent } : {}),
         operationId: input.operationId ?? context.idempotencyKey ?? randomUUID(), requestedAt: at, revision: 1, updatedAt: at,
         tracks: [], marks: [], objects: [], gaps: [],
       };
@@ -249,7 +260,7 @@ export function createRecordings(options: RecordingServiceOptions) {
             try { await parkTranscription(as, record.id); }
             catch (error) { optionalRefusal = error; throw error; }
           }
-          await events.publish(context, "recording.call.changed", { call: record.call, recording: record.id, state: record.state }, { subject: record.call });
+          await events.publish(context, "recording.call.changed", { call: record.call, recording: record.id, state: record.state, ...(byAgent ? { byAgent } : {}) }, { subject: record.call });
         }
         return kept;
       });
@@ -266,7 +277,8 @@ export function createRecordings(options: RecordingServiceOptions) {
   async function stop(context: ExecutionContext, call: string) {
     await permissions.record(context, call, "recording.stop");
     const current = await repository.current(context.workspace, call);
-    if (current) await end(current.workspace, current.id, "Stopped by " + context.actor.name + ".", context);
+    const actorLabel = context.actor.agent ? context.actor.agent.name : context.actor.name;
+    if (current) await end(current.workspace, current.id, "Stopped by " + actorLabel + ".", context);
     return status(context, call);
   }
 
@@ -660,7 +672,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   function viewOf(recording: RecordingRecord, you: Rights): RecordingView {
     return {
       id: recording.id, callId: recording.call, mode: recording.mode, state: recording.state, revision: recording.revision, workspace: recording.workspace,
-      origin: recording.origin, ...(recording.title ? { title: recording.title } : {}), startedBy: recording.startedBy, requestedAt: recording.requestedAt,
+      origin: recording.origin, ...(recording.title ? { title: recording.title } : {}), startedBy: recording.startedBy, ...(recording.startedByAgent ? { startedByAgent: recording.startedByAgent } : {}), requestedAt: recording.requestedAt,
       ...(recording.endedAt ? { endedAt: recording.endedAt } : {}), ...(recording.reason ? { reason: recording.reason } : {}),
       timeline: { startedAt: recording.startedAt ?? recording.requestedAt, ...(recording.durationMs !== undefined ? { durationMs: recording.durationMs } : {}), gaps: recording.gaps },
       encryption: "transport",

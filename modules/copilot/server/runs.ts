@@ -21,7 +21,7 @@ import {
   type SessionSummary, type SessionView, type StartRun,
   copilotRunStarted, copilotSessionRemoved,
 } from "@open-workspace/copilot-contracts";
-import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -914,6 +914,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const ref = waitingRequest(error);
         if (!ref || asked >= 3) throw error;
         if (live.background) {
+          // Under an appointment (e.g. a Meet hosting agent), the pipeline already created and bound the confirmation
+          // request `ref` routed to the appointer/managers (AGH-171). Do not duplicate it with a separate proposal.
+          if (appointmentMark(live.base)) {
+            const reason = `This waits for ${live.base.actor.name}'s confirmation as request ${ref.id}. Tell them clearly what you asked to confirm and wait for their yes or tap.`;
+            live.gates.set(call, { allow: false, outcome: "proposed", reason });
+            throw new Proposed(reason);
+          }
           if (!options.work) throw error;
           const proposal = await options.work.propose(live.base, {
             capability: tool.capability, input, effect: tool.effect, why: isWorkspaceError(error) ? error.message : "The agent's rules ask its person first.",

@@ -74,6 +74,8 @@ export interface DelegationPlaceRules {
   mayStop(context: ExecutionContext, delegation: AgentDelegation): Promise<boolean>;
   /** The place's name as this reader may see it, for My agents; `undefined` where they may not, and the place is shown by its kind. */
   name?(delegation: AgentDelegation, reader: ExecutionContext): Promise<string | undefined>;
+  /** Whether the appointed agent is currently held (a host took over) at this place (AGH-175). */
+  held?(delegation: AgentDelegation): Promise<boolean>;
 }
 
 /** Whether a person may have an agent appointed in a role now, and why not: what a place shows before appointing (HAT-04). */
@@ -107,8 +109,8 @@ export interface DelegationAnswer {
   ruling: ListedRuling;
   /** The delegation that says so; absent for `unappointed`. */
   delegation?: AgentDelegation;
-  /** `list`: the delegation's lists. `guard`: a guard that saw the input. `unappointed`: an appointment's run or a role's own act, and no delegation covers the call. */
-  because: "list" | "guard" | "unappointed";
+  /** `list`: the delegation's lists. `guard`: a guard that saw the input. `unappointed`: an appointment's run or a role's own act, and no delegation covers the call. `held`: a host took over from the agent (AGH-175). */
+  because: "list" | "guard" | "unappointed" | "held";
   /** Who is asked, for `ask`: the appointer, or the managers of the place. */
   asks?: "appointer" | "managers";
   /**
@@ -176,6 +178,10 @@ export interface AgentDelegations {
    * module reads it to tell an appointment that ended, and how, from one that has not begun.
    */
   get(workspace: string, delegation: string): Promise<AgentDelegation | undefined>;
+  /** Withdraws all waiting confirmation requests bound to this delegation, e.g. when a host takes over (AGH-175). */
+  withdrawRequests?(workspace: string, delegation: string, reason: string): Promise<number>;
+  /** The ids of confirmation requests bound to this delegation, for surfacing in-call pending confirmations (AGH-171). */
+  boundRequests?(workspace: string, delegation: string): Promise<string[]>;
 }
 
 export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");
@@ -225,6 +231,8 @@ export interface HostAct extends DelegatedAct {
 
 export interface HostActs {
   register(act: HostAct): void;
+  /** Attaches or replaces the guard on a guarded act for a role; works whether registered before or after. */
+  setGuard?(role: DelegationRole, capability: string, guard: NonNullable<HostAct["guard"]>): void;
   /** The acts registered for a role, in the order of registration. */
   of(role: DelegationRole): HostAct[];
   /** The registration of a capability, by whatever role offers it, or none: what tells `rule` that a capability is a role's act. */
@@ -244,13 +252,30 @@ export class HostActError extends Error {}
  */
 export function hostActs(): HostActs {
   const acts: HostAct[] = [];
+  const pendingGuards = new Map<string, NonNullable<HostAct["guard"]>>();
+  const keyOf = (role: DelegationRole, capability: string) => `${role}:${capability}`;
   return {
     register(act) {
       const problems = offerProblems([...acts.filter((each) => each.role === act.role), act]);
       if (act.guard && act.guarded === undefined) problems.push(`${act.capability} has a guard and does not say what it checks (guarded)`);
       if (!act.when.trim()) problems.push(`${act.capability} does not say when the act is the role's to do`);
       if (problems.length) throw new HostActError(`A host act of the role ${act.role} breaks the rules of its offer: ${problems.join("; ")}.`);
-      acts.push(act);
+      const pending = pendingGuards.get(keyOf(act.role, act.capability));
+      if (pending && act.guarded !== undefined && !act.guard) {
+        acts.push({ ...act, guard: pending });
+        pendingGuards.delete(keyOf(act.role, act.capability));
+      } else {
+        acts.push(act);
+      }
+    },
+    setGuard(role, capability, guard) {
+      const existing = acts.find((each) => each.role === role && each.capability === capability);
+      if (existing) {
+        if (existing.guarded === undefined) throw new HostActError(`${capability} on ${role} is not declared guarded.`);
+        existing.guard = guard;
+      } else {
+        pendingGuards.set(keyOf(role, capability), guard);
+      }
     },
     of: (role) => acts.filter((act) => act.role === role),
     act: (capability) => acts.filter((act) => act.capability === capability),
@@ -266,6 +291,8 @@ export interface DelegationReads {
   bound(workspace: string, key: string): Promise<string | undefined>;
   /** The organization's policy now, where a module provides one. */
   policy?(): DelegationPolicy | undefined;
+  /** Whether the agent is currently held at its place (a host took over, AGH-175). */
+  held?(delegation: AgentDelegation): Promise<boolean>;
   now(): number;
 }
 
@@ -303,6 +330,8 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.
   if (mark === undefined && (!delegation || agent === undefined || delegation.agent.id !== agent)) return otherwise;
   if (!delegation || agent === undefined || delegation.agent.id !== agent || delegation.workspace !== context.workspace) return unappointed();
+  // A personal agent delegation is bound to its appointer: another person's actor never acts under it (AGH-002).
+  if (delegation.agent.kind === "personal" && context.actor.id !== delegation.appointedBy) return unappointed();
   // An approved act runs under the appointment it was asked under, and under no other.
   if (request !== undefined && request !== delegation.id) return unappointed();
   const now = reads.now();
@@ -317,6 +346,8 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   if (!place) return unappointed();
   const listed = delegationRules(delegation, { capability: definition.id, place, agent, marked: delegation.id, now });
   if (listed === "outside") return unappointed();
+  // While a host has taken over (held), the agent performs no host acts until resumed (AGH-175).
+  if (await reads.held?.(delegation).catch(() => false)) return { ruling: "never", delegation, because: "held" };
   if (listed === "never") return { ruling: "never", delegation, because: "list" };
   let guard: ListedRuling | undefined;
   // A guard that cannot answer lets nothing through unasked.

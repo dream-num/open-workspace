@@ -1,4 +1,5 @@
-import type { AgentAppointmentRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
+import type { CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -62,12 +63,56 @@ const appointments = (big: string) => `
   CREATE INDEX meet_agent_appointments_call ON meet_agent_appointments (workspace_id, call_id) WHERE call_id IS NOT NULL;
 `;
 
+/*
+ * MA6: grounded answers with citations in the Sources panel, private answers scoped to their requester, public open
+ * questions noted for meeting minutes, meeting attached files, and agent-authored in-call message markers.
+ */
+const meetingAnswers = (big: string) => `
+  ALTER TABLE meet_meetings ADD COLUMN files TEXT;
+  ALTER TABLE meet_messages ADD COLUMN by_agent INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE meet_call_answers (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    call_id TEXT NOT NULL,
+    visibility TEXT NOT NULL,
+    recipient TEXT,
+    channel TEXT NOT NULL,
+    status TEXT NOT NULL,
+    asked_by TEXT NOT NULL,
+    asked_by_name TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    citations TEXT NOT NULL,
+    offered_open INTEGER NOT NULL DEFAULT 0,
+    open_question_id TEXT,
+    message_id TEXT,
+    utterance_id TEXT,
+    at ${big} NOT NULL
+  );
+  CREATE INDEX meet_call_answers_call ON meet_call_answers (workspace_id, call_id, at);
+  CREATE TABLE meet_open_questions (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    call_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    asked_by TEXT NOT NULL,
+    asked_by_name TEXT NOT NULL,
+    noted_by TEXT NOT NULL,
+    noted_by_name TEXT NOT NULL,
+    at ${big} NOT NULL
+  );
+  CREATE INDEX meet_open_questions_call ON meet_open_questions (workspace_id, call_id, at);
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 215, name: "the languages of a meeting's captions and transcript", sqlite: languages, postgres: languages },
+  { id: 375, name: "meeting grounded answers, sources, open questions and attached files", sqlite: meetingAnswers("INTEGER"), postgres: meetingAnswers("BIGINT") },
 ];
-export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments"] as const;
+export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments", "meet_call_answers", "meet_open_questions"] as const;
 
 export interface AgentAppointmentRow {
   workspace_id: string; meeting_id: string; host: string; state: string; call_id: string | null; delegation_id: string | null; series: number; settings: string;
@@ -88,25 +133,65 @@ const number = (value: number | string | null) => value === null ? undefined : N
 
 export interface MeetingRow {
   id: string; workspace_id: string; code: string; title: string | null; host: string; cohosts: string; invitees: string; start_at: number | string | null;
-  end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; access: string; guests: number | boolean; created_by: string; created_at: number | string; revision: number;
+  end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null; access: string; guests: number | boolean; created_by: string; created_at: number | string; revision: number;
 }
-export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages";
-export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages";
+export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files";
+export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files";
 export const meetingValues = (entry: MeetingRecord) => [
   entry.id, entry.workspace, entry.code, entry.title ?? null, entry.host, JSON.stringify(entry.cohosts), JSON.stringify(entry.invitees), entry.start ?? null, entry.end ?? null,
   entry.timeZone, entry.recurrence ?? null, entry.access, entry.guests ? 1 : 0, entry.createdBy, entry.createdAt, entry.revision,
-  entry.languages ? JSON.stringify(entry.languages) : null,
+  entry.languages ? JSON.stringify(entry.languages) : null, entry.files?.length ? JSON.stringify(entry.files) : null,
 ];
 export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
   invitees: JSON.parse(row.invitees) as string[], ...(row.start_at !== null ? { start: number(row.start_at) } : {}), ...(row.end_at !== null ? { end: number(row.end_at) } : {}),
   timeZone: row.time_zone, ...(row.recurrence !== null ? { recurrence: row.recurrence } : {}),
-  ...(row.languages ? { languages: JSON.parse(row.languages) as MeetingRecord["languages"] } : {}), access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
+  ...(row.languages ? { languages: JSON.parse(row.languages) as MeetingRecord["languages"] } : {}),
+  ...(row.files ? { files: JSON.parse(row.files) as string[] } : {}),
+  access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
   createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
 });
 
-export interface MessageRow { id: string; workspace_id: string; meeting_id: string; call_id: string; author: string; author_name: string; body: string; at: number | string }
-export const messageValues = (entry: MessageRecord) => [entry.id, entry.workspace, entry.meeting, entry.call, entry.author, entry.authorName, entry.text, entry.at];
+export interface MessageRow { id: string; workspace_id: string; meeting_id: string; call_id: string; author: string; author_name: string; body: string; at: number | string; by_agent?: number | boolean }
+export const messageColumns = "id, workspace_id, meeting_id, call_id, author, author_name, body, at, by_agent";
+export const messageValues = (entry: MessageRecord) => [entry.id, entry.workspace, entry.meeting, entry.call, entry.author, entry.authorName, entry.text, entry.at, entry.byAgent ? 1 : 0];
 export const messageRow = (row: MessageRow): MessageRecord => ({
-  id: row.id, workspace: row.workspace_id, meeting: row.meeting_id, call: row.call_id, author: row.author, authorName: row.author_name, text: row.body, at: Number(row.at),
+  id: row.id, workspace: row.workspace_id, meeting: row.meeting_id, call: row.call_id, author: row.author, authorName: row.author_name,
+  ...(Number(row.by_agent) === 1 ? { byAgent: true } : {}), text: row.body, at: Number(row.at),
+});
+
+export interface CallAnswerRow {
+  id: string; workspace_id: string; call_id: string; visibility: string; recipient: string | null; channel: string; status: string;
+  asked_by: string; asked_by_name: string; agent_id: string; agent_name: string; question: string; answer: string; citations: string;
+  offered_open: number | boolean; open_question_id: string | null; message_id: string | null; utterance_id: string | null; at: number | string;
+}
+export const callAnswerColumns = "id, workspace_id, call_id, visibility, recipient, channel, status, asked_by, asked_by_name, agent_id, agent_name, question, answer, citations, offered_open, open_question_id, message_id, utterance_id, at";
+export const callAnswerValues = (entry: CallAnswerRecord) => [
+  entry.id, entry.workspace, entry.call, entry.visibility, entry.recipient ?? null, entry.channel, entry.status,
+  entry.askedBy, entry.askedByName, entry.agentId, entry.agentName, entry.question, entry.answer, JSON.stringify(entry.citations),
+  entry.offeredOpenQuestion ? 1 : 0, entry.openQuestionId ?? null, entry.messageId ?? null, entry.utteranceId ?? null, entry.at,
+];
+export const callAnswerRow = (row: CallAnswerRow): CallAnswerRecord => ({
+  id: row.id, workspace: row.workspace_id, call: row.call_id, visibility: row.visibility as CallAnswerRecord["visibility"],
+  ...(row.recipient !== null ? { recipient: row.recipient } : {}),
+  channel: row.channel as CallAnswerRecord["channel"], status: row.status as CallAnswerRecord["status"],
+  askedBy: row.asked_by, askedByName: row.asked_by_name, agentId: row.agent_id, agentName: row.agent_name,
+  question: row.question, answer: row.answer, citations: JSON.parse(row.citations) as CallSourceCitation[],
+  ...(Number(row.offered_open) === 1 ? { offeredOpenQuestion: true } : {}),
+  ...(row.open_question_id !== null ? { openQuestionId: row.open_question_id } : {}),
+  ...(row.message_id !== null ? { messageId: row.message_id } : {}),
+  ...(row.utterance_id !== null ? { utteranceId: row.utterance_id } : {}),
+  at: Number(row.at),
+});
+
+export interface CallOpenQuestionRow {
+  id: string; workspace_id: string; call_id: string; question: string; asked_by: string; asked_by_name: string; noted_by: string; noted_by_name: string; at: number | string;
+}
+export const callOpenQuestionColumns = "id, workspace_id, call_id, question, asked_by, asked_by_name, noted_by, noted_by_name, at";
+export const callOpenQuestionValues = (entry: CallOpenQuestionRecord) => [
+  entry.id, entry.workspace, entry.call, entry.question, entry.askedBy, entry.askedByName, entry.notedBy, entry.notedByName, entry.at,
+];
+export const callOpenQuestionRow = (row: CallOpenQuestionRow): CallOpenQuestionRecord => ({
+  id: row.id, workspace: row.workspace_id, call: row.call_id, question: row.question,
+  askedBy: row.asked_by, askedByName: row.asked_by_name, notedBy: row.noted_by, notedByName: row.noted_by_name, at: Number(row.at),
 });

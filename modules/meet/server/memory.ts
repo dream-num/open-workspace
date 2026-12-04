@@ -1,8 +1,14 @@
-import type { AgentAppointmentRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
-  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[], appointments: new Map<string, AgentAppointmentRecord>() };
+  let state = {
+    meetings: new Map<string, MeetingRecord>(),
+    messages: [] as MessageRecord[],
+    appointments: new Map<string, AgentAppointmentRecord>(),
+    answers: [] as CallAnswerRecord[],
+    openQuestions: [] as CallOpenQuestionRecord[],
+  };
   const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
@@ -34,6 +40,32 @@ export function memoryMeet(): MeetRepository {
     },
     async putAgentAppointment(appointment) { state.appointments.set(key(appointment.workspace, appointment.meeting), copy(appointment)); },
     async removeAgentAppointment(workspace, meeting) { state.appointments.delete(key(workspace, meeting)); },
+    async putCallAnswer(answer) { state.answers.push(copy(answer)); },
+    async callAnswer(workspace, call, id) {
+      const found = state.answers.find((entry) => entry.workspace === workspace && entry.call === call && entry.id === id);
+      return found && copy(found);
+    },
+    async callAnswers(workspace, call, options) {
+      const visibility = options?.visibility ?? "public";
+      const limit = options?.limit ?? 200;
+      return state.answers
+        .filter((entry) => entry.workspace === workspace && entry.call === call && entry.visibility === visibility && (visibility === "public" || entry.recipient === options?.privateFor))
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))
+        .slice(-limit)
+        .map(copy);
+    },
+    async setAnswerOpenQuestion(workspace, call, answerId, openQuestionId) {
+      const found = state.answers.find((entry) => entry.workspace === workspace && entry.call === call && entry.id === answerId);
+      if (found) found.openQuestionId = openQuestionId;
+    },
+    async putOpenQuestion(entry) { state.openQuestions.push(copy(entry)); },
+    async openQuestions(workspace, call, limit = 200) {
+      return state.openQuestions
+        .filter((entry) => entry.workspace === workspace && entry.call === call)
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))
+        .slice(-limit)
+        .map(copy);
+    },
   };
   let turn: Promise<unknown> = Promise.resolve();
   const inside: MeetRepository = { ...store, atomically: (change) => change(inside) };

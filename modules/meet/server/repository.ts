@@ -1,4 +1,5 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
+import type { CallAnswerChannel, CallAnswerStatus, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -43,6 +44,8 @@ export interface MeetingRecord {
   access: MeetingAccess;
   /** The languages of its captions and its transcript (G7); absent when neither was chosen. */
   languages?: MeetingLanguages;
+  /** Drive file IDs attached to the meeting for grounding answers; still checked against every participant (MA6). */
+  files?: string[];
   /** Whether the organization's guests may ask to join. */
   guests: boolean;
   createdBy: string;
@@ -57,7 +60,49 @@ export interface MessageRecord {
   call: string;
   author: string;
   authorName: string;
+  /** True when posted by the hosting agent, so clients show the AI mark (AGH-100, AGH-150). */
+  byAgent?: boolean;
   text: string;
+  at: number;
+}
+
+/**
+ * One grounded answer given by the hosting agent during a call (MA6; AGH-150 to AGH-154):
+ * - `visibility: "public"`: shown to everyone in the call's Sources panel (with per-reader access checks on links).
+ * - `visibility: "private"`: visible ONLY to `recipient` (never spoken, never in public Sources or minutes).
+ */
+export interface CallAnswerRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  visibility: "public" | "private";
+  recipient?: string;
+  channel: CallAnswerChannel;
+  status: CallAnswerStatus;
+  askedBy: string;
+  askedByName: string;
+  agentId: string;
+  agentName: string;
+  question: string;
+  answer: string;
+  citations: CallSourceCitation[];
+  offeredOpenQuestion?: boolean;
+  openQuestionId?: string;
+  messageId?: string;
+  utteranceId?: string;
+  at: number;
+}
+
+/** A public unanswered question noted for the meeting's minutes (MA6; AGH-153, HAT-49). Never stores private questions. */
+export interface CallOpenQuestionRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  question: string;
+  askedBy: string;
+  askedByName: string;
+  notedBy: string;
+  notedByName: string;
   at: number;
 }
 
@@ -99,6 +144,15 @@ export interface MeetRepository {
   meetingsOf(workspace: string, user: string, limit: number): Promise<MeetingRecord[]>;
   messages(workspace: string, call: string, limit: number): Promise<MessageRecord[]>;
   putMessage(message: MessageRecord): Promise<void>;
+  /** Records a public or private grounded answer for a call (MA6). */
+  putCallAnswer(answer: CallAnswerRecord): Promise<void>;
+  callAnswer(workspace: string, call: string, id: string): Promise<CallAnswerRecord | undefined>;
+  /** Lists public answers, or one user's own private answers when `privateFor` is set (never another user's). */
+  callAnswers(workspace: string, call: string, options?: { visibility?: "public" | "private"; privateFor?: string; limit?: number }): Promise<CallAnswerRecord[]>;
+  setAnswerOpenQuestion(workspace: string, call: string, answerId: string, openQuestionId: string): Promise<void>;
+  /** Notes a public open question for a call's minutes (MA6; AGH-153, HAT-49). */
+  putOpenQuestion(entry: CallOpenQuestionRecord): Promise<void>;
+  openQuestions(workspace: string, call: string, limit?: number): Promise<CallOpenQuestionRecord[]>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

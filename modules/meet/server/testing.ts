@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* What every store of Meet does, run against each (memory here, both databases in platform/database). */
 
@@ -41,6 +41,35 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     assert.deepEqual((await store.messages("default", "c1", 1)).map((entry) => entry.id), ["a"]);
     assert.deepEqual(await store.messages("other", "c1", 10), []);
     assert.deepEqual((await store.messages("default", "c2", 10))[0], message("c", { at: 200, call: "c2" }));
+  });
+
+  test(`${name}: grounded answers keep public and private entries apart, and open questions are kept in order (MA6)`, async () => {
+    const store = await make();
+    const pub: CallAnswerRecord = {
+      id: "a1", workspace: "default", call: "c1", visibility: "public", channel: "voice", status: "answered",
+      askedBy: "carol", askedByName: "Carol", agentId: "agent-ada", agentName: "Mochi · Ada's agent",
+      question: "What is pricing?", answer: "Pricing is $10.", citations: [{ id: "cit1", kind: "file", title: "Plan", excerpt: "Pricing is $10", href: "#/file/f1" }],
+      utteranceId: "u1", at: 100,
+    };
+    const priv: CallAnswerRecord = {
+      id: "a2", workspace: "default", call: "c1", visibility: "private", recipient: "bob", channel: "private", status: "answered",
+      askedBy: "bob", askedByName: "Bob", agentId: "agent-ada", agentName: "Mochi · Ada's agent",
+      question: "Private question?", answer: "Private answer.", citations: [], at: 200,
+    };
+    await store.putCallAnswer(pub);
+    await store.putCallAnswer(priv);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "public" }), [pub]);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "private", privateFor: "bob" }), [priv]);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "private", privateFor: "carol" }), []);
+    assert.deepEqual(await store.callAnswer("default", "c1", "a1"), pub);
+    const oq: CallOpenQuestionRecord = {
+      id: "q1", workspace: "default", call: "c1", question: "What is Q5 budget?", askedBy: "bob", askedByName: "Bob", notedBy: "ada", notedByName: "Ada", at: 300,
+    };
+    await store.putOpenQuestion(oq);
+    await store.setAnswerOpenQuestion("default", "c1", "a1", "q1");
+    assert.equal((await store.callAnswer("default", "c1", "a1"))?.openQuestionId, "q1");
+    assert.deepEqual(await store.openQuestions("default", "c1"), [oq]);
+    assert.deepEqual(await store.openQuestions("other", "c1"), []);
   });
 
   test(`${name}: what is changed inside atomically is kept together, or not at all`, async () => {

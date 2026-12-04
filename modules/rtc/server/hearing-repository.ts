@@ -64,10 +64,41 @@ export interface VoiceUtteranceRecord {
   updatedAt: number;
 }
 
+/** A participant's own live caption translation language and spoken interpretation toggle (MA11; AGH-195 to AGH-197). */
+export interface CaptionPreferenceRecord {
+  workspace: string;
+  call: string;
+  participant: string;
+  user: string;
+  /** Target BCP 47 language tag, or `undefined` when reading captions in their original language. */
+  language?: string;
+  /** Whether private spoken interpretation audio is enabled for this participant alone. */
+  interpretation: boolean;
+  updatedAt: number;
+}
+
+/** A per-(call, caption, targetLanguage) translated caption cached while the call runs (MA11 deduplication). */
+export interface CaptionTranslationRecord {
+  workspace: string;
+  call: string;
+  captionId: string;
+  targetLanguage: string;
+  sourceLanguage?: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface RtcHearingRepository {
   captionReaders(workspace: string, call: string): Promise<CaptionReaderRecord[]>;
   putCaptionReader(reader: CaptionReaderRecord): Promise<void>;
   removeCaptionReader(workspace: string, call: string, participant: string): Promise<void>;
+
+  captionPreferences(workspace: string, call: string): Promise<CaptionPreferenceRecord[]>;
+  captionPreference(workspace: string, call: string, participant: string): Promise<CaptionPreferenceRecord | undefined>;
+  putCaptionPreference(preference: CaptionPreferenceRecord): Promise<void>;
+
+  captionTranslation(workspace: string, call: string, captionId: string, targetLanguage: string): Promise<CaptionTranslationRecord | undefined>;
+  putCaptionTranslation(translation: CaptionTranslationRecord): Promise<void>;
 
   listening(workspace: string, call: string): Promise<ListeningRecord[]>;
   putListening(listening: ListeningRecord): Promise<void>;

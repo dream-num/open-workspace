@@ -124,6 +124,7 @@
     "./call-agents": "./src/call-agents.ts",
     "./call-presentations": "./src/call-presentations.ts",
     "./transport": "./src/transport.ts",
+    "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts"
   },
   "dependencies": {

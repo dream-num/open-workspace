@@ -134,6 +134,12 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           return options?.since !== undefined ? all.filter((entry) => entry.startAt >= options.since!) : all;
         },
         notifySources: (ws, id, answer, at) => captions.notifySources(ws, id, answer, at),
+        captionPreference: (ctx, id) => captions.preference(ctx, id),
+        setCaptionPreference: (ctx, id, pref) => captions.setPreference(ctx, id, pref),
+        admittedCaptionsAfter: (ctx, id, after, limit) => captions.admittedAfter(ctx, id, after, limit),
+        captionById: (ctx, id, captionId) => captions.captionById(ctx, id, captionId),
+        cachedCaptionTranslation: (ws, id, captionId, lang) => captions.cachedTranslation(ws, id, captionId, lang),
+        putCaptionTranslation: (ws, id, captionId, translation) => captions.putTranslation(ws, id, captionId, translation),
       });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;
@@ -156,6 +162,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
       const signaling = serveSignaling(server, { media: running, permissions, configuration, captions,
+        translator: () => voice.parts().translator,
         dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
       // Ephemeral live call messages (e.g. emoji reactions, AGH-046): fan out across processes via BUS, off the outbox.
       const LIVE_CHANNEL = "rtc.live";

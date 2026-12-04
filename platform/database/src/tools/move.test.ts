@@ -414,7 +414,7 @@ function expectedTables() {
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
-    { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
+    { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_caption_preferences", rows: 0 }, { table: "rtc_caption_translations", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 }, { table: "meet_agendas", rows: 1 }, { table: "meet_call_answers", rows: 1 }, { table: "meet_open_questions", rows: 1 },
     { table: "meet_polls", rows: 0 }, { table: "meet_poll_voters", rows: 0 }, { table: "meet_poll_votes", rows: 0 },
     { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },

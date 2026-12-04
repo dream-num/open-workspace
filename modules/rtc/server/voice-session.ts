@@ -4,7 +4,7 @@ import { CALL_AGENT_BOUNDS, type CallAgentStage } from "@open-workspace/core/cal
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
-import type { CallAgentLoop, CallHearing, CallPromptSource, CallVoiceNeed, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import type { CallAgentLoop, CallCaptionTranslator, CallHearing, CallPromptSource, CallVoiceNeed, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
 import { keptConnectionAborts, type KeptConnectionEnd, type KeptConnections, type KeptConnectionSource } from "@open-workspace/server-core/kept-connections";
 import { putTimedEndpoint } from "./attendance.ts";
@@ -75,7 +75,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   // agent joined the call anew meanwhile, in which case the same holding takes the session again.
   const OVER_MS = renewMs;
   const mediaRenewMs = CALL_AGENT_BOUNDS.agentMediaRenewSeconds * 1000;
-  let hearing: CallHearing | undefined, loop: CallAgentLoop | undefined;
+  let hearing: CallHearing | undefined, loop: CallAgentLoop | undefined, translator: CallCaptionTranslator | undefined;
   const prompts: CallPromptSource[] = [];
   const stageListeners = new Set<(event: { call: string; utterance: string; stage: CallAgentStage; ms: number }) => void>();
   const emitStage = (event: { call: string; utterance: string; stage: CallAgentStage; ms: number }) => {
@@ -298,6 +298,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
     wake,
     hearing(part) { if (hearing) throw new Error("A call's hearing is already registered."); hearing = part; },
     loop(part) { if (loop) throw new Error("The loop agents are run by is already registered."); loop = part; },
+    translator(part) { if (translator) throw new Error("A call's live caption translator is already registered."); translator = part; },
     prompt(part) {
       if (prompts.some((other) => other.name === part.name)) throw new Error(`The prompt source ${part.name} is already registered.`);
       prompts.push(part);
@@ -312,7 +313,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   return {
     source, registry, take, lost, settle, emitStage,
     /** The parts registered, for the holding that hands them a session once it carries audio (MA2, MA3). */
-    parts: () => ({ hearing, loop }),
+    parts: () => ({ hearing, loop, translator }),
     /**
      * Every process looks, since the one that should have written may be the one that died: a session whose holder's
      * lease ran out shows its agents as reconnecting, and the agents of a call that is over leave.

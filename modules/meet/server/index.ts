@@ -4,6 +4,7 @@ import { AGENDA_DEFAULTS, callAgendaEvents } from "@open-workspace/core/call-age
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import { interactionEvents } from "@open-workspace/core/call-interaction";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { callTranslationEvents } from "@open-workspace/core/call-translation";
 import { epochMilliseconds } from "@open-workspace/intl/time";
 import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
@@ -12,6 +13,7 @@ import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { REQUESTS } from "@open-workspace/server-core/requests";
+import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
 import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
 import { createMeetAnswers } from "./answers.ts";
@@ -31,6 +33,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
+import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
@@ -76,6 +79,8 @@ const events: EventDefinition[] = [
   // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3), and agenda hosting (MA5).
   ...callAgentEvents,
   ...callAgendaEvents,
+  // Per-listener live caption translation and spoken interpretation (MA11).
+  ...callTranslationEvents,
 ];
 
 export const meet: ServerModule = {
@@ -85,20 +90,34 @@ export const meet: ServerModule = {
     optional: [
       EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, NOTIFICATIONS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
-    models: [{
-      id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
-      sends: ["typed", "messages", "documents"],
-      description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
-    }],
-    aiFeatures: [{
-      id: "meet.agentSpeech", name: "Meeting host agent voice",
-      description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
-      uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
-    }],
+    models: [
+      {
+        id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
+        sends: ["typed", "messages", "documents"],
+        description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
+      },
+      {
+        id: MEET_INTERPRETATION_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting spoken interpretation",
+        sends: ["typed"],
+        description: "Synthesize translated meeting captions as private spoken interpretation audio for listeners who turned it on.",
+      },
+    ],
+    aiFeatures: [
+      {
+        id: "meet.agentSpeech", name: "Meeting host agent voice",
+        description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
+        uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
+      },
+      {
+        id: "meet.interpretation", name: "Meeting spoken interpretation",
+        description: "Synthesizes translated meeting captions as private spoken audio for participants who enable spoken interpretation.",
+        uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
+      },
+    ],
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);
@@ -281,6 +300,16 @@ export const meet: ServerModule = {
     };
     delegations();
     registerPrompt();
+    const liveTranslation = createCallLiveTranslation({
+      repository,
+      calls,
+      agents: () => services.find(CALL_AGENTS),
+      translator: () => services.find(TEXT_TRANSLATOR),
+      models: () => services.find(MODELS),
+      events: services.find(EVENTS),
+      available,
+    });
+    services.find(CALL_VOICE_SESSIONS)?.translator?.(liveTranslation.hook);
     const unlisten = services.find(EVENTS)?.listen((event) => {
       delegations();
       registerPrompt();
@@ -288,11 +317,14 @@ export const meet: ServerModule = {
       if (event.type === "rtc.participant.hand" && typeof event.subject === "string") {
         agenda.wake(event.workspace, event.subject);
       }
+      if (event.type === "rtc.call.ended" && typeof event.subject === "string") {
+        liveTranslation.forgetCall(event.workspace, event.subject);
+      }
     });
     const unrestrict = calls.onRestrict?.((notice) => {
       void agent.recordPrivateRestriction(notice).catch((error) => context.app.log.error(error, "Recording private restriction notice failed"));
     });
-    // Captions a person reads for themselves (MA2), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
+    // Captions a person reads for themselves (MA2), live translation (MA11), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
     const speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
@@ -314,8 +346,22 @@ export const meet: ServerModule = {
     });
     services.provide(CALL_OPEN_QUESTIONS, answersService.openQuestionsPort);
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech.capabilities, ...presentation.capabilities, ...agenda.capabilities, ...answersService.capabilities, ...interaction.capabilities],
-      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); interaction.close(); },
+      capabilities: [
+        ...meetCapabilities(service, available),
+        ...captionCapabilities(
+          () => services.find(CALL_AGENTS),
+          () => services.find(MODELS),
+          async (ctx, callId, list, signal) => (await liveTranslation.enrichForCaller(ctx, callId, list, undefined, signal)).captions,
+        ),
+        ...liveTranslation.capabilities,
+        ...agent.capabilities,
+        ...speech.capabilities,
+        ...presentation.capabilities,
+        ...agenda.capabilities,
+        ...answersService.capabilities,
+        ...interaction.capabilities,
+      ],
+      async close() { unlisten?.(); unrestrict?.(); unheard?.(); presentation.close(); interaction.close(); liveTranslation.close(); },
     };
   },
 };

@@ -81,6 +81,7 @@
     "./call-agenda": "./src/call-agenda.ts",
     "./call-interaction": "./src/call-interaction.ts",
     "./call-presentation": "./src/call-presentation.ts",
+    "./call-translation": "./src/call-translation.ts",
     "./space-agent": "./src/space-agent.ts",
     "./space-async": "./src/space-async.ts",
     "./space-meeting": "./src/space-meeting.ts",

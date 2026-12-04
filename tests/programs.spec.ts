@@ -166,6 +166,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
+    // Live caption translation preferences per listener (MA11); translated captions and spoken interpretation require configured models.
+    "meet_translation_get", "meet_translation_set",
     // Hosting by the agenda (MA5): reading, updating, advancing, parking, recording decisions/actions, calling hands in order and instructing.
     "meet_agenda_get", "meet_agenda_update", "meet_agenda_advance", "meet_agenda_park", "meet_agenda_decide", "meet_hand_next", "meet_agent_instruct",
     // Grounded meeting Q&A and Sources panel (MA6): meet_sources_list and meet_openquestion_add (meet_agent_ask appears once a model serves copilot.callHost).

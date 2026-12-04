@@ -52,6 +52,10 @@ export const surveyEvents: EventDefinition[] = [
     message: { type: "string", description: "The message carrying the survey card." },
     anonymous: { type: "boolean", description: "Whether responses are stored without respondent identities." },
   }, ["message", "anonymous"]),
+  event("chat.survey.answered", "A response count updated on a Chat survey. Published under system for anonymous surveys and never names respondents or answers.", {
+    message: { type: "string", description: "The message carrying the survey card." },
+    responseCount: { type: "integer", minimum: 0, description: "Total responses submitted so far." },
+  }, ["message", "responseCount"]),
   event("chat.survey.closed", "A Chat survey closed and its compiled results were posted. Never carries respondent identities for anonymous surveys.", {
     message: { type: "string", description: "The original survey message id." },
     resultMessage: { type: "string", description: "The compiled results message posted in the space." },
@@ -549,7 +553,12 @@ export function spaceSurveys(deps: SurveysDeps) {
       });
     });
 
-    return { survey: await viewOf(survey, context.actor.id) };
+    const view = await viewOf(survey, context.actor.id);
+    // For anonymous surveys, publish under systemContext so even EventEnvelope.actorid never records who answered.
+    await events?.publish(survey.anonymous ? systemContext(context.workspace) : context, "chat.survey.answered", {
+      conversation: conversationId, survey: survey.id, message: survey.messageId, responseCount: view.responseCount,
+    }, { subject: conversationId });
+    return { survey: view };
   }
 
   async function closeSurvey(input: Input, context: ExecutionContext): Promise<{ survey: ChatSurveyView; resultMessage?: string }> {

@@ -427,7 +427,8 @@ export function spacePolls(deps: PollsDeps) {
     }
 
     const view = await viewOf(poll, context.actor.id);
-    await events?.publish(context, "chat.poll.voted", {
+    // For anonymous polls, publish under systemContext so even EventEnvelope.actorid never carries the voter's id.
+    await events?.publish(poll.anonymous ? systemContext(context.workspace) : context, "chat.poll.voted", {
       conversation: conversationId, poll: poll.id, message: poll.messageId, totalVoters: view.totalVoters,
     }, { subject: conversationId });
     return { poll: view };

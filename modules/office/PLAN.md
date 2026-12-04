@@ -114,7 +114,7 @@ Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/c
 Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to GEN-015 and acceptance GEN-AT-01 to GEN-AT-12 in [requirements-business-plus.md](../../docs/requirements-business-plus.md#generated-presentations-documents-and-spoken-documents). Each step is a pull request.
 
 1. A presentation from instructions: `office.presentation.outline` and `office.presentation.generate`, the use `office.draft` in the feature `office.generation`, sources read as the caller, the plan in Slides' panel. Done: `server/generate/`, `modules/copilot/client/PresentationPlan.tsx`
-2. Drafting and changing single slides, and rewording to bullets and below the original (GEN-003, GEN-004). Planned
+2. Drafting and changing single slides, and rewording to bullets and below the original (GEN-003, GEN-004): `office.slide.draft`, `office.slide.place`, `bullets` and `placement` of `office.slide.change`, the slide form and the bullets suggestion in Slides' panel. Done: `server/generate/slide-draft.ts`, `server/tools/slides.ts`, `server/tools/slide-wording.ts`, `modules/copilot/client/SlideDraft.tsx`
 3. A document from instructions and by a sample's style (GEN-005, GEN-006). Planned
 4. The spoken document and narration per slide (GEN-007, GEN-008). Planned
 5. Illustrations in slides and images in documents, on the models module's kind `image` (GEN-009). Planned
@@ -124,7 +124,9 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 | --- | --- | --- | --- |
 | GEN-AT-02 | An outline of five steps from instructions and a document the caller may read; a file she may not read refuses the request and no model is called | GEN-001, GEN-012 | `apps/api/src/office-presentation.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/presentation.test.ts`, `tests/presentation-plan.spec.ts` |
 | GEN-AT-03 | A step renamed and one removed, then approved: the remaining slides in order, each with speaker notes, as one revision | GEN-002, GEN-011 | The same three |
-| GEN-AT-12 | An agent's generated slides go to its worktree where agent changes need review | GEN-011 | `apps/api/src/office-presentation.test.ts` on both databases |
+| GEN-AT-12 | An agent's generated slides go to its worktree where agent changes need review | GEN-011 | `apps/api/src/office-presentation.test.ts` on both databases over HTTP and MCP |
+| GEN-AT-04 | One slide drafted new and as a change of the selected one, shown, and placed on a click at the saved revision; a later edit, a reader and a protected deck refused with no model call | GEN-003, GEN-011, GEN-012 | `apps/api/src/office-slide-drafts.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/slide-draft.test.ts`, `tests/slide-draft.spec.ts` |
+| GEN-AT-05 | A text box's paragraphs become bullets, and a second version goes below the original, which keeps its words | GEN-004 | The same API test and `tests/slide-draft.spec.ts` |
 
 ## Every step
 

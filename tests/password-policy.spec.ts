@@ -50,13 +50,14 @@ test("an administrator raises the least length, a member's short password must c
   test.setTimeout(120_000);
   const pages = await prepareAccounts(browser);
   const [hedy] = pages;
-  // Fourteen characters: enough for the workspace's own 12, not for the 20 Hedy will ask.
+  // Fourteen characters: enough for the default 8, not for the 20 Hedy will ask.
   const omar = await member(browser, hedy, "Omar Short", madePassword(14));
   try {
     await visit(hedy, "#/admin");
     await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Password management", exact: true }).click();
     await expect(hedy.getByRole("heading", { name: "Password management", level: 1 })).toBeVisible();
-    await expect(hedy.getByLabel("Minimum length", { exact: true })).toHaveValue("12");
+    await expect(hedy.getByLabel("Minimum length", { exact: true })).toHaveValue("8");
+    await expect(hedy.getByRole("checkbox", { name: /Enforce strong password/ })).toBeChecked();
     await expect(hedy.getByLabel("Expiration", { exact: true })).toHaveValue("0");
     const report = hedy.getByRole("table", { name: "Password report" });
     const omarsRow = report.getByRole("row").filter({ hasText: omar.email });

@@ -438,12 +438,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
    * organization it works in requires of this person, where the session did not present one. Only an account of the
    * workspace's own is asked; the set-up link's session makes the administrator first.
    */
-  async function owedBy(holder: SessionHolder, now: number): Promise<OwedAnswer> {
+  async function owedBy(holder: SessionHolder, now: number, organization?: string): Promise<OwedAnswer> {
     if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
     const accountSince = await repository.ownAccountSince(holder.user.id);
     if (accountSince === undefined) return undefined;
-    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace);
-    return workspace ? requirements.owed(holder, { organization: workspace.id, user: holder.user.id, accountSince }, now) : undefined;
+    // The organization the session works in, or the one an app is approved for from it (B1 of #1055's review).
+    const workspace = organization ?? chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
+    return workspace ? requirements.owed(holder, { organization: workspace, user: holder.user.id, accountSince }, now) : undefined;
   }
   /** The person a request's session is, with the organization it works in, once the session owes nothing. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
@@ -499,6 +500,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
   const apps = extra.apps && appsServer({
     page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf: personOf,
+    // What the session owes the organization an app would be approved for, which need not be the one it works in.
+    owes: async (holder, organization) => Boolean(await owedBy(holder, Date.now(), organization)),
     secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
     taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).

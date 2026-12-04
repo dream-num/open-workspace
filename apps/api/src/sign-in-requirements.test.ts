@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { routes } from "@open-workspace/core/api";
+import { ssoAppCapabilities } from "@open-workspace/core/sign-in-service";
 import { accountRoutes, secondStepReset, type PasskeyCreation, type PasskeyRequest, type SignInOwed } from "@open-workspace/core/accounts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator, type SoftwareAuthenticator } from "@open-workspace/identity-server/authenticator";
@@ -239,6 +241,58 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { createHash } = await import("node:crypto");
     await database.accounts.putSession(createHash("sha256").update(old).digest("hex"), dan.id, Date.now(), Date.now() + 60_000);
     assert.equal(await reaches({ cookie: `ow_session=${old}`, origin: PAGE }), false);
+  });
+
+  test(`ADT-04 on ${where}: a session that works in another organization approves no app for one whose requirement it did not meet`, async (context) => {
+    const { call, capability, database, organization, ada, reaches, member, set } = await on(context, engine);
+    const bob = await member("bob@example.com", "Bob Kahn");
+    await organization("elsewhere", "Elsewhere Inc.");
+    await database.organization.putMember("elsewhere", bob.id, "member", "active", "test", Date.now());
+    const formed = (values: Record<string, string>) => [new URLSearchParams(values).toString(), { "content-type": "application/x-www-form-urlencoded" }] as const;
+    const page = (location: string) => Object.fromEntries(new URLSearchParams(new URL(location).hash.slice("#/authorize?".length)));
+    const ask = (request: Record<string, string>, who: Headers) => call("POST", "/workspace-api/oauth/request", { ...request, workspace: "default" }, who);
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const authorize = (client: string, redirect: string, scope: string, extra: Record<string, string> = {}, who: Headers = {}) => call("GET", `/workspace-api/oauth/authorize?${new URLSearchParams({
+      response_type: "code", client_id: client, redirect_uri: redirect, scope, state: "s", nonce: "n", code_challenge: challenge, code_challenge_method: "S256", ...extra })}`, undefined, who);
+    const notes = "http://127.0.0.1:7777/cb";
+    const browserApp = (await call("POST", "/workspace-api/oauth/register", { client_name: "Notes", redirect_uris: [notes], grant_types: ["authorization_code", "refresh_token"] })).body.client_id as string;
+    const program = (await call("POST", "/workspace-api/oauth/register", { client_name: "Terminal", grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] })).body.client_id as string;
+    const wiki = "https://wiki.example.com/callback";
+    const made = await capability(ssoAppCapabilities.create.id, { name: "Wiki", redirectUris: [wiki], kind: "public" }, ada);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const tool = made.body.app.id as string;
+
+    // Bob's password session moves to Elsewhere, and allows the wiki for the organization while nothing is required.
+    assert.equal((await call("PUT", routes.sessionWorkspace, { workspace: "elsewhere" }, bob.first)).status, 200);
+    const asked = await ask(page(String((await authorize(tool, wiki, "openid profile")).headers.location)), bob.first);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    const allowed = await call("POST", "/workspace-api/oauth/consent", { ...page(String((await authorize(tool, wiki, "openid profile")).headers.location)), approve: true, account: bob.id, workspace: "default" }, bob.first);
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+
+    // The organization requires the second step. Elsewhere does not, so the session still works there.
+    await set("identity.secondStep", "required");
+    assert.equal(await reaches(bob.first), true);
+
+    // It approves no device code, no app in a browser and no sign-in app for the organization, and signs in to none silently.
+    const device = (await call("POST", "/workspace-api/oauth/device", ...formed({ client_id: program, scope: "read write" }))).body;
+    const deviceAsk = await ask({ userCode: device.user_code }, bob.first);
+    assert.deepEqual([deviceAsk.status, deviceAsk.body.code], [401, "login_required"], JSON.stringify(deviceAsk.body));
+    assert.match(deviceAsk.body.message as string, /requires 2-Step Verification/);
+    assert.equal((await call("POST", "/workspace-api/oauth/consent", { userCode: device.user_code, approve: true, account: bob.id, workspace: "default" }, bob.first)).status, 401);
+    const browserAsk = await ask(page(String((await authorize(browserApp, notes, "read write")).headers.location)), bob.first);
+    assert.deepEqual([browserAsk.status, browserAsk.body.code], [401, "login_required"]);
+    const toolAsk = await ask(page(String((await authorize(tool, wiki, "openid profile")).headers.location)), bob.first);
+    assert.deepEqual([toolAsk.status, toolAsk.body.code], [401, "login_required"]);
+    const quiet = new URL(String((await authorize(tool, wiki, "openid profile", { prompt: "none" }, bob.first)).headers.location));
+    assert.deepEqual([quiet.searchParams.get("error"), quiet.searchParams.get("code")], ["login_required", null]);
+    // The device code was never approved: its program gets no token.
+    const polled = await call("POST", "/workspace-api/oauth/token", ...formed({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: device.device_code, client_id: program }));
+    assert.notEqual(polled.status, 200);
+
+    // An app for Elsewhere, which requires nothing, is still approved from the same session.
+    const elsewhereAsk = await call("POST", "/workspace-api/oauth/request", { userCode: device.user_code, workspace: "elsewhere" }, bob.first);
+    assert.equal(elsewhereAsk.status, 200, JSON.stringify(elsewhereAsk.body));
   });
 
   test(`ADT-05 on ${where}: a group that must use security keys signs in with one that cannot be synced, and with nothing less`, async (context) => {

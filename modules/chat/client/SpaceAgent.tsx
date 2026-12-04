@@ -77,6 +77,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [picking, setPicking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The switch shows what was asked at once, and goes back if the server refuses it.
+  const [mode, setMode] = useState<SpaceAgentView["mode"]>();
   const may = conversation.may.appointAgent;
   const load = () => void chatApi.spaceAgent(conversation.id).then((found) => {
     setRead(found);
@@ -84,14 +86,15 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     setDuties(agent?.duties ?? []);
     setTone(agent?.tone ?? "");
     setSources(agent?.sources ?? []);
+    setMode(undefined);
     setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
   }, (failure) => setError(errorText(failure)));
   useEffect(load, [conversation.id, conversation.agent?.mode, conversation.agent?.id]);
   async function act(work: () => Promise<unknown>, close = false) {
     setError("");
     setBusy(true);
-    try { await work(); onChanged(); if (close) onClose(); else load(); }
-    catch (failure) { setError(errorText(failure)); }
+    try { await work(); onChanged(); if (close) onClose(); else load(); return true; }
+    catch (failure) { setError(errorText(failure)); return false; }
     finally { setBusy(false); }
   }
   const agent: SpaceAgentView | undefined = read?.agent;
@@ -134,9 +137,13 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         <span className="ch-member-name"><strong>{agent.agent.name} <AgentMark/></strong><small>{whose(shown)}</small></span>
       </div>
       {manages ? <label className="ch-check ch-agent-mode">
-        <input type="checkbox" role="switch" checked={agent.mode === "managed"} disabled={busy}
-          onChange={(event) => void act(() => chatApi.agentMode(conversation.id, event.target.checked ? "managed" : "mentioned"))}/>
-        <span><strong>{t("chat.spaceAgent.managed")}</strong><small>{t(`chat.spaceAgent.mode.${agent.mode}Means`)}</small></span></label>
+        <input type="checkbox" role="switch" checked={(mode ?? agent.mode) === "managed"} disabled={busy}
+          onChange={(event) => {
+            const next = event.target.checked ? "managed" : "mentioned";
+            setMode(next);
+            void act(() => chatApi.agentMode(conversation.id, next)).then((done) => { if (!done) setMode(undefined); });
+          }}/>
+        <span><strong>{t("chat.spaceAgent.managed")}</strong><small>{t(`chat.spaceAgent.mode.${mode ?? agent.mode}Means`)}</small></span></label>
         : <p className="ch-agent-mode"><strong>{t(`chat.spaceAgent.mode.${agent.mode}`)}</strong> · {t(`chat.spaceAgent.mode.${agent.mode}Means`)}</p>}
       {dutyList}
       {(manages || agent.tone) && toneField}

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { sessionCapabilities, sessionEvents, type MemberSession } from "@open-workspace/core/session-control";
+import { ssoAppCapabilities } from "@open-workspace/core/sign-in-service";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
 
@@ -262,6 +263,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     assert.equal(await who(olga), "olga");
     assert.equal(await who(root), "root");
+    // A member's place counts whatever their state: a suspended owner is still an owner, a suspended guest still nobody's.
+    await person("otto", "owner");
+    await database.organization.putMember("default", "otto", "owner", "suspended", "test", Date.now());
+    await person("gina", "guest");
+    await database.organization.putMember("default", "gina", "guest", "suspended", "test", Date.now());
+    assert.equal((await capability(sessionCapabilities.end.id, { user: "otto", all: true }, hedy)).status, 403);
+    assert.equal((await capability(sessionCapabilities.list.id, { user: "otto" }, hedy)).status, 403);
+    assert.equal((await capability(sessionCapabilities.list.id, { user: "otto" }, olga)).status, 200);
+    assert.equal((await capability(sessionCapabilities.list.id, { user: "gina" }, hedy)).status, 404);
     assert.equal((await capability(sessionCapabilities.list.id, { user: "olga" }, root)).status, 200);
     assert.equal((await capability(sessionCapabilities.list.id, { user: "hedy" }, olga)).status, 200);
 
@@ -340,8 +350,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Nothing beyond the organization: the tablet goes on where it works, and cannot come over, being older than the sign-out.
     assert.equal(await who(tablet), "ada");
     assert.equal((await capability("drive.file.list", {}, tablet)).status, 200);
-    assert.equal((await call("PUT", routes.sessionWorkspace, { workspace: "default" }, tablet)).status, 200);
-    assert.equal(await who(tablet), undefined);
+    assert.equal((await call("PUT", routes.sessionWorkspace, { workspace: "default" }, tablet)).status, 403);
+    assert.equal(await who(tablet), "ada");
     // Nobody else was touched, and she may sign in again at once, her assistant too.
     assert.equal(await who(grace), "grace");
     assert.equal(await who(hedy), "hedy");
@@ -350,6 +360,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await who(back), "ada");
     const again = await app("Assistant", back, "read write", undefined, assistant.client);
     assert.equal((await capability("drive.file.list", {}, again.headers)).status, 200);
+    // The WebView session issued before the sign-out does not come back with the app's new sign-in.
+    assert.notEqual((await call("GET", "/workspace-api/embed/session", undefined, webView)).status, 200);
     assert.equal((await database.apps.grantOf("default", "ada", assistant.client))!.id, grant.id);
 
     // A suspended member is still the organization's: their sessions here are listed, as none, and ended.
@@ -377,6 +389,84 @@ for (const engine of ["sqlite", "postgres"] as const) {
       { user: "ada", sessions: 0, apps: 0, all: false }, { user: "ada", sessions: 0, apps: 0, all: false }, { user: "ada", sessions: 0, apps: 0, all: false },
       { user: "ada", sessions: 1, apps: 0, all: false }, { user: "ada", sessions: 1, apps: 1, all: true },
     ]);
+  });
+
+  test(`ADT-03 on ${where}: a session older than the sign-out signs the member back in nowhere in that organization`, async (context) => {
+    const { call, capability, person, organization, database, session, who, refreshed } = await on(context, engine);
+    const hedy = await person("hedy", "admin");
+    await person("ada", "member");
+    await organization("elsewhere", "Elsewhere Inc.");
+    await database.organization.putMember("elsewhere", "ada", "member", "active", "test", Date.now());
+    await database.accounts.removeSessionsOf("ada");
+    const laptop = await session("ada", 1, CHROME, "default");
+    const tablet = await session("ada", 3, CHROME, "elsewhere");
+    const formed = (values: Record<string, string>) => [new URLSearchParams(values).toString(), form] as const;
+    const page = (location: string) => Object.fromEntries(new URLSearchParams(new URL(location).hash.slice("#/authorize?".length)));
+    const ask = (request: Record<string, string>, who: Headers) => call("POST", "/workspace-api/oauth/request", { ...request, workspace: "default" }, who);
+    async function approve(request: Record<string, string>, who: Headers) {
+      const asked = await ask(request, who);
+      assert.equal(asked.status, 200, JSON.stringify(asked.body));
+      return call("POST", "/workspace-api/oauth/consent", { ...request, approve: true, account: asked.body.person.id, workspace: asked.body.workspace.id }, who);
+    }
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const authorize = (client: string, redirect: string, scope: string, extra: Record<string, string> = {}, who: Headers = {}) => call("GET", `/workspace-api/oauth/authorize?${new URLSearchParams({
+      response_type: "code", client_id: client, redirect_uri: redirect, scope, state: "s", nonce: "n", code_challenge: challenge, code_challenge_method: "S256", ...extra })}`, undefined, who);
+    const exchange = (client: string, redirect: string, code: string) => call("POST", "/workspace-api/oauth/token",
+      ...formed({ grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier, client_id: client }));
+
+    // An app in a browser, a program with a device code, and a tool that signs the organization's members in.
+    const notes = "http://127.0.0.1:7777/cb";
+    const browserApp = (await call("POST", "/workspace-api/oauth/register", { client_name: "Notes", redirect_uris: [notes], grant_types: ["authorization_code", "refresh_token"] })).body.client_id as string;
+    const program = (await call("POST", "/workspace-api/oauth/register", { client_name: "Terminal", grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] })).body.client_id as string;
+    const wiki = "https://wiki.example.com/callback";
+    const made = await capability(ssoAppCapabilities.create.id, { name: "Wiki", redirectUris: [wiki], kind: "public" }, hedy);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const tool = made.body.app.id as string;
+
+    // Before the sign-out: Ada allows the tool, and the tablet, working elsewhere, gets a code for it without asking.
+    const allowed = await approve(page(String((await authorize(tool, wiki, "openid profile")).headers.location)), laptop);
+    const beforeCode = new URL(allowed.body.redirect as string).searchParams.get("code")!;
+    const silent = new URL(String((await authorize(tool, wiki, "openid profile", { prompt: "none" }, tablet)).headers.location));
+    assert.ok(silent.searchParams.get("code"), silent.href);
+    // A program asks for a device code, which nobody has approved yet.
+    const device = (await call("POST", "/workspace-api/oauth/device", ...formed({ client_id: program, scope: "read write" }))).body;
+
+    assert.equal((await capability(sessionCapabilities.end.id, { user: "ada", all: true }, hedy)).status, 200);
+
+    // The tablet's session began before the sign-out: it approves nothing in the organization that signed her out.
+    const deviceAsk = await ask({ userCode: device.user_code }, tablet);
+    assert.deepEqual([deviceAsk.status, deviceAsk.body.code], [401, "login_required"], JSON.stringify(deviceAsk.body));
+    const consented = await call("POST", "/workspace-api/oauth/consent", { userCode: device.user_code, approve: true, account: "ada", workspace: "default" }, tablet);
+    assert.equal(consented.status, 401);
+    const browserAsk = await ask(page(String((await authorize(browserApp, notes, "read write")).headers.location)), tablet);
+    assert.deepEqual([browserAsk.status, browserAsk.body.code], [401, "login_required"]);
+    const toolAsk = await ask(page(String((await authorize(tool, wiki, "openid profile")).headers.location)), tablet);
+    assert.deepEqual([toolAsk.status, toolAsk.body.code], [401, "login_required"]);
+    const quiet = new URL(String((await authorize(tool, wiki, "openid profile", { prompt: "none" }, tablet)).headers.location));
+    assert.deepEqual([quiet.searchParams.get("error"), quiet.searchParams.get("code")], ["login_required", null]);
+    // The tool's code from before the sign-out, and the one the tablet got silently, are no sign-in any more.
+    for (const code of [beforeCode, silent.searchParams.get("code")!]) {
+      const late = await exchange(tool, wiki, code);
+      assert.deepEqual([late.status, late.body.error], [400, "invalid_grant"], JSON.stringify(late.body));
+    }
+    // It does not come over to the organization either, and keeps working where it works.
+    const moved = await call("PUT", routes.sessionWorkspace, { workspace: "default" }, tablet);
+    assert.equal(moved.status, 403);
+    assert.match(moved.body.message, /signed you out/);
+    assert.equal(await who(tablet), "ada");
+    assert.equal((await capability("drive.file.list", {}, tablet)).status, 200);
+
+    // Signed in again after the sign-out, Ada approves the program's code, asked for before it: its sign-in counts
+    // from her approval, and its tokens work.
+    await new Promise((done) => setTimeout(done, 5));
+    const fresh = await session("ada", 0, CHROME, "default");
+    const approved = await approve({ userCode: device.user_code }, fresh);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    const tokens = await call("POST", "/workspace-api/oauth/token", ...formed({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: program, device_code: device.device_code }));
+    assert.equal(tokens.status, 200, JSON.stringify(tokens.body));
+    assert.equal((await capability("drive.file.list", {}, bearer(tokens.body.access_token))).status, 200);
+    assert.equal((await refreshed(program, tokens.body.refresh_token)).status, 200);
   });
 
   test(`ADT-03 on ${where}: a refresh under way when a member is signed out leaves nothing working`, async (context) => {

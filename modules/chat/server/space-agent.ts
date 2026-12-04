@@ -275,7 +275,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const face = await faceOf(context.workspace, agent);
       found.set(record.conversation, {
         kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
-        ...(face ? { face } : {}), mode: record.mode,
+        ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
       });
     }
     return found;

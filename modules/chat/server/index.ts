@@ -19,7 +19,8 @@ import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
-import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_CATCH_UP_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { catchUp } from "./catch-up.ts";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -86,6 +87,10 @@ export const chat: ServerModule = {
     }, {
       id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts", sends: ["recordings"],
       description: "Writes down what is said in a voice message, in the background after it is sent. The transcript becomes the message's text, which its readers open and search finds.",
+    }, {
+      // A space agent's summaries (CA5): a reader's private catch-up, asked by the reader and metered as theirs.
+      id: CHAT_CATCH_UP_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Chat catch-up", sends: ["messages"],
+      description: "Summarizes the messages one reader has not read in a space, for that reader alone, from what they may read; each point names the messages it rests on.",
     }],
     aiFeatures: [{
       id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], runs: "asked",
@@ -93,6 +98,9 @@ export const chat: ServerModule = {
     }, {
       id: "chat.voiceTranscripts", name: "Transcripts of voice messages", uses: [CHAT_VOICE_MESSAGE_USE], runs: "itself",
       description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
+    }, {
+      id: "chat.catchUp", name: "Catch-up in Chat", uses: [CHAT_CATCH_UP_USE], runs: "asked",
+      description: "In a space whose agent makes summaries, summarizes a reader's unread messages for them alone when they ask, sending those messages to a chat model.",
     }],
   },
   async start({ config, app, isOn }, services) {
@@ -308,7 +316,9 @@ export const chat: ServerModule = {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
-        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
+        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
+        // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
+        catchUp({ chat: service, repository, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

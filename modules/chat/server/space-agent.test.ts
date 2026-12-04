@@ -61,13 +61,13 @@ test("a manager appoints their own agent: the space, its list and a notice show 
   // The appointment is a delegation of this one space, for 90 days, with the role's acts on the lists they start on (AGH-001, AGH-003).
   assert.deepEqual([delegation.place, delegation.role, delegation.agent.id, delegation.appointedBy, delegation.source], [{ type: "chat.conversation", id: space.id }, "spaceAgent", "agent-ada", "ada", "consent"]);
   assert.equal(delegation.expiresAt! - delegation.startsAt, 90 * 86_400_000);
-  assert.deepEqual(delegation.free, ["chat.message.send", "chat.agent.answer"]);
+  assert.deepEqual(delegation.free, ["chat.message.send", "chat.agent.answer", "chat.agent.digest", "chat.agent.conclude"]);
   assert.deepEqual(delegation.never, SPACE_ROLE_ACTS.filter((act) => act.starts === "never").map((act) => act.capability));
   assert.equal(agent.expiresAt, delegation.expiresAt);
 
-  // Every member is shown the agent, whose it is and its mode; a guest too (AGH-203, AGH-204).
+  // Every member is shown the agent, whose it is, its mode and that it makes summaries; a guest too (AGH-203, AGH-204, AGH-240).
   for (const reader of ["ada", "grace", "hedy"]) {
-    assert.deepEqual((await world.view(reader)).agent, { kind: "personal", id: "agent-ada", name: "Mochi", of: { id: "ada", name: "Ada Lovelace" }, mode: "mentioned" }, reader);
+    assert.deepEqual((await world.view(reader)).agent, { kind: "personal", id: "agent-ada", name: "Mochi", of: { id: "ada", name: "Ada Lovelace" }, mode: "mentioned", summaries: true }, reader);
     assert.equal((await world.read(reader)).agent?.agent.name, "Mochi", reader);
   }
   const listed = (await world.call<ConversationView[]>("chat.conversation.list", {}, as("grace"))).find((entry) => entry.id === space.id);

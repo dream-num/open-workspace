@@ -312,6 +312,26 @@ const signInRequirements = `
 `;
 accountsMigrations.push({ id: 342, name: "how a session signed in and whether a passkey may be synced", sqlite: signInRequirements, postgres: signInRequirements });
 
+/*
+ * The password policy (BP18, ADP-020 and ADP-021). A password keeps its length, which is all an administrator's
+ * report says of it and what an organization's least and greatest length are compared with; a password set before
+ * this step has its length kept at its next sign-in. The hashes a person used before are kept, as many as the
+ * policy compares a new password with, so that one used before can be refused; they sign nobody in.
+ */
+const passwordPolicy = (big: string) => `
+  ALTER TABLE account_passwords ADD COLUMN length INTEGER;
+  CREATE TABLE account_password_history (
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    hash TEXT NOT NULL,
+    retired_at ${big} NOT NULL
+  );
+  CREATE INDEX account_password_history_user ON account_password_history (user_id, retired_at);
+`;
+accountsMigrations.push({ id: 344, name: "a password's length and the passwords used before", sqlite: passwordPolicy("INTEGER"), postgres: passwordPolicy("BIGINT") });
+
+/** How many passwords used before a new one is compared with: Windows Server's "Enforce password history" default. */
+export const PASSWORD_HISTORY = 24;
+
 /** The columns of a session an administrator is shown, the same on both databases. */
 export const sessionColumns = "id, workspace_id, created_at, expires_at, user_agent, seen_at, method";
 export interface SessionDbRow { id: string; workspace_id: string | null; created_at: number | string; expires_at: number | string; user_agent: string | null; seen_at: number | string | null; method: string | null }

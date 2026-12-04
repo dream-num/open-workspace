@@ -264,7 +264,9 @@ export const auditColumnCount = auditColumns.split(",").length;
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
   record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null,
   // A record a module writes itself names no task: it gets the one its request and chain say (AGP-044).
-  record.task ?? activityTaskOf(record), record.operationId ?? null, record.delegation?.grant ?? null, json(record.grantItems), auditAgentOf(record) ?? null];
+  record.task ?? activityTaskOf(record), record.operationId ?? null,
+  // The grant a call was made under: an app's, or the appointment of an agent to a place (AX1).
+  record.delegation?.grant ?? record.operation?.appointment ?? null, json(record.grantItems), auditAgentOf(record) ?? null];
 export const auditRow = (row: AuditRow): AuditRecord => ({
   id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
   capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,

@@ -115,8 +115,12 @@ export interface Requests {
    * would happen is not answered. A governed confirmation can also bind the approved policy exception it needs.
    * `unresolved` says the capability could not resolve it now, as for a draft sent and
    * gone: only a confirmation whose act ran already is answered then, for the pipeline to answer from what it left.
+   *
+   * `under` and `deciders` are for an act asked about under an agent's appointment to a place (AX1, AGH-171, AGH-227):
+   * the delegation's id keeps such a request apart from one the agent's ordinary rules ask about the same act, and
+   * the deciders are whom the role says, its appointer or the managers of the place, instead of the actor.
    */
-  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean; message?: string; title?: string; policyException?: string }): Promise<RequestRecord | undefined>;
+  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean; message?: string; title?: string; policyException?: string; under?: string; deciders?: RequestRoute }): Promise<RequestRecord | undefined>;
   /**
    * An administrator's own Workspace Agent asks them once for a whole set of administration acts (section 13.1 of the
    * agent permissions): each act as the pipeline resolved it, bound by its fingerprint. Asking the same set again while
@@ -143,6 +147,13 @@ export interface Requests {
   list(context: ExecutionContext, input: { role?: "asker" | "decider" | "decided"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
   decide(context: ExecutionContext, id: string, decision: "approve" | "decline", reason?: string): Promise<WorkspaceRequest>;
   cancel(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
+  /**
+   * Takes a waiting request back as the workspace, with the reason, where what it asks can no longer happen: an act
+   * asked about under an agent's appointment once the appointment ended (AX1). Whoever it waited on and whoever asked
+   * are told it is gone, with the reason, and a task that waited for it goes on to fail. Answers the request as it is
+   * after, or `undefined` when it is not the organization's or no longer waited.
+   */
+  withdraw(workspace: string, id: string, reason: string): Promise<RequestRecord | undefined>;
   /** Whether the caller asked a request or may decide it now, for what reaches only them. */
   concerns(context: ExecutionContext, id: string): Promise<boolean>;
   /** The worker's clean-up: passes on or lapses what ran out, and wakes a task a decision missed. */
@@ -194,7 +205,7 @@ export function refusalWith(request: RequestRecord, resolution: Resolution, beca
     });
   }
   const how = request.state === "declined" ? `was declined${request.reason ? `: ${request.reason}` : "."}`
-    : request.state === "lapsed" ? "lapsed: nobody decided it within its life." : request.state === "cancelled" ? "was taken back." : "was approved.";
+    : request.state === "lapsed" ? "lapsed: nobody decided it within its life." : request.state === "cancelled" ? `was taken back${request.reason ? `: ${request.reason}` : "."}` : "was approved.";
   return new WorkspaceError("forbidden", `Request ${request.id} ${how}`, { detail, retryable: false });
 }
 
@@ -350,9 +361,9 @@ export function createRequests(options: RequestsOptions): Requests {
     return [...found];
   }
   /** After the change is kept: nobody is told of what was taken back, and a failure to tell takes nothing back. */
-  async function tell(what: RequestNews["what"], request: RequestRecord) {
+  async function tell(what: RequestNews["what"], request: RequestRecord, to?: string[]) {
     try {
-      const recipients = what === "asked" || what === "escalated" ? await peopleOf(request)
+      const recipients = to ? [...new Set(to)] : what === "asked" || what === "escalated" ? await peopleOf(request)
         : request.asker.kind === "person" && request.asker.id !== request.decidedBy?.id ? [request.asker.id] : [];
       // Whoever asks a confirmation of themselves through an app is told like any decider: the app asked, not they.
       const told = what === "asked" && !request.app ? recipients.filter((id) => id !== request.asker.id) : recipients;
@@ -476,7 +487,7 @@ export function createRequests(options: RequestsOptions): Requests {
       return undefined;
     },
 
-    async confirmation(context, definition, act, ruling, { make, renew, unresolved, message, title, policyException }) {
+    async confirmation(context, definition, act, ruling, { make, renew, unresolved, message, title, policyException, under, deciders }) {
       const kind: RequestKind = ruling.decision === "forbidden" ? "exception" : "confirmation";
       const fingerprint = fingerprintOfAct(act);
       // A caller's idempotency key names one operation: the same act under another key is another operation, asked
@@ -486,7 +497,11 @@ export function createRequests(options: RequestsOptions): Requests {
       const run = kind === "confirmation" && context.actor.kind === "service" ? context.flowStep?.organizationReviewRun : undefined;
       // A credential used outside the worker cannot reuse or replace the human approval of a flow run.
       let principal: string = kind;
-      if (run) principal = `flow:${JSON.stringify(policyException ? [context.actor.id, run, policyException] : [context.actor.id, run])}`;
+      // An act asked about under an appointment is that appointment's asking: never answered by, nor answering, a
+      // request the same agent's ordinary rules made for the same act.
+      const appointed = kind === "confirmation" && !run && under !== undefined;
+      if (appointed) principal = `appointment:${JSON.stringify([under])}`;
+      else if (run) principal = `flow:${JSON.stringify(policyException ? [context.actor.id, run, policyException] : [context.actor.id, run])}`;
       else if (kind === "exception" && context.actor.kind === "service" && context.flowStep?.organizationReviewRun) {
         principal = `flow-exception:${JSON.stringify([context.flowStep.organizationReviewRun, ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
       } else if (policyException) {
@@ -528,6 +543,7 @@ export function createRequests(options: RequestsOptions): Requests {
       // 0056), then the administrators. An exception goes to the administrator the rule names (AGP-033).
       const route: RequestRoute = kind === "exception" ? (ruling.exception?.administrator ? [[{ kind: "person", id: ruling.exception.administrator }]] : [])
         : review ? [[{ kind: "managers", type: "automation.taskowner", id: review.flow }]]
+        : appointed && deciders?.length ? deciders
         : context.actor.kind === "service" ? [[{ kind: "managers", type: "identity.serviceaccount", id: context.actor.id }]]
           : [[{ kind: "person", id: context.actor.id }]];
       const first = act.targets[0];
@@ -712,6 +728,22 @@ export function createRequests(options: RequestsOptions): Requests {
       });
       if (ended) await wake(ended);
       return viewOf(ended ?? (await repository.get(id))!, keys, context);
+    },
+
+    async withdraw(workspace, id, reason) {
+      const request = await repository.get(id);
+      if (!request || request.workspace !== workspace || request.state !== "waiting") return undefined;
+      // Read before it ends: those it waits on now are told it is gone, so that nobody is left asked about it.
+      const deciders = await peopleOf(request).catch(() => [] as string[]);
+      const ended = await repository.atomically(async (store) => {
+        const after = await store.end(id, { state: "cancelled", at: now(), reason: reason.trim().slice(0, 1000) });
+        if (after) await publish(systemContext(workspace), "cancelled", after);
+        return after;
+      });
+      if (!ended) return undefined;
+      await wake(ended);
+      await tell("cancelled", ended, [...deciders, ...(ended.asker.kind === "person" ? [ended.asker.id] : [])]);
+      return ended;
     },
 
     async concerns(context, id) {

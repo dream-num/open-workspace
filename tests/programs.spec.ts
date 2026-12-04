@@ -162,6 +162,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
+    // The agent that hosts a meeting (MA1): appointed, read, changed, held, resumed and stopped by programs as by the page.
+    "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
@@ -190,6 +192,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
+    // Where the person's agent is appointed to a meeting or a space, and revoking it there (AX1).
+    "identity_delegation_list", "identity_delegation_revoke",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
     // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",

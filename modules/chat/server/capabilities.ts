@@ -4,7 +4,7 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -57,7 +57,8 @@ const conversation: JsonSchema = {
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
-      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] } } },
+      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
+        summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
@@ -72,7 +73,8 @@ const conversation: JsonSchema = {
 };
 const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
-  properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" } },
+  properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
+    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." } },
 };
 const waveform: JsonSchema = {
   type: "array", maxItems: 1024, items: { type: "number", minimum: 0, maximum: WAVEFORM_MAX },
@@ -413,12 +415,15 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         // A reply in a thread asks for the thread, not for posting in the whole conversation.
         { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove", unless: "thread" },
         { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
+        // Posting files shared with the conversation gives its members access through Drive (CHAT-041).
+        { act: "share", resource: "drive.file", reaches: ["people"], when: "share" },
       ],
-      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. An optional quote references a message without copying its content. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
+      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. With share, its files are shared with the conversation through Drive, as viewer or editor, so that access follows its membership, and each card says \"can view\" or \"can edit\"; the caller must be able to share each. An optional quote references a message without copying its content. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
         conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: threadRoot("The root of the thread to reply in."), quote: string("A readable message in this timeline to quote. Quoting alone does not create a thread."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
+        share: { type: "string", enum: ["viewer", "editor"], description: "Shares the files with the conversation as it posts them: its members can view or edit them for as long as they are in it." },
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
         expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
         expectedUser: string("Refuse if the signed-in person changed since the message was composed."),
@@ -432,7 +437,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       // Under its appointment to the space, the agent posts a message of its own, labeled as the agent's (CA1; AGH-210).
       const appointment = await deps.agents?.posting(context, String(input.conversation));
       if (appointment) return deps.agents!.post(context, input, appointment);
-      return chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
+      return chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
     })),
     posting(command({
       id: "chat.voice.send", version: 2, idempotent: true,

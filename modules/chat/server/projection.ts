@@ -81,7 +81,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
-      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
+      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
     };

@@ -1,7 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SignInWay } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
-import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, PASSWORD_HISTORY, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -27,16 +27,28 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async removeUser(on, id) { await on.query("DELETE FROM users WHERE id = $1", [id]); },
     async removeSessionsOf(on, userId, except = "") { await on.query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", [userId, except]); },
     async password(on, userId) {
-      const [row] = (await on.query<{ hash: string; changed_at: number }>("SELECT hash, changed_at FROM account_passwords WHERE user_id = $1", [userId])).rows;
-      return row && { hash: row.hash, changedAt: row.changed_at };
+      const [row] = (await on.query<{ hash: string; changed_at: number | string; length: number | null }>("SELECT hash, changed_at, length FROM account_passwords WHERE user_id = $1", [userId])).rows;
+      return row && { hash: row.hash, changedAt: Number(row.changed_at), ...(row.length === null ? {} : { length: Number(row.length) }) };
     },
-    async putPassword(on, userId, hash, now) {
+    async putPassword(on, userId, hash, now, length) {
+      await on.query("INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, $2 FROM account_passwords WHERE user_id = $1 AND changed_at <> $2", [userId, now]);
       await on.query(`
-        INSERT INTO account_passwords (user_id, hash, changed_at) VALUES ($1, $2, $3)
-        ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at
-      `, [userId, hash, now]);
+        INSERT INTO account_passwords (user_id, hash, changed_at, length) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at, length = COALESCE(excluded.length, account_passwords.length)
+      `, [userId, hash, now, length ?? null]);
+      await on.query(`DELETE FROM account_password_history WHERE user_id = $1 AND ctid NOT IN
+        (SELECT ctid FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY})`, [userId]);
     },
-    async removePassword(on, userId) { await on.query("DELETE FROM account_passwords WHERE user_id = $1", [userId]); },
+    async notePasswordLength(on, userId, length) { await on.query("UPDATE account_passwords SET length = $1 WHERE user_id = $2", [length, userId]); },
+    passwordHistory: async (on, userId) => (await on.query<{ hash: string }>(`SELECT hash FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY}`, [userId])).rows.map((row) => row.hash),
+    async removePassword(on, userId, now = Date.now()) {
+      await on.query(`
+        WITH removed AS (DELETE FROM account_passwords WHERE user_id = $1 RETURNING user_id, hash)
+        INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, $2 FROM removed
+      `, [userId, now]);
+      await on.query(`DELETE FROM account_password_history WHERE user_id = $1 AND ctid NOT IN
+        (SELECT ctid FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY})`, [userId]);
+    },
     passkeys: async (on, userId) => (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE user_id = $1 ORDER BY created_at, id", [userId])).rows.map(passkeyOf),
     async passkey(on, id) {
       const [row] = (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE id = $1", [id])).rows;
@@ -146,6 +158,11 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async putAttempt(on, entry) {
       await on.query("INSERT INTO sign_in_attempts (state, method, memo, return_to, created_at) VALUES ($1, $2, $3, $4, $5)",
         [entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt]);
+    },
+    async attempt(on, state) {
+      const [row] = (await on.query<{ state: string; method: string; memo: string; return_to: string; created_at: number }>(
+        "SELECT state, method, memo, return_to, created_at FROM sign_in_attempts WHERE state = $1", [state])).rows;
+      return row && { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at };
     },
     // Read and removed in one statement, so the attempt cannot be handed out a second time.
     async takeAttempt(on, state) {

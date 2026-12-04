@@ -1,6 +1,6 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
-import { signInRequirementKeys } from "@open-workspace/core/accounts";
+import { passwordPolicyKeys, signInRequirementKeys } from "@open-workspace/core/accounts";
 import { sessionSettingKeys } from "@open-workspace/core/session-control";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
@@ -8,7 +8,7 @@ registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () 
 
 /*
  * The identity module's pages in the Admin console, where Google's console has them: Security › Authentication,
- * Security › Session control,
+ * Security › Password management, Security › Session control,
  * Security › API controls › App access control, and Apps › Web and mobile apps for the tools people sign in to with their workspace account (K8);
  * and Connections › Chat platforms, which Google's console has no place for.
  * The capabilities behind them (modules/identity/server/apps.ts, openid.ts) decide what the caller may do.
@@ -19,6 +19,9 @@ export const identityPages: AdminPage[] = [
   // placeholder of the same id.
   { id: "identity.authentication", section: "security", name: "Authentication", messages: "identity", order: 10, Page: lazy(() => import("./Authentication")),
     managedSettings: Object.values(signInRequirementKeys) },
+  // Security › Password management, for Google's password policy and its password report (BP18).
+  { id: "identity.passwords", section: "security", name: "Password management", messages: "identity", order: 15, Page: lazy(() => import("./Passwords")),
+    managedSettings: Object.values(passwordPolicyKeys) },
   { id: "identity.sessions", section: "security", name: "Session control", messages: "identity", order: 25, Page: lazy(() => import("./SessionControl")),
     managedSettings: Object.values(sessionSettingKeys) },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },

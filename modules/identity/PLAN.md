@@ -228,6 +228,22 @@ The [work package](https://github.com/dream-num/open-workspace/issues/501), on B
 - [x] BAT-04 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/chat-targets.test.ts`); the page's spec `tests/chat-targets.spec.ts`, passed on the owner's Mac runner.
 - [ ] A Teams channel, a Google Chat space and a Discord channel through their apps, with BR4 to BR6.
 
+## AX1: Delegation
+
+Needs: AP1, AP2, AP3, WA1. [Design](../../docs/design/agent-host.md), sections 5 and 6; [DESIGN.md](DESIGN.md#agent-delegations-ax1). The [work package](https://github.com/dream-num/open-workspace/issues/1033).
+
+- [x] The store on both databases (migration 335): delegations ended and never removed, one in force per place, role and agent, one hosting or managing agent, bindings of runs and requests.
+- [x] `AGENT_DELEGATIONS` and `HOST_ACTS`: appoint, update, end, in force, bind, the rule; who may appoint whose agent; lists held to the registered acts; the ends by time and by the organization's durations.
+- [x] The pipeline's rule (`platform/server-core/src/capabilities.ts`): free, ask and never in the appointment's run, the refusal of a role's act without a delegation, the guard, the act's most and the organization's policy at each call, the request bound and read again, the audit's grant id.
+- [x] Ended by events: the appointer suspended or removed, the agent paused, the service account disabled, the place's word, the sweep; told at once; kept by the journal of revocations and ended again by a restore.
+- [x] HAT-01 to HAT-03 on the port with a stand-in place, over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/agent-delegations.test.ts`).
+- [x] My agents: the appointment with its acts and its end, revocable there (`identity.delegation.*`), in English and Chinese, with its browser scenario (`tests/my-agents.spec.ts`).
+- [x] The organization's rule on who may have an agent appointed, with its level, in `copilot.policy.explain` (HAT-04; Copilot's `copilot.agentHosts`, `copilot.agentAttends`, `copilot.agentManagesSpaces`).
+
+Proves: HAT-01 to HAT-04 on the port (`apps/api/src/agent-delegations.test.ts`). Meet and speech prove them end to end (MA1, MA3).
+
+Can run beside: MA1, CA1, AX2.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

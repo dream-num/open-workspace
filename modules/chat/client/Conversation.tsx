@@ -14,6 +14,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
+import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, Dialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
@@ -81,6 +82,8 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
     if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
+      // A space whose agent makes summaries offers each reader a private catch-up here (AGH-240).
+      if (conversation.kind === "space" && conversation.agent?.summaries && !conversation.encrypted) shown.push(<CatchUpOffer key="catch-up" conversation={conversation}/>);
     }
     const compact = Boolean(previous?.sender.kind === "person" && message.sender.kind === "person" && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;

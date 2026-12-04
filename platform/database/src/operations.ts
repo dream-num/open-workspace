@@ -6,6 +6,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import Database from "libsql";
 import type { Readable } from "node:stream";
+import { delegationEnds } from "@open-workspace/core/agent-delegation";
 import type { JournalEntry, JournalProblem, RestoreReport, RestoreStep } from "@open-workspace/core/operations";
 import type { Subject } from "@open-workspace/core/access";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
@@ -440,6 +441,15 @@ async function applyEntry(database: WorkspaceDatabase, entry: JournalEntry, now:
     if (!grant) return { ...step, summary, reason: "The backup does not hold this grant." };
     if (grant.revokedAt) return { ...step, summary, reason: "The backup already shows it taken back." };
     await database.apps.atomically(store => store.revokeGrant(String(data.grant), now));
+    return { ...step, summary };
+  }
+  if (event.type === "identity.delegation.ended") {
+    // An agent's appointment that ended after the backup was taken does not stand again (AX1, AGH-004).
+    const summary = `Ended the appointment of the agent ${data.agent} to ${(data.place as { type?: string } | undefined)?.type ?? "its place"} again.`;
+    const delegation = await database.apps.delegations?.get(String(data.delegation));
+    if (!delegation || delegation.workspace !== workspace) return { ...step, summary, reason: "The backup does not hold this appointment." };
+    if (delegation.endedAt !== undefined) return { ...step, summary, reason: "The backup already shows it ended." };
+    await database.apps.delegations!.end(delegation.id, { at: now, reason: delegationEnds.find((reason) => reason === data.reason) ?? "stopped", ...(typeof data.by === "string" && { by: data.by }) });
     return { ...step, summary };
   }
   if (event.type.endsWith(".revoked")) {

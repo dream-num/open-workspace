@@ -293,7 +293,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const face = await faceOf(context.workspace, agent);
       found.set(record.conversation, {
         kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
-        ...(face ? { face } : {}), mode: record.mode,
+        ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
       });
     }
     return found;
@@ -595,7 +595,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
         const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
           workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
+          ...(current?.digest ? { digest: current.digest } : {}), ...(current?.decisionLog ? { decisionLog: current.decisionLog } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
           ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
         };
         await store.putSpaceAgent(next);
@@ -731,19 +732,22 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const own = agent.kind === "personal" ? context.actor.kind === "person" && context.actor.id === agent.person && context.actor.agent?.id === agent.id
       : context.actor.kind === "service" && context.actor.id === agent.id;
     if (!own) throw refuse();
-    return { record, delegation: answer.delegation };
+    return { record, delegation: answer.delegation, ruling: answer.ruling };
   }
 
-  /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */
-  /** `answer` is a public answer of `chat.agent.answer`, whose file cards are checked as the member the agent reads as. */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, answer = false) {
+  /**
+   * Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004).
+   * `cardsAsReader` is set for Chat's own public posts (`chat.agent.answer`, `chat.agent.digest`) whose file cards
+   * were already checked for every member of the space and are resolved as the member the agent reads as.
+   */
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
     const reader = record.agent.person ?? record.appointedBy!;
     return chat.sendAsAgent(context, input as never, {
       id: record.agent.id, name: record.agent.name, reader, ...(face ? { face } : {}), ...(record.agent.kind === "organization" ? { organization: true as const } : {}),
-      ...(answer ? { cardsAsReader: true as const } : {}),
+      ...(cardsAsReader ? { cardsAsReader: true as const } : {}),
     }, async () => {
       const current = await repository.spaceAgent(workspace, record.conversation);
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;
@@ -809,6 +813,26 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return true;
   }
 
+  /**
+   * The context of one of the agent's duties done by Chat itself (CA5: a digest, a thread's conclusion): the
+   * appointment read as in force, the context marked with it and a run bound to it, as a wake's is, so that the
+   * pipeline checks the act against the delegation and the audit keeps its grant id. `undefined` where the space has
+   * no agent in force now.
+   */
+  async function underAppointment(workspace: string, conversation: string, cause: Pick<EventEnvelope, "id" | "correlationid">) {
+    const record = await repository.spaceAgent(workspace, conversation);
+    if (!appointed(record)) return undefined;
+    const why = await lapsed(workspace, conversation, record.appointedBy!);
+    if (why) { await end(workspace, conversation, why, cause.id); return undefined; }
+    const delegation = await inForce(workspace, conversation).catch(() => undefined);
+    if (!delegation || delegation.id !== record.delegation) return undefined;
+    const context = await runContext(workspace, record.agent, record.appointedBy!, cause);
+    if (!context) return undefined;
+    const run = `chat.duty:${randomUUID()}`;
+    await keeper().bind(delegation.id, { run });
+    return { context: withAppointment({ ...context, correlationId: run }, delegation), record };
+  }
+
   /** The context of the agent's run: its person with the agent named on the actor, or the organization's service account. */
   async function runContext(workspace: string, agent: DelegatedAgent, appointedBy: string, cause: Pick<EventEnvelope, "id" | "correlationid">): Promise<ExecutionContext | undefined> {
     const chain = { requestId: randomUUID(), correlationId: cause.correlationid || cause.id, causationId: cause.id };
@@ -847,7 +871,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, standing, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, underAppointment, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

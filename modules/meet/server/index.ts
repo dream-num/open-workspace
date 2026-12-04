@@ -1,9 +1,14 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
+import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { meetAgent } from "./agent.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
@@ -17,7 +22,6 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
-import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
 import { MODELS } from "@open-workspace/server-core/models";
 import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
@@ -38,6 +42,10 @@ const settings: ServerConfigDefinition[] = [
     description: "Whether the organization's guests may ask to join its meetings. Turned off, no meeting lets them in." },
   { ...organization, key: "meet.presentationThrottleMs", type: "integer", default: PRESENTATION_DEFAULTS.throttleMs, minimum: 50, maximum: 5000, label: "Presentation view throttle (ms)",
     description: "Minimum interval in milliseconds between presenter view operations of the same type sent to followers (default 200 ms, matching Univer's SAME_OPERATION_SHARE_INTERVAL)." },
+  { ...organization, key: "meet.agentHosting", type: "boolean", default: true, narrows: true, label: "Agents host meetings",
+    description: "Whether a meeting's host may appoint their own Workspace Agent to host it. Turned off, nobody appoints one, and appointing is shown disabled with this reason." },
+  { ...organization, key: "meet.agentHostingMinutes", type: "integer", default: CALL_AGENT_DEFAULTS.hostingMinutes, minimum: 1, maximum: CALL_AGENT_DEFAULTS.hostingMinutes, label: "Longest hosting appointment",
+    description: "How long an agent's appointment to host a call lasts at the most, in minutes. It ends with its call; 1440, a day, is Google Meet's longest meeting." },
 ];
 
 const events: EventDefinition[] = [
@@ -48,6 +56,8 @@ const events: EventDefinition[] = [
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
   ...presentationEvents,
+  // The hosting agent's appointment, hold and end (MA1). Hearing's own event is declared with hearing (MA2).
+  ...callAgentEvents.filter((event) => event.type.startsWith("meet.agent.")),
 ];
 
 export const meet: ServerModule = {
@@ -55,9 +65,9 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, CALL_AGENTS, MODELS, DOCUMENTS,
-      { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
-      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" },
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
   },
@@ -98,23 +108,73 @@ export const meet: ServerModule = {
     services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
+    // The agent that hosts a meeting (MA1). The delegations and host-acts registry may start after Meet: they are bound
+    // when first found, registering the hosting role's acts, how a call's appointment ends by its place, and that Meet
+    // wants to hear of every end.
+    let bound: AgentDelegations | undefined, offeredTo: HostActs | undefined, unheard: (() => void) | undefined;
+    const callOf = (input: Readonly<Record<string, unknown>>) => typeof input.call === "string" && input.call ? { type: "rtc.call" as const, id: input.call } : undefined;
+    const whenHost: Record<string, string> = {
+      "meet.agent.say": "Speak into the call while hosting it.",
+      "rtc.participant.restrict": "Mute or restrict a participant's microphone or camera during the call.",
+      "rtc.hand.lower": "Lower a participant's raised hand after calling on them.",
+      "meet.message.post": "Post an in-call message to the meeting's chat.",
+      "rtc.participant.admit": "Admit someone from the waiting room according to the host's admission rule.",
+      "rtc.participant.remove": "Remove a disruptive participant from the call.",
+      "rtc.call.end": "End the call for everyone when the meeting concludes.",
+      "recording.recording.start": "Start recording the call when asked.",
+      "recording.recording.stop": "Stop a recording of the call.",
+      "meet.meeting.update": "Never: only a person changes a meeting's settings.",
+      "meet.agent.appoint": "Never: an agent never appoints an agent.",
+      "meet.agent.update": "Never: only the appointer changes an appointment.",
+      "meet.agent.resume": "Never: only the appointer lifts a hold.",
+      "meet.listening.set": "Never: only the host turns hearing on or off.",
+    };
+    const delegations = () => {
+      const acts = services.find(HOST_ACTS);
+      if (acts && acts !== offeredTo) {
+        offeredTo = acts;
+        for (const act of CALL_ROLE_ACTS.host) {
+          try { acts.register({ ...act, role: "host", placeOf: callOf, when: whenHost[act.capability] ?? "Never: only a person does this." }); }
+          catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
+        }
+        presentation.registerHostActs(acts);
+      }
+      const found = services.find(AGENT_DELEGATIONS);
+      if (found && found !== bound) {
+        bound = found;
+        found.register(agent.rules);
+        unheard?.();
+        unheard = found.onEnd((delegation) => void agent.finished(delegation).catch((error) => context.app.log.error(error, "Making an agent leave whose appointment ended failed")));
+      }
+      return found;
+    };
     const presentation = createPresentationService({
       calls,
       documents: () => services.find(DOCUMENTS),
       collab: () => services.find(PRESENTATION_COLLAB),
       events: services.find(EVENTS),
       audiences: () => services.find(AUDIENCES),
-      delegations: () => services.find(AGENT_DELEGATIONS),
+      delegations,
       available,
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
     });
     services.provide(CALL_PRESENTATIONS, presentation.port);
-    const hostActs = services.find(HOST_ACTS);
-    if (hostActs) presentation.registerHostActs(hostActs);
+    const agent = meetAgent({
+      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
+      feed: () => services.find(INSIDE_AGENT_FEED), log: (error, message) => context.app.log.error(error, message),
+      async policy(workspace) {
+        return {
+          hosting: await configuration.value<boolean>("meet.agentHosting", placesOf(workspace)) ?? true,
+          minutes: await configuration.value<number>("meet.agentHostingMinutes", placesOf(workspace)) ?? CALL_AGENT_DEFAULTS.hostingMinutes,
+        };
+      },
+    });
+    delegations();
+    const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
     // Captions a person reads for themselves (MA2), where calls can be heard.
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...presentation.capabilities],
-      async close() { presentation.close(); },
+      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...presentation.capabilities],
+      async close() { unlisten?.(); unheard?.(); presentation.close(); },
     };
   },
 };

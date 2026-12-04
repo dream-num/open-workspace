@@ -22,7 +22,8 @@ import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } fr
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
-import type { CallLiveMessage } from "@open-workspace/core/call-agent";
+import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, LobbyAgent, useHostingAgent } from "./AgentTile";
+import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
 
@@ -85,6 +86,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [notesRequested, setNotesRequested] = useState<string>();
   // Whether the call is recorded, for everyone in it, where the recording module is installed (R5; RTC-037).
   const recording = useCallRecording(joined?.admission.outcome === "admit" ? call : undefined);
+  // The agent that hosts the call, where one does (MA1): read again with every change of the call.
+  const [revision, setRevision] = useState(0);
+  const hosting = useHostingAgent(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
   const refresh = useCallback(async () => {
     if (!call || ended) return;
     try {
@@ -96,6 +100,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       else if (own?.admission === "denied") setEnded("meet.ended.denied");
       else if (joined?.admission.outcome === "wait" && own?.admission === "admitted") await enter();
       setSnapshot(next);
+      setRevision(next.call.revision);
     } catch (error) {
       if (!valid.current) return;
       if (error instanceof CapabilityRefusal && ["unauthenticated", "forbidden", "not_found"].includes(error.code)) {
@@ -233,7 +238,10 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     ...(own.tracks.screen ? [{ key: "own", name: self?.user.name ?? "", track: own.tracks.screen }] : []),
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
+  const agentState = (participant: string): AgentState | undefined => hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined;
   const tiles = people.map((person) => {
+    // An agent publishes no video: its face is drawn here from its definition (AGH-101).
+    if (person.kind === "agent") return <AgentTile key={person.id} person={person} state={agentState(person.id)} phone={phone}/>;
     const mine = person.id === snapshot.you.participant;
     // A device that lost its connection keeps its place for a while, and is shown as reconnecting, not as gone (RTC-034).
     const away = person.endpoints.length > 0 && person.endpoints.every((endpoint) => endpoint.state === "reconnecting");
@@ -251,6 +259,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   });
   return <div className="mc">
     <RecordingPill status={recording.status}/>
+    <AgentPill agent={hosting.agent}/>
     {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
     {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}
     {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
@@ -281,10 +290,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
-      {panel === "people" && <People snapshot={snapshot} host={host} may={may}/>}
+      {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState}/>}
       {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
+      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} me={account?.principal?.user.id} refresh={hosting.refresh}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
@@ -577,6 +587,7 @@ function GreenRoom({ meeting, phone, onJoin, noise }: {
       <h1>{t("meet.green.ready")}</h1>
       {meeting?.title && <p className="mg-title">{meeting.title}</p>}
       <p className="mg-here">{here}</p>
+      {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host}/>}
       <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
       <p className="mg-other">{t("meet.green.otherWays")}</p>
       <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
@@ -597,7 +608,7 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
 }
 
 
-function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean; may(action: CallAction): boolean }) {
+function People({ snapshot, host, may, agentState }: { snapshot: CallSnapshot; host: boolean; may(action: CallAction): boolean; agentState(participant: string): AgentState | undefined }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
   const act = async (work: () => Promise<unknown>) => { setProblem(undefined); try { await work(); } catch (error) { setProblem(errorText(error)); } };
@@ -638,7 +649,7 @@ function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean
     </section>}
     <section>
       <h3>{t("meet.people.inCall")}</h3>
-      <ul>{inCall.map((entry) => <li key={entry.id} className="mp-person">
+      <ul>{inCall.map((entry) => entry.kind === "agent" ? <AgentPerson key={entry.id} person={entry} state={agentState(entry.id)}/> : <li key={entry.id} className="mp-person">
         <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/>
         <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small>
           {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}

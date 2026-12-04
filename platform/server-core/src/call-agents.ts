@@ -43,6 +43,8 @@ export interface CallAgents {
    * waits for no worker. Leaving twice leaves once.
    */
   leave(workspace: string, call: string, delegation: string): Promise<void>;
+  /** Whether an agent can join a call of this organization now, and why not, in words for whoever would appoint one (AGH-105). */
+  ready(workspace: string): Promise<{ ready: true } | { ready: false; reason: string }>;
   /**
    * The agent's place in a call by its delegation, or nothing once it left: its participant, what it does now and
    * whether a host took over. What `meet.agent.get` answers beside the appointment, and what tells Meet that a hold or

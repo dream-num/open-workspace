@@ -159,7 +159,12 @@ test("every capability and event is named by the rules, its schemas compile, and
 });
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
-  const { captions, captionList, listen, say } = callAgentCapabilities;
+  const { appoint, get, update, hold, resume, stop, captions, captionList, listen, say } = callAgentCapabilities;
+  assert.deepEqual([...get.channels], ["http", "mcp", "cli", "automation"]);
+  for (const definition of [appoint, update, hold, resume, stop]) {
+    assert.deepEqual([...definition.channels], ["http", "mcp", "automation"], `${definition.id}: the command line signs in as an app, which is refused`);
+    assert.ok(definition.leftOut.cli.length >= 30, definition.id);
+  }
   assert.deepEqual([...say.channels], ["http", "cli"]);
   assert.ok(say.leftOut.mcp.length >= 30 && say.leftOut.automation.length >= 30);
   assert.ok(say.acts.some((act) => act.act === "speak") && say.acts.every((act) => act.act !== "participate"), "an app granted to take part in calls does not make the agent speak");

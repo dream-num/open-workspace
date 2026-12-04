@@ -470,5 +470,5 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);
     },
-  }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust", "lastSignInOf"] });
+  }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

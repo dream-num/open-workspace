@@ -549,7 +549,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
-    ...(apps ? { delegation: (grant: string, user: User, trust?: string) => apps.delegation(grant, user, trust) } : {}),
+    ...(apps ? { delegation: (grant: string, user: User, trust?: string, since?: number) => apps.delegation(grant, user, trust, since) } : {}),
   };
 
   const signIn = {

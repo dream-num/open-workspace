@@ -1,16 +1,36 @@
 import { once } from "node:events";
+import { catalog, fetchCatalogModels } from "./catalog.ts";
 import { localModels } from "./runtime.ts";
 import { serveModels } from "./server.ts";
 
-const directory = process.env.WORKSPACE_LLM_DIRECTORY?.trim();
-const key = process.env.WORKSPACE_LLM_SECRET ?? "";
-if (!directory) throw new Error("Set the private model directory.");
-if (process.argv.includes("--check-models")) {
-  const models = await localModels(directory);
-  await models.close();
+const args = process.argv.slice(2);
+if (args.includes("--catalog")) {
+  console.log(JSON.stringify({ object: "list", data: catalog }, null, 2));
+} else if (args.includes("--fetch")) {
+  const dirFlag = args.indexOf("--directory");
+  const directory = (dirFlag >= 0 ? args[dirFlag + 1] : undefined)?.trim() || process.env.WORKSPACE_LLM_DIRECTORY?.trim();
+  if (!directory) throw new Error("Set the private model directory with --directory or WORKSPACE_LLM_DIRECTORY.");
+  const ids: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--fetch") continue;
+    if (arg === "--directory") { index++; continue; }
+    if (arg.startsWith("--")) throw new Error("Unknown option: " + arg);
+    ids.push(arg);
+  }
+  const provenance = await fetchCatalogModels(directory, ids.length ? { ids } : {});
+  console.log(JSON.stringify(provenance, null, 2));
 } else {
-  if (Buffer.byteLength(key) < 32) throw new Error("Set a service secret of at least 32 bytes.");
-  await start(directory, key);
+  const directory = process.env.WORKSPACE_LLM_DIRECTORY?.trim();
+  const key = process.env.WORKSPACE_LLM_SECRET ?? "";
+  if (!directory) throw new Error("Set the private model directory.");
+  if (args.includes("--check-models")) {
+    const models = await localModels(directory);
+    await models.close();
+  } else {
+    if (Buffer.byteLength(key) < 32) throw new Error("Set a service secret of at least 32 bytes.");
+    await start(directory, key);
+  }
 }
 
 async function start(directory: string, key: string) {

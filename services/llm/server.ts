@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
+import { catalog, catalogEntry } from "./catalog.ts";
 import { InvalidInput, record } from "./chat.ts";
 import type { LocalModels } from "./runtime.ts";
 
@@ -26,7 +27,32 @@ export function serveModels(key: string, models: LocalModels, timeoutMs = 120_00
     const error = (status: number, message: string) => json(status, { error: { message } });
     const path = request.url;
     if (!timingSafeEqual(expected, digest(request.headers.authorization ?? ""))) return error(401, "An API key is required.");
-    if (request.method === "GET" && path === "/v1/models") return json(200, { object: "list", data: models.ids.map(id => ({ id, object: "model", owned_by: "workspace" })) });
+    if (request.method === "GET" && path === "/v1/models") {
+      return json(200, {
+        object: "list",
+        data: models.ids.map(id => {
+          const entry = catalogEntry(id);
+          return {
+            id, object: "model", owned_by: "workspace",
+            ...(entry ? {
+              context_length: entry.contextLength,
+              catalog: { kind: entry.kind, publisher: entry.publisher, version: entry.version, license: entry.license, source: entry.source, sha256: entry.sha256 },
+            } : {}),
+          };
+        }),
+      });
+    }
+    if (request.method === "GET" && path === "/v1/catalog") {
+      const active = new Set(models.ids);
+      return json(200, {
+        object: "list",
+        data: catalog.map(entry => ({
+          id: entry.id, kind: entry.kind, publisher: entry.publisher, version: entry.version,
+          license: entry.license, source: entry.source, file: entry.file, bytes: entry.bytes,
+          sha256: entry.sha256, context_length: entry.contextLength, installed: active.has(entry.id),
+        })),
+      });
+    }
     if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(path ?? "")) return error(404, "Unknown model operation.");
     if (busy) { response.setHeader("retry-after", "1"); return error(429, "The private model is busy."); }
     busy = true;

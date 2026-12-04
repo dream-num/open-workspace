@@ -217,7 +217,7 @@ The figures include reading who is present for every check. A call's answer chec
 **Calling the port.** For CA2, CA5, MA3 and MA6, and whatever else speaks or posts where others hear or read it:
 
 - Authorize the person who asks on the place first, by the place's own rules: the port answers who may read a source, not who may ask in the place.
-- Call `of`, then `readable` with the candidates, cut to 40; and `of` again, with `readable` for the sources the answer rests on, immediately before speaking or posting. Where the place has no audience, or a source is not readable, say that it cannot be answered here.
+- Call `of`, then `readable` with the candidates, cut to 40; and `of` again, with `readable` for the sources the answer rests on, immediately before speaking or posting (`readableNow` does both). Where the place has no audience, or a source is not readable, say that it cannot be answered here.
 - Never keep, copy or queue an audience, and never send one to another process: send the place and the sources, and read the audience there.
 - Never show a person the principals, their number, the revision, a verdict's reason or how long a check took: each would tell the room something about one of its people.
 - A product that is kept, minutes, a digest, a document, is checked against the place it is kept for and read in: minutes posted to a conversation against the conversation's members, not the call's participants.

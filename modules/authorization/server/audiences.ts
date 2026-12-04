@@ -56,7 +56,11 @@ export interface AudiencesOptions {
   /** The roles of these people who are active members of the organization now. Absent where there are no accounts: the place's own roles stand. */
   roles?(workspace: string, users: string[]): Promise<Map<string, WorkspaceRole>>;
   limits?(workspace: string): Promise<AudienceLimits>;
-  /** The deployment's key the revision is made with. Absent, a key of this process's own: revisions then hold in one process only. */
+  /**
+   * The key the revision is made with, derived from the deployment's secret and read once. Machines that do not share
+   * the secret make different revisions for the same people, so an answer checked on one is refused on another: they
+   * fail closed. Absent, a key of this process's own: revisions then hold in one process only.
+   */
   key?(): Buffer;
   /** Where the changes that make kept verdicts wrong are heard, in this process. */
   listen?(listener: (event: EventEnvelope) => void): () => void;
@@ -101,7 +105,8 @@ export function createAudiences(options: AudiencesOptions): Audiences & { close(
     return { ...set, seconds: Math.max(0, Math.min(AUDIENCE_REUSE_SECONDS, set.seconds)), principals: Math.min(AUDIENCE_DEFAULTS.principals, set.principals) };
   };
   const ownKey = randomBytes(32);
-  const key = options.key ?? (() => ownKey);
+  let known: Buffer | undefined;
+  const key = () => known ??= options.key ? options.key() : ownKey;
   const sources = new Map<AudiencePlaceType, AudienceSource>();
   const readers = new Map<string, AudienceReader>();
   const read = new WeakMap<Audience, Read>();

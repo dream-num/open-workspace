@@ -405,3 +405,19 @@ test("what is kept is forgotten on every change that moves who reads what, and w
   world.resumed();
   assert.equal(await check(), true, "after the bus resumed");
 });
+
+test("the revision is the same on machines that share the key, differs on those that do not, and the key is read once", async () => {
+  let reads = 0;
+  const machine = (key: Buffer) => {
+    const audiences = createAudiences({ authorization: { resolves: () => false, placementsOf: async () => undefined, readableAmong: async () => undefined }, key: () => { reads++; return key; } });
+    audiences.register({ place: "rtc.call", present: async (workspace, place) => ({ workspace, place: { type: "rtc.call", id: place }, revision: "1", principals: [{ id: "ada", role: "owner" }, { id: "gus", role: "guest" }] }) });
+    return audiences;
+  };
+  const shared = Buffer.alloc(32, 7);
+  const [one, two, other] = [machine(shared), machine(shared), machine(Buffer.alloc(32, 9))];
+  const revision = (await one.of(call()))!.revision;
+  assert.equal((await two.of(call()))!.revision, revision);
+  assert.notEqual((await other.of(call()))!.revision, revision);
+  await one.of(call());
+  assert.equal(reads, 3, "once for each machine");
+});

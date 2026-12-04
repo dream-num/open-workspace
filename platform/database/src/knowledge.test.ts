@@ -432,18 +432,18 @@ test("postgres: the last group's lower bound can settle a full lexical page with
   assert.equal(queries.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length, 1);
 });
 
-test("postgres: locale-independent lexical indexing matches Chinese terms, special tokens and backfills pre-420 rows", async t => {
+test("postgres: locale-independent lexical indexing matches Chinese terms, special tokens and backfills pre-440 rows", async t => {
   const pg = await startTestPostgres();
   const url = await pg.database();
-  // Simulate an existing database upgraded from before migration 420, then apply migration 420.
-  const before420 = workspaceMigrations.filter(step => step.id < 420);
-  const legacyDb = await openPostgres(url, before420);
+  // Simulate an existing database upgraded from before migration 440, then apply migration 440.
+  const before440 = workspaceMigrations.filter(step => step.id < 440);
+  const legacyDb = await openPostgres(url, before440);
   t.after(async () => { await legacyDb.close().catch(() => {}); await pg.stop(); });
   const legacyRepo = postgresKnowledge(legacyDb);
   const msg: ResourceRef = { workspace: "default", type: "chat.message", id: "cjk-1" };
   const special: ResourceRef = { workspace: "default", type: "chat.message", id: "special-1" };
   await publish(legacyRepo, { ...index(msg, "p-cjk", "renewalterms for the contract 契約 更新", [1, 0, 0], []), module: "chat" });
-  // Simulate a database locale where to_tsvector('simple', ...) dropped CJK terms before migration 420.
+  // Simulate a database locale where to_tsvector('simple', ...) dropped CJK terms before migration 440.
   await legacyDb.pool.query("UPDATE knowledge_lexical_groups SET terms = to_tsvector('simple', 'renewalterms for the contract') WHERE workspace_id = 'default'");
   await legacyDb.close();
 
@@ -451,7 +451,7 @@ test("postgres: locale-independent lexical indexing matches Chinese terms, speci
   t.after(() => db.close());
   const repository = postgresKnowledge(db);
 
-  // Migration 420 backfilled the existing lexical group and source terms without relying on to_tsvector('simple', ...).
+  // Migration 440 backfilled the existing lexical group and source terms without relying on to_tsvector('simple', ...).
   assert.deepEqual((await repository.search({ workspace: "default", words: ["更新"], limit: 10 })).map(hit => hit.passage.id), ["p-cjk"]);
   // Orthogonal query vector (cosine similarity 0) proves hybrid rankedPassages matched via knowledge_words_vector.
   assert.deepEqual((await repository.search({ workspace: "default", words: ["契約"], vector: vector([0, 0, 1]), limit: 10 })).map(hit => hit.passage.id), ["p-cjk"]);

@@ -107,7 +107,7 @@ const localeIndependentPostgres = `
   CREATE INDEX knowledge_words_search ON knowledge_passages USING gin(knowledge_words_vector(words));`;
 
 export const knowledgeLexicalTokensMigration: Migration = {
-  id: 420, name: "locale-independent lexical vectors for pre-tokenized knowledge words",
+  id: 440, name: "locale-independent lexical vectors for pre-tokenized knowledge words",
   sqlite: "SELECT 1;",
   postgres: localeIndependentPostgres,
 };

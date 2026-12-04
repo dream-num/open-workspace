@@ -105,3 +105,9 @@ Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a cal
 
 1. `meet.agent.say` (`server/speech.ts`) with model use and AI feature `meet.agentSpeech`, AX2 audience re-checking on named sources, and streaming synthesis into RTC (`CALL_AGENTS.say`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
 2. Member-name refusal on `meet.agent.update` voice selection (`server/agent.ts`), integrated with MA2's `meet.listening.set` and `hear: true`. Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
+
+## MA6: Answering questions in a meeting with sources
+
+1. Contracts & schema (`platform/core/src/call-agent.ts`, `platform/server-core/src/call-agents.ts`, migration 375 in `platform/database/src/schema/meet.ts`, SQLite + PostgreSQL repositories and `move.test.ts`). Done.
+2. Grounded meeting Q&A capabilities (`server/answers.ts`: `meet.agent.ask`, `meet.sources.list`, `meet.openquestion.add`, `CALL_OPEN_QUESTIONS` for `modules/minutes`, auto-reply on addressed `meet.message.post`, `answer` persistence on `meet.agent.say`, live `sources.updated` signaling). Done; proven on SQLite and PostgreSQL over HTTP and MCP in [`meet-agent-answers.test.ts`](../../apps/api/src/meet-agent-answers.test.ts) (HAT-47 to HAT-50, HAT-05, HAT-06).
+3. Meet **Sources** side panel (`client/SourcesPanel.tsx`, `Room.tsx`, `meet.css`, EN + zh-CN messages) on desktop 1440×900 and phone 390×844. Done; proven in Chrome by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) and recorded in [`docs/ui/meet.md`](../../docs/ui/meet.md#sources-panel-ma6).

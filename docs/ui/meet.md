@@ -214,3 +214,16 @@ The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a 
 ## A participant's private search
 
 The participant opens **Search privately with** their secretary from the call controls, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)
+
+## Sources panel (MA6)
+
+2026-12-04. Google Meet's [Ask Gemini](#gemini-in-the-call) panel (measured above at 360px wide with an "Only you" notice) answers only the asker privately and shows no shared citations for the room. Open Workspace's **Sources** side panel (`modules/meet/client/SourcesPanel.tsx`, requirements [AGH-150 to AGH-154](../requirements-agent-host.md)) sits beside People and In-call messages in the call's 360px panel slot, showing everyone in the call the hosting agent's grounded public answers, clickable citations (each checked against the reader's own current access), open questions noted for minutes, and — in a separate **Only you** section — the signed-in reader's own private answers (never spoken aloud, never shown to other participants, and never included in minutes). In-call chat replies posted by the hosting agent carry the same "AI" mark as its tile.
+
+| Viewport | Part | Measured (Chrome) | Notes |
+| --- | --- | --- | --- |
+| Desktop 1440×900 | Sources side panel (`.mc-panel`) | 360×772 CSS px | Same 360px width as In-call messages and People (Google Meet reference: 358px), using `--ow-color-surface`, `--ow-color-surface-container-low`, `--ow-color-outline-variant`, `--ow-color-primary`, and `--ow-color-on-surface-variant` tokens |
+| Desktop 1440×900 | Ask form (`sources-ask-form`) | 312×162 CSS px | 24px horizontal padding, Public / Private (only you) mode toggle, link to personal agent in private mode |
+| Desktop 1440×900 | Cited answer card (`source-answer`) | 312×216 CSS px | Agent name + "AI" mark, channel + timestamp, question, grounded answer, clickable citation cards (`#/file/<id>`) or "Note for minutes" action when no source matched |
+| Phone 390×844 | Sources full-screen sheet (`.mc-panel`) | 390×844 CSS px | Full-screen sheet over the call with zero horizontal overflow; ask form 342×106 CSS px, cited answer card 342×188 CSS px; `.mc-bar` wraps panel buttons cleanly inside the viewport |
+
+Verified in production Chrome on both viewports by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) (HAT-47 to HAT-50), which attaches desktop and phone captures. No new Google Meet measurement was taken because Google Meet has no room-wide shared Sources panel.

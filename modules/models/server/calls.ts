@@ -917,6 +917,13 @@ export function createCalls(options: CallsOptions): Calls {
       if (use.declaration.kind !== "translation") throw new WorkspaceError("invalid_input", `${input.use} is not a translation use.`);
       return translateBatches(input, batch => call("translate", batch.use, context, batch) as Promise<string[]>);
     },
+    async hearing(id, context) {
+      requireTranscription(id);
+      const { list } = await admitted(id, context, [], { priority: "interactive", check: true });
+      if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${id} can be asked now.`);
+      const [first] = list;
+      return { streams: await engineOf(first).then((engine) => engine.streams(first.model), () => false), concurrency: Math.max(1, first.connection.limits.concurrency) };
+    },
     async available(id, context, execution) {
       try {
         const { notices } = await admitted(id, context, [], { asking: true, durable: execution === "durable-task" });

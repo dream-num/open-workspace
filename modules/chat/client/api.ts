@@ -1,4 +1,5 @@
-import type { SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
+import type { FaqEntry } from "@open-workspace/chat-contracts";
+import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
@@ -28,7 +29,7 @@ const capability = (id: string) => id;
 
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
 export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
-export interface SpaceAgentSettings { duties?: SpaceAgentDuty[]; sources?: { type: string; id: string }[]; tone?: string }
+export interface SpaceAgentSettings { duties?: SpaceAgentDuty[]; sources?: { type: string; id: string }[]; tone?: string; contacts?: SpaceAgentContact[] }
 
 export const chatApi = {
   /** The space's agent (CA1): which, whose, its mode, duties and sources, as this reader may see them. */
@@ -37,6 +38,13 @@ export const chatApi = {
   updateAgent: (conversation: string, revision: number, input: SpaceAgentSettings) => callCapability<{ agent: SpaceAgentView }>("chat.agent.update", { conversation, revision, ...input }),
   agentMode: (conversation: string, mode: SpaceAgentMode) => callCapability<{ agent: SpaceAgentView }>("chat.agent.mode.set", { conversation, mode }),
   stopAgent: (conversation: string) => callCapability("chat.agent.stop", { conversation }),
+  /** A thread taken as done (AGH-242), the space's frequent questions (AGH-214) and what a member says of an answer (AGH-215). */
+  resolveThread: (conversation: string, thread: string) => callCapability<{ resolved: { at: number; by: string } }>("chat.thread.resolve", { conversation, thread }),
+  faqs: (conversation: string) => callCapability<{ entries: FaqEntry[] }>("chat.faq.list", { conversation }),
+  changeFaq: (conversation: string, faq: string, version: number, action: "accept" | "edit" | "remove", change: { question?: string; answer?: string } = {}) =>
+    callCapability<{ entry?: FaqEntry }>("chat.faq.update", { conversation, faq, version, action, ...change }),
+  answerFeedback: (conversation: string, message: string, verdict: "helpful" | "wrong" | "corrected") =>
+    callCapability<{ message: string; disputed?: true; mine?: string }>("chat.agent.feedback", { conversation, message, verdict }),
   sharedSources: (conversation: string, address: string, question: string) =>
     callCapability<KnowledgeSearchPage>("chat.agent.sources", { conversation, address, question, limit: 8 }),
   askInSpace: (conversation: string, address: string, question: string, evidence?: KnowledgeAnswerInput["evidence"]) =>

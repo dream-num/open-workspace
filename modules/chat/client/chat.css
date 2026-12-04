@@ -479,3 +479,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @media (max-width: 600px) {
   .ch-space-agent-mode { display: none; }
 }
+
+/* Public answers (CA2): feedback under an agent's answer, a thread resolved, who answers what and frequent questions. */
+.ch-answer-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.ch-answer-feedback .text-button[aria-pressed="true"] { background: var(--ow-color-surface-container); }
+.ch-chip.ch-disputed { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.ch-chip.ch-resolved { margin-inline-start: auto; }
+.ch-agent-contact { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; }
+.ch-agent-contact input, .ch-agent-contact select { flex: 1; min-width: 0; height: var(--ow-control-height-36); }
+.ch-agent-contacts h3, .ch-agent-faq h3 { margin-block: 12px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-agent-faq ul { margin: 0; padding: 0; list-style: none; }
+.ch-agent-faq li { display: flex; align-items: flex-start; gap: 8px; padding-block: 6px; }
+.ch-agent-faq li > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ch-agent-faq small { color: var(--ow-color-on-surface-variant); }

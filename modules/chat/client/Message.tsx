@@ -178,6 +178,24 @@ export function VoiceMessage({ message }: { message: ChatMessage }) {
   </div>;
 }
 
+/** What a member says of an answer of the space's agent: helpful or wrong; a wrong one shows disputed until a manager corrects it (AGH-215). */
+function AnswerFeedback({ message, conversation }: { message: ChatMessage; conversation: ConversationView }) {
+  const t = useT();
+  const [state, setState] = useState(message.agentAnswer!);
+  const [error, setError] = useState("");
+  useEffect(() => setState(message.agentAnswer!), [message.agentAnswer]);
+  const manager = conversation.kind === "space" && conversation.role === "manager";
+  const say = (verdict: "helpful" | "wrong" | "corrected") => void chatApi.answerFeedback(conversation.id, message.id, verdict)
+    .then((next) => setState({ ...(next.disputed ? { disputed: true as const } : {}), ...(next.mine ? { mine: next.mine as "helpful" } : {}) }), (failure) => setError(errorText(failure)));
+  return <div className="ch-answer-feedback" role="group" aria-label={t("chat.answer.feedback")}>
+    {state.disputed && <span className="ch-chip ch-disputed" role="status">{t("chat.answer.disputed")}</span>}
+    <button type="button" className="text-button" aria-pressed={state.mine === "helpful"} onClick={() => say("helpful")}>{t("chat.answer.helpful")}</button>
+    <button type="button" className="text-button" aria-pressed={state.mine === "wrong"} onClick={() => say("wrong")}>{t("chat.answer.wrong")}</button>
+    {manager && state.disputed && <button type="button" className="text-button" onClick={() => say("corrected")}>{t("chat.answer.corrected")}</button>}
+    {error && <span className="ch-error" role="alert">{error}</span>}
+  </div>;
+}
+
 export function noticeText(notice: Notice, names: (ids: string[]) => string, t: ReturnType<typeof useT>, known: (id: string) => string | undefined = () => undefined) {
   switch (notice.kind) {
     case "agent": {
@@ -322,7 +340,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>}
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {!app && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {/* The space agent's answer cites its files as cards, each opened under its reader's own access (AGH-210, CHAT-040). */}
+        {(!app || message.agentAnswer) && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}

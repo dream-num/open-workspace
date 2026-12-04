@@ -1,9 +1,9 @@
-import { spaceAgentDutiesBuilt, type ConversationAgent, type ConversationView } from "@open-workspace/chat-contracts";
+import { spaceAgentDutiesBuilt, type ConversationAgent, type ConversationView, type FaqEntry } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
-import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
+import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
@@ -76,6 +76,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [sources, setSources] = useState<Source[]>([]);
   const [picking, setPicking] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [contacts, setContacts] = useState<SpaceAgentContact[]>([]);
+  const [faqs, setFaqs] = useState<FaqEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const may = conversation.may.appointAgent;
   const load = () => void chatApi.spaceAgent(conversation.id).then((found) => {
@@ -84,6 +86,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     setDuties(agent?.duties ?? []);
     setTone(agent?.tone ?? "");
     setSources(agent?.sources ?? []);
+    setContacts(agent?.contacts ?? []);
+    if (agent) void chatApi.faqs(conversation.id).then((found) => setFaqs(found.entries), () => setFaqs([]));
     setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
   }, (failure) => setError(errorText(failure)));
   useEffect(load, [conversation.id, conversation.agent?.mode, conversation.agent?.id]);
@@ -96,7 +100,34 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   }
   const agent: SpaceAgentView | undefined = read?.agent;
   const manages = may.allowed;
-  const settings = { duties, tone, sources: sources.map(({ type, id }) => ({ type, id })) };
+  const settings = { duties, tone, sources: sources.map(({ type, id }) => ({ type, id })), contacts: contacts.filter((entry) => entry.topic.trim() && entry.person) };
+  const members = conversation.people.filter((person) => !person.external);
+  const contactList = <section className="ch-agent-contacts" aria-label={t("chat.spaceAgent.contacts")}>
+    <h3>{t("chat.spaceAgent.contacts")}</h3>
+    <p className="ch-note">{t("chat.spaceAgent.contactsMeans")}</p>
+    {contacts.map((entry, index) => <div key={index} className="ch-agent-contact">
+      <input aria-label={t("chat.spaceAgent.topic")} placeholder={t("chat.spaceAgent.topic")} value={entry.topic} maxLength={100} disabled={!manages || busy}
+        onChange={(event) => setContacts(contacts.map((each, at) => at === index ? { ...each, topic: event.target.value } : each))}/>
+      <select aria-label={t("chat.spaceAgent.person")} value={entry.person} disabled={!manages || busy}
+        onChange={(event) => setContacts(contacts.map((each, at) => at === index ? { ...each, person: event.target.value } : each))}>
+        <option value="">{t("chat.spaceAgent.person")}</option>
+        {members.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+      </select>
+      {manages && <button type="button" className="ch-icon-button" disabled={busy} aria-label={t("chat.spaceAgent.removeContact", { topic: entry.topic })}
+        onClick={() => setContacts(contacts.filter((_each, at) => at !== index))}><X size={16}/></button>}
+    </div>)}
+    {manages && <button type="button" className="text-button" disabled={busy} onClick={() => setContacts([...contacts, { topic: "", person: "" }])}>{t("chat.spaceAgent.addContact")}</button>}
+  </section>;
+  const faqList = <section className="ch-agent-faq" aria-label={t("chat.faq.title")}>
+    <h3>{t("chat.faq.title")}</h3>
+    {faqs.length ? <ul>{faqs.map((entry) => <li key={entry.id} data-state={entry.state}>
+      <span><strong>{entry.question}</strong><small>{entry.answer}</small>{entry.state === "proposed" && <small className="ch-chip">{t("chat.faq.proposed")}</small>}</span>
+      {manages && entry.state === "proposed" && <button type="button" className="text-button" disabled={busy}
+        onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "accept"))}>{t("chat.faq.accept")}</button>}
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "remove"))}>{t("chat.faq.remove")}</button>}
+    </li>)}</ul> : <p className="ch-note">{t("chat.faq.none")}</p>}
+  </section>;
   const offers = read?.offers;
   const appointable = [...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
     ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
@@ -141,6 +172,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {dutyList}
       {(manages || agent.tone) && toneField}
       {sourceList}
+      {(manages || contacts.length > 0) && contactList}
+      {faqList}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
         ? t("chat.spaceAgent.until", { date: displayDate(agent.expiresAt, locale, { dateStyle: "long" }) }) : t("chat.spaceAgent.untilRevoked")}</p>
       <p className="ch-note">{t("chat.spaceAgent.whom", { name: appointedBy })}</p>

@@ -603,6 +603,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <header>
           <a className="ch-icon-button" href={`#${chatRoute({ conversation: id })}`} aria-label={t("chat.closeThread")} title={t("chat.closeThread")}><ArrowLeft size={20} className="narrow"/><X size={20} className="wide"/></a>
           <div><h2>{t("chat.thread")}</h2><span>{name}</span></div>
+          {/* A thread is resolved by whoever started it or a manager (AGH-242); resolved, it says so. */}
+          {root && root.replies?.resolved ? <span className="ch-chip ch-resolved" role="status">{t("chat.thread.resolved")}</span>
+            : root && root.replies && (root.sender.id === me || (view.kind === "space" && view.role === "manager")) && <button type="button" className="text-button ch-resolve"
+              onClick={() => void chatApi.resolveThread(id, root.id).then(() => refreshMessage(root.id, null), (failure) => setError(errorText(failure)))}>{t("chat.thread.resolve")}</button>}
           {root && root.replies && <button type="button" className={`ch-follow ${root.replies.following ? "on" : ""}`} aria-pressed={root.replies.following}
             onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>

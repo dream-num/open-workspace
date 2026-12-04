@@ -86,6 +86,10 @@ Gemini in Slides drafts one slide from a prompt and shows a preview, which **Rep
 
 With one text box selected, the suggestions add **Turn this text box into bullet points** beside **Rewrite this text box for clarity**. Under a reworded text box, **Insert below** keeps the original and adds the new wording as a text box under it, beside **Replace selected text**. The help page on revising slide wording (support.google.com/docs/answer/16488002) was not readable when this was written; the two results follow the matrix row's remaining work. The scenario `slide-draft.spec.ts` attaches `slide-draft-preview` and `bullets-review`.
 
+### A document from instructions and style
+
+Gemini in Docs drafts a document from instructions and source files ([Google Docs help](https://support.google.com/docs/answer/15541387)) and can match the structure and tone of a sample document ([Match a document's style](https://support.google.com/docs/answer/15541879)). In an editable collaborative Doc or Smart Doc, the panel offers **Create a document** (`modules/copilot/client/DocDraft.tsx`) in the same 412px desktop panel: a description field, an optional tone or style field, **Match a document's style** to choose one readable Drive doc or smart doc as a sample, the existing **Sources** picker, and **Create**. The preview card renders the proposed headings and paragraphs before anything changes, with **Insert** (filled button), **Replace**, **Try again** and **Cancel**. Nothing is written until the author clicks **Insert** or **Replace**, which commits one collaborative change at the saved revision so Version History can restore the prior version. When the AI feature is turned off or unconfigured, or when the document is protected, read-only, unsaved or standalone, **Create a document** is shown disabled with the reason under it. The scenario `doc-draft.spec.ts` attaches `doc-draft-preview` and `doc-draft-sample`.
+
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.

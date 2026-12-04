@@ -231,7 +231,8 @@ export function myAgents(options: MyAgentsOptions) {
     return {
       id: note.id, operation: note.id, at: note.at, ...(note.capability ? { capability: note.capability } : {}), title: note.title, acts: [], outcome: note.outcome,
       ...(note.reason ? { reason: note.reason } : {}), ...(note.rule ? { rule: note.rule } : {}), ...(note.request ? { request: note.request } : {}),
-      ...(note.resource ? { resource: note.resource } : {}), ...(note.sources?.length ? { sources: note.sources } : {}), channel: "automation", attempts: 1, records: [],
+      ...(note.resource ? { resource: note.resource } : {}), ...(note.sources?.length ? { sources: note.sources } : {}),
+      ...(note.skill ? { skill: note.skill } : {}), channel: "automation", attempts: 1, records: [],
       undo: { available: false, reason: "No capability was called, so there is nothing to undo." },
     };
   }
@@ -284,7 +285,8 @@ export function myAgents(options: MyAgentsOptions) {
         ...(detail.connection ? { outside: detail.connection } : {}),
         ...(latest.delegation ? { grant: { id: latest.delegation.grant, items: [...new Set(attempts.flatMap((record) => record.grantItems ?? []))] } } : {}),
         channel: latest.channel, ...(queued ? { queued: { task: queued.task, ...(queued.state ? { state: queued.state } : {}) } } : {}),
-        attempts: Math.max(ran.length, 1), records: attempts.map((record) => record.id), undo,
+        attempts: Math.max(ran.length, 1), records: attempts.map((record) => record.id),
+        ...(note?.skill ? { skill: note.skill } : {}), undo,
       });
     }
     for (const note of notes) if (!matched.has(note.id) && !note.requestId) steps.push(noteStep(note));
@@ -297,10 +299,12 @@ export function myAgents(options: MyAgentsOptions) {
       if (name) step.resource = { ...step.resource, name };
     }
     const starter = first?.actor ?? context.actor;
+    const skill = notes.find((entry) => entry.skill)?.skill ?? steps.find((step) => step.skill)?.skill;
     return {
       id: task, workspace: context.workspace, agent, startedBy: { id: starter.id, name: starter.name, kind: starter.kind },
       for: starter.kind === "service" ? "organization" : "person", from: sourceOf(first, agent, notes[notes.length - 1]),
-      startedAt: steps[0]?.at ?? 0, endedAt: steps[steps.length - 1]?.at ?? 0, state: activityStateOf(steps), steps,
+      startedAt: steps[0]?.at ?? 0, endedAt: steps[steps.length - 1]?.at ?? 0, state: activityStateOf(steps),
+      ...(skill ? { skill } : {}), steps,
     };
   }
 

@@ -354,7 +354,7 @@ export function createWork(options: WorkOptions) {
     /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
     notice?: Pick<StoredNotice, "report" | "followup" | "preparation">;
-    rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
+    rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"]; skill?: StoredActivity["skill"];
   }, delivery?: { task: string; firstHour: boolean }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) return undefined;
@@ -373,6 +373,7 @@ export function createWork(options: WorkOptions) {
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}),
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
+      ...(entry.skill ? { skill: entry.skill } : {}),
     };
     const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && (entry.effect !== "none" || !!entry.notice?.preparation)) && await conversation.active(context);
     await repository.atomically(async (store) => {
@@ -408,7 +409,7 @@ export function createWork(options: WorkOptions) {
    */
   async function propose(context: ExecutionContext, proposal: {
     capability: string; input: unknown; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
-    sources?: StoredActivity["sources"]; operation?: string;
+    sources?: StoredActivity["sources"]; skill?: StoredActivity["skill"]; operation?: string;
   }, delivery?: { run: TaskRun; issued?: string; partner?: PartnerWork }): Promise<{ request: string; task?: string }> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) throw new WorkspaceError("not_found", "The person has no agent.");
@@ -437,6 +438,7 @@ export function createWork(options: WorkOptions) {
       // step in My agents.
       capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
       input: proposal.input, ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
+      ...(proposal.skill ? { skill: proposal.skill } : {}),
     }, delivery ? { task: delivery.run.task.id, firstHour: !delivery.partner } : proposal.operation ? { task: key, firstHour: false } : undefined);
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }

@@ -1,6 +1,6 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { SKILL_LIMITS, skillCapabilities as ids, skillEvents, skillViewSchema, type SkillText } from "@open-workspace/core/skills";
+import { agentSkillRoles, roleSkillSummarySchema, SKILL_LIMITS, skillCapabilities as ids, skillEvents, skillViewSchema, type AgentSkillRole, type SkillText } from "@open-workspace/core/skills";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Skills } from "./skills.ts";
@@ -59,7 +59,15 @@ export const skillEventDefinitions: EventDefinition[] = [
   },
   {
     type: skillEvents.published, version: 1, description: "An administrator published a skill for everyone in the organization, or published it again with new text.",
-    data: { type: "object", required: ["skill", "name", "from"], properties: { skill: { type: "string", description: "The organization's skill." }, name: { type: "string" }, from: { type: "string", description: "The person's skill it was published from." } } },
+    data: {
+      type: "object", required: ["skill", "name", "from"],
+      properties: {
+        skill: { type: "string", description: "The organization's skill." }, name: { type: "string" },
+        from: { type: "string", description: "The person's skill it was published from." },
+        role: { type: "string", enum: [...agentSkillRoles], description: "When set, the appointed-agent role (host or spaceAgent) this skill applies to." },
+        roleDefault: { type: "boolean", description: "True when this skill is the organization's default version for its role." },
+      },
+    },
   },
   {
     type: skillEvents.unpublished, version: 1, description: "An administrator took one of the organization's skills away: it is no longer offered or used.",
@@ -152,13 +160,20 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
       output: { type: "array", items: template },
     }, (_input, call) => skills.templates(call)),
 
-    define<{ id: string }>({
+    define<{ id: string; role?: AgentSkillRole; defaultForRole?: boolean }>({
       ...command, id: ids.publish, idempotent: true, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
       acts: [{ act: "publish", resource: "copilot.skill", reaches: ["people"] }],
-      description: "Publishes a skill an administrator may read for everyone in the organization: its text at this moment becomes the organization's skill, offered to every member and on for them until they turn it off; publishing the same skill again replaces the text. Answers with the organization's skill.",
-      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The person's skill to publish." } } },
+      description: "Publishes a skill an administrator may read for everyone in the organization: its text at this moment becomes the organization's skill, offered to every member and on for them until they turn it off; publishing the same skill again replaces the text. Pass role ('host' or 'spaceAgent') to publish an organization version of Host a meeting or Manage a space that takes the place of the shipped skill for members. A skill is instructions only and never widens permissions. Answers with the organization's skill.",
+      input: {
+        type: "object", required: ["id"], additionalProperties: false,
+        properties: {
+          id: { ...id, description: "The person's skill to publish." },
+          role: { type: "string", enum: [...agentSkillRoles], description: "Optional role ('host' for hosting meetings or 'spaceAgent' for managing Chat spaces)." },
+          defaultForRole: { type: "boolean", description: "When role is set, whether this published skill is the organization's default version replacing the shipped skill (defaults to true)." },
+        },
+      },
       output: skillViewSchema,
-    }, ({ id: skill }, call) => skills.publish(call, skill)),
+    }, ({ id: skill, role, defaultForRole }, call) => skills.publish(call, skill, { ...(role ? { role } : {}), ...(defaultForRole !== undefined ? { defaultForRole } : {}) })),
 
     define<{ id: string }>({
       ...command, id: ids.unpublish, idempotent: true, effect: "destructive", administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
@@ -167,5 +182,35 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The organization's skill." } } },
       output: { type: "object", required: ["unpublished"], properties: { unpublished: { type: "string" } } },
     }, ({ id: skill }, call) => skills.unpublish(call, skill)),
+
+    define<{ role?: AgentSkillRole }>({
+      ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] },
+      id: ids.roles, acts: [{ act: "read", resource: "copilot.skill" }],
+      description: "Lists the active, shipped and organization-published skills for hosting meetings ('host') and managing Chat spaces ('spaceAgent') in the caller's organization (AGH-020, AGH-021). When the organization publishes its own versions for a role, its default replaces the shipped skill for members.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          role: { type: "string", enum: [...agentSkillRoles], description: "Optional role filter: 'host' or 'spaceAgent'; omit for both." },
+        },
+      },
+      output: {
+        type: "object", required: ["roles"],
+        properties: {
+          roles: {
+            type: "array",
+            items: {
+              type: "object", required: ["role", "shipped", "active", "options", "published"],
+              properties: {
+                role: { type: "string", enum: [...agentSkillRoles] },
+                shipped: { type: "object", required: ["id", "name", "slug", "description", "instructions", "source", "role"], properties: { id: { type: "string" }, name: { type: "string" }, slug: { type: "string" }, description: { type: "string" }, instructions: { type: "string" }, source: { enum: ["workspace", "organization"] }, role: { enum: [...agentSkillRoles] } } },
+                active: { type: "object", required: ["id", "name", "slug", "description", "instructions", "source", "role"], properties: { id: { type: "string" }, name: { type: "string" }, slug: { type: "string" }, description: { type: "string" }, instructions: { type: "string" }, source: { enum: ["workspace", "organization"] }, role: { enum: [...agentSkillRoles] } } },
+                options: { type: "array", items: roleSkillSummarySchema },
+                published: { type: "array", items: skillViewSchema },
+              },
+            },
+          },
+        },
+      },
+    }, ({ role }, call) => skills.roles(call, role)),
   ];
 }

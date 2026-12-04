@@ -124,8 +124,8 @@ export interface AgentAppointmentRecord {
   delegation?: string;
   /** For a recurring meeting: every occurrence's call gets an appointment of its own (AGH-003). */
   series: boolean;
-  /** What the host chose: the lists, and what the agent's hearing and voice follow once they exist (MA2, MA3). */
-  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+  /** What the host chose: the lists, hosting skill, extra instructions, and hearing/voice settings (MA2, MA3, AX4). */
+  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; skill?: string; instructions?: string };
   revision: number;
   updatedAt: number;
 }

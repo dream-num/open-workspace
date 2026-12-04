@@ -16,6 +16,8 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Audiences } from "@open-workspace/server-core/audiences";
+import type { Skills } from "@open-workspace/server-core/skills";
+import { BUILTIN_ROLE_SKILLS, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
 import { LIVE_CAPTIONS_USE } from "./captions.ts";
 import type { AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
 
@@ -64,6 +66,7 @@ export interface MeetAgentOptions {
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
   audiences?(): Audiences | undefined;
+  skills?(): Pick<Skills, "forRole" | "roleOptions"> | undefined;
   memberships?: Pick<Memberships, "people">;
   events?: Pick<Events, "publish">;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
@@ -78,12 +81,14 @@ interface Answer {
   state?: AgentState;
   listening?: ListeningState[];
   settings?: CallAgentSettings;
+  skill?: ActivitySkillRef;
+  availableSkills?: RoleSkillSummary[];
   waiting?: boolean;
   appoint?: MayAppoint;
 }
 type Which = { call?: string; meeting?: string };
-type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; lists?: DelegationLists };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; lists?: DelegationLists; skill?: string; instructions?: string };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; skill?: string; instructions?: string };
 
 export function meetAgent(options: MeetAgentOptions) {
   const { repository, calls, events, log, now = Date.now } = options;
@@ -93,7 +98,32 @@ export function meetAgent(options: MeetAgentOptions) {
   const settingsOf = (row: AgentAppointmentRecord | undefined): CallAgentSettings | undefined => row && {
     series: row.series, ...(row.settings.notes !== undefined && { notes: row.settings.notes }), ...(row.settings.voice !== undefined && { voice: row.settings.voice }),
     ...(row.settings.language !== undefined && { language: row.settings.language }), ...(row.settings.quiet !== undefined && { quiet: row.settings.quiet }),
+    ...(row.settings.skill ? { skill: row.settings.skill } : {}), ...(row.settings.instructions ? { instructions: row.settings.instructions } : {}),
   };
+
+  /** Validates an explicitly chosen hosting skill against this organization's selectable host skills (AGH-021). */
+  async function validateSkill(workspace: string, chosen: string | undefined): Promise<string | undefined> {
+    if (chosen === undefined) return undefined;
+    const trimmed = chosen.trim();
+    if (!trimmed) return "";
+    const skills = options.skills?.();
+    if (!skills?.forRole) {
+      if (trimmed === BUILTIN_ROLE_SKILLS.host.id) return trimmed;
+      throw new WorkspaceError("not_found", "There is no such hosting skill in this organization.");
+    }
+    const found = await skills.forRole(workspace, "host", trimmed);
+    if (!found) throw new WorkspaceError("not_found", "There is no such hosting skill in this organization.");
+    return found.id;
+  }
+
+  async function resolvedSkillRef(workspace: string, skillId?: string): Promise<ActivitySkillRef> {
+    const skills = options.skills?.();
+    const resolved = skills?.forRole
+      ? (await skills.forRole(workspace, "host", skillId).catch(() => undefined)) ?? (await skills.forRole(workspace, "host").catch(() => undefined))
+      : undefined;
+    if (resolved) return { id: resolved.id, name: resolved.name, source: resolved.source };
+    return { id: BUILTIN_ROLE_SKILLS.host.id, name: BUILTIN_ROLE_SKILLS.host.name, source: "workspace" };
+  }
 
   /** The meeting a request is about and its running call, as the caller may see them. */
   async function place(context: ExecutionContext, which: Which): Promise<{ meeting?: MeetingRecord; call?: CallView }> {
@@ -248,9 +278,15 @@ export function meetAgent(options: MeetAgentOptions) {
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
     const existing = await repository.agentAppointment(context.workspace, meeting.id);
+    const chosenSkill = await validateSkill(context.workspace, input.skill);
+    const chosenInstructions = input.instructions !== undefined ? input.instructions.trim() : undefined;
     const settings: AgentAppointmentRecord["settings"] = {
       ...existing?.settings, ...(input.lists && { lists: input.lists }), ...(input.hear !== undefined && { hear: input.hear }), ...(input.notes !== undefined && { notes: input.notes }),
+      ...(chosenSkill !== undefined ? { skill: chosenSkill || undefined } : {}),
+      ...(chosenInstructions !== undefined ? { instructions: chosenInstructions || undefined } : {}),
     };
+    if (!settings.skill) delete settings.skill;
+    if (!settings.instructions) delete settings.instructions;
     const series = input.series ?? existing?.series ?? false;
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
     if (call && !callOver(call.state)) {
@@ -271,14 +307,16 @@ export function meetAgent(options: MeetAgentOptions) {
           throw error;
         }
       }
-      return { delegation, settings: settingsOf(await repository.agentAppointment(context.workspace, meeting.id)), waiting: false };
+      const saved = await repository.agentAppointment(context.workspace, meeting.id);
+      return { delegation, settings: settingsOf(saved), skill: await resolvedSkillRef(context.workspace, saved?.settings.skill), waiting: false };
     }
     if (input.call) throw new WorkspaceError("conflict", "This call has ended.");
     // Before the call: checked now as far as it can be, so that the host learns here what would stop the agent then.
     const allowed = await mayAppoint(context, meeting, undefined);
     if (!allowed.allowed) throw refused(allowed.reason!, allowed.message);
     await repository.putAgentAppointment({ workspace: context.workspace, meeting: meeting.id, host: meeting.host, state: "waiting", series, settings, revision: (existing?.revision ?? 0) + 1, updatedAt: now() });
-    return { settings: settingsOf(await repository.agentAppointment(context.workspace, meeting.id)), waiting: true };
+    const saved = await repository.agentAppointment(context.workspace, meeting.id);
+    return { settings: settingsOf(saved), skill: await resolvedSkillRef(context.workspace, saved?.settings.skill), waiting: true };
   }
 
   async function get(context: ExecutionContext, which: Which): Promise<Answer> {
@@ -288,10 +326,18 @@ export function meetAgent(options: MeetAgentOptions) {
     const row = await repository.agentAppointment(context.workspace, meeting.id);
     const current = call && !callOver(call.state) ? await inForce(context.workspace, call.id) : undefined;
     const there = current && await options.agents()?.get(context.workspace, call!.id, current.delegation.id);
+    const canSeeSettings = meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id);
+    const activeSkill = current || row?.state === "waiting" ? await resolvedSkillRef(context.workspace, row?.settings.skill) : undefined;
+    const availableSkills = canSeeSettings && options.skills?.()?.roleOptions
+      ? await options.skills()!.roleOptions!(context.workspace, "host").catch(() => undefined)
+      : undefined;
     return {
       ...(current && { delegation: current.delegation }), ...(there && { participant: there.participant, state: there.state }), listening: call?.listening ?? [],
-      // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts and how it stands.
-      ...(row && (meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id)) && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint,
+      // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts, its skill and how it stands.
+      ...(row && canSeeSettings && { settings: settingsOf(row) }),
+      ...(activeSkill && { skill: activeSkill }),
+      ...(availableSkills && { availableSkills }),
+      waiting: row?.state === "waiting", appoint,
     };
   }
 
@@ -329,11 +375,19 @@ export function meetAgent(options: MeetAgentOptions) {
       const problems = delegationListProblems(input.lists, offer);
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
     }
+    const chosenSkill = await validateSkill(context.workspace, input.skill);
+    const chosenInstructions = input.instructions !== undefined ? input.instructions.trim() : undefined;
     // The delegation's revision is the appointment's: the keeper compares it, and raises it for whatever changed.
     const lists = input.lists ?? { free: current.delegation.free, ask: current.delegation.ask, never: current.delegation.never };
     const delegation = await needs(options.delegations()).update(context, current.delegation.id, input.revision, lists);
-    const settings = { ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
-      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }) };
+    const settings: AgentAppointmentRecord["settings"] = {
+      ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
+      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }),
+      ...(chosenSkill !== undefined ? { skill: chosenSkill || undefined } : {}),
+      ...(chosenInstructions !== undefined ? { instructions: chosenInstructions || undefined } : {}),
+    };
+    if (!settings.skill) delete settings.skill;
+    if (!settings.instructions) delete settings.instructions;
     const row = { ...current.row, settings, revision: current.row.revision + 1, updatedAt: now() };
     await repository.putAgentAppointment(row);
     // If the agent is already listening, changing `notes` updates the live listening notice and kept transcript immediately (AGH-114).
@@ -347,7 +401,7 @@ export function meetAgent(options: MeetAgentOptions) {
       }
     }
     await publish(context, "meet.agent.updated", input.call, { delegation: delegation.id, account: delegation.agent.id, revision: delegation.revision });
-    return { delegation, settings: settingsOf(row), waiting: false };
+    return { delegation, settings: settingsOf(row), skill: await resolvedSkillRef(context.workspace, row.settings.skill), waiting: false };
   }
 
   /** Turns the hosting agent's hearing of the room on or off (AGH-110, AGH-111). */

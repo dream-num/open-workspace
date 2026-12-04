@@ -33,6 +33,7 @@ export function agentFeed(options: { repository: CopilotRepository; policy: Poli
       id: entry.id, task: taskOf(entry), ...(entry.request ? { requestId: entry.request } : {}), at: entry.at, capability: entry.capability, title: entry.title,
       source: { kind: entry.source.kind, ...(entry.source.name ? { name: entry.source.name } : {}) },
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.resource ? { resource: entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources } : {}),
+      ...(entry.skill ? { skill: entry.skill } : {}),
     };
     if (entry.outcome !== "proposed") return { ...base, outcome: entry.outcome, ...(entry.reason ? { reason: entry.reason } : {}) };
     // A proposal waits until its person decides its request or it lapses: the note says how it stands now. Once

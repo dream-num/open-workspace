@@ -4,7 +4,9 @@ import { knowledgeAnswerUse } from "@open-workspace/core/knowledge";
 import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import type { SpaceAgentRuns } from "@open-workspace/server-core/space-agents";
+import type { Work } from "./work.ts";
 
 /*
  * The run of a space's agent (CA2; docs/design/agent-host.md, section 10), as Copilot does it for Chat through
@@ -16,9 +18,17 @@ import type { SpaceAgentRuns } from "@open-workspace/server-core/space-agents";
  * - Whether an agent can run is whether that use is ready for the organization: a model chosen and its AI feature on
  *   (AGH-034, decision 0054).
  * - A run is cancelled when its appointment ends, and its unprompted ones when managed mode is turned off.
+ * - Resolves the active space-managing skill (shipped Manage a space or organization-published version) and records it
+ *   on the appointer's agent activity (AX4; AGH-020, AGH-021).
  */
 
-export function spaceAgentRuns(deps: { registry: CapabilityRegistry; models: Pick<ModelService, "available">; log?(error: unknown): void }): SpaceAgentRuns {
+export function spaceAgentRuns(deps: {
+  registry: CapabilityRegistry;
+  models: Pick<ModelService, "available">;
+  skills?: Pick<SkillsPort, "forRole">;
+  work?: Pick<Work, "record">;
+  log?(error: unknown): void;
+}): SpaceAgentRuns {
   const running = new Map<string, { delegation: string; managed: boolean; controller: AbortController }>();
   return {
     async available(workspace) {
@@ -36,8 +46,20 @@ export function spaceAgentRuns(deps: { registry: CapabilityRegistry; models: Pic
         workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation",
         requestId: randomUUID(), correlationId: run, ...(context.causationId ? { causationId: context.causationId } : {}), ...(context.localization ? { localization: context.localization } : {}),
       };
+      const resolved = deps.skills?.forRole
+        ? (await deps.skills.forRole(context.workspace, "spaceAgent", wake.space.skill).catch(() => undefined))
+          ?? (await deps.skills.forRole(context.workspace, "spaceAgent").catch(() => undefined))
+        : undefined;
       try {
         await deps.registry.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, carryAppointment(context, call), controller.signal);
+        if (resolved && deps.work && context.actor.kind === "person") {
+          await deps.work.record(context, {
+            capability: "chat.agent.answer", effect: "write", outcome: "done",
+            source: { kind: "conversation", resource: { workspace: context.workspace, type: "chat.conversation", id: wake.space.conversation } },
+            chain: run, request: call.requestId,
+            skill: { id: resolved.id, name: resolved.name, source: resolved.source },
+          }).catch(() => undefined);
+        }
       } catch (error) {
         // What fails is the run's own: the pipeline refused it, the appointment ended or the model failed. Nothing is posted.
         deps.log?.(error);

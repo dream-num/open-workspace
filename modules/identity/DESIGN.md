@@ -174,6 +174,22 @@ A session is named by `sessionName`, a hash of the id it is kept under, which is
 
 **What a session remembers.** `sessions.user_agent`, the User-Agent header of the request that signed in, cut to 300 characters, and `sessions.seen_at`, written when a call finds it more than five minutes old. No address is kept. The header is its sender's text: only a browser and a system the workspace knows are named from it, and anything else is shown as an unknown device, to the page and to tools alike.
 
+## Sign-in requirements (BP18)
+
+ADP-010 and ADP-011 of [requirements-business-plus.md](../../docs/requirements-business-plus.md#account-and-data-protection-policies). The code is `server/sign-in-requirements.ts` and the routes in `server/own-accounts.ts`; the page is `platform/client-core/src/SignInOwed.tsx`, and Admin › Security › Authentication is `client/Authentication.tsx`.
+
+**A session says how it signed in.** `sessions.method` (migration 342) is `password`, `code` (a password with the second step or a recovery code), `passkey`, `key` (a passkey whose authenticator said it cannot be backed up), `provider`, `link` or `setup`. A session made before it says nothing and satisfies no requirement. Adding a passkey or confirming the second step from a session raises its method, never lowers it.
+
+**What a session owes.** Where a session is read (`holderOf`), the organization it works in is asked what it requires of this person: `identity.secondStep` and `identity.securityKey` are narrowing settings an organization sets and a group may make stricter, so the strictest of a member's groups holds. A session that did not give what is required is nobody's: `identify` answers no one, every route and capability refuses it, and `session` answers `principal: null` with `owed`, which names the requirement and what comes next. Only accounts of the workspace's own are asked: the company's provider answers for how its people sign in, and the set-up link's session makes the administrator first. Where the requirement cannot be read, the session counts for nothing that call.
+
+**What comes next** (`SignInOwed.next`). A password alone never adds a way in beside a stronger one, or someone who has the password would set up their own second factor on another's account. `present`: the account has a second step the session did not give, and its code is asked for (`/account/second-step/present`). `sign-in`: the account has a passkey or a security key the session did not use, and the person signs in again with it. `enroll`: the account has nothing stronger than the session gave, and the session may start and confirm the second step or add a passkey; with a security key required, it asks the browser for one that is carried (`authenticatorAttachment: cross-platform`). A recovery link's session may also choose a password with its ticket and nothing else.
+
+**Whether a passkey is a security key.** WebAuthn's backup-eligible flag, kept with the passkey when it is made (`account_passkeys.backup_eligible`, migration 342) and read again at each sign-in: a key that said it cannot be backed up, and says so still, signs in as `key`. A passkey made before this step is not taken for one.
+
+**Notice and enrollment.** `identity.secondStepFrom` holds the second step back until a date; `identity.secondStepEnrollmentDays` (0, as Google's default) gives a new member that many days from when their account was made. A security key is asked at once, of the people chosen.
+
+**Recovery.** A recovery code is a second step, once. `identity.secondstep.reset` lets the administrators who may issue a member's recovery link take the member's second step off: the key and codes are forgotten, every session of the member ends, and the event `identity.account.secondstep.reset` is published; the member sets it up again at their next sign-in where it is required.
+
 ## Sessions for an app's WebView (K5)
 
 A native app opens documents on the page's mobile editors in a WebView (decision 0013, MOD-02). It holds an OAuth token for its person (K1) and calls `identity.embed.session.create { fileId, access? }` with it. Only an app acting for a person may: a browser session, a service account or an agent is refused. The session is W10's embedded session, kept as the hash of an opaque `owe_` credential in `embed_sessions` (no new table, no migration), with these differences:
@@ -415,7 +431,9 @@ A target is one place on a chat platform a message can go (decision 0071; BRG-00
 - Whether a rotation's overlap may be shortened afterwards without revoking, and whether an administrator should be told when a credential nears its end unused
 - The address attempts are counted by is the connection's. Behind a proxy that is the proxy's unless the server is told to trust its forwarding header, which is the server entry's setting to add
 - The organization's name in MCP's server information (AGF-030). The token endpoint's answer carries it; `initialize` is `protocols/mcp`'s to change
-- Requiring the second step in an organization (ACC-003): signing in with a password then has to enrol before the session counts, which needs a session state the page understands. Not built in K7
+- **Sign-in requirements: the methods Google has and this has not.** Google's 2-Step Verification also takes codes by text or phone call, Google prompts and trusted devices that skip the second step for a while; here the second step is an authenticator app's code or a passkey, and nothing is remembered per device (BP18).
+- **Sign-in requirements: a security key's word.** Passkeys are taken without attestation (decision 0059), so whether one is a security key is what its authenticator says of itself. Asking for attestation and checking it against FIDO's metadata would make it a maker's certificate; whether to is the owner's (BP18).
+- **Sign-in requirements: the company's provider.** A person who signs in through the company's provider is never asked here, as Google leaves the second step to the outside identity provider. Asking such a provider for a stronger sign-in (`acr_values`) would be the OpenID Connect way; not built (BP18).
 - A list of where a person is signed in, ending one, and telling of a sign-in from a new device (ACC-006). Not built in K7; recovery and a new password end the other sessions
 - Open registration (ACC-004) and joining by a verified address at an organization's domain with an account of the workspace's own both need an address proved by mail. Nothing in the workspace sends mail yet (`OUTBOUND_MAIL` has no provider), so neither is built
 - The commonly used passwords are a short list kept here. A check against a larger list, such as Have I Been Pwned's by k-anonymity, would call outside and is a choice for the owner

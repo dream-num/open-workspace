@@ -96,6 +96,16 @@ The package has scenarios of its own, from VOI-013 and VOI-022 of [requirements-
 | V5-05 | What reads aloud for a person: a speech model where one is configured, else the device's own voice where the organization allows engines on the device, in the person's order of preference; a voice of the device maker's service only where the deployment lists it and the organization turned its switch on; no cloud model and no maker's service where speech stays in the company; otherwise nothing, with the reason. Over HTTP and MCP | VOI-022, VOI-007, VOI-040 | `apps/api/src/copilot-speech.test.ts` on both databases |
 | V5-06 | A text is read through a use of the kind speech: what a voice reads at once goes to the model with the organization's voice, the audio comes back, a model that fails is followed by the use's next, and usage keeps the attempt and no word and counts nothing against the budget of seconds heard | VOI-022, VOI-006, VOI-008 | `server/calls.test.ts`; `apps/api/src/copilot-speech.test.ts` on both databases |
 
+## BP19 image generation
+
+Needs: A1, A6. For [BP19](../../docs/roadmap.md#business-plus-parity), whose illustrations in Slides and images in Docs (GEN-009) call it. The contract comes first, in a commit of its own: the kind `image` and `draw` on the models port in `platform/server-core/src/models.ts`.
+
+1. The kind `image`, the capability `image` with the catalog's families, the engine for OpenAI's images API, `draw` in the calls with the shape and the limit of a description, usage with the operation `draw`, and the kind in Admin › Apps › AI models. Done: `server/engines/draw.ts`, `server/calls.ts`, `server/catalog.ts`, `client/Models.tsx`
+
+| Id | Scenario | Requirements | Held by |
+| --- | --- | --- | --- |
+| GEN-AT-01 | An administrator chooses an image model for a use; a call answers one picture over HTTP and MCP and records it as usage; a connection that cannot draw is refused with the reason, and a model that fails gives way to the use's next | GEN-010 | `apps/api/src/model-images.test.ts` on SQLite and PostgreSQL, `server/calls.test.ts`, `server/engines/draw.test.ts`, `server/catalog.test.ts` |
+
 ## AP7: Work without a model, and the inside agents' costs metered apart
 
 Needs: A2, A6, AP2, AP4. [Requirements on agent permissions](../../docs/requirements-agent-permissions.md), AGP-072 and AGP-073.

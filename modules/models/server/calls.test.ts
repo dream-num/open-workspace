@@ -46,6 +46,7 @@ const uses = new Map([
   declared({ id: "transcription.speech", kind: "transcription", label: "Recording", description: "Transcribes a recorded meeting.", priority: "batch" }),
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
   declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
+  declared({ id: "office.illustration", kind: "image", label: "Illustrations", description: "Draws a picture for a slide." }),
 ]);
 
 async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
@@ -594,6 +595,49 @@ test("a live utterance goes to the speech model as the Ogg Opus it is, at once a
   const [usage] = await repository.usage("default", { limit: 1 });
   assert.deepEqual([usage.use, usage.outcome, usage.audioSeconds], [use, "done", 1.5]);
   assert.doesNotMatch(JSON.stringify(usage), /short meeting/, "usage keeps no word of what was said");
+});
+
+test("a picture is drawn through a use of the kind image: the description and the shape go to the model, a failing model gives way to the next, and usage keeps each attempt and no word (GEN-AT-01)", async () => {
+  const { service, repository } = await setUp(patient);
+  const picture = { use: "office.illustration", prompt: "  A lighthouse at dawn, in flat colours.  " };
+  // No image model yet: the use says so, and nothing is called.
+  assert.equal((await service.available("office.illustration", context)).state, "not_configured");
+  await assert.rejects(service.draw(picture, context), (error: WorkspaceError) => error.code === "not_configured");
+  // A chat model is not offered to the use, whatever an administrator stored for it.
+  await repository.putUse({ workspace: "default", use: "office.illustration", enabled: true, model: { connection: "c1", model: "gpt-4.1" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  assert.equal((await service.available("office.illustration", context)).state, "not_configured");
+  for (const model of ["dall-e-3", "gpt-image-1"]) await repository.putModel({ connection: "c1", model, name: model, capabilities: ["image"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use: "office.illustration", enabled: true, model: { connection: "c1", model: "dall-e-3" }, fallbacks: [{ connection: "c1", model: "gpt-image-1" }], version: 2, changedBy: "ada", changedAt: 2 });
+  assert.equal((await service.available("office.illustration", context)).state, "ready");
+
+  // The stand-in draws with gpt-image-1 alone: the first model fails and the use's next one answers.
+  const square = await service.draw(picture, context);
+  assert.deepEqual([square.mediaType, Buffer.from(square.bytes.subarray(1, 4)).toString("latin1"), Buffer.from(square.bytes).readUInt32BE(16), Buffer.from(square.bytes).readUInt32BE(20)], ["image/png", "PNG", 16, 16]);
+  await repository.putUse({ workspace: "default", use: "office.illustration", enabled: true, model: { connection: "c1", model: "gpt-image-1" }, fallbacks: [], version: 3, changedBy: "ada", changedAt: 3 });
+  const wide = await service.draw({ ...picture, shape: "landscape" }, context);
+  assert.deepEqual([Buffer.from(wide.bytes).readUInt32BE(16), Buffer.from(wide.bytes).readUInt32BE(20)], [24, 16]);
+  const sent = (await control("requests") as { path: string; model?: string; prompt?: string; size?: string; n?: number; keyed: boolean }[]).filter((entry) => entry.path === "/v1/images/generations");
+  assert.deepEqual(sent.map((entry) => [entry.model, entry.prompt, entry.size, entry.n, entry.keyed]), [
+    ["dall-e-3", "A lighthouse at dawn, in flat colours.", "1024x1024", 1, true],
+    ["gpt-image-1", "A lighthouse at dawn, in flat colours.", "1024x1024", 1, true],
+    ["gpt-image-1", "A lighthouse at dawn, in flat colours.", "1536x1024", 1, true],
+  ]);
+  const usage = await repository.usage("default", { use: "office.illustration", limit: 10 });
+  assert.deepEqual(usage.map((record) => [record.module, record.operation, record.model, record.outcome, record.attempt]).reverse(), [
+    ["office", "draw", "dall-e-3", "failed", 0], ["office", "draw", "gpt-image-1", "done", 1], ["office", "draw", "gpt-image-1", "done", 0],
+  ]);
+  assert.doesNotMatch(JSON.stringify(usage), /lighthouse|dawn/);
+  assert.deepEqual(await repository.calls("default", 0), { "office.illustration": 3 });
+
+  // The source is asked again when the call's turn comes; a refusal there reaches no provider.
+  await assert.rejects(service.draw({ ...picture, authorize: async () => { throw new WorkspaceError("forbidden", "The slide is no longer yours to read."); } }, context), /no longer yours/);
+  assert.equal(((await control("requests")) as { path: string }[]).filter((entry) => entry.path === "/v1/images/generations").length, 3);
+
+  await assert.rejects(service.draw({ use: "minutes.summary", prompt: "A lighthouse." }, context), /not a use that draws pictures/);
+  await assert.rejects(service.generate({ use: "office.illustration", messages: [{ role: "user", content: "A lighthouse." }] }, context), /must be called through draw/);
+  await assert.rejects(service.draw({ use: "nobody.declared", prompt: "A lighthouse." }, context), (error: WorkspaceError) => error.code === "not_found");
+  await assert.rejects(service.draw({ use: "office.illustration", prompt: "   " }, context), /nothing to draw/);
+  await assert.rejects(service.draw({ use: "office.illustration", prompt: "a".repeat(4001) }, context), /at most 4000 characters/);
 });
 
 test("OpenRouter recording transcripts keep sparse provider timestamps and only reported speakers", async () => {

@@ -297,6 +297,8 @@ export const memberPasskeys = {
  */
 export const signInRequirementKeys = {
   secondStep: "identity.secondStep", from: "identity.secondStepFrom", enrollmentDays: "identity.secondStepEnrollmentDays", securityKey: "identity.securityKey",
+  /** Off for a group: its members are not asked the second step the organization requires, as Google lets a group's setting override. */
+  secondStepApplies: "identity.secondStepApplies",
 } as const;
 
 /**

@@ -164,6 +164,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
     // The agent that hosts a meeting (MA1): appointed, read, changed, held, resumed and stopped by programs as by the page.
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
+    // Hosting by the agenda (MA5): reading, updating, advancing, parking, recording decisions/actions, calling hands in order and instructing.
+    "meet_agenda_get", "meet_agenda_update", "meet_agenda_advance", "meet_agenda_park", "meet_agenda_decide", "meet_hand_next", "meet_agent_instruct",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.

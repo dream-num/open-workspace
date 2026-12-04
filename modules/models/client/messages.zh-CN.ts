@@ -202,6 +202,8 @@ export default {
   "models.feature.chat.catchUp.description": "在智能体负责摘要的聊天室中，应读者要求仅为其总结未读消息，会把这些消息发送给对话模型。",
   "models.feature.chat.spaceSummaries.name": "空间智能体摘要",
   "models.feature.chat.spaceSummaries.description": "空间的智能体自行撰写每日或每周摘要以及已解决话题的结论，会把空间的消息发送给对话模型；用量计入委任者的智能体。",
+  "models.feature.chat.spaceTodos.name": "空间智能体待办",
+  "models.feature.chat.spaceTodos.description": "空间的智能体在消息中识别承诺，并向承诺者提议待确认的待办事项；用量计入委任者的智能体。",
   "models.feature.translation.documents.name": "文档翻译",
   "models.feature.translation.documents.description": "把用户要求翻译的文档、表格或演示文稿翻译成新文件，会发送其中的文字。",
   "models.feature.translation.chat.name": "Chat 中的翻译",

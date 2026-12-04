@@ -58,7 +58,8 @@ const conversation: JsonSchema = {
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
       properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
-        summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." } } },
+        summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." },
+        todos: { const: true, description: "Its duty of to-dos is on: the space's agent tracks commitments, reminders and weekly task lists." } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
@@ -108,6 +109,20 @@ const message = {
     unavailable: { type: "boolean" },
     agentAnswer: { type: "object", description: "For an answer of the space's agent: whether a member marked it wrong since a manager last marked it corrected, and what the caller said of it.",
       properties: { disputed: { const: true }, mine: { enum: ["helpful", "wrong", "corrected"] } } },
+    todoReminder: {
+      type: "object",
+      description: "For a reminder message the space's agent posted for a space to-do: live state and owner-only completion.",
+      required: ["todo", "title", "owner", "kind", "state", "canComplete"],
+      properties: {
+        todo: { type: "string" },
+        title: { type: "string" },
+        owner: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
+        kind: { enum: ["before_due", "overdue"] },
+        state: { enum: ["open", "done"] },
+        due: { type: "string" },
+        canComplete: { type: "boolean" },
+      },
+    },
   },
 } satisfies JsonSchema;
 const notification: JsonSchema = {

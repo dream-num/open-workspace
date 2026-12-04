@@ -609,9 +609,9 @@ export function meetAgent(options: MeetAgentOptions) {
     }
     if (delegation.role === "attendee") {
       const pending = pendingLeaveReason.get(delegation.id);
-      if (pending) pendingLeaveReason.delete(delegation.id);
       const reason: AttendeeLeaveReason = leaveReason ?? pending ?? (delegation.ended === "place_ended" ? "call_ended" : "stopped");
       await finalizeAttendeeNotes(delegation.workspace, call, delegation.appointedBy, reason).catch((error) => log(error, "Finalizing private attending notes failed"));
+      if (pending && (!leaveReason || leaveReason === pending)) pendingLeaveReason.delete(delegation.id);
     }
     if (row || (delegation.role === "attendee" && beforePlace)) {
       await publish(actor, "meet.agent.stopped", call,
@@ -759,14 +759,17 @@ export function meetAgent(options: MeetAgentOptions) {
   }
 
   async function finalizeAttendeeNotes(workspace: string, callId: string, person: string, reason: AttendeeLeaveReason): Promise<AttendeeNotesView | undefined> {
+    let alreadyDelivered = false;
     const finalized = await repository.atomically(async (store) => {
       const current = await store.attendeeNotes(workspace, callId, person);
       if (!current) return undefined;
-      if (current.deliveredAt !== undefined && current.leftReason === reason) return undefined;
+      const upgradeReason = current.leftReason === "stopped" && reason !== "stopped";
+      if (current.deliveredAt !== undefined && !upgradeReason) return undefined;
+      alreadyDelivered = current.deliveredAt !== undefined;
       const at = now();
       const next: AttendeeNotesRecord = {
         ...current,
-        leftReason: current.leftReason ?? reason,
+        leftReason: upgradeReason ? reason : (current.leftReason ?? reason),
         updatedAt: at,
         deliveredAt: current.deliveredAt ?? at,
       };
@@ -775,6 +778,7 @@ export function meetAgent(options: MeetAgentOptions) {
       return next;
     });
     if (!finalized) return undefined;
+    if (alreadyDelivered) return finalized;
     const personContext: ExecutionContext = {
       ...system(workspace),
       actor: { id: finalized.person, name: finalized.person, kind: "person" },

@@ -30,7 +30,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
-import { createTimeService } from "@open-workspace/intl/time";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -341,6 +341,7 @@ export const copilot: ServerModule = {
       hostActs: () => services.find(HOST_ACTS),
       placeMemory: placeMemory.port,
       attendeeNotes: () => services.find(CALL_ATTENDEE_NOTES),
+      now: () => epochMilliseconds(time.now()),
       log: (error, message) => app.log.error(error, message),
     }));
     // MA10 (AGH-193, HAT-66, HAT-67): Deliver finalized attending-agent private notes ONLY to its person's private agent chat & notifications.

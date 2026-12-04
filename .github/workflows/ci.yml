@@ -521,7 +521,21 @@ jobs:
             sleep 1
           done
           curl -fsS "$WORKSPACE_RTC_MEDIA_URL/health/ready"
-          specs=(tests/meet-media.spec.ts tests/meet-noise.spec.ts)
+          # The call voice service (MA2) hears the microphones for captions; the media service gives them to it on
+          # the loopback, where packets may go in the clear.
+          export WORKSPACE_RTC_CALL_VOICE_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_CALL_VOICE_URL=http://127.0.0.1:3070
+          pnpm --dir services/call-voice install --ignore-workspace --frozen-lockfile
+          # Its receiving ports stay below the Linux ephemeral client-port range too.
+          PORT=3070 WORKSPACE_CALL_VOICE_PORTS=24200-24299 node --experimental-strip-types services/call-voice/main.ts &
+          voice_pid=$!
+          trap 'kill "$media_pid" "$voice_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            curl -fsS "$WORKSPACE_RTC_CALL_VOICE_URL/health/ready" && break
+            sleep 1
+          done
+          curl -fsS "$WORKSPACE_RTC_CALL_VOICE_URL/health/ready"
+          export WORKSPACE_TEST_EXPECT_CALL_VOICE=ready
+          specs=(tests/meet-media.spec.ts tests/meet-noise.spec.ts tests/meet-captions.spec.ts)
           if [ "$NATIVE_RECORDING" = true ]; then
             if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
               sudo apt-get update -qq
@@ -532,7 +546,7 @@ jobs:
             export WORKSPACE_RECORDING_URL=http://127.0.0.1:3040 WORKSPACE_RECORDING_DIRECTORY="$RUNNER_TEMP/meeting-recordings"
             PORT=3040 node services/recorder/dist/recorder.mjs &
             recorder_pid=$!
-            trap 'kill "$media_pid" "$recorder_pid" 2>/dev/null || true' EXIT
+            trap 'kill "$media_pid" "$voice_pid" "$recorder_pid" 2>/dev/null || true' EXIT
             for attempt in $(seq 1 30); do
               curl -fsS "$WORKSPACE_RECORDING_URL/health/ready" && break
               sleep 1

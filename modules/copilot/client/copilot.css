@@ -164,6 +164,12 @@
 .cp-slide-preview { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); }
 .cp-slide-preview h3 { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .cp-slide-preview ul { margin: 0 0 8px; padding-left: 20px; }
+.cp-doc-preview { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); }
+.cp-doc-preview h3, .cp-doc-preview h4, .cp-doc-preview h5, .cp-doc-preview h6 { margin: 12px 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.cp-doc-preview h3 { font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); }
+.cp-doc-preview :first-child { margin-top: 0; }
+.cp-doc-preview p { margin: 0 0 8px; }
+.cp-doc-preview p:last-child { margin-bottom: 0; }
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .cp-doc-sources > div { max-height: 160px; overflow: auto; }

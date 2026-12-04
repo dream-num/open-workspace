@@ -78,7 +78,8 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The agent in a call (MA1): its participant and endpoint, and the call's voice session a worker holds by a lease
       // of its own length. A stop is done by the process asked; the holder and every process's sweep are the net beneath.
       const log = (error: unknown, message: string) => app.log.error(error, message);
-      const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log });
+      // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
+      const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call) });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
       const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,

@@ -1350,7 +1350,8 @@ export function createChat(deps: ChatDeps) {
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
-      const message: ProviderMessage = { id, ...draft, ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const plannedShared = input.share && draft.files.length ? Object.fromEntries(draft.files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
+      const message: ProviderMessage = { id, ...draft, ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       if (input.share) await checkShare(context, draft.files, input.share);
       const { sent, shared } = await sendWithShare(context, conversation, draft.files, input.share, authorize, async (check) => {
         const written = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, check);
@@ -1406,8 +1407,9 @@ export function createChat(deps: ChatDeps) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
+      const plannedShared = input.share && files.length ? Object.fromEntries(files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
       const message: ProviderMessage = {
-        id, text, mentions, everyone: false, files, ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
+        id, text, mentions, everyone: false, files, ...(plannedShared ? { shared: plannedShared } : {}), ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
         app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10

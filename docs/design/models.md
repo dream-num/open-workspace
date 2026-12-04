@@ -39,7 +39,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 | Module | Uses |
 | --- | --- |
 | `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision`, `copilot.voice` (speech to text, streaming preferred), `copilot.speech` (reading answers aloud, later), `copilot.autonomous` (the Workspace Agent's proactive runs, tools) |
-| `chat` | `chat.voice` (speech to text, streaming preferred), `chat.voiceMessage` (transcripts of voice messages, later) |
+| `chat` | `chat.voice` (speech to text, streaming preferred), `chat.voiceMessage` (transcripts of voice messages, later), `chat.catchUp` (a reader's catch-up on unread messages, CA5), `chat.spaceSummaries` (a space agent's digests and threads' conclusions, CA5) |
 | `translation` | `translation.document`, `translation.message` (automatic translation in Chat, and messages a program names), `translation.caption` (later); each takes a model or the translation service |
 | `transcription` | `transcription.speech`, `transcription.speakers` |
 | `minutes` | `minutes.summary` (structured output) |

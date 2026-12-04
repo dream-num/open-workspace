@@ -91,6 +91,7 @@ export interface StandInStream {
   closed: Promise<{ code: number; reason: string }>;
   sendText(message: VoiceStreamMessage | string): void;
   sendFrame(frame: VoiceFrame | Uint8Array): void;
+
   /** Waits until the test's condition holds on what has arrived. */
   until(condition: (stream: StandInStream) => boolean, withinMs?: number): Promise<void>;
   end(): void;
@@ -127,8 +128,8 @@ export function standInWorkspace(url: string, secret: string, now: () => number 
      * Opens a session's stream with its holder's fence, as a WebSocket client written out here, so that a refusal's
      * status and body can be read. `address` says another fence or session than was signed, for a test of that.
      */
-    stream(sessionId: string, fence: number, address?: { sessionId?: string; fence?: number }, unsigned = false): Promise<StandInStream> {
-      const signedHeaders = unsigned ? {} : headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned(sessionId, fence));
+    stream(sessionId: string, fence: number, address?: { sessionId?: string; fence?: number }, unsigned = false, given?: Record<string, string>): Promise<StandInStream> {
+      const signedHeaders = given ?? (unsigned ? {} : headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned(sessionId, fence)));
       const path = "/" + callVoiceRoutes.stream(address?.sessionId ?? sessionId, address?.fence ?? fence);
       return new Promise((resolve, reject) => {
         const request = httpRequest(url + path, { headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64"), ...signedHeaders } });

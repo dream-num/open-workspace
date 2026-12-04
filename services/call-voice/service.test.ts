@@ -447,6 +447,61 @@ test("one packet never ends the service: one longer than any Opus packet is drop
   assert.notEqual(second.target.port, target.port);
 });
 
+test("two people speaking at once are heard apart, each on its own track's number", async (context) => {
+  const { stream, exit, workspace } = await hearing(context);
+  const other = await workspace.track("s1", "t2");
+  const second = standInExit(other.target);
+  context.after(() => second.close());
+  for (let index = 0; index < 5; index++) {
+    await exit.dispatch(exit.next(LOUD));
+    await second.dispatch(second.next(LOUD, loudPacket(1)));
+  }
+  await stream.until(({ frames }) => frames.length === 10);
+  assert.deepEqual(stream.frames.filter((frame) => frame.stream === 1).map((frame) => frame.sequence), [0, 1, 2, 3, 4]);
+  assert.deepEqual(stream.frames.filter((frame) => frame.stream === 2).map((frame) => frame.sequence), [0, 1, 2, 3, 4]);
+  assert.ok(stream.frames.filter((frame) => frame.stream === 2).every((frame) => frame.payload[1] === 1), "each track's own packets");
+  assert.deepEqual(stream.messages.filter((message) => message.type === "voice").map((message) => message.type === "voice" && message.track).sort(), [1, 2]);
+});
+
+test("a stream whose reader does not keep up is not waited for: past 1 MiB waiting, frames are dropped, counted and said", async (context) => {
+  const lines: string[] = [];
+  const { workspace, open, service } = await running(context, { log: (line) => lines.push(line) });
+  await open("s1");
+  const { target } = await workspace.track("s1", "t1");
+  // A connection whose peer stopped reading: what is written waits, and past 1 MiB the service writes no more.
+  let waiting = 0;
+  const sent: Uint8Array[] = [];
+  service.streamAllowed("s1", 1);
+  const handlers = service.attach("s1", 1, {
+    open: true, get buffered() { return waiting; },
+    sendText() {}, sendBinary(bytes) { sent.push(bytes); waiting += bytes.byteLength; }, close() {},
+  });
+  const exit = standInExit(target);
+  context.after(() => exit.close());
+  const big = new Uint8Array(1275).fill(0x5a);
+  big[0] = 0xf8;
+  // Sent a little at a time, so that the kernel's buffer of the port drops none of them.
+  for (let batch = 0; batch < 20; batch++) { await exit.send(50, LOUD, big); await delay(10); }
+  for (let tries = 0; tries < 100 && sent.length < 800; tries++) await delay(20);
+  await delay(200);
+  assert.ok(sent.length >= 800 && sent.length < 1000, `${sent.length} frames were written`);
+  assert.ok(waiting <= 1024 * 1024 + 1289 + 14, `no more than a frame past 1 MiB waits: ${waiting}`);
+  // The holder's stream ends, and the service says how many frames its reader did not get.
+  handlers.closed();
+  assert.ok(lines.some((line) => /frames fewer than were heard: its reader did not keep up/.test(line)), lines.join("\n"));
+});
+
+test("an opening of a stream sent again is a stranger's: its nonce was taken", async (context) => {
+  const { workspace, open, url } = await running(context);
+  await open("s1");
+  const headers = workspace.headers(CALL_VOICE_STREAM_METHOD, voiceStreamSigned("s1", 1));
+  const first = await workspace.stream("s1", 1, undefined, false, headers);
+  const replayed = await workspace.stream("s1", 1, undefined, false, headers).then(() => "opened", (error: unknown) => error instanceof RpcRefused ? error.status : String(error));
+  assert.equal(replayed, 401);
+  first.end();
+  void url;
+});
+
 test("a service that binds an address others reach is not reached at a loopback address, and in the clear only where both are the loopback", async (context) => {
   assert.throws(() => createCallVoice({ nodeId: "a", receiveIp: "127.0.0.1", listenIp: "0.0.0.0", ports: [40000, 40001], capacity: { sessions: 1, tracks: 1 } }), /binds an address others can reach/);
   const { workspace, open } = await running(context, { receiveIp: "192.0.2.10", listenIp: "0.0.0.0" });

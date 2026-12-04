@@ -150,11 +150,16 @@ export function createCallVoice(options: CallVoiceOptions) {
     stream.socket.sendBinary(encodeVoiceFrame(frame));
     stream.lastSentAt = now();
   }
+  /** Says what a stream that ended did not get, whichever side ended it. */
+  function ended(session: Session, stream: Stream) {
+    if (stream.dropped) log(`A stream of session ${session.sessionId} was sent ${stream.dropped} frames fewer than were heard: its reader did not keep up.`);
+    stream.dropped = 0;
+  }
   function endStream(session: Session, code: number, reason: string) {
     const stream = session.stream;
     if (!stream) return;
     session.stream = undefined;
-    if (stream.dropped) log(`A stream of session ${session.sessionId} was sent ${stream.dropped} frames fewer than were heard: its reader did not keep up.`);
+    ended(session, stream);
     stream.socket.close(code, reason);
   }
 
@@ -501,7 +506,7 @@ export function createCallVoice(options: CallVoiceOptions) {
           if ("problem" in read) return broken(read.problem);
           if (read.frame.direction !== "say") broken("The workspace sends only what is to be said.");
         },
-        closed() { if (mine()) session.stream = undefined; },
+        closed() { if (mine()) { session.stream = undefined; ended(session, stream); } },
       };
     },
     /** What the service holds, for its tests. */

@@ -1,5 +1,6 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
+import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
 import type { AgentBlock, AgentState, CallAgentStage, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
@@ -175,7 +176,10 @@ export interface CallPromptSource {
   /** Unique among sources, starting with its module's id. */
   name: string;
   /** Prompts for the agent of one call, until `signal` aborts. Each is data for a run, never an instruction above its rules. */
-  prompts(session: Pick<CallAgentSession, "workspace" | "call" | "delegation">, signal: AbortSignal): AsyncIterable<{ id: string; prompt: string }>;
+  prompts(
+    session: Pick<CallAgentSession, "workspace" | "call" | "delegation">,
+    signal: AbortSignal,
+  ): AsyncIterable<{ id: string; prompt: string; kind?: "agenda" | "instruct"; instructs?: boolean }>;
 }
 
 /**
@@ -221,3 +225,16 @@ export interface CallVoiceSessions {
 
 /** RTC provides it; the transcription module and Copilot name it under `optional` and register while they start. */
 export const CALL_VOICE_SESSIONS = token<CallVoiceSessions>("rtc.voice-sessions", "the parts a call's voice session is run by: recognition and the agent's loop", "on-use");
+
+/** Confirmed decisions, action items and parked points from a call's agenda, for meeting minutes (MA5; AGH-145, AGH-146). */
+export interface CallAgendaNotesSnapshot {
+  goal?: string;
+  decisions: (AgendaDecision & { itemTitle: string })[];
+  actions: (AgendaActionItem & { itemTitle: string })[];
+  parked: ParkedItem[];
+}
+export interface CallAgendaNotes {
+  forCall(workspace: string, call: string): Promise<CallAgendaNotesSnapshot | undefined>;
+}
+/** Meet provides it; the minutes module names it under `optional` to enrich minutes with parked items and confirmed items. */
+export const CALL_AGENDA_NOTES = token<CallAgendaNotes>("meet.agenda-notes", "decisions, action items and parked points recorded on a call's agenda", "on-use");

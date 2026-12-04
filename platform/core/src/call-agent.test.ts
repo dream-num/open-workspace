@@ -8,6 +8,7 @@ import {
   callAgentCapabilities, callAgentEvents, callAgentStages, callAgentTurnSchema, callLiveMessageSchema, captionSchema, captionsSince, liveTranscriptSourceSchema, ownShareMs,
   type Caption,
 } from "./call-agent.ts";
+import { callAgendaCapabilities } from "./call-agenda.ts";
 import { CAPABILITY_ID } from "./capability.ts";
 import { EVENT_TYPE } from "./event.ts";
 
@@ -17,7 +18,10 @@ const host = startingLists(CALL_ROLE_ACTS.host);
 
 test("a hosting appointment starts as the owner said: speaking, muting, hands and messages free, three acts asked (AGH-170, AGH-171)", () => {
   assert.deepEqual(offerProblems(CALL_ROLE_ACTS.host), []);
-  assert.deepEqual(host.free, ["meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post"]);
+  assert.deepEqual(host.free, [
+    "meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post",
+    "meet.agenda.update", "meet.agenda.advance", "meet.agenda.park", "meet.agenda.decide", "meet.hand.next",
+  ]);
   for (const ask of ["rtc.participant.remove", "rtc.call.end", "recording.recording.start"]) assert.ok(host.ask.includes(ask), ask);
   assert.deepEqual(delegationListProblems(host, CALL_ROLE_ACTS.host), []);
   // The host sets removing to allowed (HAT-58); nobody makes it name co-hosts.
@@ -45,7 +49,7 @@ test("who may call: an agent is told apart from its person, and a person in pers
   assert.equal(personInPerson({ actor: ada }), true);
   assert.equal(personInPerson({ actor: { ...ada, agent: { id: "agent-ada", name: "Mochi" } } }), false);
   assert.equal(personInPerson({ actor: ada, delegation: { grant: "g" } as never }), false, "an app acting for the person is not the person reading");
-  const ids = Object.values(callAgentCapabilities).map((definition) => definition.id);
+  const ids = [...Object.values(callAgentCapabilities), ...Object.values(callAgendaCapabilities)].map((definition) => definition.id);
   for (const id of [...CALL_REFUSES_AGENTS, ...CALL_PERSON_ONLY]) assert.ok(ids.includes(id), id);
 });
 

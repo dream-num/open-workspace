@@ -20,6 +20,8 @@ import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
+import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
+import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
 
@@ -122,7 +124,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       : await callCapability<JoinAnswer>("rtc.call.join", { call, ...options });
     return again.grant ? { grant: again.grant, mediaEpoch: again.call.mediaEpoch } : undefined;
   }, [call, endpointId, kind, id, phone]);
-  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh);
+  // Captions this person reads for themselves (MA2): live messages of the call's media session.
+  const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined);
+  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, captions.live);
   // What this device captures for the call (call/local.ts): opened by this person's own act, and closed with the call.
   const [noise] = useState(() => createNoisePreference());
   const onPhone = useRef(phone);
@@ -266,6 +270,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
+    {captions.on && <CaptionBand captions={captions.captions} names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}/>}
     <footer className="mc-bar">
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
       <div className="mc-controls">
@@ -276,6 +281,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
           disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}
         {!phone && <button type="button" className={`mc-button ${sharing ? "on" : ""}`} aria-label={presentLabel} aria-pressed={sharing} disabled={!!whyNoScreen || own.busy.includes("screen")}
           title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={22}/></button>}
+        <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
@@ -289,10 +295,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
  * The device's media in the call it joined (call/session.ts): opened with the join's grant where the call has media,
  * and left when the page leaves the call or joins anew. Without a media service there is no session, and the page says so.
  */
-function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ grant: string; mediaEpoch: number } | undefined>, onCallChanged: () => void) {
+function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ grant: string; mediaEpoch: number } | undefined>, onCallChanged: () => void,
+  onLive: (messages: CallLiveMessage[]) => void) {
   const [session, setSession] = useState<CallMedia>();
-  const latest = useRef({ rejoin, onCallChanged });
-  latest.current = { rejoin, onCallChanged };
+  const latest = useRef({ rejoin, onCallChanged, onLive });
+  latest.current = { rejoin, onCallChanged, onLive };
   const call = joined?.call.id, endpoint = joined?.endpoint, grant = joined?.media.state === "ready" ? joined.grant : undefined, mediaEpoch = joined?.call.mediaEpoch;
   const iceServers = useRef(joined?.iceServers);
   iceServers.current = joined?.iceServers;
@@ -303,7 +310,8 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
     // The media engine is fetched here, when a call with media starts, and not with the page (call/device.ts).
     void loadMediaDevice({ iceServers: iceServers.current }).then((device) => {
       if (!active) return;
-      started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged() });
+      started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged(),
+        onLive: (messages) => latest.current.onLive(messages) });
       setSession(started);
     });
     // A tab that is closed tells the call so, so that the others do not look at a picture that stopped.

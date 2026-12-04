@@ -13,6 +13,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import { everyoneReader } from "./everyone.ts";
 import { systemContext } from "./projection.ts";
 import type { AnswerFeedback, ChatRepository, StoredConversation, StoredFaq, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -110,31 +111,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
   }
 
-  /**
-   * Whether everyone in the space may read each resource now, with the revision of who was there: the audience service
-   * where it is installed (AX2), each member asked otherwise. Either fails closed.
-   */
-  async function everyoneReads(workspace: string, conversation: StoredConversation, resources: ResourceRef[]) {
-    const audiences = deps.audiences();
-    if (audiences) {
-      const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
-      if (!audience) return { revision: "", readable: resources.map(() => false) };
-      const verdicts = resources.length ? await audiences.readable(audience, resources) : [];
-      return { revision: audience.revision, readable: verdicts.map((verdict) => verdict.readable) };
-    }
-    const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
-    const revision = createHash("sha256").update(JSON.stringify(members.map((member) => [member.user, member.firstPosition]).sort())).digest("hex");
-    const audience = await chat.appAudience(workspace, conversation);
-    const readable: boolean[] = [];
-    for (const resource of resources) {
-      if (resource.type === "drive.file") readable.push(await audience.readable(resource.id));
-      else if (resource.type === MESSAGE) {
-        const message = await repository.message(workspace, resource.id);
-        readable.push(Boolean(message && message.conversation === conversation.id && !message.app && !message.notice && !message.removedAt && audience.readsMessage(message.position)));
-      } else readable.push(false);
-    }
-    return { revision, readable };
-  }
+  const everyoneReads = everyoneReader({ chat, repository, audiences: deps.audiences });
 
   /** The files the space may answer from: those sent in it and the files the managers named. */
   async function spaceFiles(workspace: string, conversation: string, record: StoredSpaceAgent) {

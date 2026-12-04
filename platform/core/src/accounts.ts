@@ -72,7 +72,8 @@ export type AccountRefusal =
 /** Why a password is not taken. */
 /** `short` and `long` are against the organization's policy (BP18); `reused`, a password the person used before where the policy refuses that. */
 export type PasswordProblem = "short" | "long" | "common" | "personal" | "reused";
-export const PASSWORD_MIN = 12;
+/** The fewest and most characters a password may have under any policy: Google's least, 8, and the workspace's most. */
+export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
 /** An error answer of these routes. `provider` names the provider to sign in with instead. */
@@ -273,8 +274,10 @@ export const accountEvents = {
 export const passwordPolicyKeys = {
   minLength: "identity.passwordMinLength", maxLength: "identity.passwordMaxLength", reuse: "identity.passwordReuse",
   expiryDays: "identity.passwordExpiryDays", enforceAtNextSignIn: "identity.passwordEnforceNextSignIn",
+  strong: "identity.passwordStrong", history: "identity.passwordHistory",
 } as const;
-export interface PasswordPolicy { minLength: number; maxLength: number; reuse: boolean; expiryDays: number; enforceAtNextSignIn: boolean }
+/** `strong`: common, trivial and personal passwords are refused. `history`: how many passwords, the current one included, reuse is refused against. */
+export interface PasswordPolicy { minLength: number; maxLength: number; reuse: boolean; expiryDays: number; enforceAtNextSignIn: boolean; strong: boolean; history: number }
 /** One account of the report: never a password, a hash or a key. `length` compares the kept length with the policy. */
 export interface PasswordReportRow {
   userId: string; name: string; email: string;
@@ -297,8 +300,9 @@ export const passwordReport = {
   output: {
     type: "object", required: ["policy", "accounts"], additionalProperties: false,
     properties: {
-      policy: { type: "object", required: ["minLength", "maxLength", "reuse", "expiryDays", "enforceAtNextSignIn"], additionalProperties: false,
-        properties: { minLength: { type: "integer" }, maxLength: { type: "integer" }, reuse: { type: "boolean" }, expiryDays: { type: "integer", description: "0: passwords do not expire." }, enforceAtNextSignIn: { type: "boolean" } } },
+      policy: { type: "object", required: ["minLength", "maxLength", "reuse", "expiryDays", "enforceAtNextSignIn", "strong", "history"], additionalProperties: false,
+        properties: { minLength: { type: "integer" }, maxLength: { type: "integer" }, reuse: { type: "boolean" }, expiryDays: { type: "integer", description: "0: passwords do not expire." }, enforceAtNextSignIn: { type: "boolean" },
+          strong: { type: "boolean", description: "Whether common, trivial and personal passwords are refused." }, history: { type: "integer", description: "How many passwords, the current one included, a new one may not repeat where reuse is refused." } } },
       accounts: { type: "array", items: { type: "object", required: ["userId", "name", "email", "password", "expired", "secondStep", "securityKey", "passkeys"], additionalProperties: false,
         properties: {
           userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, password: { type: "boolean" },

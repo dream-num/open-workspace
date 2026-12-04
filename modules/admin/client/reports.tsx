@@ -17,8 +17,8 @@ interface AuditRecord {
   task?: string; operationId?: string;
   /** The app the person acted through, with the grant it acted under. */
   delegation?: { client: string; name: string; grant?: string };
-  /** The file or other resource the record is about. */
-  operation?: { resource?: { type: string; id: string } };
+  /** The file or other resource the record is about, and appointment attribution when delegated. */
+  operation?: { resource?: { type: string; id: string }; appointment?: string; undoes?: string };
 }
 interface QueueStats { queue: { name: string; concurrency: number; maxWaiting: number; organizationShare: number }; counts: Record<string, number>; runningHere: number; restingUntil?: number }
 
@@ -40,7 +40,9 @@ const KINDS = [
   [cap("drive", "admin."), "admin.audit.kind.administration"],
   [cap("office"), "admin.audit.kind.office"],
   [cap("chat"), "admin.audit.kind.chat"],
+  [cap("chat", "agent."), "admin.audit.kind.spaceAgents"],
   [cap("meet"), "admin.audit.kind.meet"],
+  [cap("meet", "agent."), "admin.audit.kind.meetingAgents"],
   [cap("calendar"), "admin.audit.kind.calendar"],
   [cap("contacts"), "admin.audit.kind.contacts"],
   [cap("mail"), "admin.audit.kind.mail"],
@@ -49,6 +51,8 @@ const KINDS = [
   [cap("copilot"), "admin.audit.kind.copilot"],
   [cap("identity"), "admin.audit.kind.signIn"],
   [cap("identity", "saml."), "admin.audit.kind.samlSignIn"],
+  [cap("identity", "delegation."), "admin.audit.kind.appointments"],
+  [cap("identity", "activity."), "admin.audit.kind.agentUndo"],
   [cap("organization"), "admin.audit.kind.organization"],
   [cap("admin"), "admin.audit.kind.adminConsole"],
   [cap("admin", "export."), "admin.audit.kind.dataExport"],
@@ -181,7 +185,10 @@ export function Audit({ route }: { route?: string } = {}) {
         <td className="ad-audit-ids">
           {record.task && <button type="button" className="ad-link" aria-label={t("admin.audit.taskOf", { id: record.task })} title={t("admin.audit.taskOf", { id: record.task })} onClick={() => setTask(record.task!)}><code className="ad-code">{record.task}</code></button>}
           {record.operationId && <button type="button" className="ad-link" aria-label={t("admin.audit.operationOf", { id: record.operationId })} title={t("admin.audit.operationOf", { id: record.operationId })} onClick={() => setOperation(record.operationId!)}><code className="ad-code">{record.operationId}</code></button>}
-          {record.delegation?.grant && <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: record.delegation.grant })} title={t("admin.audit.grantOf", { id: record.delegation.grant })} onClick={() => setGrant(record.delegation!.grant!)}><code className="ad-code">{record.delegation.grant}</code></button>}
+          {(record.delegation?.grant ?? record.operation?.appointment) && (() => {
+            const grantId = (record.delegation?.grant ?? record.operation?.appointment)!;
+            return <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: grantId })} title={t("admin.audit.grantOf", { id: grantId })} onClick={() => setGrant(grantId)}><code className="ad-code">{grantId}</code></button>;
+          })()}
         </td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>

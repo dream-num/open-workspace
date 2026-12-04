@@ -186,7 +186,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an outsid
   await t.test("the workspace made no model call, and its usage and budgets say so by every line", async () => {
     assert.deepEqual(await own("models.usage.list", { limit: 200 }), []);
     const { budget } = await own<{ budget: { spentMicros: number; meters: Record<string, number> } }>("models.policy.get");
-    assert.deepEqual([budget.spentMicros, budget.meters], [0, { conversation: 0, onItsOwn: 0, organizationAgent: 0, service: 0 }]);
+    assert.deepEqual([budget.spentMicros, budget.meters], [0, { conversation: 0, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 0 }]);
     // Nothing was refused for want of a model either: no call was even asked of the models module.
     assert.deepEqual(await own("admin.audit.list", { capability: "models.call" }), []);
     assert.deepEqual(await api.database.models.usage("default", { limit: 10 }), []);

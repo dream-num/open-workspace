@@ -21,7 +21,7 @@ async function capability(request: APIRequestContext, id: string, input: object 
   return { status: response.status(), body: await response.json() };
 }
 const policyKeys = ["models.policy.allowedModels", "models.policy.personalChoice", "models.policy.privateData", "models.budget.monthlyLimit",
-  "models.budget.personMonthlyLimit", "models.budget.ownWorkMonthlyLimit", "models.budget.conversationMonthlyLimit", "models.budget.warnPercent", "models.budget.interactive"];
+  "models.budget.personMonthlyLimit", "models.budget.ownWorkMonthlyLimit", "models.budget.conversationMonthlyLimit", "models.budget.meetingLimit", "models.budget.spaceMonthlyLimit", "models.budget.warnPercent", "models.budget.interactive"];
 /** Leaves the models as a deployment starts: no connection, every feature off, every use on and unassigned, no policy and no model of one's own. */
 async function clean(request: APIRequestContext) {
   await capability(request, "models.personal.set", { model: null });

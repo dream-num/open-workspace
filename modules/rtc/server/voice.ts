@@ -38,7 +38,7 @@ import { voiceSessionKey } from "./voice-session.ts";
  */
 
 const FOLLOW_MS = 1000;
-const FORMAT_WAIT_MS = 2000;
+const FORMAT_WAIT_MS = 15_000;
 const EXIT_LEASE_SECONDS = 10;
 const HEARD_BACKLOG = 1000;
 const LOOP_BACKLOG = 256;
@@ -322,16 +322,18 @@ export function createCallVoice(options: CallVoiceOptions) {
 
   const activeCalls = new Map<string, ActiveCall>();
 
-  // Cross-machine handoff and floor-cancellation notifications wake the holding process immediately.
+  // Cross-machine handoff and floor notifications wake the holding process immediately.
   const stopUtterances = bus?.subscribe(UTTERANCES_CHANNEL, (raw) => {
-    let parsed: { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced" };
-    try { parsed = JSON.parse(raw) as { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced" }; } catch { return; }
+    let parsed: { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced"; floor?: string };
+    try { parsed = JSON.parse(raw) as { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced"; floor?: string }; } catch { return; }
     if (typeof parsed.workspace !== "string" || typeof parsed.call !== "string") return;
     const local = activeCalls.get(voiceSessionKey(parsed.workspace, parsed.call));
     if (!local) return;
     if (typeof parsed.cancel === "string") {
       const reason = parsed.reason === "held" || parsed.reason === "replaced" ? parsed.reason : "stopped";
       local.cancel(parsed.cancel, reason);
+    } else if (typeof parsed.floor === "string") {
+      local.poke();
     } else {
       local.drainQueued();
     }
@@ -450,6 +452,8 @@ export function createCallVoice(options: CallVoiceOptions) {
       return previous;
     });
     if (prev && prev !== delegation) await notifyFloorCancel(workspace, call, prev, "replaced");
+    if (local) local.poke();
+    else if (bus) await bus.publish(UTTERANCES_CHANNEL, JSON.stringify({ workspace, call, floor: agent.delegation })).catch(() => false);
     return { delegation: agent.delegation, participant: agent.participant, role: "attending", grantedBy };
   }
 
@@ -768,7 +772,10 @@ export function createCallVoice(options: CallVoiceOptions) {
           const changed = next !== hearFormat;
           hearFormat = next;
           formatChosenResolve?.();
-          if (changed && !hSignal.aborted) await followTracksOnce(conn);
+          if (changed && !hSignal.aborted) {
+            if (followingTracks) await followingTracks.catch(() => undefined);
+            if (!hSignal.aborted) await followTracksOnce(conn);
+          }
         },
         async *heard() {
           while (!hSignal.aborted) {
@@ -1091,7 +1098,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       if (!record || callOver(record.state)) return;
       const activeAgents = (await repository.callAgents(workspace, call)).filter((a) => a.leftAt === undefined);
       const listeningSet = new Set((await repository.listening(workspace, call)).map((row) => row.participant));
-      const hosting = new Map(activeAgents.filter((a) => a.role === "host").map((a) => [a.delegation, a]));
+      const loopAgents = new Map(activeAgents.map((a) => [a.delegation, a]));
 
       // Cancel active speech if the speaking agent was held or left on another process.
       if (activeSpeech) {
@@ -1102,7 +1109,7 @@ export function createCallVoice(options: CallVoiceOptions) {
 
       // Stop loops for agents that left.
       for (const [delegationId, handle] of loops) {
-        const agent = hosting.get(delegationId);
+        const agent = loopAgents.get(delegationId);
         if (!agent) {
           handle.abort.abort("left");
           loops.delete(delegationId);
@@ -1113,11 +1120,11 @@ export function createCallVoice(options: CallVoiceOptions) {
       }
 
       const loopPart = parts().loop;
-      if (!loopPart || !hosting.size) return;
+      if (!loopPart || !loopAgents.size) return;
       const activeDelegations = await delegations()?.inForce(workspace, { type: CALL_RESOURCE, id: call }).catch(() => []) ?? [];
       const byId = new Map(activeDelegations.map((d) => [d.id, d]));
 
-      for (const [delegationId, agent] of hosting) {
+      for (const [delegationId, agent] of loopAgents) {
         if (loops.has(delegationId)) continue;
         const delegation = byId.get(delegationId);
         if (!delegation) continue;
@@ -1164,6 +1171,7 @@ export function createCallVoice(options: CallVoiceOptions) {
             await delegations()?.bind(delegation.id, { run });
           },
           held: () => handle.held,
+          floor: () => floor(workspace, call),
           state(nextState: AgentState, detail?: { utterance?: string; reason?: string }) {
             const mapped: { utterance?: string; blocked?: AgentBlock } | undefined = detail
               ? { ...(detail.utterance !== undefined ? { utterance: detail.utterance } : {}), ...(nextState === "blocked" ? { blocked: "failed" as const } : {}) }

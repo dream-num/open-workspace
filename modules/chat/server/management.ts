@@ -12,6 +12,7 @@ import { conversationRoute } from "@open-workspace/core/navigation";
 import { administers } from "@open-workspace/core/organization";
 import { requestSchema, type RequestAdvice } from "@open-workspace/core/request";
 import { askFirst, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -663,6 +664,7 @@ export function spaceManagement(deps: ManagementDeps) {
     const text = sections.join("\n\n");
     const id = WELCOME_PREFIX + createHash("sha256").update(`${space.id}:${batch}`).digest("hex").slice(0, 40);
     const posted = await deps.agents.post(context, { conversation: space.id, text, mentions, id }, under);
+    noteAudit(context, { resource: { workspace, type: MESSAGE, id: posted.id } });
     await events?.publish(context, "chat.agent.welcomed", { conversation: space.id, message: posted.id, users }, { subject: space.id });
     return { conversation: space.id, message: posted.id, users };
   }

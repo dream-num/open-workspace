@@ -181,10 +181,25 @@ export interface OriginEvents {
    * its title, description, optional structured agenda and attendees so Meet can seed the meeting's agenda (MA5).
    */
   agenda?(workspace: string, organizer: string, origin: CallOrigin, at?: number): Promise<OriginEventAgenda | undefined>;
+  /**
+   * Finds invitees who responded "Send my agent" on the organizer's Calendar event linked to `origin` (MA10; AGH-190).
+   */
+  attendingAgents?(workspace: string, organizer: string, origin: CallOrigin, at?: number): Promise<{ person: string; update?: string }[]>;
 }
 
 /** The calendar module provides it; the recording module names it under `optional`. */
 export const CALL_EVENTS = token<OriginEvents>("calls.events", "the calendar events a call's origin is held at, and what is attached to them");
+
+/**
+ * Syncs an invitee's Calendar "Send my agent" response with a linked Meet meeting and verifies host/org allowance
+ * (MA10; AGH-190, HAT-65, HAT-67). Provided by Meet; optional in Calendar.
+ */
+export interface MeetAttendeeSync {
+  syncFromEvent(context: ExecutionContext, input: { meeting: string; enabled: boolean; update?: string }): Promise<{ allowed: true; agentName?: string } | { allowed: false; reason: string }>;
+  meetingAllowance(workspace: string, meeting: string): Promise<{ allowed: boolean; reason?: string }>;
+}
+
+export const MEET_ATTENDEE_SYNC = token<MeetAttendeeSync>("meet.attendee-sync", "syncs Calendar 'Send my agent' RSVPs with a linked Meet meeting", "on-use");
 
 /** Calendar has checked the organizer and slot under its booking transaction. Meet creates its native meeting in that same transaction. */
 export interface AppointmentMeetings {

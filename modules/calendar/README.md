@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | L1, L2, G4, G7, BP2, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | L1, L2, G4, G7, BP2, MA10 (Send my agent RSVP), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | COM-07, COM-08, GLB-012, GLB-027 to GLB-031, GLB-033, GLB-050; [CAL-001, CAL-020 to CAL-024](../../docs/requirements-calendar-todos.md) for to-dos in the calendar |
 | Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Google Calendar, measured](../../docs/ui/calendar.md) |
 | Depends on | `platform/*`, `modules/authorization` |

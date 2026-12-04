@@ -89,7 +89,7 @@ after(() => { for (const directory of directories) removeTestDirectory(directory
 function budgetHold(id: string, at: number): ModelBudgetReservation {
   const date = new Date(at);
   return { id, workspace: "default", actor: "u-ada", meter: "service", month: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
-    at, expiresAt: at + 60_000, estimateMicros: 20 };
+    at, expiresAt: at + 60_000, estimateMicros: 20, place: { type: "rtc.call", id: "call-move" } };
 }
 
 async function seeded() {
@@ -242,6 +242,7 @@ async function seeded() {
   await models.settleBudget("paid", {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
+    place: { type: "rtc.call", id: "call-move" },
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -378,6 +379,8 @@ async function seeded() {
   await meet.putOpenQuestion({ id: "oq", workspace: "default", call: "call", question: "When do we ship?", askedBy: "grace", askedByName: "Grace", notedBy: "u-ada", notedByName: "Ada", at: now + 60 });
   await meet.putMinutesPost({ workspace: "default", summary: "minutes", meeting: "moved-meeting", call: "call", conversation: "studio", thread: "report", host: "u-ada", state: "posted", share: "viewer", reviewBeforePost: false, file: "sheet", message: "report", summaryRevision: 2, createdAt: now + 70, updatedAt: now + 70, postedAt: now + 70 });
   await meet.putActionFollowup({ id: "fu-1", workspace: "default", meeting: "moved-meeting", call: "call", summary: "minutes", todoId: "todo-1", host: "u-ada", owner: "grace", title: "Ship release", dueDate: "2026-12-10", state: "following", followUntil: now + 30 * 86_400_000, createdAt: now + 75, updatedAt: now + 75 });
+  await meet.putAttendeeAgent({ workspace: "default", meeting: "moved-meeting", person: "grace", personName: "Grace", agentId: "agent-grace", agentName: "Pico", enabled: true, preparedUpdate: "QA is green.", call: "call", delegation: "d-att", updatedAt: now + 70 });
+  await meet.putAttendeeNotes({ id: "an1", workspace: "default", call: "call", meeting: "moved-meeting", meetingTitle: "Launch", person: "grace", agentId: "agent-grace", agentName: "Pico", preparedUpdate: "QA is green.", spokeUpdate: true, spokenText: "QA is green.", leftReason: "call_ended", items: [{ id: "ni1", kind: "question", speaker: "Ada", text: "Can Grace share the QA report?", at: now + 80 }], summary: "1 question for Grace.", createdAt: now + 70, updatedAt: now + 90, deliveredAt: now + 90 });
   const rtc = sqliteRtc(database);
   await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
     createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
@@ -453,6 +456,7 @@ function expectedTables() {
     { table: "meet_polls", rows: 0 }, { table: "meet_poll_voters", rows: 0 }, { table: "meet_poll_votes", rows: 0 },
     { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },
     { table: "meet_agent_acts", rows: 0 }, { table: "meet_minutes_posts", rows: 1 }, { table: "meet_action_followups", rows: 1 },
+    { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
@@ -635,6 +639,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresMeet(target).agendaByCall("default", "call"), await sqliteMeet(source).agendaByCall("default", "call"));
   assert.deepEqual(await postgresMeet(target).callAnswers("default", "call", { visibility: "public" }), await sqliteMeet(source).callAnswers("default", "call", { visibility: "public" }));
   assert.deepEqual(await postgresMeet(target).openQuestions("default", "call"), await sqliteMeet(source).openQuestions("default", "call"));
+  assert.deepEqual(await postgresMeet(target).attendeeAgents("default", "moved-meeting"), await sqliteMeet(source).attendeeAgents("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).attendeeNotes("default", "call", "grace"), await sqliteMeet(source).attendeeNotes("default", "call", "grace"));
   assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
   assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
   assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);
@@ -651,9 +657,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);
   assert.equal(await modelsMoved.audioSeconds("default", now), 12.75);
   const paid = movedUsage.find(row => row.id === "u1")!;
+  assert.deepEqual(paid.place, { type: "rtc.call", id: "call-move" });
   await modelsMoved.settleBudget("paid", paid);
   assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 15, "replaying a settled receipt after migration does not debit it again");
   assert.equal(await modelsMoved.reserveBudget(budgetHold("after-move", now), { line: 35 }), "line", "the in-progress reservation still consumes the remaining budget");
+  assert.equal(await modelsMoved.reserveBudget(budgetHold("after-move-place", now), { place: 35 }), "place", "the in-progress reservation still preserves its place attribution");
   await modelsMoved.settleBudget("in-progress", { ...paid, id: "finished-after-move", costMicros: 2 });
   assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 17);
   const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];

@@ -44,10 +44,10 @@ interface Feature {
 interface Usage {
   id: string; at: number; actor: { id: string; name: string }; module: string; use: string; connection: string; connectionName?: string; model: string;
   inputTokens?: number; outputTokens?: number; costMicros?: number; durationMs: number; outcome: string; detail?: string; attempt: number;
-  meter: Meter; app?: { id: string; name: string };
+  meter: Meter; place?: { type: string; id: string }; app?: { id: string; name: string };
 }
-/** Whose cost a call is (AGP-073), as models.usage.list and models.policy.get name the lines. */
-const meters = ["conversation", "onItsOwn", "organizationAgent", "service"] as const;
+/** Whose cost a call is (AGP-073, AGH-031), as models.usage.list and models.policy.get name the lines. */
+const meters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent", "organizationAgent", "service"] as const;
 type Meter = (typeof meters)[number];
 
 const tabs = ["connections", "models", "features", "policies", "usage"] as const;
@@ -616,7 +616,9 @@ function UsageTab() {
           <td>{when(entry.at)}</td>
           <td><code className="ad-code">{entry.use}</code>{entry.attempt > 0 && <span className="md-sub">{t("models.usage.fallback", { count: entry.attempt })}</span>}</td>
           <td>{entry.actor.name}</td>
-          <td>{t(`models.meter.${entry.meter}`)}{entry.app && <span className="md-sub">{t("models.usage.through", { app: entry.app.name })}</span>}</td>
+          <td>{t(`models.meter.${entry.meter}`)}
+            {entry.place && <span className="md-sub">{entry.place.id}</span>}
+            {entry.app && <span className="md-sub">{t("models.usage.through", { app: entry.app.name })}</span>}</td>
           <td>{entry.model}<span className="md-sub">{entry.connectionName ?? entry.connection}</span></td>
           <td>{t("models.usage.tokensValue", { input: number(entry.inputTokens), output: number(entry.outputTokens) })}</td>
           <td>{cost(entry.costMicros)}</td>
@@ -639,10 +641,11 @@ interface Policy {
 /** The policy's settings by the last part of their keys, as models.policy.get lists them. */
 const policy = {
   allowed: "allowedModels", personal: "personalChoice", privateData: "privateData", limit: "monthlyLimit", quota: "personMonthlyLimit", warn: "warnPercent", interactive: "interactive",
-  ownWork: "ownWorkMonthlyLimit", conversations: "conversationMonthlyLimit",
+  ownWork: "ownWorkMonthlyLimit", conversations: "conversationMonthlyLimit", meeting: "meetingLimit", space: "spaceMonthlyLimit",
 } as const;
 const monthlyAmounts = [[policy.limit, "models.policies.limit"], [policy.quota, "models.policies.quota"],
-  [policy.ownWork, "models.policies.ownWorkLimit"], [policy.conversations, "models.policies.conversationLimit"]] as const;
+  [policy.ownWork, "models.policies.ownWorkLimit"], [policy.conversations, "models.policies.conversationLimit"],
+  [policy.meeting, "models.policies.meetingLimit"], [policy.space, "models.policies.spaceLimit"]] as const;
 const allowanceFields = [
   ["docStyleImitation", "models.policies.allowance.docStyleImitation"],
   ["imageGeneration", "models.policies.allowance.imageGeneration"],

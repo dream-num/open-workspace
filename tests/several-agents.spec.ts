@@ -72,8 +72,10 @@ test("one hosting agent and one attending agent show distinct badges in Meet whi
     const pico = await openAgent(gracePage, server.origin, "Pico");
     expect(pico.label).toBe("Pico · Grace Hopper's agent");
 
-    // Ada creates a meeting, appoints Mochi as host from the lobby, and joins the call.
-    const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "Multi-agent review" });
+    // Ada creates a meeting inviting Grace, appoints Mochi as host from the lobby, and joins the call.
+    const members = await call<{ userId: string; name: string }[]>(page, server.origin, "organization.member.list", {});
+    const graceId = members.find((m) => m.name === "Grace Hopper")!.userId;
+    const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "Multi-agent review", invitees: [graceId] });
     await page.goto(new URL(meeting.link, server.origin).href);
     await page.locator(".mg-agent-card").getByRole("button", { name: "Appoint" }).click();
     await expect(page.locator(".mg-agent")).toContainText("will host this meeting");
@@ -85,8 +87,7 @@ test("one hosting agent and one attending agent show distinct badges in Meet whi
 
     const callId = (await call(page, server.origin, "meet.meeting.get", { code: meeting.code })).meeting.call.id as string;
 
-    // Grace joins the call, tries to appoint a second hosting agent (refused), then sends Pico as an attending agent.
-    await call(gracePage, server.origin, "meet.session.join", { code: meeting.code, clientKind: "page" });
+    // Grace (absent invitee) tries to appoint a second hosting agent (refused), then sends Pico as an attending agent.
     const duplicateHost = await gracePage.request.post(`${server.origin}/workspace-api/capabilities/meet.agent.appoint`, {
       data: { call: callId },
     });

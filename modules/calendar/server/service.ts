@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
+import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -9,7 +11,10 @@ import { expandSeries, overrideOccurrence, parseRecurrence, splitSeries, type Ev
 import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
 } from "@open-workspace/intl/time";
+import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import type { BusySource, BusyTime } from "@open-workspace/server-core/busy";
+import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -89,6 +94,10 @@ export function eventCapabilities(options: {
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
   invitations?: Invitations;
   reminders?: ReturnType<typeof eventReminders>;
+  /** Optional ports for MA10 "Send my agent" RSVP validation and Meet synchronization (AGH-190). */
+  agentAccounts?: () => AgentAccounts | undefined;
+  delegations?: () => AgentDelegations | undefined;
+  meetAttendeeSync?: () => MeetAttendeeSync | undefined;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -228,6 +237,10 @@ export function eventCapabilities(options: {
     const hidden = hidesDetails(record, reach, context.actor.id);
     const known = await names(context.workspace, inviteesOf(record));
     const { series } = record;
+    const linkedMeeting = !hidden ? record.attachments.find((item) => item.type === "meet.meeting") : undefined;
+    const meetingAllowance = linkedMeeting && options.meetAttendeeSync?.()
+      ? await options.meetAttendeeSync()!.meetingAllowance(context.workspace, linkedMeeting.id).catch(() => undefined)
+      : undefined;
     const view: EventView = {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
       attendees: hidden ? [] : record.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })), attachments: hidden ? [] : record.attachments,
@@ -243,8 +256,19 @@ export function eventCapabilities(options: {
         occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })) })),
       } : {}),
       ...(!hidden && record.responses?.length ? {
-        responses: record.responses.map((entry) => ({ person: entry.person, ...(entry.recurrenceId ? { recurrenceId: entry.recurrenceId } : {}), response: entry.response })),
+        responses: record.responses.map((entry) => {
+          const personName = known.get(entry.person) ?? entry.person;
+          return {
+            person: entry.person,
+            ...(entry.recurrenceId ? { recurrenceId: entry.recurrenceId } : {}),
+            response: entry.response,
+            ...(entry.response === "agent" && entry.agentName ? { agentName: entry.agentName } : {}),
+            ...(entry.response === "agent" ? { label: `${entry.agentName ?? "Agent"} · attending for ${personName}` } : {}),
+            ...(entry.response === "agent" && entry.person === context.actor.id && entry.update !== undefined ? { update: entry.update } : {}),
+          };
+        }),
       } : {}),
+      ...(meetingAllowance !== undefined ? { allowAttendingAgents: meetingAllowance.allowed } : {}),
     };
     return view;
   }
@@ -416,7 +440,10 @@ export function eventCapabilities(options: {
         if (occurrences.length >= window.limit) return;
       } else occurrences = occurrencesOf(record, from, to, viewerZone);
       for (const occurrence of occurrences) {
-        if (record.calendar !== id && person && (!invitedTo(record, occurrence.recurrenceId).includes(person) || responseFor(record, person, occurrence.recurrenceId).response === "declined")) continue;
+        if (record.calendar !== id && person) {
+          const myResponse = responseFor(record, person, occurrence.recurrenceId).response;
+          if (!invitedTo(record, occurrence.recurrenceId).includes(person) || myResponse === "declined" || myResponse === "agent") continue;
+        }
         spans.push([Math.max(from, epochMilliseconds(occurrence.start)), Math.min(to, epochMilliseconds(occurrence.end))]);
       }
     }
@@ -793,7 +820,7 @@ export function eventCapabilities(options: {
       return { shown: { guests: guestsOf(record), targetVersion: `${record.version}`, calendar: await reviewSchedule(input, record, context) },
         bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null } };
     }),
-    capability<{ event?: string; recurrenceId?: string; response?: EventResponse; ics?: string }>(ops.respond, async (input, context) => {
+    capability<{ event?: string; recurrenceId?: string; response?: EventResponse; update?: string; ics?: string }>(ops.respond, async (input, context) => {
       let id = input.event, response = input.response, rid: string | undefined;
       let itipOccurrence: Parameters<typeof occurrenceIdOf>[1] | undefined;
       let uid: string | undefined;
@@ -814,7 +841,7 @@ export function eventCapabilities(options: {
         uid = answer.uid;
       }
       if (!id) invalid("Name the event, or give the reply as ics.");
-      if (!response) invalid("Give the response: accepted, declined or tentative.");
+      if (!response) invalid("Give the response: accepted, declined, tentative or agent.");
       const { record, reach } = await reachEvent(context, id);
       if (uid !== undefined && record.series.uid !== uid) invalid("The reply's UID is not this event's.");
       if (itipOccurrence) rid = occurrenceOf(record.series, occurrenceIdOf(record.series, itipOccurrence, time));
@@ -825,10 +852,62 @@ export function eventCapabilities(options: {
         throw new WorkspaceError("forbidden", "Only someone invited answers an invitation, and you are not invited to this event.");
       }
       if (rid !== undefined && !invitedTo(record, rid).includes(me)) throw new WorkspaceError("forbidden", "You are not invited to this occurrence.");
+      const previous = (record.responses ?? []).find((entry) => entry.person === me && entry.recurrenceId === rid);
+      let preparedUpdate: string | undefined;
+      let agentName: string | undefined;
+      const touchingAgent = response === "agent" || previous?.response === "agent";
+      if (touchingAgent) {
+        if (namesAgent(context) || !personInPerson(context)) {
+          throw new WorkspaceError("forbidden", "Only a person in person can configure or revoke sending their attending agent (AGH-190).");
+        }
+      }
+      if (response === "agent") {
+        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot send an attending agent to a meeting (AGH-190).");
+        if (input.update !== undefined) {
+          const trimmed = input.update.trim();
+          if (trimmed.length > CALL_ATTEND_DEFAULTS.maxUpdateCharacters) {
+            invalid(`A prepared update may be at most ${CALL_ATTEND_DEFAULTS.maxUpdateCharacters} characters.`);
+          }
+          preparedUpdate = trimmed || undefined;
+        }
+        const policyCheck = await options.delegations?.()?.mayAppoint?.(context, "attendee");
+        if (policyCheck && !policyCheck.allowed) throw new WorkspaceError("forbidden", policyCheck.because);
+        const accounts = options.agentAccounts?.();
+        if (accounts) {
+          const account = await accounts.forPerson(context.workspace, me);
+          if (!account || !account.active) throw new WorkspaceError("conflict", "You have no Workspace Agent yet. Open your agent once, and try again.");
+          if (account.pausedAt !== undefined) throw new WorkspaceError("conflict", "Your agent is paused. Resume it in My agents, and try again.");
+          agentName = account.name;
+        }
+      }
+      // Sync with any linked Meet meeting (enforces host allowAttendingAgents & org meet.agentAttending policies).
+      const sync = options.meetAttendeeSync?.();
+      if (sync && touchingAgent) {
+        const linkedMeetings = record.attachments.filter((item) => item.type === "meet.meeting");
+        for (const linked of linkedMeetings) {
+          const synced = await sync.syncFromEvent(context, {
+            meeting: linked.id,
+            enabled: response === "agent",
+            ...(response === "agent" && preparedUpdate !== undefined ? { update: preparedUpdate } : {}),
+          });
+          if (!synced.allowed) throw new WorkspaceError("forbidden", synced.reason);
+          if (synced.agentName) agentName ??= synced.agentName;
+        }
+      }
       const answered = await repository.atomically(async (store) => {
         // Read again inside the change, so that an organizer's change made meanwhile is kept with the answer.
         const current = await store.event(context.workspace, record.id) ?? record;
-        const responses = [...(current.responses ?? []).filter((entry) => !(entry.person === me && entry.recurrenceId === rid)), { person: me, ...(rid !== undefined ? { recurrenceId: rid } : {}), response: response!, at: now() }];
+        const responses = [
+          ...(current.responses ?? []).filter((entry) => !(entry.person === me && entry.recurrenceId === rid)),
+          {
+            person: me,
+            ...(rid !== undefined ? { recurrenceId: rid } : {}),
+            response: response!,
+            ...(response === "agent" && agentName ? { agentName } : {}),
+            ...(response === "agent" && preparedUpdate !== undefined ? { update: preparedUpdate } : {}),
+            at: now(),
+          },
+        ];
         const next: EventRecord = { ...current, responses };
         await store.putEvent(next);
         await publish(context, calendarEvents.eventResponded.type, next, { event: next.id, person: me, ...(rid !== undefined ? { recurrenceId: rid } : {}), response });

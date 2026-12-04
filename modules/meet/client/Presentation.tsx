@@ -5,13 +5,25 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { EditorSession, PresentationBridge, PresentationDeckState } from "@open-workspace/client-core/editor/session";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { ChevronLeft, ChevronRight, Eye, FileSpreadsheet, FileText, Presentation, StickyNote, X } from "@open-workspace/client-core/ui/icons";
+import { ChevronLeft, ChevronRight, Eye, FileSpreadsheet, FileText, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import {
   isPresentableKind, orderedPresentationOperations, PRESENTATION_DEFAULTS,
   type CallPresentation, type PresentableKind, type PresentationViewState,
 } from "@open-workspace/core/call-presentation";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+
+const capability = (id: string) => id;
+const PRESENT_NARRATE = capability("meet.present.narrate");
+
+async function narrationAvailability(): Promise<string | undefined> {
+  const response = await fetch(routes.capabilities, { cache: "no-store" });
+  if (!response.ok) return undefined;
+  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === PRESENT_NARRATE);
+  if (!entry) return "";
+  return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
+}
 
 /*
  * Presenting a workspace file in a call and following via Univer operations (MA4; AGH-130 to AGH-135; HAT-38 to HAT-41).
@@ -100,18 +112,25 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
   </div>;
 }
 
+interface HostingAgentPresentationInfo {
+  appointed: boolean;
+  held: boolean;
+  isAppointer: boolean;
+}
+
 interface PresentationStageProps {
   call: string;
   presenting: CallPresentation;
   isPresenter: boolean;
   host: boolean;
   phone: boolean;
+  hostingAgent?: HostingAgentPresentationInfo;
   onChanged(): void;
   onError(message: string): void;
 }
 
-/** Main call stage rendering the presented Univer editor with live presenter/follower sync and deck controls. */
-export function PresentationStage({ call, presenting, isPresenter, host, phone, onChanged, onError }: PresentationStageProps) {
+/** Main call stage rendering the presented Univer editor with live presenter/follower sync, narration and deck controls. */
+export function PresentationStage({ call, presenting, isPresenter, host, phone, hostingAgent, onChanged, onError }: PresentationStageProps) {
   const t = useT();
   const locale = useLocale();
   const account = useSession();
@@ -126,7 +145,26 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
   const [showSlides, setShowSlides] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [narratingLocal, setNarratingLocal] = useState(false);
+  const [narrateWhy, setNarrateWhy] = useState<string>();
   const lastRevisionRef = useRef(0);
+
+  const canTriggerNarration = Boolean(
+    hostingAgent?.appointed &&
+    hostingAgent.isAppointer &&
+    (isPresenter || presenting.presenter.kind === "agent"),
+  );
+  const isNarrating = Boolean(presenting.narration?.active || narratingLocal);
+
+  useEffect(() => {
+    if (!canTriggerNarration) return;
+    let active = true;
+    void narrationAvailability().then(
+      (reason) => { if (active) setNarrateWhy(reason === undefined ? undefined : reason || t("meet.present.narrateUnavailable")); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [canTriggerNarration, t]);
 
   const fileId = presenting.file.id;
   const fileKind = presenting.file.kind;
@@ -286,6 +324,31 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     }
   }, [call, onChanged, onError]);
 
+  const startNarration = useCallback(async () => {
+    setNarratingLocal(true);
+    try {
+      await callCapability(PRESENT_NARRATE, { call });
+      onChanged();
+    } catch (error) {
+      onError(errorText(error));
+    } finally {
+      setNarratingLocal(false);
+    }
+  }, [call, onChanged, onError]);
+
+  const stopNarration = useCallback(async () => {
+    setBusy(true);
+    try {
+      await callCapability(PRESENT_NARRATE, { call, action: "stop" });
+      setNarratingLocal(false);
+      onChanged();
+    } catch (error) {
+      onError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [call, onChanged, onError]);
+
   const takeOver = useCallback(async () => {
     setBusy(true);
     try {
@@ -319,6 +382,11 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
   }, [call, onError]);
 
   const activeSlide = deck && deck.activeIndex >= 0 ? deck.slides[deck.activeIndex] : undefined;
+  const narrateDisabledReason = hostingAgent?.held ? t("meet.present.narrateHeld") : narrateWhy;
+  const narrateLabel = t(fileKind === "slide" ? "meet.present.narrateSlide" : "meet.present.narratePage");
+  const narratingText = presenting.narration?.pageNumber && presenting.narration?.totalPages
+    ? t("meet.present.narratingPage", { current: presenting.narration.pageNumber, total: presenting.narration.totalPages })
+    : t("meet.present.narrating");
 
   return <div
     className="mc-file-stage"
@@ -326,6 +394,7 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     data-file-id={fileId}
     data-role={isPresenter ? "presenter" : "follower"}
     data-following={String(isPresenter || following)}
+    data-narrating={String(isNarrating)}
     data-active-slide={deck?.activeId ?? ""}
     data-active-slide-index={deck ? String(deck.activeIndex) : ""}
   >
@@ -342,6 +411,27 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
         </span>
       </div>
       <div className="mc-file-bar-actions">
+        {isNarrating && (
+          <span className="mc-file-pill narrating" data-testid="presentation-narrating">
+            <Volume2 size={14}/>{narratingText}
+          </span>
+        )}
+        {canTriggerNarration && (isNarrating ? (
+          <button type="button" className="mc-file-btn" disabled={busy} data-testid="presentation-narration-stop" onClick={() => void stopNarration()}>
+            <StopCircle size={16}/>{t("meet.present.stopNarration")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="mc-file-btn"
+            disabled={busy || !!narrateDisabledReason}
+            title={narrateDisabledReason ?? narrateLabel}
+            data-testid="presentation-narrate"
+            onClick={() => void startNarration()}
+          >
+            <Volume2 size={16}/>{narrateLabel}
+          </button>
+        ))}
         {!isPresenter && !following && (
           <button type="button" className="mc-file-btn primary" disabled={busy} data-testid="presentation-follow" onClick={() => void followPresenter()}>
             <Eye size={16}/>{t("meet.present.followPresenter")}

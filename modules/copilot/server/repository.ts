@@ -120,6 +120,7 @@ export interface StoredNotice {
   /** Native Chat notification ids only. Zero dismisses this delivery, a future timestamp snoozes it. */
   highlight?: { notifications: string[]; hiddenUntil?: number; outputs?: Partial<Record<string, { revision: string; id: string }>> };
   followup?: import("./mail-followups.ts").Followup;
+  attendeeNotes?: { id: string; call: string; meeting?: string; meetingTitle?: string; agentName: string; summary: string; spokeUpdate: boolean; itemCount: number };
 }
 
 export interface StoredWork {

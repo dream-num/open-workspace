@@ -952,4 +952,10 @@ export default {
   "identity.ssoPage.issuerPlaceholder": "https://idp.acme.example",
   "identity.ssoPage.idpEntityPlaceholder": "https://idp.acme.example/metadata",
   "identity.ssoPage.ssoUrlPlaceholder": "https://idp.acme.example/sso",
+  "identity.agents.place": "场所",
+  "identity.agents.appointedBy": "委任者",
+  "identity.agents.delegationId": "委任 ID",
+  "identity.agents.filterPlace": "按场所筛选活动",
+  "identity.agents.filterAll": "全部活动",
+  "identity.agents.filterPlaces": "会议与空间",
 };

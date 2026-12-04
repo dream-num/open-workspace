@@ -76,7 +76,22 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   const [problem, setProblem] = useState<string>();
   const [response, setResponse] = useState<Response | undefined>(occurrence.response);
   const [answering, setAnswering] = useState<Response>();
-  useEffect(() => { void calendarApi.event(occurrence.event).then(setEvent, (failure: Error) => setProblem(failure.message)); }, [occurrence.event]);
+  const [updateText, setUpdateText] = useState("");
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [savingUpdate, setSavingUpdate] = useState(false);
+  const session = useSession();
+  const me = session?.principal?.user.id;
+  const isGuest = session?.principal?.workspace?.role === "guest";
+  useEffect(() => {
+    void calendarApi.event(occurrence.event).then((loaded) => {
+      setEvent(loaded);
+      const mine = loaded.responses?.find((entry) => entry.person === me && (entry.recurrenceId === occurrence.recurrenceId || !entry.recurrenceId));
+      if (mine) {
+        setResponse(mine.response);
+        if (mine.update !== undefined) setUpdateText(mine.update);
+      }
+    }, (failure: Error) => setProblem(failure.message));
+  }, [occurrence.event, occurrence.recurrenceId, me]);
   const calendar = calendars.find((entry) => entry.id === occurrence.calendar);
   const title = occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
   // Its own time and zone, named where they read otherwise than the viewer's (G7): each attendee sees their own clock first.
@@ -90,17 +105,44 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   // Those invited to this occurrence alone are its guests too, and answer for it alone (G7).
   const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence.recurrenceId)?.attendees ?? [];
   const guests = event ? [...event.attendees, ...alone.filter((person) => !event.attendees.some((other) => other.id === person.id))] : [];
-  const me = useSession()?.principal?.user.id;
   const invitedToAll = !occurrence.recurring || Boolean(event?.attendees.some((person) => person.id === me));
-  const respond = async (answer: Response, scope?: Scope) => {
+  const agentDisabledReason = isGuest
+    ? t("calendar.agent.guestDisabled")
+    : event?.allowAttendingAgents === false
+      ? t("calendar.agent.hostDisabled")
+      : undefined;
+  const respond = async (answer: Response, scope?: Scope, update?: string) => {
     setProblem(undefined);
+    setSavedNotice(false);
     try {
-      await calendarApi.respond({ event: occurrence.event, response: answer, ...(scope === "this" ? { recurrenceId: occurrence.recurrenceId } : {}) });
+      await calendarApi.respond({
+        event: occurrence.event,
+        response: answer,
+        ...(scope === "this" ? { recurrenceId: occurrence.recurrenceId } : {}),
+        ...(answer === "agent" && update !== undefined ? { update } : {}),
+      });
       setResponse(answer);
+      const refreshed = await calendarApi.event(occurrence.event).catch(() => undefined);
+      if (refreshed) setEvent(refreshed);
+      if (answer === "agent") setSavedNotice(true);
     } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
   };
   // Google Calendar asks whether an answer to a repeating event is for this event or all of them.
-  const answer = (choice: Response) => occurrence.recurring && invitedToAll ? setAnswering(choice) : void respond(choice, occurrence.recurring ? "this" : undefined);
+  const answer = (choice: Response) => occurrence.recurring && invitedToAll
+    ? setAnswering(choice)
+    : void respond(choice, occurrence.recurring ? "this" : undefined, choice === "agent" ? updateText : undefined);
+  const saveUpdate = async (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    setSavingUpdate(true);
+    try {
+      await respond("agent", occurrence.recurring && !invitedToAll ? "this" : undefined, updateText);
+    } finally {
+      setSavingUpdate(false);
+    }
+  };
+  const responseOf = (personId: string) =>
+    event?.responses?.find((entry) => entry.person === personId && entry.recurrenceId === occurrence.recurrenceId)
+    ?? event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId);
   return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
@@ -124,7 +166,16 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
       <div><span>{t("calendar.guestCount", { count: guests.length })}</span>
-        <ul aria-label={t("calendar.guests")}>{guests.map((person) => <li key={person.id}>{person.name ?? person.id}</li>)}</ul></div>
+        <ul aria-label={t("calendar.guests")}>{guests.map((person) => {
+          const rsvp = responseOf(person.id);
+          return <li key={person.id} className="cal-guest-item">
+            <span>{person.name ?? person.id}</span>
+            {rsvp?.response === "agent" && <span className="cal-agent-badge" data-testid="guest-attending-agent">
+              <span className="cal-ai-mark">{t("calendar.agent.badge")}</span>
+              {rsvp.label ?? t("calendar.agent.attendingLabel")}
+            </span>}
+          </li>;
+        })}</ul></div>
     </div>}
     {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
       <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
@@ -138,14 +189,35 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     <div className="cal-details-row"><Lock size={20} aria-hidden/>
       <span>{occurrence.busy ? t("calendar.busy") : t("calendar.free")} · {t(`calendar.visibility.${occurrence.visibility}`)}</span>
     </div>
-    {occurrence.invited && <div className="cal-rsvp" role="group" aria-label={t("calendar.going")}>
-      <span>{t("calendar.going")}</span>
-      {(["accepted", "declined", "tentative"] as const).map((choice) => <button key={choice} type="button" className="cal-rsvp-choice" aria-pressed={response === choice}
-        onClick={() => answer(choice)}>{t(`calendar.response.${choice}`)}</button>)}
+    {occurrence.invited && <div className="cal-rsvp-block">
+      <div className="cal-rsvp" role="group" aria-label={t("calendar.going")}>
+        <span>{t("calendar.going")}</span>
+        <div className="cal-rsvp-choices">
+          {(["accepted", "declined", "tentative"] as const).map((choice) => <button key={choice} type="button" className="cal-rsvp-choice" aria-pressed={response === choice}
+            onClick={() => answer(choice)}>{t(`calendar.response.${choice}`)}</button>)}
+          <button type="button" className="cal-rsvp-choice cal-rsvp-agent" data-testid="rsvp-send-agent" aria-pressed={response === "agent"}
+            disabled={Boolean(agentDisabledReason)} title={agentDisabledReason}
+            onClick={() => answer("agent")}>{t("calendar.response.agent")}</button>
+        </div>
+      </div>
+      {agentDisabledReason && <p className="cal-agent-reason" data-testid="rsvp-agent-reason">{agentDisabledReason}</p>}
+      {response === "agent" && !agentDisabledReason && <form className="cal-agent-update" onSubmit={(formEvent) => void saveUpdate(formEvent)}>
+        <label className="cal-agent-update-label">
+          <span>{t("calendar.agent.updateLabel")}</span>
+          <textarea data-testid="rsvp-agent-update" value={updateText} maxLength={1000} rows={3}
+            placeholder={t("calendar.agent.updatePlaceholder")}
+            onChange={(change) => { setUpdateText(change.target.value); setSavedNotice(false); }}/>
+        </label>
+        <p className="cal-agent-hint">{t("calendar.agent.updateHint")}</p>
+        <div className="cal-agent-update-actions">
+          {savedNotice && <span className="cal-agent-saved" role="status">{t("calendar.agent.saved")}</span>}
+          <button type="submit" className="cal-filled" disabled={savingUpdate}>{t("calendar.agent.saveUpdate")}</button>
+        </div>
+      </form>}
     </div>}
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
     {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
-      onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope); }}/>}
+      onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope, choice === "agent" ? updateText : undefined); }}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
   </Modal>;
 }

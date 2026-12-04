@@ -106,13 +106,14 @@ export interface SpaceAgentRoute { conversation: string; topic: string; name?: s
 /** One act's rule in managed mode, as a manager sets it (AGH-227). */
 export interface SpaceAgentActRule { capability: string; ruling: "free" | "ask" | "never" }
 
-/** One act of the space agent's managed-mode rules table, with what it may be moved to (AGH-227). */
+/** One act of the space agent's managed-mode rules table, with what it may be moved to (AGH-227, AGH-030). */
 export interface SpaceAgentActView {
   capability: string;
   ruling: "free" | "ask" | "never";
   starts: "free" | "ask" | "never";
   most: "free" | "ask" | "never";
   guarded?: string;
+  policy?: { key: string; level: string; locked?: { level: string; reason: string } };
 }
 
 export interface SpaceAgentView {
@@ -269,6 +270,13 @@ const actView = {
     capability: { type: "string" }, ruling: { enum: ["free", "ask", "never"] },
     starts: { enum: ["free", "ask", "never"] }, most: { enum: ["free", "ask", "never"] },
     guarded: { type: "string" },
+    policy: {
+      type: "object", required: ["key", "level"], additionalProperties: false,
+      properties: {
+        key: { type: "string" }, level: { type: "string" },
+        locked: { type: "object", required: ["level", "reason"], additionalProperties: false, properties: { level: { type: "string" }, reason: { type: "string" } } },
+      },
+    },
   },
 } as const;
 
@@ -381,5 +389,8 @@ export const spaceAgentEvents: EventDefinition[] = [
   event("chat.agent.mode.changed", "Managed mode was turned on or off for a space's agent; the space is told by a notice.", { agent, by, mode: { type: "string", enum: [...spaceAgentModes] } }),
   event("chat.agent.stopped", "An agent's appointment to a Chat space ended: it no longer acts there.", {
     agent, by, reason: { type: "string", enum: ["stopped", "expired", "place_ended", "appointer_left", "agent_paused", "removed", "replaced"], description: "Why the appointment ended." },
+  }),
+  event("chat.agent.limited", "A space's managing agent reached its unprompted message flood limit or budget cap and paused autonomous replies (AGH-031, AGH-032).", {
+    agent, reason: { type: "string", enum: ["hour", "day", "budget"], description: "Which limit stopped unprompted acting." },
   }),
 ];

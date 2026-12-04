@@ -127,6 +127,73 @@ test("the month's spend in models.policy.get is the sum of its lines, even when 
   const get = policyCapabilitiesOf({ configuration, repository: racing, calls: {} as Calls, uses: new Map(), policy, now: () => NOW })
     .find((entry) => entry.definition.id === "models.policy.get")!;
   const { budget } = await get.run({}, { ...context, role: "owner" }) as { budget: { spentMicros: number; meters: Record<string, number> } };
-  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, organizationAgent: 0, service: 5_000 });
+  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 5_000 });
   assert.equal(budget.spentMicros, 7_500);
+});
+
+test("meeting and space budgets limit each place on its own, and fall back to the appointer's agent budget when unset (AGH-031, HAT-17)", async () => {
+  const { configuration, models, policy } = setUp();
+  const use = { id: "copilot.callHost", kind: "chat" as const, label: "Call hosting", description: "", sends: ["messages" as const] };
+  const callA = { type: "rtc.call" as const, id: "call-a" };
+  const callB = { type: "rtc.call" as const, id: "call-b" };
+  const spaceA = { type: "chat.conversation" as const, id: "space-a" };
+  // Set per-meeting budget to $0.05 and per-space monthly budget to $0.10.
+  await configuration.change(policyKeys.meetingLimit, "organization", { organization: "default" }, { value: 0.05, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.spaceMonthlyLimit, "organization", { organization: "default" }, { value: 0.1, expectedVersion: 0, actor: "admin" });
+  // Spend $0.05 in call-a: call-a is refused, call-b is still allowed.
+  await models.addUsage({
+    id: "m1", workspace: "default", at: NOW, actor: context.actor, module: "copilot", use: "copilot.callHost", connection: "c1", model: "big",
+    operation: "generate", costMicros: 50_000, durationMs: 1, outcome: "done", requestId: "r1", attempt: 0, meter: "meetingHost", place: callA,
+  });
+  assert.match(await policy.spent(use, context, "interactive", "meetingHost", callA) ?? "", /meeting's agent budget/i);
+  assert.equal(await policy.spent(use, context, "interactive", "meetingHost", callB), undefined);
+  // Spend $0.10 in space-a: space-a is refused.
+  await models.addUsage({
+    id: "s1", workspace: "default", at: NOW, actor: context.actor, module: "chat", use: "chat.spaceSummaries", connection: "c1", model: "big",
+    operation: "generate", costMicros: 100_000, durationMs: 1, outcome: "done", requestId: "r2", attempt: 0, meter: "spaceAgent", place: spaceA,
+  });
+  assert.match(await policy.spent(use, context, "batch", "spaceAgent", spaceA) ?? "", /space's monthly agent budget/i);
+  // Unset meetingLimit and set ownWorkMonthlyLimit to $0.02: appointer's agent budget applies to call-b too.
+  await configuration.change(policyKeys.meetingLimit, "organization", { organization: "default" }, { expectedVersion: 1, actor: "admin" });
+  await configuration.change(policyKeys.ownWorkMonthlyLimit, "organization", { organization: "default" }, { value: 0.02, expectedVersion: 0, actor: "admin" });
+  assert.match(await policy.spent(use, context, "interactive", "meetingHost", callB) ?? "", /monthly agent budget/i);
+});
+
+test("unset meeting/space budgets share ownWorkMonthlyLimit with onItsOwn across budgetOf and concurrent reserveBudget (AGH-031, B3)", async () => {
+  const { configuration, models, policy } = setUp();
+  const use = { id: "copilot.callHost", kind: "chat" as const, label: "Call hosting", description: "", sends: ["messages" as const] };
+  const callPlace = { type: "rtc.call" as const, id: "call-shared" };
+  const spacePlace = { type: "chat.conversation" as const, id: "space-shared" };
+  const month = Date.UTC(2026, 10, 1);
+  // Set ownWorkMonthlyLimit to $1.00; leave meetingLimit and spaceMonthlyLimit unset.
+  await configuration.change(policyKeys.ownWorkMonthlyLimit, "organization", { organization: "default" }, { value: 1, expectedVersion: 0, actor: "admin" });
+
+  // Reserve $0.60 concurrently on onItsOwn -> a concurrent $0.50 hold on meetingHost or spaceAgent must be refused on "line".
+  assert.equal(await models.reserveBudget({
+    id: "hold-own-1", workspace: "default", month, actor: context.actor.id, meter: "onItsOwn",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 600_000,
+  }, { line: 1_000_000 }), undefined);
+  assert.equal(await models.reserveBudget({
+    id: "hold-meet-1", workspace: "default", month, actor: context.actor.id, meter: "meetingHost",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 500_000, place: callPlace,
+  }, { line: 1_000_000 }), "line");
+  assert.equal(await models.reserveBudget({
+    id: "hold-space-1", workspace: "default", month, actor: context.actor.id, meter: "spaceAgent",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 500_000, place: spacePlace,
+  }, { line: 1_000_000 }), "line");
+  // Conversation meter stays in its own independent bucket.
+  assert.equal(await models.reserveBudget({
+    id: "hold-conv-1", workspace: "default", month, actor: context.actor.id, meter: "conversation",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 500_000,
+  }, { line: 1_000_000 }), undefined);
+
+  // Settle onItsOwn for the full $1.00: budgetOf and policy.spent must now block both meetingHost and spaceAgent.
+  await models.settleBudget("hold-own-1", {
+    id: "own-usage-1", workspace: "default", at: NOW, actor: context.actor, module: "copilot", use: "copilot.background",
+    connection: "c1", model: "big", operation: "generate", costMicros: 1_000_000, durationMs: 1, outcome: "done", requestId: "r-own", attempt: 0, meter: "onItsOwn",
+  });
+  assert.equal((await budgetOf(configuration, models, context, NOW, "meetingHost", callPlace)).state, "reached");
+  assert.equal((await budgetOf(configuration, models, context, NOW, "spaceAgent", spacePlace)).state, "reached");
+  assert.match(await policy.spent(use, context, "interactive", "meetingHost", callPlace) ?? "", /monthly agent budget/i);
+  assert.match(await policy.spent(use, context, "batch", "spaceAgent", spacePlace) ?? "", /monthly agent budget/i);
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CONVERSATION, type AgentNotice, type ChatPerson, type ConversationAgent } from "@open-workspace/chat-contracts";
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
+import { delegationListProblems, namesAgent, personInPerson, RULING_ORDER, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -16,7 +16,7 @@ import {
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import { BUILTIN_ROLE_SKILLS, type ActivitySkillRef } from "@open-workspace/core/skills";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
-import { withAppointment, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
+import { withAppointment, type AgentDelegations, type DelegationPolicy, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccounts } from "@open-workspace/server-core/agents";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -85,6 +85,7 @@ export interface SpaceAgentDeps {
   settings: Pick<ChatSettings, "agents" | "guestsAllowed">;
   /** The keeper of appointments (AX1), looked up when used: it starts after Chat. */
   delegations(): AgentDelegations | undefined;
+  delegationPolicy?(): DelegationPolicy | undefined;
   hostActs?(): HostActs | undefined;
   /** People's Workspace Agents: the accounts, and where it is installed the module that gives them a face. */
   accounts?(): AgentAccounts | undefined;
@@ -216,10 +217,13 @@ export function spaceAgents(deps: SpaceAgentDeps) {
 
   async function offered(context: ExecutionContext, conversation: string) {
     const own = await ownAgent(context);
+    const spacePolicy = await deps.delegationPolicy?.()?.space?.(context.workspace, context.actor.id);
     const organization: DelegatedAgent[] = [];
-    for (const id of new Set(await deps.candidates?.(context.workspace, conversation) ?? [])) {
-      const agent = await organizationAgent(context.workspace, conversation, id);
-      if (agent) organization.push(agent);
+    if (spacePolicy?.organizationAgent !== false) {
+      for (const id of new Set(await deps.candidates?.(context.workspace, conversation) ?? [])) {
+        const agent = await organizationAgent(context.workspace, conversation, id);
+        if (agent) organization.push(agent);
+      }
     }
     const shown = async (agent: DelegatedAgent) => {
       const face = await faceOf(context.workspace, agent);
@@ -282,15 +286,42 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return shown;
   }
 
-  function actsViewOf(delegation: AgentDelegation | undefined): SpaceAgentActView[] {
+  async function clampedStartingLists(workspace: string, person: string): Promise<DelegationLists> {
+    const base = startingLists(SPACE_ROLE_ACTS);
+    const policy = deps.delegationPolicy?.();
+    if (!policy) return base;
+    const clamped: DelegationLists = { free: [], ask: [], never: [] };
+    for (const [ruling, caps] of [["free", base.free], ["ask", base.ask], ["never", base.never]] as const) {
+      for (const capability of caps) {
+        const held = await policy.most(workspace, person, ROLE, capability);
+        const effective: ListedRuling = held && RULING_ORDER[held.ruling] < RULING_ORDER[ruling] ? held.ruling : ruling;
+        clamped[effective].push(capability);
+      }
+    }
+    return clamped;
+  }
+
+  async function actsViewOf(workspace: string, person: string, delegation: AgentDelegation | undefined): Promise<SpaceAgentActView[]> {
     const fallback = startingLists(SPACE_ROLE_ACTS);
     const free = delegation?.free ?? fallback.free;
     const ask = delegation?.ask ?? fallback.ask;
     const never = delegation?.never ?? fallback.never;
-    return SPACE_ROLE_ACTS.map((act) => ({
-      capability: act.capability,
-      ruling: never.includes(act.capability) ? "never" : ask.includes(act.capability) ? "ask" : free.includes(act.capability) ? "free" : act.starts,
-      starts: act.starts, most: act.most, ...("guarded" in act && act.guarded ? { guarded: act.guarded } : {}),
+    const policy = deps.delegationPolicy?.();
+    return Promise.all(SPACE_ROLE_ACTS.map(async (act) => {
+      const held = await policy?.most(workspace, person, ROLE, act.capability);
+      const listed: ListedRuling = never.includes(act.capability) ? "never" : ask.includes(act.capability) ? "ask" : free.includes(act.capability) ? "free" : act.starts;
+      const most: ListedRuling = held && RULING_ORDER[held.ruling] < RULING_ORDER[act.most] ? held.ruling : act.most;
+      const ruling: ListedRuling = RULING_ORDER[most] < RULING_ORDER[listed] ? most : listed;
+      return {
+        capability: act.capability,
+        ruling,
+        starts: act.starts,
+        most,
+        ...("guarded" in act && act.guarded ? { guarded: act.guarded } : {}),
+        ...(held && (RULING_ORDER[held.ruling] < RULING_ORDER[act.most] || held.locked)
+          ? { policy: { key: held.rule.key, level: held.rule.level, ...(held.locked ? { locked: held.locked } : {}) } }
+          : {}),
+      };
     }));
   }
 
@@ -335,7 +366,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       ...(record.welcome && (record.welcome.intro || record.welcome.startHere) ? { welcome: record.welcome } : {}),
       ...(routes.length ? { relatedSpaces: routes } : {}),
       ...(manager && record.admitGroups?.length ? { admitGroups: record.admitGroups } : {}),
-      acts: actsViewOf(activeDelegation),
+      acts: await actsViewOf(context.workspace, activeDelegation?.appointedBy ?? record.appointedBy ?? context.actor.id, activeDelegation),
       appointedBy: record.appointedBy!, appointedAt: record.appointedAt!,
       ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}), revision: record.revision,
     };
@@ -559,6 +590,13 @@ export function spaceAgents(deps: SpaceAgentDeps) {
           const member = await repository.member(context.workspace, delegation.place.id, context.actor.id);
           return member?.state === "active" && member.role === "manager" && context.role !== "guest";
         },
+        async name(delegation, reader) {
+          const space = await repository.conversation(delegation.workspace, delegation.place.id);
+          if (!space || space.deletedAt) return undefined;
+          const member = await repository.member(delegation.workspace, delegation.place.id, reader.actor.id);
+          if (member?.state === "active" || administers(reader.role) || reader.scopes.includes("admin")) return space.name;
+          return undefined;
+        },
       });
       found.onEnd((delegation) => {
         if (delegation.place.type === PLACE && delegation.role === ROLE) void settleTold(delegation);
@@ -718,6 +756,15 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   async function appoint(input: Input, context: ExecutionContext) {
     const { conversation } = await manages(context, String(input.conversation));
     const { workspace } = context;
+    if (typeof input.agent === "string") {
+      const spacePolicy = await deps.delegationPolicy?.()?.space?.(workspace, context.actor.id);
+      if (spacePolicy && !spacePolicy.organizationAgent) {
+        throw new WorkspaceError("forbidden", spacePolicy.organizationBecause ?? "Organization agents may not be appointed to spaces here.", {
+          ...(spacePolicy.organizationAgentRule ? { detail: { resolution: "forbidden_by_policy", rule: spacePolicy.organizationAgentRule.key, level: spacePolicy.organizationAgentRule.level } } : {}),
+          retryable: false,
+        });
+      }
+    }
     const agent = typeof input.agent === "string" ? await organizationAgent(workspace, conversation.id, input.agent) : await ownAgent(context);
     if (!agent) {
       throw typeof input.agent === "string"
@@ -748,7 +795,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       relatedSpaces: input.relatedSpaces === undefined ? before?.relatedSpaces ?? [] : await chosenRelated(context, conversation.id, input.relatedSpaces),
       admitGroups: input.admitGroups === undefined ? before?.admitGroups ?? [] : await chosenAdmitGroups(workspace, input.admitGroups),
     };
-    const baseLists = startingLists(SPACE_ROLE_ACTS);
+    const baseLists = await clampedStartingLists(workspace, context.actor.id);
     const lists = input.actRules === undefined ? baseLists : applyActRules(baseLists, input.actRules as SpaceAgentActRule[]);
     const expiresAt = await endOf(context, input.duration, at);
     const delegation = await keeper().appoint(context, {
@@ -868,10 +915,23 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const { conversation } = await manages(context, String(input.conversation));
     const { workspace } = context;
     const mode = input.mode as SpaceAgentMode;
-    if (mode === "managed" && !(await settings.agents(workspace)).managedMode) {
-      throw new WorkspaceError("forbidden", "Your organization does not let a space's agent act by itself. It acts when a member mentions it.", { detail: { resolution: "forbidden_by_policy", rule: "chat.agents.managedMode", level: "organization" } });
-    }
     const { delegation } = await reconciled(workspace, conversation.id);
+    if (mode === "managed") {
+      if (!(await settings.agents(workspace)).managedMode) {
+        throw new WorkspaceError("forbidden", "Your organization does not let a space's agent act by itself. It acts when a member mentions it.", { detail: { resolution: "forbidden_by_policy", rule: "chat.agents.managedMode", level: "organization" } });
+      }
+      const actors = delegation && delegation.appointedBy !== context.actor.id
+        ? [context.actor.id, delegation.appointedBy] : [context.actor.id];
+      for (const actorId of actors) {
+        const spacePolicy = await deps.delegationPolicy?.()?.space?.(workspace, actorId);
+        if (spacePolicy && !spacePolicy.managedMode) {
+          throw new WorkspaceError("forbidden", spacePolicy.managedBecause ?? "Space agents may not run in managed mode here.", {
+            ...(spacePolicy.managedModeRule ? { detail: { resolution: "forbidden_by_policy", rule: spacePolicy.managedModeRule.key, level: spacePolicy.managedModeRule.level } } : {}),
+            retryable: false,
+          });
+        }
+      }
+    }
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
       if (!appointed(current) || !delegation || current.delegation !== delegation.id) throw noAgent();

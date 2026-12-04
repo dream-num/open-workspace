@@ -11,6 +11,7 @@ import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-cor
 import { ChevronLeft, ChevronRight, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { CallView, InvitationView } from "@open-workspace/core/call";
+import type { AttendeeNotesView } from "@open-workspace/core/call-agent";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { addDays } from "@open-workspace/intl/time";
 import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
@@ -159,12 +160,16 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
   // The reader's own zone, as their settings resolved it (G7): their days and their clock, never the browser's unless they follow it.
   const zone = useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
   const [meetings, setMeetings] = useState<MeetingView[]>();
+  const [attendeeNotes, setAttendeeNotes] = useState<AttendeeNotesView[]>([]);
   const [problem, setProblem] = useState<string>();
   const today = todayIn(zone);
   const [day, setDay] = useState(today);
   const read = useCallback(() => { void callCapability<{ meetings: MeetingView[] }>("meet.meeting.list", {}).then((answer) => { setMeetings(answer.meetings); setProblem(undefined); }, (error) => { setMeetings(undefined); setProblem(errorText(error)); }); }, []);
+  const readNotes = useCallback(() => { void callCapability<{ notes: AttendeeNotesView[] }>("meet.attendee.notes.list", { limit: 10 }).then((answer) => setAttendeeNotes(answer.notes), () => undefined); }, []);
   useEffect(read, [read]);
+  useEffect(readNotes, [readNotes]);
   useLiveEvents([MEET_EVENTS.meetings, "rtc.call.*"], read, read);
+  useLiveEvents([MEET_EVENTS.attendeeNotesReady], readNotes, readNotes);
   const week = useMemo(() => weekOf(day), [day]);
   const shift = (days: number) => setDay(addDays(day, days));
   const onDay = (meetings ?? []).filter((meeting) => {
@@ -198,6 +203,32 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
         <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </li>)}
     </ul>}
+    {attendeeNotes.length > 0 && <section className="mh-attend-notes" data-testid="attendee-notes-section" aria-label={t("meet.attend.notesHeading")}>
+      <div className="mh-attend-notes-head">
+        <h2>{t("meet.attend.notesHeading")}</h2>
+        <span className="mh-attend-privacy">{t("meet.attend.notesPrivacy")}</span>
+      </div>
+      <ul className="mh-attend-notes-list">
+        {attendeeNotes.map((note) => <li key={note.id} className="mh-attend-note-card" data-testid="attendee-note-card">
+          <div className="mh-attend-note-top">
+            <strong>{note.meetingTitle || t("meet.home.untitled")}</strong>
+            <span className="mh-attend-note-meta">{t("meet.attend.notesAgent", { agent: note.agentName })}</span>
+          </div>
+          <div className="mh-attend-note-badges">
+            {note.spokeUpdate && <span className="mh-attend-badge">{t("meet.attend.notesSpoke")}</span>}
+            {note.leftReason === "person_joined" && <span className="mh-attend-badge">{t("meet.attend.notesPersonJoined")}</span>}
+          </div>
+          <p className="mh-attend-note-summary">{note.summary}</p>
+          {note.items.length > 0 && <ul className="mh-attend-note-items">
+            {note.items.map((item) => <li key={item.id}>
+              <span className="mh-attend-item-kind">{t(`meet.attend.notesKind.${item.kind}`)}</span>
+              {item.speaker && <strong>{item.speaker}:</strong>}
+              <span>{item.text}</span>
+            </li>)}
+          </ul>}
+        </li>)}
+      </ul>
+    </section>}
   </section>;
 }
 

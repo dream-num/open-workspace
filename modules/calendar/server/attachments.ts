@@ -84,5 +84,39 @@ export function originEvents(options: { repository: CalendarRepository; events: 
         attendees: active.attendees,
       };
     },
+    async attendingAgents(workspace, organizer, origin, at) {
+      const calendars = (await repository.calendars(workspace, organizer)).map((calendar) => calendar.id);
+      if (!calendars.length) return [];
+      const pivot = at ?? options.now();
+      const windowFrom = pivot - 30 * DAY;
+      const windowTo = pivot + 30 * DAY;
+      const candidates = (await repository.events(workspace, calendars, windowFrom, windowTo))
+        .filter((record) => links(record, origin));
+      if (!candidates.length) return [];
+      const active = candidates.find((record) => under(record, pivot)) ?? candidates[0];
+      const occs = around(active, pivot);
+      const occ = occs.find((entry) => epochMilliseconds(entry.start) <= pivot && pivot < epochMilliseconds(entry.end)) ?? occs[0];
+      const rid = occ?.recurrenceId;
+      const byPerson = new Map<string, { response: string; update?: string }>();
+      for (const entry of active.responses ?? []) {
+        if (entry.recurrenceId === undefined) {
+          byPerson.set(entry.person, { response: entry.response, ...(entry.update ? { update: entry.update } : {}) });
+        }
+      }
+      if (rid !== undefined) {
+        for (const entry of active.responses ?? []) {
+          if (entry.recurrenceId === rid) {
+            byPerson.set(entry.person, { response: entry.response, ...(entry.update ? { update: entry.update } : {}) });
+          }
+        }
+      }
+      const result: { person: string; update?: string }[] = [];
+      for (const [person, info] of byPerson) {
+        if (info.response === "agent") {
+          result.push({ person, ...(info.update ? { update: info.update } : {}) });
+        }
+      }
+      return result;
+    },
   };
 }

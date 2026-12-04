@@ -35,7 +35,7 @@ interface AppointmentView {
   settings?: Record<string, unknown>;
   pending?: CallPendingConfirmation[];
   activity?: CallHostActNotice[];
-  actPolicies?: Record<string, { ruling: string; rule?: { key: string; level: string } }>;
+  actPolicies?: { capability: string; most: string; rule?: { key: string; level: string } }[];
 }
 
 async function recorderStandIn(t: TestContext, secret: string) {
@@ -363,16 +363,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.registry().execute("rtc.participant.remove", { call, participant: danJoin.participant }, agent);
     assert.equal((await ws.http<CallSnapshot>("rtc.call.get", { call }, "ada")).participants.find((p) => p.user.id === "dan")?.admission, "removed");
 
-    // Organization sets `copilot.agentHostRemove = "forbidden"` -> narrowing policy overrides the host's `free` setting immediately!
-    await ws.http("admin.setting.change", { key: "copilot.agentHostRemove", value: "forbidden", expectedVersion: 0 }, "olga");
+    // Organization sets `copilot.agentHostRemoveParticipant = "never"` -> narrowing policy overrides the host's `free` setting immediately!
+    await ws.http("admin.setting.change", { key: "copilot.agentHostRemoveParticipant", value: "never", expectedVersion: 0 }, "olga");
     const afterPolicy = await ws.http<AppointmentView>("meet.agent.get", { call }, "ada");
-    assert.equal(afterPolicy.actPolicies?.["rtc.participant.remove"]?.ruling, "never");
-    assert.equal(afterPolicy.actPolicies?.["rtc.participant.remove"]?.rule?.key, "copilot.agentHostRemove");
+    const removePolicy = afterPolicy.actPolicies?.find((entry) => entry.capability === "rtc.participant.remove");
+    assert.equal(removePolicy?.most, "never");
+    assert.equal(removePolicy?.rule?.key, "copilot.agentHostRemoveParticipant");
 
     const bobParticipant = (await ws.http<CallSnapshot>("rtc.call.get", { call }, "ada")).participants.find((p) => p.user.id === "ada")!;
     await assert.rejects(
       ws.registry().execute("rtc.participant.remove", { call, participant: bobParticipant.id }, agent),
-      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden" && /copilot\.agentHostRemove/.test(JSON.stringify(err.toBody())),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden" && /copilot\.agentHostRemoveParticipant/.test(JSON.stringify(err.toBody())),
       "organization narrowing rule forbids removal even when host moved it to free",
     );
   });

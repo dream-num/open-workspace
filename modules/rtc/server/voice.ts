@@ -333,6 +333,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     const key = voiceSessionKey(workspace, call);
     let connection: Connection | undefined;
     let openingConnection: Promise<Connection | undefined> | undefined;
+    let voiceOpening: Promise<OpenedVoice> | undefined;
     let activeSpeech: ActiveSpeech | undefined;
     let bargeTimer: ReturnType<typeof setTimeout> | undefined;
     const speakingHumans = new Set<string>();
@@ -376,6 +377,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     async function closeConnection(reason: string) {
       const conn = connection;
       connection = undefined;
+      voiceOpening = undefined;
       if (!conn) return;
       clearBargeTimer();
       speakingHumans.clear();
@@ -665,11 +667,13 @@ export function createCallVoice(options: CallVoiceOptions) {
           await closeAllTracks(conn, "ended").catch(() => undefined);
           if (heardDropped) log(undefined, `${heardDropped} pieces of heard audio were dropped: the recognition part did not keep up.`);
           await recognitionLoop;
-          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; }
-          // Close the call-voice session once neither hearing nor speaking needs it (AGH-111).
+          // Close the call-voice session once neither hearing nor speaking needs it (AGH-111),
+          // before releasing hearingTask so a concurrent restart cannot bind to a closing connection.
           if (!activeSpeech && !await hearing.needed(repository, workspace, call).catch(() => false)) {
             await closeConnection("not_needed").catch(() => undefined);
           }
+          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; }
+          if (!signal.aborted && await hearing.needed(repository, workspace, call).catch(() => false)) poke();
         }
       })();
     }
@@ -679,48 +683,78 @@ export function createCallVoice(options: CallVoiceOptions) {
       if (conn.openedVoice && conn.openedVoice.delegation !== agent.delegation) {
         throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
       }
-      const opId = idOf("voice-open", workspace, call, String(conn.epoch), agent.delegation);
-      const opened = await conn.voice.call("voice.open", { operationId: opId, sessionId: conn.sessionId });
-      const entry = await media.openEntry(workspace, call, { endpoint: agent.endpoint, participant: agent.participant }, {
-        operationId: opId, source: opened.source, trackSource: "microphone", rtpParameters: opened.rtpParameters, ...(opened.srtp ? { srtp: opened.srtp } : {}),
-      });
-      await conn.voice.call("voice.start", { sessionId: conn.sessionId, target: entry.target, ...(entry.recvSrtp ? { srtp: entry.recvSrtp } : {}) });
-      const result: OpenedVoice = {
-        delegation: agent.delegation, endpoint: agent.endpoint, participant: agent.participant,
-        entryHandle: entry.entryHandle, producerId: entry.producerId,
-      };
-      conn.openedVoice = result;
-      return result;
+      if (voiceOpening && connection === conn) return voiceOpening;
+      const opening = (async (): Promise<OpenedVoice> => {
+        const opId = idOf("voice-open", workspace, call, String(conn.epoch), agent.delegation);
+        const opened = await conn.voice.call("voice.open", { operationId: opId, sessionId: conn.sessionId });
+        const entry = await media.openEntry(workspace, call, { endpoint: agent.endpoint, participant: agent.participant }, {
+          operationId: opId, source: opened.source, trackSource: "microphone", rtpParameters: opened.rtpParameters, ...(opened.srtp ? { srtp: opened.srtp } : {}),
+        });
+        await conn.voice.call("voice.start", { sessionId: conn.sessionId, target: entry.target, ...(entry.recvSrtp ? { srtp: entry.recvSrtp } : {}) });
+        const result: OpenedVoice = {
+          delegation: agent.delegation, endpoint: agent.endpoint, participant: agent.participant,
+          entryHandle: entry.entryHandle, producerId: entry.producerId,
+        };
+        if (connection === conn) {
+          conn.openedVoice = result;
+        } else {
+          await media.closeEntry(workspace, call, result.endpoint, conn.epoch, result.entryHandle, result.producerId).catch(() => undefined);
+        }
+        return result;
+      })();
+      voiceOpening = opening;
+      try { return await opening; } finally { if (voiceOpening === opening) voiceOpening = undefined; }
     }
 
     async function play(delegation: string, utterance: SayInput): Promise<Spoken> {
       const agent = await checkMaySpeak(workspace, call, delegation);
-      if (activeSpeech) {
+      // Loop until no prior utterance is active so concurrent `play` calls never race through `voice.clear`.
+      while (activeSpeech) {
         if (activeSpeech.delegation !== delegation) throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
         if (!utterance.interrupt) throw new WorkspaceError("conflict", "This agent is already speaking.");
+        const prev = activeSpeech;
         cancelLocal(delegation, "replaced");
-        await activeSpeech.done.catch(() => 0);
+        await Promise.race([
+          prev.done,
+          new Promise<number>((resolve) => { const t = setTimeout(() => resolve(0), CLEAR_WAIT_MS); t.unref?.(); }),
+        ]).catch(() => 0);
+        if (activeSpeech === prev) {
+          prev.resolveDone(prev.playedMs);
+          activeSpeech = undefined;
+        }
       }
-      const conn = await ensureConnection(true);
-      if (!conn) throw new WorkspaceError("not_configured", "This workspace has no call voice service or media room, so an agent cannot speak into the call.");
-      if (!conn.node.speaks.includes(utterance.format)) {
-        throw new WorkspaceError("unsupported", `The call voice service cannot speak ${utterance.format} audio.`);
-      }
-      await ensureVoiceOpen(conn, agent);
-      // Lift any stale hold at the call-voice service now that we verified `!agent.held`.
-      await conn.voice.call("voice.clear", { sessionId: conn.sessionId, hold: false }, { timeoutMs: AGENT_REQUEST_MS }).catch(() => undefined);
-
-      const num = ++conn.nextUtterance;
-      const sampleRate = utterance.format === "pcm16"
-        ? (utterance.sampleRate && (VOICE_PCM.sayRates as readonly number[]).includes(utterance.sampleRate) ? utterance.sampleRate : 24_000)
-        : undefined;
+      // Reserve `activeSpeech` synchronously before any async RPC so a second caller sees it immediately.
       let resolveDone!: (playedMs: number) => void;
       const done = new Promise<number>((resolve) => { resolveDone = resolve; });
       const speech: ActiveSpeech = {
-        id: utterance.id, num, delegation, participant: agent.participant,
+        id: utterance.id, num: 0, delegation, participant: agent.participant,
         abort: new AbortController(), playedMs: 0, done, resolveDone,
       };
       activeSpeech = speech;
+      const abortedOut = (): Spoken => ({
+        utterance: utterance.id,
+        playedMs: speech.playedMs,
+        interrupted: speech.interrupted ?? "stopped",
+      });
+
+      try {
+        const conn = await ensureConnection(true);
+        if (speech.abort.signal.aborted || activeSpeech !== speech) return abortedOut();
+        if (!conn) throw new WorkspaceError("not_configured", "This workspace has no call voice service or media room, so an agent cannot speak into the call.");
+        if (!conn.node.speaks.includes(utterance.format)) {
+          throw new WorkspaceError("unsupported", `The call voice service cannot speak ${utterance.format} audio.`);
+        }
+        await ensureVoiceOpen(conn, agent);
+        if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn) return abortedOut();
+        // Lift any stale hold at the call-voice service now that we verified `!agent.held`.
+        await conn.voice.call("voice.clear", { sessionId: conn.sessionId, hold: false }, { timeoutMs: AGENT_REQUEST_MS }).catch(() => undefined);
+        if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn || !conn.stream.open) return abortedOut();
+
+        const num = ++conn.nextUtterance;
+        speech.num = num;
+        const sampleRate = utterance.format === "pcm16"
+          ? (utterance.sampleRate && (VOICE_PCM.sayRates as readonly number[]).includes(utterance.sampleRate) ? utterance.sampleRate : 24_000)
+          : undefined;
 
       const startedAt = now();
       const startedPerf = performance.now();
@@ -802,6 +836,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       }
 
       clearBargeTimer();
+      speech.resolveDone(playedMs);
       if (activeSpeech === speech) activeSpeech = undefined;
 
       const spoken: Spoken = { utterance: utterance.id, playedMs, ...(speech.interrupted ? { interrupted: speech.interrupted } : {}) };
@@ -816,15 +851,24 @@ export function createCallVoice(options: CallVoiceOptions) {
         createdAt: startedAt, updatedAt: now(),
       }).catch(() => undefined);
 
-      // Return tile state to listening or idle unless the agent was held/left/blocked meanwhile.
-      const after = await repository.callAgent(workspace, call, delegation).catch(() => undefined);
-      if (after && after.leftAt === undefined && !after.held && after.state === "speaking") {
-        const isListening = (await repository.listening(workspace, call).catch(() => [])).some((row) => row.participant === after.participant);
-        await setState(workspace, call, delegation, isListening ? "listening" : "idle").catch(() => undefined);
+      // Return tile state to listening or idle unless another utterance took over or the agent was held/left/blocked.
+      if (!activeSpeech) {
+        const after = await repository.callAgent(workspace, call, delegation).catch(() => undefined);
+        if (after && after.leftAt === undefined && !after.held && after.state === "speaking") {
+          const isListening = (await repository.listening(workspace, call).catch(() => [])).some((row) => row.participant === after.participant);
+          await setState(workspace, call, delegation, isListening ? "listening" : "idle").catch(() => undefined);
+        }
       }
 
       loops.get(delegation)?.spoken.push(spoken);
       return spoken;
+      } finally {
+        if (activeSpeech === speech) {
+          clearBargeTimer();
+          activeSpeech = undefined;
+        }
+        speech.resolveDone(speech.playedMs);
+      }
     }
 
     // Drain any utterances handed off via Migration 334 from another process.

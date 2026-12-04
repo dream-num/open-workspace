@@ -61,3 +61,23 @@ test("outside every occurrence, or for someone with no calendar, nothing is atta
   assert.deepEqual(await attachments.attach(as("dee"), { origin: meeting, at, file }), []);
   assert.equal((await repository.event("default", "review"))?.version, 1);
 });
+
+test("originEvents.agenda skips private calendar events so private descriptions and agendas never leak", async () => {
+  const { repository, attachments } = await setUp();
+  await repository.putEvent(event("secret", "primary:ada", weekly, {
+    visibility: "private",
+    description: "Confidential compensation notes\n- Salary band (10m)",
+    agenda: { goal: "Private HR goal", items: [{ title: "Confidential pay", minutes: 10 }] },
+  }));
+  const privateResult = await attachments.agenda?.("default", "ada", meeting, at);
+  assert.equal(privateResult, undefined, "visibility: private event must never seed a shared call agenda");
+
+  await repository.putEvent(event("public-sync", "primary:ada", weekly, {
+    visibility: "default",
+    description: "Weekly team sync",
+    agenda: { goal: "Ship release", items: [{ title: "Status", minutes: 5 }] },
+  }));
+  const sharedResult = await attachments.agenda?.("default", "ada", meeting, at);
+  assert.equal(sharedResult?.event, "public-sync");
+  assert.equal(sharedResult?.agenda?.goal, "Ship release");
+});

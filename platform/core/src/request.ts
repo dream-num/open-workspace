@@ -74,6 +74,14 @@ export interface RequestResource { type: string; id: string; name?: string }
  * it reaches, what it carries and at which version, and the version it would change. The fingerprint is made of the
  * whole act, so anything the input says, shown here or not, is bound by the approval.
  */
+/** Directory-grounded advice an appointed agent attaches to an access or join request for its deciders (AGH-221). */
+export interface RequestAdvice {
+  agent: string;
+  summary: string;
+  fit?: "matches" | "review" | "outside";
+  directory?: { name: string; email?: string; role?: string; groups?: string[] };
+}
+
 export interface ActShown {
   recipients?: string[];
   attachments?: { id: string; version?: string; name?: string }[];
@@ -82,6 +90,8 @@ export interface ActShown {
   targetVersion?: string;
   calendar?: { id: string; name: string; title?: string; previous?: RequestEventTime; proposed?: RequestEventTime };
   site?: { address: string; audience: { kind: string; id?: string }[]; inherited: boolean };
+  /** Agent advice for the request's deciders, stripped for anyone who may not decide it (AGH-221). */
+  advice?: RequestAdvice;
 }
 
 /** Calendar's wall time is kept together with its interpretation for the reviewer. */
@@ -302,6 +312,13 @@ export const actShownSchema: JsonSchema = {
       audience: { type: "array", items: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, id } } },
     } },
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
+    advice: {
+      type: "object", required: ["agent", "summary"], additionalProperties: false,
+      properties: {
+        agent: { type: "string" }, summary: { type: "string" }, fit: { enum: ["matches", "review", "outside"] },
+        directory: { type: "object", required: ["name"], additionalProperties: false, properties: { name: { type: "string" }, email: { type: "string" }, role: { type: "string" }, groups: names } },
+      },
+    },
   },
 };
 export const requestPlanSchema: JsonSchema = {

@@ -28,7 +28,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { rtcCapabilities } from "./capabilities.ts";
-import { createCallService } from "./call-service.ts";
+import { createCallService, participantView } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
 import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
@@ -129,6 +129,11 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
+        callCaptions: async (ws, id, options) => {
+          const all = await captions.kept(ws, id, 0, options?.limit ?? 200);
+          return options?.since !== undefined ? all.filter((entry) => entry.startAt >= options.since!) : all;
+        },
+        notifySources: (ws, id, answer, at) => captions.notifySources(ws, id, answer, at),
       });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;
@@ -198,6 +203,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         originOf: async (workspace, call) => {
           const found = await repository.call(workspace, call);
           return found ? { type: found.originType, id: found.originId } : undefined;
+        },
+        async participants(workspace, call) {
+          const [rows, endpoints] = await Promise.all([repository.participants(workspace, call), repository.endpoints(workspace, call)]);
+          return rows.map((row) => participantView(row, endpoints));
         },
         async start(ctx, input) { await enabled(ctx); return calls.start(ctx, await withDefaults(ctx, input)); },
         async join(ctx, call, options) { await enabled(ctx); return calls.join(ctx, call, options); },

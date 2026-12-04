@@ -1,6 +1,7 @@
-import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
-import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
+import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, FlagView, InactiveMemberView, PinView, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
@@ -30,7 +31,17 @@ const capability = (id: string) => id;
 
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
 export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
-export interface SpaceAgentSettings { duties?: SpaceAgentDuty[]; sources?: { type: string; id: string }[]; tone?: string; contacts?: SpaceAgentContact[] }
+export interface SpaceAgentSettings {
+  duties?: SpaceAgentDuty[];
+  sources?: { type: string; id: string }[];
+  tone?: string;
+  contacts?: SpaceAgentContact[];
+  rules?: string[];
+  welcome?: SpaceAgentWelcome;
+  relatedSpaces?: { conversation: string; topic: string }[];
+  admitGroups?: string[];
+  actRules?: SpaceAgentActRule[];
+}
 
 export const chatApi = {
   /** The space's agent (CA1): which, whose, its mode, duties and sources, as this reader may see them. */
@@ -71,8 +82,19 @@ export const chatApi = {
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.update", input),
   remove: (conversation: string) => callCapability("chat.conversation.delete", { conversation }),
-  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; memberCount: number }[]>("chat.conversation.browse"),
+  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; joinApproval?: boolean; memberCount: number }[]>("chat.conversation.browse"),
   join: (conversation: string) => callCapability<ConversationView>("chat.conversation.join", { conversation }),
+  requestJoin: (conversation: string, message?: string) => callCapability<{ admitted: boolean; request?: WorkspaceRequest }>("chat.join.request", { conversation, ...(message ? { message } : {}) }),
+  pins: (conversation: string) => callCapability<{ pins: PinView[] }>("chat.pin.list", { conversation }),
+  pin: (conversation: string, message: string, note?: string) => callCapability<{ pin: PinView }>("chat.message.pin", { conversation, message, ...(note ? { note } : {}) }),
+  unpin: (conversation: string, message: string) => callCapability<{ conversation: string; message: string; pinned: boolean }>("chat.message.unpin", { conversation, message }),
+  flags: (conversation: string) => callCapability<{ flags: FlagView[] }>("chat.flag.list", { conversation }),
+  resolveFlag: (conversation: string, flag: string, action: "acknowledge" | "dismiss") => callCapability<{ flag: FlagView }>("chat.flag.resolve", { conversation, flag, action }),
+  inactive: (conversation: string) => callCapability<{ thresholdDays: number; proposals: InactiveMemberView[] }>("chat.inactive.list", { conversation }),
+  scanInactive: (conversation: string) => callCapability<{ thresholdDays: number; proposed: number; proposals: InactiveMemberView[] }>("chat.inactive.scan", { conversation }),
+  decideInactive: (conversation: string, proposal: string, decision: "remove" | "dismiss") => callCapability("chat.inactive.decide", { conversation, proposal, decision }),
+  pendingRequests: () => callCapability<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"], limit: 50 }),
+  decideRequest: (id: string, decision: "approve" | "decline", reason?: string) => callCapability<WorkspaceRequest>("workspace.request.decide", { id, decision, ...(reason ? { reason } : {}) }),
   leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),

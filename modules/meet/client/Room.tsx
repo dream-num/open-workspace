@@ -22,7 +22,9 @@ import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } fr
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
-import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
+import { SourcesPanel } from "./SourcesPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
@@ -46,8 +48,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"people" | "chat" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<"people" | "chat" | "agenda" | "sources" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
+  const [sourcesTick, setSourcesTick] = useState(0);
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -91,6 +94,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   // The agent that hosts the call, where one does (MA1): read again with every change of the call.
   const [revision, setRevision] = useState(0);
   const hosting = useHostingAgent(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
+  const agendaState = useCallAgenda(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
   const refreshHosting = hosting.refresh;
   // Live listening state and agent states pushed over the call's signaling channel, beside the snapshot (MA1, MA2).
   const [liveListening, setLiveListening] = useState<ListeningState[]>();
@@ -149,6 +153,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     for (const message of messages) {
       if (message.type === "listening") setLiveListening(message.listening);
       else if (message.type === "agent.state") setLiveAgentStates((prev) => ({ ...prev, [message.participant]: message.state }));
+      else if (message.type === "sources.updated") setSourcesTick((count) => count + 1);
     }
   }, [captionsLive]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive);
@@ -213,7 +218,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [silenced, setSilenced] = useState(false);
   const [heard, setHeard] = useState(0);
 
-  const refreshAll = useCallback(() => { refreshHosting(); void refresh(); }, [refreshHosting, refresh]);
+  const refreshAll = useCallback(() => { refreshHosting(); agendaState.refresh(); void refresh(); }, [refreshHosting, agendaState.refresh, refresh]);
   const leave = async (everyone = false) => {
     try {
       if (everyone) await callCapability("rtc.call.end", { call });
@@ -238,7 +243,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
-  const panels = [...(host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const), ...(recording.status ? ["recording"] as const : [])];
+  const panels = [
+    ...(kind === "meeting" ? ["agenda"] as const : []),
+    ...(host ? ["people", "chat", "sources", "info", "host"] as const : ["people", "chat", "sources", "info"] as const),
+    ...(recording.status ? ["recording"] as const : []),
+  ];
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const assistant = appById("copilot");
@@ -314,6 +323,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   });
   return <div className="mc">
     <div className="mc-stage-pills">
+      <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
     </div>
@@ -349,8 +359,20 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
+      {panel === "agenda" && kind === "meeting" && (
+        <AgendaPanel
+          call={snapshot.call.id}
+          view={agendaState.view}
+          timekeeping={agendaState.timekeeping}
+          host={host}
+          isAppointer={Boolean(hosting.agent?.delegation && hosting.agent.delegation.appointedBy === account?.principal?.user.id)}
+          hostingActive={Boolean(hosting.agent?.delegation && hosting.agent.state !== "held")}
+          refresh={refreshAll}
+        />
+      )}
       {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState}/>}
       {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
+      {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
       {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
@@ -726,7 +748,7 @@ function People({ snapshot, host, may, agentState }: { snapshot: CallSnapshot; h
   </div>;
 }
 
-interface Message { id: string; author: { id: string; name: string }; text: string; at: number }
+interface Message { id: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean }) {
   const t = useT();
@@ -748,7 +770,7 @@ function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean })
   return <div className="mm">
     <p className="mm-note">{t("meet.chat.note")}</p>
     {workspaceChat && <a className="mm-workspace" href="#/chat" target="_blank" rel="noopener noreferrer">{t("meet.chat.openWorkspace")}</a>}
-    <ol className="mm-list">{messages.map((message) => <li key={message.id}><strong>{message.author.name}</strong><time>{time.format(message.at)}</time><p>{message.text}</p></li>)}<div ref={end}/></ol>
+    <ol className="mm-list">{messages.map((message) => <li key={message.id} data-by-agent={message.byAgent ? "true" : undefined}><strong>{message.author.name}{message.byAgent && <> <AgentMark/></>}</strong><time>{time.format(message.at)}</time><p>{message.text}</p></li>)}<div ref={end}/></ol>
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
     <form className="mm-send" onSubmit={send}>
       <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("meet.chat.placeholder")} aria-label={t("meet.chat.placeholder")} maxLength={4000}/>

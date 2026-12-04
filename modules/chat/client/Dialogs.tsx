@@ -226,6 +226,7 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
   const [agentMessageAnswers, setAgentMessageAnswers] = useState<boolean>();
   const [knowledgeTopics, setKnowledgeTopics] = useState<boolean>();
   const [discoverable, setDiscoverable] = useState(conversation.discoverable);
+  const [joinApproval, setJoinApproval] = useState(Boolean(conversation.settings.joinApproval));
   const [error, setError] = useState("");
   const rename = conversation.may.rename;
   const settings = conversation.may.changeSettings;
@@ -234,7 +235,7 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
     try {
       await chatApi.update({
         conversation: conversation.id, ...(rename.allowed && name !== conversation.name ? { name } : {}),
-        ...(settings.allowed ? { description, settings: { membersMayAdd, everyone, ...(agentMessageAnswers !== undefined && { agentMessageAnswers }), ...(knowledgeTopics !== undefined && { knowledgeTopics }) }, discoverable } : {}),
+        ...(settings.allowed ? { description, settings: { membersMayAdd, everyone, joinApproval: discoverable ? joinApproval : false, ...(agentMessageAnswers !== undefined && { agentMessageAnswers }), ...(knowledgeTopics !== undefined && { knowledgeTopics }) }, discoverable } : {}),
       });
       onChanged();
       onClose();
@@ -258,6 +259,8 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
       {!conversation.allowsGuests && !conversation.encrypted && <label className="ch-check"><input type="checkbox" checked={knowledgeTopics ?? conversation.settings.knowledgeTopics === true} disabled={!settings.allowed} onChange={event => setKnowledgeTopics(event.target.checked)}/><span>{t("chat.spaceQuestion.extractTopics")}</span></label>}
       <label className="ch-check"><input type="checkbox" checked={discoverable} disabled={!settings.allowed || conversation.allowsGuests} onChange={(event) => setDiscoverable(event.target.checked)}/>
         <span><strong>{t("chat.discoverable")}</strong><small>{conversation.allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>
+      {discoverable && !conversation.allowsGuests && <label className="ch-check"><input type="checkbox" checked={joinApproval} disabled={!settings.allowed} onChange={(event) => setJoinApproval(event.target.checked)}/>
+        <span><strong>{t("chat.joinApproval")}</strong><small>{t("chat.joinApprovalMeans")}</small></span></label>}
       {!settings.allowed && <p className="ch-note">{t(`chat.why.${settings.why}`)}</p>}
       {error && <p className="ch-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>

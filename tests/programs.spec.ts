@@ -162,8 +162,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
-    // The agent that hosts a meeting (MA1): appointed, read, changed, held, resumed and stopped by programs as by the page.
-    "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
+    // The agent that hosts a meeting (MA1) and floor coordination across several agents (AX5): appointed, read, changed, held, resumed, stopped and granted the floor by programs as by the page.
+    "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop", "meet_agent_floor",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
     // Hosting by the agenda (MA5): reading, updating, advancing, parking, recording decisions/actions, calling hands in order and instructing.

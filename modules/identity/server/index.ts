@@ -87,6 +87,8 @@ import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
 import { isSecurityKey, requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
 import { passwordPolicySettings } from "./password-policy.ts";
+import { createTransportPolicy, transportCapabilityList, transportSettings } from "./transport.ts";
+import { principalTransport, type TransportRequest } from "@open-workspace/server-core/transport";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -149,7 +151,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, AGENT_DELEGATIONS, HOST_ACTS],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...browserSettings],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings],
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
     },
@@ -481,6 +483,16 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
 
   const lifetimes = sessionLifetimes(extra.configuration);
+  const transport = createTransportPolicy(extra.configuration, config.trustedProxies ?? []);
+  const requireEncrypted = async (workspace: string, request: TransportRequest | undefined) => {
+    if (installation) return;
+    await transport.check(workspace, request);
+  };
+  const requireEncryptedForUser = async (userId: string, request: IncomingMessage | undefined) => {
+    if (installation || !request) return;
+    const workspace = chosen(await memberships.of(userId), undefined)?.id;
+    if (workspace) await transport.check(workspace, request);
+  };
   /**
    * Whether a session has outlived the maximum of the organization it works in (ENT-011, ADP-001), or that cannot be
    * told now. An installation console's session is the machine's own and is not an organization's to bound.
@@ -590,6 +602,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       if (token) await repository.removeSession(sessionId(token));
       return cookie(sessionCookie, "", { seconds: 0, secure });
     },
+    requireEncrypted,
   });
   /**
    * Ends every session of a person and every token their apps hold, as the provider's back-channel logout asks, and
@@ -623,6 +636,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
     page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
     providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only" && config.roles.includes("api"), holderOf, sessionOf, principalOf, startSession, sessionId,
     setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
+    requireEncrypted, requireEncryptedForUser,
   }) : undefined;
 
   // Which callers are service accounts, for the modules that ask (K6). Without the store of apps there are none.
@@ -631,6 +645,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Approved browsers (EN2, decision 0044): keys, WebAuthn, proofs and revoking from another browser (browsers.ts).
   const browserSide = repository.browsers && !installation ? browsersServer({
     page, repository, browsers: repository.browsers, memberships, holderOf: personOf, events: extra.events, audit: extra.audit, configuration: extra.configuration,
+    requireEncrypted,
   }) : undefined;
 
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
@@ -641,27 +656,38 @@ export function accounts(config: Config, repository: AccountsRepository, members
   const identity: Identity = {
     isDeploymentAdministrator: id => repository.isAdministrator(id),
     async identify(request) {
-      if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
+      const observed = transport.of(request);
+      if (request?.headers.authorization) {
+        const principal = await apps?.identify(request) ?? undefined;
+        if (!principal) return undefined;
+        if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
+        return Object.assign(principal, { [principalTransport]: observed });
+      }
       const holder = await holderOf(request);
       if (!holder) return undefined;
       const { principal } = await principalOf(holder);
       // A set-up session makes the administrator and nothing else: the pipeline and every route hold it to that (FR1).
-      if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE, sessionId: sessionId(holder.token) } });
+      if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE, sessionId: sessionId(holder.token) }, [principalTransport]: observed });
+      if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
       // A session's request may carry a proof by one of its person's browser keys; a program's never does.
       const browser = request && browserSide ? await browserSide.browserOf(request, holder.user.id) : undefined;
-      return browser ? { ...principal, [principalBrowser]: browser } : principal;
+      const tagged = browser ? { ...principal, [principalBrowser]: browser } : principal;
+      return Object.assign(tagged, { [principalTransport]: observed });
     },
     methods,
     async session(request): Promise<Session> {
       const found = await sessionOf(request);
-      // Signed in, and the organization requires more: the page is told what, and nothing else of the person's.
+      // Signed in, and the organization requires more: enforce encrypted transport before leaking owed-step state.
       if (found?.owed) {
+        const { principal } = await principalOf(found.holder);
+        if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
         const owed = found.owed === "unknown" ? undefined : await selfKept?.owedView(found.holder, found.owed);
         return { principal: null, methods: methods(), ...(owed ? { owed } : {}) };
       }
       const holder = found?.holder;
       if (!holder) return { principal: null, methods: methods() };
       const { principal, workspaces } = await principalOf(holder);
+      if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
     ...(apps ? { delegation: (grant: string, user: User, trust?: string, since?: number) => apps.delegation(grant, user, trust, since) } : {}),
@@ -716,11 +742,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
         try {
           if (answer.searchParams.get("error") === "access_denied") throw new Refused("denied");
           const user = await admit(await way.complete(answer, state, attempt.memo), now);
+          await requireEncryptedForUser(user.id, request.raw);
           const token = randomBytes(32).toString("base64url");
           await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE, browserOf(request.raw), "provider");
           return reply.header("Set-Cookie", [forget, cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure })])
             .redirect(pageAt(attempt.returnTo));
         } catch (error) {
+          if (isWorkspaceError(error)) return reply.header("Set-Cookie", forget).code(error.code === "unavailable" ? 503 : 403).send(error.toBody());
           if (!(error instanceof Refused)) console.warn(`Signing in with ${way.id} failed: ${error instanceof Error ? error.message : String(error)}`);
           return reply.header("Set-Cookie", forget).redirect(pageAt(attempt.returnTo, error instanceof Refused ? error.reason : "failed"));
         }
@@ -742,6 +770,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
         if (out !== undefined && (holder.signedInAt ?? 0) <= out) {
           return reply.code(403).send({ message: `An administrator of ${workspace.name} signed you out of it. Sign in again to work there.` });
         }
+        try {
+          await requireEncrypted(workspace.id, request.raw);
+        } catch (error) {
+          if (isWorkspaceError(error)) return reply.code(error.code === "unavailable" ? 503 : 403).send(error.toBody());
+          throw error;
+        }
         await repository.setSessionWorkspace(sessionId(holder.token), workspace.id);
         return reply.send(workspace);
       });
@@ -750,6 +784,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
         const holder = await holderOf(request.raw);
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         try {
+          const { principal } = await principalOf(holder);
+          if (principal.workspace) await requireEncrypted(principal.workspace.id, request.raw);
+          if (accept) {
+            const target = (await memberships.invitations(holder, Date.now())).find((entry) => entry.id === request.params.id);
+            if (target) await requireEncrypted(target.workspace, request.raw);
+          }
           const accepted = await memberships.answer(holder, request.params.id, accept, Date.now());
           // Someone who accepts goes to work in the organization they joined.
           if (!accepted) return reply.send({ workspace: null });
@@ -768,7 +808,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           }
           return reply.send({ workspace: joined });
         } catch (error) {
-          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
+          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : error.code === "unavailable" ? 503 : 403).send(error.toBody());
           throw error;
         }
       };
@@ -834,7 +874,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
           // Where a member is signed in, and an administrator's sign-out (ADP-003). An installation console has no members.
-          ...installation ? [] : sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events }),
+          ...installation ? [] : [...sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events }), ...transportCapabilityList(transport)],
         ],
         notes: async () => {
           if (installation) return [];

@@ -15,11 +15,11 @@ test("a request signed for the call voice service is no request of the media ser
   assert.notEqual(callVoiceSigningText(part), callVoiceSigningText({ ...part, direction: "response" }));
 });
 
-test("every method is listed once, every error has its status, and an entry's methods are not yet the media service's", () => {
+test("every method is listed once, every error has its status, and an entry's methods belong to the media service", () => {
   assert.equal(new Set(callVoiceRpcMethods).size, callVoiceRpcMethods.length);
   for (const code of callVoiceErrors) assert.ok(callVoiceStatus[code] >= 400, code);
   assert.equal(callVoiceStatus.stale_fence, 409);
-  for (const method of mediaEntryMethods) assert.equal((mediaRpcMethods as readonly string[]).includes(method), false, method);
+  for (const method of mediaEntryMethods) assert.equal((mediaRpcMethods as readonly string[]).includes(method), true, method);
   assert.ok(callVoiceRpcMethods.includes("voice.clear"), "a hold or a stop clears the voice from any process, with no stream");
   assert.equal(callVoiceRoutes.stream("s/1", 7), "sessions/s%2F1/stream?fence=7");
 });

@@ -8,6 +8,7 @@ import { checkExtensionId, extensionInstallations } from "@open-workspace/server
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -61,6 +62,7 @@ import { serveCapabilities } from "@open-workspace/protocol-http";
 import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
+import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MENTION_TASK_RECORD, TASK_BEARER, type AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
@@ -101,7 +103,9 @@ import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-co
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { transportSettingKeys } from "@open-workspace/core/transport";
+import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installationSignIn } from "./installation.ts";
@@ -595,6 +599,19 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // The route's pattern, for the request's line in the log and its metrics: never the address asked for.
     if (request.routeOptions.url) (request.raw as Routed)[ROUTE] = request.routeOptions.url;
   });
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  const hstsFor = async (raw: IncomingMessage, workspace?: string): Promise<string | undefined> => {
+    if (!requestTransport(raw, trustedProxy).encrypted) return undefined;
+    const required = workspace
+      ? await configuration.value<boolean>(transportSettingKeys.requireEncrypted, { organization: workspace }).catch(() => false)
+      : await configuration.value<boolean>(transportSettingKeys.requireEncrypted).catch(() => false);
+    return required ? "max-age=31536000; includeSubDomains" : undefined;
+  };
+  app.addHook("onSend", async (request, reply) => {
+    if (reply.hasHeader("strict-transport-security")) return;
+    const hsts = await hstsFor(request.raw, request.principal?.workspace?.id);
+    if (hsts) reply.header("Strict-Transport-Security", hsts);
+  });
   // Keep the content hostname reserved even when this installation omits the Sites module.
   const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
     ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
@@ -747,6 +764,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await closeData();
     throw error;
   }
+  // Observe call agent turn and barge-in latency stages for Prometheus metrics (AGH-300, AGH-301).
+  const stopCallStages = started?.find(CALL_VOICE_SESSIONS)?.onStage?.((event) => {
+    gauges.callAgentStage.observe({ stage: event.stage }, event.ms / 1000);
+  });
 
   // Whether the process serves, and whether it can do its work, for whatever runs it. Neither says anything about
   // the workspace's contents, so neither needs anyone signed in.
@@ -780,7 +801,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
     reply.header("Cache-Control", "no-store").send(await status()));
   // Who the caller is, and how people sign in when they have to.
   app.get(routes.session, { schema: { summary: "Who is asking, their organizations and how people sign in", tags: ["server"] } }, async (request, reply) => {
-    const session: Session = await identity!.session(request.raw);
+    let session: Session;
+    try {
+      session = await identity!.session(request.raw);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(error.toBody());
+    }
+    request.principal = session.principal;
     const workspace = session.principal?.workspace?.id;
     const off = workspace ? [...await modulesOff(workspace)] : [];
     const visible = workspace ? extensions.filter(extension => !off.includes(extension.id) && loaded.some(module => module.manifest.id === extension.id)) : [];
@@ -827,7 +855,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (principal && principal.kind === "person" && principal.workspace && principal.via?.task) return principal;
   };
   serveCapabilities(context, registry, taskBearer);
-  serveTools(context, registry, { version, ...guidance, results, taskBearer });
+  serveTools(context, registry, {
+    version, ...guidance, results, taskBearer,
+    responseHeaders: async (raw, workspace) => {
+      const hsts = await hstsFor(raw, workspace);
+      const headers: Record<string, string> = {};
+      if (hsts) headers["Strict-Transport-Security"] = hsts;
+      return headers;
+    },
+  });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
@@ -949,6 +985,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // Out of the roster only now: until here it was a machine whose tasks were in hand.
       await member?.close();
       await journal?.flush();
+      stopCallStages?.();
       await host.close();
       servicesOff.close();
       notices.close();

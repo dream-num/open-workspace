@@ -1,14 +1,14 @@
 import { createSocket, type Socket } from "node:dgram";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import {
-  CALL_VOICE_RPC, callVoiceRpcMethods, decodeVoiceFrame, encodeVoiceFrame, opusPacketMs, readVoiceStreamMessage, streamOpening, voiceFormats,
+  CALL_VOICE_RPC, callVoiceRpcMethods, decodeVoiceFrame, encodeVoiceFrame, opusPacketMs, readVoiceStreamMessage, streamOpening, voiceFormats, VOICE_PCM,
   type CallVoiceErrorCode, type CallVoiceNode, type CallVoiceRpc, type CallVoiceRpcMethod, type CallVoiceSession, type CallVoiceTrack, type VoiceFormat, type VoiceFrame, type VoiceStreamMessage,
 } from "@open-workspace/core/call-voice-service";
-import { loopbackAddress, mediaSrtpSuites, type MediaSrtpParameters } from "@open-workspace/core/media-service";
-import type { VoiceCodec, VoiceDecoder } from "./codec.ts";
+import { loopbackAddress, mediaSrtpSuites, type MediaExitTarget, type MediaSrtpParameters } from "@open-workspace/core/media-service";
+import type { VoiceCodec, VoiceDecoder, VoiceEncoder } from "./codec.ts";
 import { reorderBuffer } from "./jitter.ts";
-import { AUDIO_LEVEL_URI, OPUS_CLOCK, audioLevel, isRtcp, pcmLevel, readRtp, sequenceExtender, type RtpPacket } from "./rtp.ts";
+import { AUDIO_LEVEL_URI, OPUS_CLOCK, audioLevel, isRtcp, pcmLevel, readRtp, sequenceExtender, writeRtp, type RtpPacket } from "./rtp.ts";
 import { SrtpKeyError, srtpContext, type SrtpContext } from "./srtp.ts";
 import { closeCodes, type StreamHandlers, type StreamSocket } from "./websocket.ts";
 
@@ -26,8 +26,9 @@ import { closeCodes, type StreamHandlers, type StreamSocket } from "./websocket.
  *   written anywhere, and what no stream takes is dropped.
  * - One stream per session, the one opened with the highest fence (`streamOpening`). Each side pings; a stream on
  *   which nothing came for `streamIdleSeconds` is ended here.
- * - The voice, how the agent speaks, is MA3's: `voice.open` and `voice.start` are answered `unsupported`, and what a
- *   stream gives to say is read, checked and dropped.
+ * - The voice, how the agent speaks (MA3): `voice.open` allocates a UDP socket, `voice.start` binds the media
+ *   service's entry target (with SRTP off loopback), stream `utterance`/`say`/`end` frames pace Opus RTP packets
+ *   at their frame durations, and `clear` or `voice.clear` (with optional `hold`) drops queued audio immediately.
  */
 
 export class CallVoiceRefusal extends Error {
@@ -72,6 +73,11 @@ const DECODE_FAILURES = 25;
 const ENDED_TRACKS = 64;
 /** How much may wait on a stream before frames are dropped for a reader that does not keep up, in bytes. */
 const STREAM_BACKLOG_BYTES = 1024 * 1024;
+/** Bounded caps on outbound agent voice queues per session (MA3). */
+const MAX_VOICE_UTTERANCES = 32;
+const MAX_VOICE_PACKETS = 15_000;
+const MAX_VOICE_QUEUE_BYTES = STREAM_BACKLOG_BYTES;
+const MAX_VOICE_PCM_BUFFER_BYTES = 64 * 1024;
 const TICK_MS = 20;
 
 interface Heard { packet: RtpPacket; level?: number; voiced: boolean; pcm?: Uint8Array }
@@ -84,10 +90,36 @@ interface Track {
   firstTimestamp?: number; frames: number; withoutLevel: number; undecoded: number;
   speaking: boolean; lastVoiceMs: number; lastPacketAt: number; mediaMs: number; preroll: Heard[];
 }
+interface QueuedUtterance {
+  number: number;
+  format: VoiceFormat;
+  sampleRate?: number;
+  encoder?: VoiceEncoder;
+  pcmBuffer: Uint8Array;
+  packets: { payload: Uint8Array; durationMs: number }[];
+  ended: boolean;
+  playedMs: number;
+  nextSendAt?: number;
+}
+interface VoiceOutput {
+  state: "allocated" | "ready";
+  port: number;
+  socket: Socket;
+  ssrc: number;
+  payloadType: number;
+  sequence: number;
+  timestamp: number;
+  sendSrtp?: MediaSrtpParameters;
+  srtp?: SrtpContext;
+  target?: MediaExitTarget;
+  queue: QueuedUtterance[];
+  byNumber: Map<number, QueuedUtterance>;
+  queuedBytes: number;
+}
 interface Stream { socket: StreamSocket; fence: number; lastReceivedAt: number; lastSentAt: number; dropped: number }
 interface Session {
   sessionId: string; workspace: string; callId: string; epoch: number; fence: number; held: boolean;
-  tracks: Map<string, Track>; nextTrack: number; stream?: Stream; notices: VoiceStreamMessage[]; touchedAt: number;
+  tracks: Map<string, Track>; nextTrack: number; voice?: VoiceOutput; stream?: Stream; notices: VoiceStreamMessage[]; touchedAt: number;
 }
 
 export type CallVoiceService = ReturnType<typeof createCallVoice>;
@@ -105,6 +137,7 @@ export function createCallVoice(options: CallVoiceOptions) {
   }
   const onlyLoopback = loopbackAddress(options.receiveIp) && loopbackAddress(listenIp);
   const hears: VoiceFormat[] = options.codec ? [...voiceFormats] : ["opus"];
+  const speaks: VoiceFormat[] = options.codec?.encoder ? [...voiceFormats] : ["opus"];
   const sessions = new Map<string, Session>();
   const ports = new Set<number>();
   let closed = false;
@@ -112,7 +145,7 @@ export function createCallVoice(options: CallVoiceOptions) {
   const live = (track: Track) => track.state !== "stopped" && track.state !== "failed";
   const liveTracks = () => [...sessions.values()].reduce((count, session) => count + [...session.tracks.values()].filter(live).length, 0);
   const describe = (session: Session): CallVoiceSession => ({
-    sessionId: session.sessionId, callId: session.callId, epoch: session.epoch, fence: session.fence, voice: "none",
+    sessionId: session.sessionId, callId: session.callId, epoch: session.epoch, fence: session.fence, voice: session.voice?.state ?? "none",
     tracks: [...session.tracks.values()].map((track) => ({
       trackId: track.trackId, track: track.number, participant: track.participant, format: track.format, state: track.state, ...(track.reason ? { reason: track.reason } : {}),
     })),
@@ -155,10 +188,24 @@ export function createCallVoice(options: CallVoiceOptions) {
     if (stream.dropped) log(`A stream of session ${session.sessionId} was sent ${stream.dropped} frames fewer than were heard: its reader did not keep up.`);
     stream.dropped = 0;
   }
+  /** Drops what the session's voice is playing and has queued, answering what was cut. */
+  function clearVoice(session: Session, notify: boolean): { cleared: boolean; utterance?: number; playedMs: number } {
+    const voice = session.voice;
+    if (!voice || !voice.queue.length) return { cleared: false, playedMs: 0 };
+    const active = voice.queue[0];
+    voice.queue = [];
+    voice.byNumber.clear();
+    voice.queuedBytes = 0;
+    if (notify) notice(session, { type: "played", utterance: active.number, playedMs: Math.round(active.playedMs), done: false });
+    return { cleared: true, utterance: active.number, playedMs: Math.round(active.playedMs) };
+  }
+
   function endStream(session: Session, code: number, reason: string) {
     const stream = session.stream;
     if (!stream) return;
     session.stream = undefined;
+    // A stream that ends or goes silent drops what the voice was playing at once (AGH-302).
+    clearVoice(session, false);
     ended(session, stream);
     stream.socket.close(code, reason);
   }
@@ -276,7 +323,8 @@ export function createCallVoice(options: CallVoiceOptions) {
     for (const ordered of track.buffer.push(sequence, packet, track.lastPacketAt)) hear(session, track, ordered);
   }
 
-  async function bind(session: Session, track: Track) {
+  /** Allocates and binds one free UDP socket from `options.ports`. */
+  async function allocateSocket(): Promise<{ socket: Socket; port: number }> {
     const [first, last] = options.ports, span = last - first + 1;
     const offset = Math.floor(Math.random() * span);
     for (let attempt = 0; attempt < span; attempt++) {
@@ -291,16 +339,61 @@ export function createCallVoice(options: CallVoiceOptions) {
         socket.close();
         continue;
       }
-      socket.on("error", (error) => { log(`The port of track ${track.trackId} failed: ${error.message}`); endTrack(session, track, "failed", "receive_failed", true); });
-      socket.on("message", (datagram, remote) => {
-        // Whatever one packet does wrong ends its track, never the service.
-        try { receive(session, track, datagram, remote.address + " " + remote.port); } catch (error) { fail(session, track, error); }
-      });
-      track.socket = socket;
-      track.port = port;
-      return;
+      return { socket, port };
     }
-    throw new CallVoiceRefusal("capacity", "No port is free to receive another track.");
+    throw new CallVoiceRefusal("capacity", "No port is free.");
+  }
+
+  async function bind(session: Session, track: Track) {
+    let allocated: { socket: Socket; port: number };
+    try { allocated = await allocateSocket(); } catch { throw new CallVoiceRefusal("capacity", "No port is free to receive another track."); }
+    const { socket, port } = allocated;
+    socket.on("error", (error) => { log(`The port of track ${track.trackId} failed: ${error.message}`); endTrack(session, track, "failed", "receive_failed", true); });
+    socket.on("message", (datagram, remote) => {
+      // Whatever one packet does wrong ends its track, never the service.
+      try { receive(session, track, datagram, remote.address + " " + remote.port); } catch (error) { fail(session, track, error); }
+    });
+    track.socket = socket;
+    track.port = port;
+  }
+
+  function closeVoice(session: Session) {
+    const voice = session.voice;
+    if (!voice) return;
+    clearVoice(session, false);
+    session.voice = undefined;
+    voice.socket.close();
+    ports.delete(voice.port);
+  }
+
+  /** Paces queued voice packets to the media entry at their Opus frame durations. */
+  function paceVoice(session: Session, at: number) {
+    const voice = session.voice;
+    if (!voice || voice.state !== "ready" || !voice.target || session.held) return;
+    while (voice.queue.length) {
+      const current = voice.queue[0];
+      if (!current.packets.length) {
+        if (!current.ended) break;
+        voice.queue.shift();
+        voice.byNumber.delete(current.number);
+        notice(session, { type: "played", utterance: current.number, playedMs: Math.round(current.playedMs), done: true });
+        continue;
+      }
+      if (current.nextSendAt !== undefined && at < current.nextSendAt) break;
+      const packet = current.packets.shift()!;
+      voice.queuedBytes = Math.max(0, voice.queuedBytes - packet.payload.byteLength);
+      const rtp = writeRtp({
+        marker: current.playedMs === 0, payloadType: voice.payloadType, sequence: voice.sequence++ & 0xffff,
+        timestamp: voice.timestamp >>> 0, ssrc: voice.ssrc, payload: packet.payload,
+      });
+      voice.timestamp = (voice.timestamp + Math.round(packet.durationMs * (OPUS_CLOCK / 1000))) >>> 0;
+      const datagram = voice.srtp ? voice.srtp.protect(rtp) : rtp;
+      voice.socket.send(datagram, voice.target.port, voice.target.ip, (error) => {
+        if (error) log(`Sending voice RTP for session ${session.sessionId} failed: ${error.message}`);
+      });
+      current.playedMs += packet.durationMs;
+      current.nextSendAt = (current.nextSendAt ?? at) + packet.durationMs;
+    }
   }
 
   function fail(session: Session, track: Track, error: unknown) {
@@ -312,6 +405,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     if (sessions.get(session.sessionId) !== session) return;
     sessions.delete(session.sessionId);
     for (const track of session.tracks.values()) endTrack(session, track, "stopped", reason, false);
+    closeVoice(session);
     endStream(session, closeCodes.normal, reason);
     if (!sessions.size) { clearInterval(timer); timer = undefined; }
   }
@@ -329,6 +423,7 @@ export function createCallVoice(options: CallVoiceOptions) {
           if (track.speaking && at - track.lastPacketAt >= hangoverMs + CALL_VOICE_RPC.jitterMs) endVoice(session, track);
         } catch (error) { fail(session, track, error); }
       }
+      paceVoice(session, at);
       const stream = session.stream;
       if (stream) {
         if (at - stream.lastReceivedAt >= CALL_VOICE_RPC.streamIdleSeconds * 1000) endStream(session, closeCodes.policy, "Nothing came on the stream.");
@@ -350,7 +445,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     "node.describe": (): CallVoiceNode => ({
       protocol: CALL_VOICE_RPC.version, nodeId: options.nodeId, bootId,
       codec: options.codec ? { name: options.codec.name, version: options.codec.version } : { name: "none", version: "0" },
-      hears, speaks: [], sessions: sessions.size, tracks: liveTracks(), capacity: options.capacity,
+      hears, speaks, sessions: sessions.size, tracks: liveTracks(), capacity: options.capacity,
     }),
     "session.open"(request) {
       idOf(request.operationId, "operationId");
@@ -439,20 +534,58 @@ export function createCallVoice(options: CallVoiceOptions) {
       const reason = textOf(request.reason, "reason", 200);
       return { stopped: !!track && endTrack(session, track, "stopped", reason, false) };
     },
-    "voice.open"(request) {
-      sessionOf(request.sessionId);
-      throw new CallVoiceRefusal("unsupported", "This service does not speak yet: it only hears.");
+    async "voice.open"(request) {
+      idOf(request.operationId, "operationId");
+      const session = sessionOf(request.sessionId);
+      const answer = (voice: VoiceOutput) => ({
+        source: { ip: options.receiveIp, port: voice.port },
+        rtpParameters: {
+          codecs: [{ kind: "audio" as const, mimeType: "audio/opus", payloadType: voice.payloadType, clockRate: OPUS_CLOCK, channels: 2 }],
+          encodings: [{ ssrc: voice.ssrc }],
+        },
+        ...(voice.sendSrtp ? { srtp: voice.sendSrtp } : {}),
+      });
+      if (session.voice) return answer(session.voice);
+      let allocated: { socket: Socket; port: number };
+      try { allocated = await allocateSocket(); } catch { throw new CallVoiceRefusal("capacity", "No port is free for the agent's voice."); }
+      const sendSrtp: MediaSrtpParameters | undefined = onlyLoopback ? undefined : { cryptoSuite: "AES_CM_128_HMAC_SHA1_80", keyBase64: randomBytes(30).toString("base64") };
+      const voice: VoiceOutput = {
+        state: "allocated", port: allocated.port, socket: allocated.socket, ssrc: randomInt(1, 0xffffffff), payloadType: 111, sequence: 0, timestamp: 0,
+        ...(sendSrtp ? { sendSrtp, srtp: srtpContext(sendSrtp) } : {}), queue: [], byNumber: new Map(), queuedBytes: 0,
+      };
+      allocated.socket.on("error", (error) => log(`Voice port for session ${session.sessionId} failed: ${error.message}`));
+      if (sessions.get(session.sessionId) !== session) {
+        allocated.socket.close();
+        ports.delete(allocated.port);
+        throw new CallVoiceRefusal("not_found", "The session was closed.");
+      }
+      session.voice = voice;
+      return answer(voice);
     },
     "voice.start"(request) {
-      sessionOf(request.sessionId);
-      throw new CallVoiceRefusal("unsupported", "This service does not speak yet: it only hears.");
+      const session = sessionOf(request.sessionId);
+      const voice = session.voice;
+      if (!voice) throw new CallVoiceRefusal("not_found", "Open the session's voice before starting it.");
+      const target = recordOf(request.target, "target");
+      const ip = textOf(target.ip, "target.ip", 64), port = wholeOf(target.port, "target.port");
+      const rtcpPort = target.rtcpPort === undefined ? undefined : wholeOf(target.rtcpPort, "target.rtcpPort");
+      if (!isIP(ip) || port < 1 || port > 65535 || (rtcpPort !== undefined && (rtcpPort < 1 || rtcpPort > 65535))) throw invalid("target names an IP address and valid port.");
+      if (request.srtp !== undefined) {
+        const given = recordOf(request.srtp, "srtp");
+        if (!(mediaSrtpSuites as readonly unknown[]).includes(given.cryptoSuite) || typeof given.keyBase64 !== "string") throw invalid("srtp is a crypto suite of " + mediaSrtpSuites.join(", ") + " and its key in base64.");
+      } else if (!loopbackAddress(ip)) {
+        throw invalid("A voice sent to another host carries SRTP only.");
+      }
+      voice.target = { ip, port, ...(rtcpPort !== undefined ? { rtcpPort } : {}) };
+      voice.state = "ready";
+      return { ready: true as const };
     },
     "voice.clear"(request) {
       const session = sessionOf(request.sessionId);
       if (request.hold !== undefined && typeof request.hold !== "boolean") throw invalid("hold is true or false.");
-      // Nothing plays yet, so nothing is cut; the hold is kept, so that the voice starts held once there is one.
       if (request.hold !== undefined) session.held = request.hold;
-      return { cleared: false, playedMs: 0, held: session.held };
+      const cut = clearVoice(session, true);
+      return { cleared: cut.cleared, ...(cut.utterance !== undefined ? { utterance: cut.utterance } : {}), playedMs: cut.playedMs, held: session.held };
     },
   };
 
@@ -496,17 +629,84 @@ export function createCallVoice(options: CallVoiceOptions) {
           stream.lastReceivedAt = now();
           const read = readVoiceStreamMessage(text);
           if ("problem" in read) return broken(read.problem);
-          // The workspace's messages are the voice's, which is not here yet; the service's own are not sent to it.
-          if (read.message.type === "voice" || read.message.type === "played" || read.message.type === "track.closed") broken("Only the service says this.");
+          if (read.message.type === "voice" || read.message.type === "played" || read.message.type === "track.closed") return broken("Only the service says this.");
+          if (read.message.type === "clear") {
+            clearVoice(session, true);
+          } else if (read.message.type === "utterance") {
+            const voice = session.voice;
+            if (!voice || session.held) return;
+            if (voice.queue.length >= MAX_VOICE_UTTERANCES) return broken("Too many queued utterances.");
+            if (voice.byNumber.has(read.message.utterance)) return broken("Duplicate utterance number.");
+            if (read.message.format === "pcm16" && !options.codec?.encoder) return broken("This service has no Opus encoder for PCM.");
+            const encoder = read.message.format === "pcm16" ? options.codec!.encoder!(read.message.sampleRate ?? VOICE_PCM.hearRate) : undefined;
+            const queued: QueuedUtterance = {
+              number: read.message.utterance, format: read.message.format, sampleRate: read.message.sampleRate, encoder,
+              pcmBuffer: new Uint8Array(0), packets: [], ended: false, playedMs: 0,
+            };
+            voice.queue.push(queued);
+            voice.byNumber.set(queued.number, queued);
+          } else if (read.message.type === "end") {
+            const voice = session.voice;
+            const target = voice?.byNumber.get(read.message.utterance);
+            if (!voice || !target) return;
+            if (target.format === "pcm16" && target.encoder && target.pcmBuffer.byteLength > 0) {
+              const frameBytes = ((target.sampleRate ?? VOICE_PCM.hearRate) / 50) * 2;
+              const padded = new Uint8Array(frameBytes);
+              padded.set(target.pcmBuffer.subarray(0, frameBytes));
+              const encoded = target.encoder.encode(padded);
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + encoded.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: encoded, durationMs: 20 });
+              voice.queuedBytes += encoded.byteLength;
+              target.pcmBuffer = new Uint8Array(0);
+            }
+            target.ended = true;
+            paceVoice(session, now());
+          }
         },
         binary(bytes) {
           if (!mine()) return;
           stream.lastReceivedAt = now();
           const read = decodeVoiceFrame(bytes);
           if ("problem" in read) return broken(read.problem);
-          if (read.frame.direction !== "say") broken("The workspace sends only what is to be said.");
+          if (read.frame.direction !== "say") return broken("The workspace sends only what is to be said.");
+          const voice = session.voice;
+          if (session.held || !voice) return;
+          const target = voice.byNumber.get(read.frame.stream);
+          if (!target || target.ended) return;
+          if (read.frame.format === "opus") {
+            const durationMs = opusPacketMs(read.frame.payload);
+            if (durationMs !== undefined) {
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + read.frame.payload.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: Uint8Array.from(read.frame.payload), durationMs });
+              voice.queuedBytes += read.frame.payload.byteLength;
+            }
+          } else if (target.encoder) {
+            if (target.pcmBuffer.byteLength + read.frame.payload.byteLength > MAX_VOICE_PCM_BUFFER_BYTES) {
+              return broken("Voice output PCM buffer exceeded its limit.");
+            }
+            const frameBytes = ((target.sampleRate ?? VOICE_PCM.hearRate) / 50) * 2;
+            const combined = new Uint8Array(target.pcmBuffer.byteLength + read.frame.payload.byteLength);
+            combined.set(target.pcmBuffer);
+            combined.set(read.frame.payload, target.pcmBuffer.byteLength);
+            let at = 0;
+            while (at + frameBytes <= combined.byteLength) {
+              const encoded = target.encoder.encode(combined.subarray(at, at + frameBytes));
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + encoded.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: encoded, durationMs: 20 });
+              voice.queuedBytes += encoded.byteLength;
+              at += frameBytes;
+            }
+            target.pcmBuffer = combined.subarray(at);
+          }
+          paceVoice(session, now());
         },
-        closed() { if (mine()) { session.stream = undefined; ended(session, stream); } },
+        closed() { if (mine()) { session.stream = undefined; clearVoice(session, false); ended(session, stream); } },
       };
     },
     /** What the service holds, for its tests. */

@@ -1,6 +1,8 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
+import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
 import { spaceAgentRuns } from "./space-agent-runs.ts";
+import { spaceMeetingPlanner } from "./space-meetings.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
@@ -9,7 +11,8 @@ import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-work
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
-import { DELEGATION_POLICY } from "@open-workspace/server-core/agent-delegations";
+import { DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
+import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
@@ -64,6 +67,7 @@ import { createWork, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
+import { CALL_HOST_USE, CALL_HOSTING_FEATURE, CALL_TURN_USE, callAgentLoop, callHostingSettings } from "./call-loop.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -133,12 +137,14 @@ const settings: ServerConfigDefinition[] = [
   personalSkillsSetting,
   // The person's own rule of which flows' approvals their agent gives for them (WA4).
   approvalSetting,
+  // Hosting a call: turn pause, barge-in threshold and speaking share (MA3).
+  ...callHostingSettings,
 ];
 
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, DELEGATION_POLICY],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -162,6 +168,12 @@ export const copilot: ServerModule = {
     }, {
       id: TRIAGE_USE, kind: "fast", needs: ["structured-output"], priority: "batch", label: "Workspace Agent sorting what changed", sends: ["documents", "messages"],
       description: "Sorts what changed for a person since their agent last looked, and says whether any of it needs the agent to act, so that the main model is asked only when it does.",
+    }, {
+      id: CALL_TURN_USE, kind: "fast", needs: ["structured-output"], priority: "interactive", label: "Call hosting turn decision", sends: ["typed", "messages"],
+      description: "Decides whether an unaddressed remark in a call needs the hosting agent to speak, so the main model runs only when hosting requires it.",
+    }, {
+      id: CALL_HOST_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Call hosting agent", sends: ["typed", "documents", "messages"],
+      description: "Runs a hosting agent's spoken turn in a live call, restricted to sources everyone in the call may read and to the host's delegated acts.",
     }],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
     // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read. Each
@@ -179,6 +191,9 @@ export const copilot: ServerModule = {
     }, {
       id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself", meter: "onItsOwn",
       description: "Each person's agent works on its own, on a schedule within working hours and when something concerns its person, sending what changed and what the workspace's tools give back for them.",
+    }, {
+      id: CALL_HOSTING_FEATURE, name: "Hosting meetings as an agent", uses: [CALL_HOST_USE, CALL_TURN_USE], runs: "itself", meter: "onItsOwn",
+      description: "Runs an appointed Workspace Agent in a live call so it takes turns, answers questions from shared sources and speaks through the call's voice.",
     }],
   },
   async start({ app, allow, config, isOn }, services) {
@@ -257,6 +272,8 @@ export const copilot: ServerModule = {
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
     // The run of an agent appointed to a Chat space (CA2): its public answer, under the appointment Chat marked.
     services.provide(SPACE_AGENT_RUNS, spaceAgentRuns({ registry, models }));
+    // Finding meeting times and drafting agendas for a Chat space (CA6).
+    services.provide(SPACE_MEETING_PLANNER, spaceMeetingPlanner({ models, use: CHAT_USE, log: (error) => app.log.error(error) }));
     services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
@@ -291,6 +308,13 @@ export const copilot: ServerModule = {
     });
     services.provide(COPILOT_RUNS, runs);
     services.provide(AGENT_RUNS, createMentionRuns(runs));
+    // Register the hosting agent's live call loop with RTC's voice sessions (MA3).
+    services.find(CALL_VOICE_SESSIONS)?.loop(callAgentLoop({
+      runs, registry, models, configuration,
+      voiceSessions: () => services.find(CALL_VOICE_SESSIONS),
+      hostActs: () => services.find(HOST_ACTS),
+      log: (error, message) => app.log.error(error, message),
+    }));
     work.attach(runs);
     work.define();
     sharedMeetingMinutes({ work, registry, repository, events, tasks, time, localize: services.find(LOCALIZATION)?.resolve });

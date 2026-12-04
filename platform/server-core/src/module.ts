@@ -273,7 +273,13 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
   }
   const isOn = async (module: string | undefined, workspace: string, options?: { fresh: true }) => !module || !(await modulesOff?.(workspace, options))?.has(module);
   const allow = (module?: string) => (scope: Scope, programs?: ProgramRoute): preHandlerAsyncHookHandler => async (request, reply) => {
-    const principal = await identity().identify(request.raw);
+    let principal: Principal | undefined;
+    try {
+      principal = await identity().identify(request.raw);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(refusalStatus[error.code]).header("Cache-Control", "no-store").send(error.toBody());
+    }
     if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
     if ((principal as WithSetup)[principalSetup]) return reply.code(403).send({ code: "forbidden", message: SETUP_ONLY });
     if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
@@ -309,7 +315,13 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     isOn: async () => true,
     of: (module) => ({ ...context, allow: allow(module), isOn: (workspace, options) => isOn(module, workspace, options) }),
     signedIn: () => async (request, reply) => {
-      const principal = await identity().identify(request.raw);
+      let principal: Principal | undefined;
+      try {
+        principal = await identity().identify(request.raw);
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(refusalStatus[error.code]).header("Cache-Control", "no-store").send(error.toBody());
+      }
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
       if ((principal as WithSetup)[principalSetup]) return reply.code(403).send({ code: "forbidden", message: SETUP_ONLY });
       request.principal = await localized(principal);

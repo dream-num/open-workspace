@@ -47,7 +47,7 @@ class Refusal extends Error {
 }
 const missing = (subject: NonNullable<MediaRpcErrorBody["error"]["subject"]>) => new Refusal("not_found", `There is no such ${subject}.`, subject);
 
-interface Entry { kind: "transport" | "producer" | "consumer" | "exit"; handle: string; endpointId: string; direction?: "send" | "recv"; connected?: boolean; transport?: string; producer?: string; source?: TrackSource; sent?: MediaRtpParameters; paused?: boolean; target?: MediaExitTarget; srtp?: boolean }
+interface Entry { kind: "transport" | "producer" | "consumer" | "exit" | "entry"; handle: string; endpointId: string; direction?: "send" | "recv"; connected?: boolean; transport?: string; producer?: string; source?: TrackSource; sent?: MediaRtpParameters; paused?: boolean; target?: MediaExitTarget; entrySource?: MediaExitTarget; srtp?: boolean }
 interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry>; leaseMs?: number; leases: Map<string, number>; agents: Set<string> }
 /** An endpoint's lease from its first object, as services/media starts it: an agent's endpoint takes the agent's bound. */
 function startLease(room: Room, endpoint: string) {
@@ -124,9 +124,10 @@ export async function mediaStandIn(context: TestContext, secret: string, network
     return { closed: !!entry && entry.kind === kind && entry.endpointId === request.endpointId && drop(room, entry) > 0 };
   };
 
+  let entryPort = 45_000;
   const methods: Record<MediaRpcMethod, (request: Record<string, unknown>) => unknown> = {
     "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 },
-      ...(network !== undefined ? { leases: true, network } : {}), ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] } } : {}) }),
+      ...(network !== undefined ? { leases: true, network } : {}), ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] }, entries: { addresses: [...exitAddresses] } } : {}) }),
     "room.create": (request) => once(request, "room.create", () => {
       const callId = String(request.callId), epoch = Number(request.epoch), current = rooms.get(callId);
       if (current && epoch < current.epoch) throw new Refusal("stale_epoch", "This call's room is at a newer epoch.");
@@ -239,6 +240,25 @@ export async function mediaStandIn(context: TestContext, secret: string, network
     },
     "exit.resume": (request) => { own(roomOf(request), request, "exitHandle", "exit").paused = false; return { paused: false }; },
     "exit.close": (request) => closeOwn(request, "exitHandle", "exit"),
+    "entry.create": (request) => {
+      const source = request.source as MediaExitTarget;
+      if (!exitAddressAllowed(String(source?.ip), exitAddresses)) throw new Refusal("forbidden", "This service accepts entries only from the addresses its deployment allows.");
+      if (!loopbackAddress(String(source.ip)) && !request.srtp) throw new Refusal("forbidden", "An entry from another host must carry SRTP.");
+      return once(request, "entry.create", () => {
+        const room = roomOf(request);
+        if ([...room.objects.values()].some((entry) => entry.kind === "producer" && entry.endpointId === request.endpointId && entry.source === "microphone")) {
+          throw new Refusal("conflict", "This endpoint already publishes its microphone.");
+        }
+        const entryHandle = "e-" + randomUUID(), producerHandle = "p-" + randomUUID();
+        const target: MediaExitTarget = { ip: "127.0.0.1", port: entryPort++ };
+        const sent = request.rtpParameters as MediaRtpParameters;
+        room.objects.set(entryHandle, { kind: "entry", handle: entryHandle, endpointId: String(request.endpointId), producer: producerHandle, target, entrySource: source, srtp: !!request.srtp });
+        room.objects.set(producerHandle, { kind: "producer", handle: producerHandle, endpointId: String(request.endpointId), transport: entryHandle, source: "microphone", sent, paused: false });
+        startLease(room, String(request.endpointId));
+        return { entryHandle, producerHandle, kind: "audio", target, ...(request.srtp ? { sendSrtp: request.srtp } : {}) };
+      });
+    },
+    "entry.close": (request) => closeOwn(request, "entryHandle", "entry"),
     "events.read": async (request) => {
       const after = repeat || (request.bootId !== undefined && request.bootId !== bootId) ? 0 : Number(request.after);
       if (Number(request.waitMs) > 0 && !events.some((event) => event.sequence > after)) {
@@ -332,9 +352,9 @@ export async function mediaStandIn(context: TestContext, secret: string, network
         if (until > Date.now()) continue;
         room.leases.delete(endpointId);
         ended++;
-        for (const entry of [...room.objects.values()].filter((other) => other.endpointId === endpointId && (other.kind === "transport" || other.kind === "exit"))) {
+        for (const entry of [...room.objects.values()].filter((other) => other.endpointId === endpointId && (other.kind === "transport" || other.kind === "exit" || other.kind === "entry"))) {
           drop(room, entry);
-          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit", handle: entry.handle, reason: "lease_expired" });
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit" | "entry", handle: entry.handle, reason: "lease_expired" });
         }
       }
       return ended;

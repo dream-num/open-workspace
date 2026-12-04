@@ -41,6 +41,7 @@ export function sharedMeetingMinutes(options: { work: Work; registry: Capability
         const source = await registry.execute("minutes.summary.get", { summary: input.summary }, acting) as MeetingSummary;
         if (source.state !== "ready") return;
         const transcript = await registry.execute("transcription.transcript.get", { transcript: source.transcriptRef.id, revision: source.sourceRevision }, acting) as Transcript;
+        if (!transcript.recordingRef) return;
         recording = transcript.recordingRef.id;
       } catch (error) {
         if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "not_configured", "conflict"].includes(error.code)) return;

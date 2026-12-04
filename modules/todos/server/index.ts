@@ -15,6 +15,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { TODO, todoEvents } from "./definitions.ts";
@@ -44,6 +45,7 @@ const settings: ConfigDefinition[] = [...taskRuleSettings, {
 const texts = {
   "en-US": {
     "todos.notify.proposed": "A meeting action is waiting for your confirmation",
+    "todos.notify.spaceProposed": "Confirm to-do: {title}",
     "todos.notify.draft": "{agent} prepared {title} for your review",
     "todos.notify.assigned": "{actor} gave you a task: {title}",
     "todos.notify.done": "{actor} finished {title}",
@@ -53,6 +55,7 @@ const texts = {
   },
   "zh-CN": {
     "todos.notify.proposed": "有一条会议行动项等你确认",
+    "todos.notify.spaceProposed": "请确认待办：{title}",
     "todos.notify.draft": "{agent}已准备好「{title}」的草稿，请验收",
     "todos.notify.assigned": "{actor} 给您分配了任务：{title}",
     "todos.notify.done": "{actor} 完成了 {title}",
@@ -65,7 +68,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
   },
   start(server, services) {
@@ -145,6 +148,7 @@ export const todos: ServerModule = {
         return source();
       }),
     });
+    services.provide(SPACE_TODOS, service.spaceTodos);
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
     return { capabilities: [...service.capabilities, ...(rules?.capabilities ?? [])] };

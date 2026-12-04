@@ -1,4 +1,5 @@
 import type { Group, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -92,6 +93,17 @@ const groupMembersColumn = "ALTER TABLE workspaces ADD COLUMN group_members TEXT
 const partnerDestination = `ALTER TABLE invitations ADD COLUMN destination TEXT;
   ALTER TABLE memberships ADD COLUMN invitation_destination TEXT;`;
 
+const trustedDomainsTable = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_trusted_domains (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    note TEXT,
+    added_by TEXT NOT NULL,
+    added_at ${time} NOT NULL,
+    PRIMARY KEY (workspace_id, domain)
+  );
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -104,7 +116,9 @@ export const organizationMigrations: Migration[] = [{
 { id: 177, name: "the reading of a member's name", sqlite: "ALTER TABLE memberships ADD COLUMN reading TEXT;", postgres: "ALTER TABLE memberships ADD COLUMN reading TEXT;" },
 // Who sees a group's members (PE2, PEO-009): everyone in the organization, as before, or only the group's members.
 { id: 191, name: "who sees a group's members", sqlite: groupMembersColumn, postgres: groupMembersColumn },
-{ id: 284, name: "private partner invitation destinations", sqlite: partnerDestination, postgres: partnerDestination }];
+{ id: 284, name: "private partner invitation destinations", sqlite: partnerDestination, postgres: partnerDestination },
+// Trusted partner domains allowlist per organization (BP18, ADP-040).
+{ id: 345, name: "trusted partner domains allowlist", sqlite: trustedDomainsTable("INTEGER"), postgres: trustedDomainsTable("BIGINT") }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -134,6 +148,11 @@ export interface DomainRow { domain: string; workspace_id: string; verification:
 export const domainRow = (row: DomainRow): OrganizationDomain => ({
   domain: row.domain, workspace: row.workspace_id, verification: row.verification,
   ...(row.verified_at === null ? {} : { verifiedAt: Number(row.verified_at) }), addedAt: Number(row.added_at),
+});
+
+export interface TrustedDomainRow { workspace_id: string; domain: string; note: string | null; added_by: string; added_at: number }
+export const trustedDomainRow = (row: TrustedDomainRow): TrustedDomain => ({
+  domain: row.domain, ...(row.note ? { note: row.note } : {}), addedBy: row.added_by, addedAt: Number(row.added_at),
 });
 
 export interface AdministratorRow { user_id: string; name: string; email: string | null }

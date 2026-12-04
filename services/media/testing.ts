@@ -20,6 +20,8 @@ export function fakeEngine(workers = 1) {
   const transports = new Map<string, (reason: string) => void>();
   const sent = new Map<string, MediaRtpParameters>();
   const exits = new Map<string, { producer: string; resumed: boolean }>();
+  const entries = new Map<string, { producer: string; source: { ip: string; port: number } }>();
+  let entryPort = 45_000;
   let slow: Promise<void> | undefined;
   const make = (kind: string) => { const id = `${kind}-${randomUUID()}`; open.add(id); return id; };
   const engine: MediaEngine = {
@@ -62,6 +64,20 @@ export function fakeEngine(workers = 1) {
           return { id: exit, kind: producer.kind, rtpParameters: sent.get(producer.id) ?? {},
             ...(srtp && { sendSrtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: randomBytes(30).toString("base64") } }), async resume() { exits.get(exit)!.resumed = true; }, close: () => { open.delete(exit); exits.delete(exit); } };
         },
+        async createEntry({ source, kind, rtpParameters, srtp }) {
+          const supported = mimes(rtpParameters.codecs).filter((mime) => mimes(testCodecs).includes(mime));
+          if (!supported.length) throw new EngineRefusal("The router has none of these codecs.");
+          const entry = make("entry"), producer = make("producer");
+          sent.set(producer, rtpParameters);
+          entries.set(entry, { producer, source });
+          return {
+            id: entry,
+            producer: { id: producer, kind, async pause() {}, async resume() {}, close: () => void open.delete(producer) },
+            target: { ip: "127.0.0.1", port: entryPort++ },
+            ...(srtp && { sendSrtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: randomBytes(30).toString("base64") } }),
+            close: () => { open.delete(entry); open.delete(producer); entries.delete(entry); },
+          };
+        },
         canConsume: (producer: EngineProducer, capabilities: MediaRtpCapabilities) =>
           mimes(sent.get(producer.id)?.codecs).some((mime) => mimes(capabilities.codecs).includes(mime)),
         close: () => void open.delete(room),
@@ -73,6 +89,8 @@ export function fakeEngine(workers = 1) {
     engine,
     /** The exits the engine holds, with whether each sends. */
     exits: () => new Map(exits),
+    /** The entries the engine holds. */
+    entries: () => new Map(entries),
     /** The ids of what the engine still holds open. */
     open: () => [...open],
     /** Makes the next rooms wait until the answer's function is called. */

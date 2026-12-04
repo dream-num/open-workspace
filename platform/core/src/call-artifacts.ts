@@ -1,6 +1,7 @@
 import type { JsonSchema } from "./capability.ts";
 import type { ResourceRef } from "./resource.ts";
 import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
+import { liveTranscriptSourceSchema, transcriptSources, type LiveTranscriptSource } from "./call-agent.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
 export const recordingTranscriptionStates = ["follows", "not_configured", "not_for_partial", "not_requested", "queue_full"] as const;
@@ -63,7 +64,12 @@ export interface TranscriptMatches {
 }
 export interface Transcript {
   id: string;
-  recordingRef: ResourceRef;
+  /** Where the transcript came from: a finished recording, or live room hearing while the hosting agent took notes (AGH-114). */
+  source?: (typeof transcriptSources)[number];
+  /** Present for transcripts derived from a recording; absent for live transcripts kept without a recording. */
+  recordingRef?: ResourceRef;
+  /** Present for live transcripts kept while a hosting agent took notes (AGH-114). */
+  liveSource?: LiveTranscriptSource;
   sourceRevision: number;
   state: ProcessingState;
   language: string;
@@ -155,12 +161,16 @@ export const searchTranscript = {
   }, required: ["transcript", "revision", "query"], additionalProperties: false },
   output: object({ revision: number, segments: transcriptSegments, nextCursor: id }, ["revision", "segments"]),
 } as const;
-export const transcriptSchema = object({
-  id, recordingRef: resource, sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
-  segments: transcriptSegments,
-  originalRevision: number, latestRevision: number, edited: object({ by: id, at: number }),
-  you: object({ export: { type: "boolean" }, edit: { type: "boolean" } }, ["export"]),
-}, ["id", "recordingRef", "sourceRevision", "state", "language", "revision", "segments"]);
+export const transcriptSchema: JsonSchema = {
+  ...object({
+    id, source: { enum: [...transcriptSources] }, recordingRef: resource, liveSource: liveTranscriptSourceSchema,
+    sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
+    segments: transcriptSegments,
+    originalRevision: number, latestRevision: number, edited: object({ by: id, at: number }),
+    you: object({ export: { type: "boolean" }, edit: { type: "boolean" } }, ["export"]),
+  }, ["id", "sourceRevision", "state", "language", "revision", "segments"]),
+  anyOf: [{ required: ["recordingRef"] }, { required: ["liveSource"] }],
+};
 export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" }, proposeTodos: { type: "boolean" }, shareEvidence: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({

@@ -19,6 +19,7 @@ import type { Role } from "@open-workspace/core/access";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatCalls } from "./calls.ts";
+import { spaceMeetingViewSchema } from "./meetings.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository } from "./repository.ts";
 import type { SearchInput } from "./search.ts";
@@ -58,7 +59,9 @@ const conversation: JsonSchema = {
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
       properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
-        summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." } } },
+        summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." },
+        todos: { const: true, description: "Its duty of to-dos is on: the space's agent tracks commitments, reminders and weekly task lists." },
+        meetings: { const: true, description: "Its duty of arranging meetings is on: members may ask it to find a time and schedule meetings for the space." } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
@@ -89,13 +92,17 @@ const voice: JsonSchema = {
     language: { type: "string" },
   },
 };
-const meeting: JsonSchema = { type: "object", description: "A meeting card: its title and the link that joins it.", properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" } } };
+const meeting: JsonSchema = {
+  type: "object",
+  description: "A meeting card: its title, the link that joins it, and optionally its scheduled time window and agenda.",
+  properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" }, start: { type: "string" }, end: { type: "string" }, agenda: { type: "string" } },
+};
 const message = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
   properties: {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
-    mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, voice, task: threadTaskSchema,
+    mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, meetingProposal: spaceMeetingViewSchema, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
@@ -108,6 +115,20 @@ const message = {
     unavailable: { type: "boolean" },
     agentAnswer: { type: "object", description: "For an answer of the space's agent: whether a member marked it wrong since a manager last marked it corrected, and what the caller said of it.",
       properties: { disputed: { const: true }, mine: { enum: ["helpful", "wrong", "corrected"] } } },
+    todoReminder: {
+      type: "object",
+      description: "For a reminder message the space's agent posted for a space to-do: live state and owner-only completion.",
+      required: ["todo", "title", "owner", "kind", "state", "canComplete"],
+      properties: {
+        todo: { type: "string" },
+        title: { type: "string" },
+        owner: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
+        kind: { enum: ["before_due", "overdue"] },
+        state: { enum: ["open", "done"] },
+        due: { type: "string" },
+        canComplete: { type: "boolean" },
+      },
+    },
   },
 } satisfies JsonSchema;
 const notification: JsonSchema = {

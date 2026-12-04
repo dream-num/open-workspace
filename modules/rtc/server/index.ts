@@ -2,6 +2,7 @@ import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE 
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { CALL_PRESENTATIONS } from "@open-workspace/server-core/call-presentations";
 import { KEPT_CONNECTIONS } from "@open-workspace/server-core/kept-connections";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { JOIN_GRANT_USES, MEETING_CAPTURE, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
@@ -13,6 +14,7 @@ import { createAttendance } from "./attendance.ts";
 import { createVoiceSessions } from "./voice-session.ts";
 import { createCaptions } from "./captions.ts";
 import { createHearing } from "./hearing.ts";
+import { createCallVoice, type CallVoice } from "./voice.ts";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CALL_ATTENDANCE, CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
@@ -45,7 +47,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -73,7 +75,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
             .catch(error => app.log.warn(error, "Automatic meeting recording did not start"));
         }
         return joined;
-      }, { membership: Boolean(members), meetingLimit });
+      }, { membership: Boolean(members), meetingLimit, presenting: (workspace, call) => services.find(CALL_PRESENTATIONS)?.get(workspace, call) });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
@@ -90,13 +92,28 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // anything needs it. Each is told of the other late, since each needs the other's answer.
       const captions = createCaptions({ repository, bus: services.find(BUS), log, admit: (ctx, id) => hearing.admit(ctx, id), heard: (store, ws, id) => hearing.needed(store, ws, id),
         wake: (ws, id) => voice.registry.wake(ws, id) });
-      const hearing = createHearing({ repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(), onChange: running.onChange, log });
-      // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
-      const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call) });
+      const hearing = createHearing({
+        repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(),
+        onChange: running.onChange, poke: (ws, id) => { running.poke(ws, id); callVoice?.poke(ws, id); },
+        wake: (ws, id) => voice.registry.wake(ws, id), settle: (ws, id) => voice.settle(ws, id), log,
+      });
+      // The agents' leaving asks the voice sessions whether anything still needs the call's session, and clears voice directly.
+      let callVoice: CallVoice | undefined;
+      const agents = createCallAgents({
+        repository, events: bus, media: running, meetingLimit, log,
+        settle: (workspace, call) => voice.settle(workspace, call),
+        clearVoice: (workspace, call, delegation, hold) => callVoice ? callVoice.clear(workspace, call, delegation, hold) : Promise.resolve(),
+      });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
       const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,
-        delegations: () => services.find(AGENT_DELEGATIONS), carry: hearing.carry });
+        delegations: () => services.find(AGENT_DELEGATIONS), carry: (held) => callVoice!.carry(held) });
+      callVoice = createCallVoice({
+        repository, media: running, exits: running.exits, configuration, captions, hearing,
+        bus: services.find(BUS), memberships: members, delegations: () => services.find(AGENT_DELEGATIONS),
+        parts: () => voice.parts(), callsAvailable: available, setState: agents.state,
+        wake: (ws, id) => voice.registry.wake(ws, id), emitStage: voice.emitStage, log,
+      });
       // Hearing keeps the call's session while someone reads captions or an agent hears, with no agent in the call too.
       voice.registry.need({ name: "rtc.hearing", wanted: (ws, id) => hearing.needed(repository, ws, id), on: (ws) => server.isOn(ws) });
       keeper?.add(voice.source);
@@ -106,6 +123,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           const callsReady = await available(ctx);
           return callsReady.state === "ready" ? hearing.available() : callsReady;
         },
+        speakingAvailable: (ctx) => callVoice!.speakingAvailable(ctx),
+        listening: (ctx, id, delegation, on, notes, options) => hearing.setListening(ctx, id, delegation, on, notes, options),
+        say: (ws, id, delegation, utterance) => callVoice!.say(ws, id, delegation, utterance),
+        clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
       });
@@ -174,6 +195,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       };
       const port: Calls = {
         ...calls, available,
+        originOf: async (workspace, call) => {
+          const found = await repository.call(workspace, call);
+          return found ? { type: found.originType, id: found.originId } : undefined;
+        },
         async start(ctx, input) { await enabled(ctx); return calls.start(ctx, await withDefaults(ctx, input)); },
         async join(ctx, call, options) { await enabled(ctx); return calls.join(ctx, call, options); },
         async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },
@@ -212,6 +237,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);
           unlisten();
+          callVoice.close();
           captions.close();
           await signaling.close();
           await running.close();

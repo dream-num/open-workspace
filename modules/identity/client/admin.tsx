@@ -2,6 +2,7 @@ import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { passwordPolicyKeys, signInRequirementKeys } from "@open-workspace/core/accounts";
 import { sessionSettingKeys } from "@open-workspace/core/session-control";
+import { transportSettingKeys } from "@open-workspace/core/transport";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -24,6 +25,9 @@ export const identityPages: AdminPage[] = [
     managedSettings: Object.values(passwordPolicyKeys) },
   { id: "identity.sessions", section: "security", name: "Session control", messages: "identity", order: 25, Page: lazy(() => import("./SessionControl")),
     managedSettings: Object.values(sessionSettingKeys) },
+  // Security › Encrypted connections, for requiring TLS on sign-ins and API calls (BP18, ADP-030).
+  { id: "identity.transport", section: "security", name: "Encrypted connections", messages: "identity", order: 28, Page: lazy(() => import("./EncryptedConnections")),
+    managedSettings: Object.values(transportSettingKeys) },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },

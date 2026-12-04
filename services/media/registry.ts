@@ -5,7 +5,7 @@ import {
   DEFAULT_EXIT_ADDRESSES, MEDIA_LEASE_LIMIT, MEDIA_RPC, exitAddressAllowed, loopbackAddress, mediaRpcMethods, mediaSrtpSuites,
   type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
 } from "@open-workspace/core/media-service";
-import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { EngineRefusal, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The service's registry (RTC-015, RTC-019, RTC-020, RTC-024): every room, and every transport, producer and consumer
@@ -49,7 +49,8 @@ type Entry = (
   | { kind: "transport"; handle: string; endpointId: string; direction: "send" | "recv"; connected: boolean; engine: EngineTransport }
   | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer }
   | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer }
-  | { kind: "exit"; handle: string; endpointId: string; producer: string; engine: EngineExit }) & { worker?: number; release?(): void };
+  | { kind: "exit"; handle: string; endpointId: string; producer: string; engine: EngineExit }
+  | { kind: "entry"; handle: string; endpointId: string; producer: string; engine: EngineEntry }) & { worker?: number; release?(): void };
 interface Room {
   callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry>;
   receivers: number;
@@ -81,11 +82,16 @@ export interface MediaServiceOptions {
    * beside the service listens. An empty list makes no exits.
    */
   exitAddresses?: readonly string[];
+  /**
+   * Where entries may accept an agent's voice from (MA3; AGH-120): addresses and IPv4 networks. Defaults to
+   * `exitAddresses` when unset. An empty list makes no entries.
+   */
+  entryAddresses?: readonly string[];
 }
 
 const KEPT_OPERATIONS = 4096, KEPT_EVENTS = 2048, OPERATION_MS = 10 * 60_000;
 
-export function createMediaService({ engine, nodeId, consumersPerWorker = 500, singleRouterReceivers = 16, now = Date.now, leaseCheckMs = 1000, exitAddresses = DEFAULT_EXIT_ADDRESSES }: MediaServiceOptions) {
+export function createMediaService({ engine, nodeId, consumersPerWorker = 500, singleRouterReceivers = 16, now = Date.now, leaseCheckMs = 1000, exitAddresses = DEFAULT_EXIT_ADDRESSES, entryAddresses = exitAddresses }: MediaServiceOptions) {
   const bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const usage = Array.from({ length: engine.workers }, () => ({ consumers: 0, receivers: 0 }));
@@ -148,6 +154,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     let count = 1;
     for (const other of [...room.objects.values()]) {
       const hangs = entry.kind === "transport" ? (other.kind === "producer" || other.kind === "consumer") && other.transport === entry.handle
+        : entry.kind === "entry" ? other.kind === "producer" && other.transport === entry.handle
         : entry.kind === "producer" && (other.kind === "consumer" || other.kind === "exit") && other.producer === entry.handle;
       if (hangs) count += drop(room, other);
     }
@@ -213,7 +220,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
       const consumers = usage.reduce((sum, load) => sum + load.consumers, 0);
       return { protocol: MEDIA_RPC.version, nodeId, bootId, engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
         capacity: { workers: engine.workers, consumersPerWorker }, leases: true, ...(engine.network ? { network: engine.network } : {}),
-        ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] } } : {}) };
+        ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] } } : {}),
+        ...(entryAddresses.length ? { entries: { addresses: [...entryAddresses] } } : {}) };
     },
     "room.create"(request) {
       const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch"), workspace = text(request.workspace, "workspace");
@@ -428,6 +436,40 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
       return { paused: false };
     },
     async "exit.close"(request) { return { closed: closeOwn(request, "exitHandle", "exit") }; },
+    "entry.create"(request) {
+      const endpointId = text(request.endpointId, "endpointId");
+      if (request.kind !== "audio" || request.trackSource !== "microphone") throw invalid("An entry carries an audio microphone track.");
+      const source = record(request.source, "source");
+      const ip = text(source.ip, "source.ip", 64), port = whole(source.port, "source.port");
+      const rtcpPort = source.rtcpPort === undefined ? undefined : whole(source.rtcpPort, "source.rtcpPort");
+      if (port < 1 || port > 65535 || (rtcpPort !== undefined && (rtcpPort < 1 || rtcpPort > 65535))) throw invalid("A source's ports are from 1 to 65535.");
+      const rtpParameters = record(request.rtpParameters, "rtpParameters");
+      const srtp = request.srtp === undefined ? undefined : record(request.srtp, "srtp");
+      if (srtp && (!(mediaSrtpSuites as readonly string[]).includes(String(srtp.cryptoSuite)) || typeof srtp.keyBase64 !== "string" || !/^[A-Za-z0-9+/]{40,64}={0,2}$/.test(srtp.keyBase64))) {
+        throw invalid("srtp is a crypto suite of " + mediaSrtpSuites.join(", ") + " and its key in base64.");
+      }
+      if (!exitAddressAllowed(ip, entryAddresses)) throw new MediaRpcError("forbidden", "This service accepts entries only from the addresses its deployment allows.");
+      if (!loopbackAddress(ip) && !srtp) throw new MediaRpcError("forbidden", "An entry from another host must carry SRTP.");
+      return once(text(request.operationId, "operationId"), "entry.create", JSON.stringify([request.callId, request.epoch, endpointId, ip, port, rtcpPort ?? null]), async () => {
+        const room = roomOf(request);
+        if (!room.engine.createEntry) throw new MediaRpcError("unavailable", "This media engine makes no entries.");
+        const publishing = () => [...room.objects.values()].some((entry) => entry.kind === "producer" && entry.endpointId === endpointId && entry.source === "microphone");
+        if (publishing()) throw new MediaRpcError("conflict", "This endpoint already publishes its microphone.");
+        const made = await ofEngine(() => room.engine.createEntry!({
+          source: { ip, port, ...(rtcpPort ? { rtcpPort } : {}) }, kind: "audio", rtpParameters,
+          ...(srtp ? { srtp: { cryptoSuite: srtp.cryptoSuite as (typeof mediaSrtpSuites)[number], keyBase64: String(srtp.keyBase64) } } : {}),
+        }));
+        if (rooms.get(room.callId) !== room || publishing()) {
+          try { made.close(); } catch { /* Never entered the registry. */ }
+          throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already publishes its microphone.");
+        }
+        room.objects.set(made.id, { kind: "entry", handle: made.id, endpointId, producer: made.producer.id, engine: made });
+        room.objects.set(made.producer.id, { kind: "producer", handle: made.producer.id, endpointId, transport: made.id, source: "microphone", engine: made.producer });
+        startLease(room, endpointId);
+        return { entryHandle: made.id, producerHandle: made.producer.id, kind: "audio" as const, target: made.target, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
+      });
+    },
+    async "entry.close"(request) { return { closed: closeOwn(request, "entryHandle", "entry") }; },
     async "endpoint.close"(request) {
       const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
       let count = 0;
@@ -491,9 +533,10 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         ended++;
         const transports = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "transport");
         const exits = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "exit");
+        const entries = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "entry");
         for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) drop(room, entry);
-        for (const entry of [...transports, ...exits]) {
-          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit", handle: entry.handle, reason: "lease_expired" });
+        for (const entry of [...transports, ...exits, ...entries]) {
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit" | "entry", handle: entry.handle, reason: "lease_expired" });
         }
       }
     }

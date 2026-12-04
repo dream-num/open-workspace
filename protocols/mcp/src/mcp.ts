@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
@@ -67,6 +68,8 @@ export interface McpOptions {
   /** The server's skills, which each part adds its own to; asked with the caller for every request. */
   skills: ServerSkills;
   results: ReturnType<typeof createResultStore>;
+  /** Optional headers added to hijacked MCP responses (for example HSTS on encrypted transport). */
+  responseHeaders?: (request: IncomingMessage, workspace: string) => Promise<Record<string, string>>;
 }
 
 export function serveTools({ app, config, identify }: ServerContext, registry: CapabilityRegistry, options: McpOptions) {
@@ -89,11 +92,18 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
     if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-    const principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
+    let principal;
+    try {
+      principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(failure(error.message, null, -32000, errorForChannel(error, "mcp")));
+    }
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
       return reply.code(401).send(signIn("Sign in to download this result."));
     }
+    request.principal = principal;
     if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     try {
       const picture = await options.results.download(request.params.ticket, contextFor(principal, "mcp", request.id), registry);
@@ -108,12 +118,19 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     app.post<{ Querystring: { toolsets?: string }; Params: { toolset?: string } }>(url, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
       if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
       const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
-      const principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
-        ? await options.taskBearer?.(request.raw) : undefined);
+      let principal;
+      try {
+        principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
+          ? await options.taskBearer?.(request.raw) : undefined);
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(failure(error.message, message.id ?? null, -32000, errorForChannel(error, "mcp")));
+      }
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
         return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
       }
+      request.principal = principal;
       if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
       let chosen: ReturnType<typeof chosenToolsets>;
       try {
@@ -218,6 +235,11 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts: hosts,
       });
       // The SDK's transport writes the answer itself, on Node's own request and response.
+      if (options.responseHeaders) {
+        for (const [name, value] of Object.entries(await options.responseHeaders(request.raw, principal.workspace.id))) {
+          if (!reply.raw.hasHeader(name)) reply.raw.setHeader(name, value);
+        }
+      }
       reply.hijack();
       reply.raw.on("close", () => { void transport.close(); void server.close(); });
       await server.connect(transport);

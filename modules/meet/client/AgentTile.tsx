@@ -5,10 +5,12 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { CirclePause, Play, StopCircle } from "@open-workspace/client-core/ui/icons";
+import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
-import { firstFace, type FaceState } from "@open-workspace/core/agent-face";
-import type { ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, MayAppoint } from "@open-workspace/core/call-agent";
+import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
+import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
+import type { AgentState, CallAgentSettings, MayAppoint } from "@open-workspace/core/call-agent";
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import { Avatar } from "./common";
 
 /*
@@ -24,15 +26,28 @@ import { Avatar } from "./common";
  * - Appointing is disabled with the reason the server gives as a code: never offered where it cannot work.
  */
 
+const capability = (id: string) => id;
+const LISTEN_SET = capability("meet.listening.set");
+
+async function listeningAvailability(): Promise<string | undefined> {
+  const response = await fetch(routes.capabilities, { cache: "no-store" });
+  if (!response.ok) return undefined;
+  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === LISTEN_SET);
+  if (!entry) return "";
+  return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
+}
+
 export interface HostingAgent {
   delegation?: AgentDelegation;
   participant?: ParticipantView;
   state?: AgentState;
+  listening?: ListeningState[];
+  settings?: CallAgentSettings;
   waiting?: boolean;
   appoint?: MayAppoint;
 }
 
-/** The hosting agent of a call or a meeting, read again whenever `tick` changes or an appointment changes anywhere. */
+/** The hosting agent of a call or a meeting, read again whenever `tick` changes or an appointment or listening state changes. */
 export function useHostingAgent(which: { call?: string; meeting?: string } | undefined, tick?: unknown) {
   const [agent, setAgent] = useState<HostingAgent>();
   const call = which?.call, meeting = which?.meeting;
@@ -41,7 +56,7 @@ export function useHostingAgent(which: { call?: string; meeting?: string } | und
     void callCapability<HostingAgent>("meet.agent.get", call ? { call } : { meeting }).then(setAgent, () => setAgent(undefined));
   }, [call, meeting]);
   useEffect(read, [read, tick]);
-  useLiveEvents(["meet.agent.*"], read, read);
+  useLiveEvents(["meet.agent.*", "meet.listening.*"], read, read);
   return { agent, refresh: read };
 }
 
@@ -56,12 +71,17 @@ export function AgentMark() {
   return <span className="mh-mark" title={t("meet.hosting.markTitle")} aria-label={t("meet.hosting.markTitle")}>{t("meet.hosting.mark")}</span>;
 }
 
+/** The agent's face from an explicit face/id/name, for notices before joining or in the stage bar. */
+function FaceByMeta({ id, name, face, size, state, still }: { id: string; name: string; face?: AgentFace; size: number; state?: AgentState; still?: boolean }) {
+  const Face = appById("copilot")?.AgentFace;
+  if (!Face) return <Avatar name={name} size={size}/>;
+  return <Face face={face ?? firstFace(id)} seed={id} label={name} size={size}
+    state={faceStates[state ?? "idle"]} still={still || state === "held" || state === "blocked"}/>;
+}
+
 /** The agent's face, drawn from its definition; its initial where the face component is not installed. */
 export function AgentFaceOf({ person, size, state, still }: { person: ParticipantView; size: number; state?: AgentState; still?: boolean }) {
-  const Face = appById("copilot")?.AgentFace;
-  if (!Face) return <Avatar name={person.user.name} size={size}/>;
-  return <Face face={person.agent?.face ?? firstFace(person.user.id)} seed={person.user.id} label={person.user.name} size={size}
-    state={faceStates[state ?? "idle"]} still={still || state === "held" || state === "blocked"}/>;
+  return <FaceByMeta id={person.user.id} name={person.user.name} face={person.agent?.face} size={size} state={state} still={still}/>;
 }
 
 /** What the agent is doing, in words. */
@@ -105,6 +125,28 @@ export function AgentPill({ agent }: { agent?: HostingAgent }) {
   return <div className="mc-agent-pill" role="status"><AgentMark/>{t("meet.hosting.pill", { name: agent.participant.user.name })}</div>;
 }
 
+/**
+ * Visible notice to every participant while an agent hears the room, and whether notes are taken (MA2; AGH-111,
+ * AGH-114, HAT-29). Hidden when hearing is off, when the agent stopped, or when only personal captions are on.
+ */
+export function ListeningPill({ listening, participants }: { listening: readonly ListeningState[]; participants: readonly ParticipantView[] }) {
+  const t = useT();
+  if (!listening.length) return null;
+  return <>{listening.map((entry) => {
+    const person = participants.find((each) => each.id === entry.participant);
+    const name = person?.user.name ?? entry.name;
+    const face = person?.agent?.face ?? entry.face;
+    const text = name
+      ? t(entry.notes ? "meet.hosting.listeningNotes" : "meet.hosting.listening", { name })
+      : t(entry.notes ? "meet.hosting.listeningNotesDefault" : "meet.hosting.listeningDefault");
+    return <div key={entry.participant} className="mc-listening-pill" data-testid="listening-notice" data-notes={entry.notes ? "true" : "false"} role="status" aria-live="polite">
+      <FaceByMeta id={person?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>
+      <AgentMark/>
+      <span>{text}</span>
+    </div>;
+  })}</>;
+}
+
 /** Why the caller cannot appoint, as the page says it. */
 function useRefusal() {
   const t = useT();
@@ -115,14 +157,20 @@ function useRefusal() {
  * The host's controls for the agent, in the call (AGH-102, AGH-175): appoint where one may, and once it hosts, take
  * over, let it host again and stop it, each disabled with the reason for whoever may not.
  */
-export function HostingAgentControls({ call, agent, me, refresh }: { call: string; agent?: HostingAgent; me?: string; refresh(): void }) {
+export function HostingAgentControls({ call, agent, listening, me, refresh }: { call: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
   const t = useT();
   const said = useAgentStateText();
   const refusal = useRefusal();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [hearWhy, setHearWhy] = useState<string>();
   // Read afresh whenever the controls open: what the organization allows changes without the call changing.
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || t("meet.hosting.hearUnavailable")); }, () => undefined);
+    return () => { active = false; };
+  }, [call, t]);
   const act = async (work: () => Promise<unknown>) => {
     setProblem(undefined); setBusy(true);
     try { await work(); refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
@@ -131,6 +179,10 @@ export function HostingAgentControls({ call, agent, me, refresh }: { call: strin
   const held = agent?.state === "held";
   const why = refusal(agent?.appoint);
   const notAppointer = agent?.delegation && agent.delegation.appointedBy !== me ? t("meet.hosting.onlyAppointer") : undefined;
+  const activeListening = listening ?? agent?.listening ?? [];
+  const isListening = Boolean(person && activeListening.some((entry) => entry.participant === person.id));
+  const notesOn = Boolean(agent?.settings?.notes);
+  const listenDisabledReason = agent?.delegation && agent.delegation.appointedBy !== me ? t("meet.hosting.onlyHostListen") : (!isListening ? hearWhy : undefined);
   return <section className="mh-controls" aria-labelledby="mh-title">
     <h3 id="mh-title">{t("meet.hosting.title")}</h3>
     {person && agent?.delegation ? <>
@@ -138,6 +190,22 @@ export function HostingAgentControls({ call, agent, me, refresh }: { call: strin
         <AgentFaceOf person={person} size={32} state={agent.state} still/>
         <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
           <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
+      </div>
+      <div className="mh-hearing">
+        <label className="mh-toggle" title={listenDisabledReason}>
+          <span>{t("meet.hosting.hearLabel")}</span>
+          <input type="checkbox" role="switch" checked={isListening} disabled={busy || !!listenDisabledReason}
+            aria-label={t("meet.hosting.hearLabel")}
+            onChange={(event) => void act(() => callCapability("meet.listening.set", { call, on: event.target.checked }))}/>
+        </label>
+        {listenDisabledReason && <p className="mh-why">{listenDisabledReason}</p>}
+        <label className="mh-toggle" title={notAppointer}>
+          <span>{t("meet.hosting.notesLabel")}</span>
+          <input type="checkbox" role="switch" checked={notesOn} disabled={busy || !!notAppointer}
+            aria-label={t("meet.hosting.notesLabel")}
+            onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, notes: event.target.checked }))}/>
+        </label>
+        <p className="mh-hint">{t("meet.hosting.notesHint")}</p>
       </div>
       <div className="mh-actions">
         {held
@@ -156,16 +224,30 @@ export function HostingAgentControls({ call, agent, me, refresh }: { call: strin
 }
 
 /**
- * Before joining (AGH-102): who hosts with their agent, said to everyone the meeting names; and for its host, a card
- * to appoint their own agent, after Google Meet's lobby card for Gemini's notes.
+ * Before joining (AGH-102, AGH-111): who hosts with their agent, whether an agent is already listening (and taking
+ * notes) to everyone — including late joiners with only the meeting link — and for its host, a card to appoint their
+ * own agent, after Google Meet's lobby card for Gemini's notes.
  */
-export function LobbyAgent({ meeting, host }: { meeting: string; host: { id: string; name: string } }) {
+export function LobbyAgent({ meeting, host, listening }: { meeting: string; host: { id: string; name: string }; listening?: readonly ListeningState[] }) {
   const t = useT();
   const refusal = useRefusal();
   const { agent, refresh } = useHostingAgent({ meeting });
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  if (!agent) return null;
+  const activeListening = agent?.listening?.length ? agent.listening : (listening ?? []);
+  const listeningNotice = activeListening.length > 0 && <>{activeListening.map((entry) => {
+    const name = agent?.participant?.id === entry.participant ? agent.participant.user.name : entry.name;
+    const face = agent?.participant?.id === entry.participant ? agent.participant.agent?.face : entry.face;
+    const text = name
+      ? t(entry.notes ? "meet.hosting.listeningNotes" : "meet.hosting.listening", { name })
+      : t(entry.notes ? "meet.hosting.listeningNotesDefault" : "meet.hosting.listeningDefault");
+    return <div key={entry.participant} className="mg-listening" data-testid="lobby-listening-notice" data-notes={entry.notes ? "true" : "false"} role="status">
+      <FaceByMeta id={agent?.participant?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>
+      <AgentMark/>
+      <span>{text}</span>
+    </div>;
+  })}</>;
+  if (!agent) return listeningNotice || null;
   const act = async (work: () => Promise<unknown>) => {
     setProblem(undefined); setBusy(true);
     try { await work(); refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
@@ -173,18 +255,24 @@ export function LobbyAgent({ meeting, host }: { meeting: string; host: { id: str
   const mine = agent.appoint?.reason !== "not_host" && agent.appoint?.reason !== "not_meeting" && agent.appoint?.reason !== "agent";
   if (agent.delegation || agent.waiting) {
     const name = agent.participant?.user.name;
-    return <div className="mg-agent" role="status"><AgentMark/>
-      <span>{name ? t("meet.hosting.lobbyHosting", { name }) : t("meet.hosting.lobbyWaiting", { host: host.name })}</span>
-      {agent.waiting && mine && <button type="button" className="mg-agent-undo" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { meeting }))}>{t("meet.hosting.cancel")}</button>}
-      {problem && <span role="alert">{problem}</span>}
-    </div>;
+    return <>
+      {listeningNotice}
+      <div className="mg-agent" role="status"><AgentMark/>
+        <span>{name ? t("meet.hosting.lobbyHosting", { name }) : t("meet.hosting.lobbyWaiting", { host: host.name })}</span>
+        {agent.waiting && mine && <button type="button" className="mg-agent-undo" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { meeting }))}>{t("meet.hosting.cancel")}</button>}
+        {problem && <span role="alert">{problem}</span>}
+      </div>
+    </>;
   }
-  if (!mine) return null;
+  if (!mine) return listeningNotice || null;
   const why = refusal(agent.appoint);
-  return <div className="mg-agent-card">
-    <AgentMark/>
-    <span className="mg-agent-text"><strong>{t("meet.hosting.lobbyTitle")}</strong><small>{why ?? t("meet.hosting.lobbyLine")}</small></span>
-    <button type="button" className="mg-agent-start" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { meeting }))}>{t("meet.hosting.lobbyAppoint")}</button>
-    {problem && <span className="mp-problem" role="alert">{problem}</span>}
-  </div>;
+  return <>
+    {listeningNotice}
+    <div className="mg-agent-card">
+      <AgentMark/>
+      <span className="mg-agent-text"><strong>{t("meet.hosting.lobbyTitle")}</strong><small>{why ?? t("meet.hosting.lobbyLine")}</small></span>
+      <button type="button" className="mg-agent-start" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { meeting }))}>{t("meet.hosting.lobbyAppoint")}</button>
+      {problem && <span className="mp-problem" role="alert">{problem}</span>}
+    </div>
+  </>;
 }

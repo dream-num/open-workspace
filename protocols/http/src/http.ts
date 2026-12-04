@@ -34,13 +34,14 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
     config: { swaggerTransform: ({ schema, url }) => ({ schema: { ...schema, ...catalog }, url }) },
   }, async (request, reply) => {
-    const principal = await identify(request.raw);
-    if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
     try {
+      const principal = await identify(request.raw);
+      if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+      request.principal = principal;
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
-      return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
+      return reply.code(statusOf[error.code]).header("Cache-Control", "no-store").send(errorForChannel(error, "http"));
     }
   });
 
@@ -53,9 +54,10 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       // The schema is here for the description of the interface. The pipeline checks the input, the same way for every channel.
       validatorCompiler: () => (data) => ({ value: data }),
     }, async (request, reply) => {
-      const principal = await identify(request.raw) ?? await taskBearer?.(request.raw);
-      if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
       try {
+        const principal = await identify(request.raw) ?? await taskBearer?.(request.raw);
+        if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+        request.principal = principal;
         // A program that may send a command twice names it with a key; the second answer is the first's (decision 0021).
         const key = request.headers["idempotency-key"];
         const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};
@@ -66,7 +68,7 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
         return reply.type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {
         if (!isWorkspaceError(error)) throw error;
-        return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
+        return reply.code(statusOf[error.code]).header("Cache-Control", "no-store").send(errorForChannel(error, "http"));
       }
     });
   }

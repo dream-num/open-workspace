@@ -97,6 +97,8 @@ export interface SpaceAgentDeps {
   authorization?: Authorization;
   memberships?: Pick<Memberships, "people">;
   notifications?: Pick<Notifications, "notify">;
+  /** Called after an appointment, update, or mode change commits so dependent schedules register synchronously. */
+  onChanged?(workspace: string, conversation: string): Promise<void>;
   events?: Events;
   log?(error: unknown): void;
   now?: () => number;
@@ -294,6 +296,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       found.set(record.conversation, {
         kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
         ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
+        ...(record.duties.includes("todos") ? { todos: true as const } : {}),
+        ...(record.duties.includes("meetings") ? { meetings: true as const } : {}),
       });
     }
     return found;
@@ -430,6 +434,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   };
   const when: Record<string, string> = {
     "chat.message.send": "Answer in the thread of the message that woke you, as the space's agent.",
+    "chat.agent.todos.propose": "Propose a pending to-do to a member from a commitment in their message.",
+    "chat.agent.todos.remind": "Remind a space to-do's owner before it is due or when it is overdue.",
+    "chat.agent.todos.weekly": "Post the space's weekly list of open to-dos grouped by owner.",
     "chat.message.remove": "Take back a message you posted yourself. Never another member's.",
     "chat.member.add": "Propose to the managers that a member of the organization be added. Never a guest.",
   };
@@ -613,6 +620,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       throw error;
     }
     if (replaced) await deps.runs()?.cancel?.(workspace, replaced).catch((error) => deps.log?.(error));
+    await deps.onChanged?.(workspace, conversation.id).catch((error) => deps.log?.(error));
     return { agent: await viewOf(context, record, true), delegation };
   }
 
@@ -657,6 +665,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       await events?.publish(context, "chat.agent.updated", { conversation: conversation.id, agent: current.agent.id, by: context.actor.id, revision: next.revision }, { subject: conversation.id });
       return next;
     });
+    await deps.onChanged?.(workspace, conversation.id).catch((error) => deps.log?.(error));
     return { agent: await viewOf(context, record, true), delegation: renewed };
   }
 
@@ -681,6 +690,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     });
     // Turned off, what the agent was doing unprompted is cancelled; what it was asked by a mention goes on.
     if (record.changed && mode === "mentioned") await deps.runs()?.cancel?.(workspace, delegation!.id, "managed").catch((error) => deps.log?.(error));
+    if (record.changed) await deps.onChanged?.(workspace, conversation.id).catch((error) => deps.log?.(error));
     const { changed: _changed, ...stored } = record;
     return { agent: await viewOf(context, stored, true), delegation: delegation! };
   }
@@ -740,7 +750,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
    * `cardsAsReader` is set for Chat's own public posts (`chat.agent.answer`, `chat.agent.digest`) whose file cards
    * were already checked for every member of the space and are resolved as the member the agent reads as.
    */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false) {
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>, cardsAsReader = false, sharer?: ExecutionContext) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
@@ -753,7 +763,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;
       if (live?.id !== record.delegation) throw forbidden("The agent's appointment to this space ended. Nothing is posted.");
       await check?.();
-    });
+    }, sharer);
   }
 
   /**

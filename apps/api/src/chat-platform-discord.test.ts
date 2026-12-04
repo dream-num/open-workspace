@@ -453,11 +453,10 @@ for (const engine of engines) {
     await until(() => gateway.closes.includes(1000), "closed with 1000");
     const off = await listed(ws, admin, id);
     assert.equal(off.connection?.state, "off");
-    assert.equal(JSON.parse((await ws.database.chatPlatforms.connection(id))?.resume ?? "null"), null, "nothing left to resume");
+    await until(async () => JSON.parse((await ws.database.chatPlatforms.connection(id))?.resume ?? "null") === null, "nothing left to resume");
     // On again, it starts a new session.
     assert.equal((await call(ops.update.id, { id, state: "on" })).body.state, "active");
-    await ws.keeper().round();
-    await until(async () => (await listed(ws, admin, id)).connection?.state === "connected", "connected again");
+    await until(async () => { await ws.keeper().round(); return (await listed(ws, admin, id)).connection?.state === "connected"; }, "connected again");
     assert.equal(gateway.counts.resumed, 0);
     assert.equal(gateway.counts.identified, 2);
 

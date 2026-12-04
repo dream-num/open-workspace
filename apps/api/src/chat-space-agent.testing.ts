@@ -44,6 +44,8 @@ export function spaceAgentFixture(options: {
   answers?: SharedFileAnswers; models?: ModelService;
   /** Holds people's agents to a rule that lets them change files in Drive, as Copilot's rules do, for a server without Copilot (CA5's decision log). */
   agentsChangeFiles?: boolean;
+  /** Routes wakes through `chat.agent.answer` as Copilot's space-agent runner does (CA2, CA4). */
+  useAnswer?: boolean;
 } = {}) {
   let delegations!: AgentDelegations;
   const runs = standInRuns();
@@ -61,14 +63,14 @@ export function spaceAgentFixture(options: {
       services.provide(SPACE_AGENT_RUNS, runs.port);
       runs.state.act = async (context, wake) => {
         const text = state.answers?.(wake);
-        if (text === undefined && !options.answers) return;
+        if (text === undefined && !options.answers && !options.useAnswer) return;
         const run = runs.wakes.at(-1)!.run;
         // As Copilot's runs do: each call's context is built field by field, in the run's chain.
         const built: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
         const restored = state.restored ? await delegations.runAppointment(context.workspace, run) : undefined;
         const call = state.restored ? (restored ? withAppointment(built, { id: restored }) : built) : carryAppointment(context, built);
-        // With answers given, the run gives the public answer as Copilot's does (CA2); else it posts what the test says.
-        await (options.answers ? services.find(CAPABILITIES)!.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, call)
+        // With answers or useAnswer given, the run gives the public answer as Copilot's does (CA2, CA4); else it posts what the test says.
+        await (options.answers || options.useAnswer ? services.find(CAPABILITIES)!.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, call)
           : services.find(CAPABILITIES)!.execute("chat.message.send", { conversation: wake.space.conversation, thread: wake.thread, text }, call))
           .catch((error: unknown) => { state.failures.push(error); });
       };

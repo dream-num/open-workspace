@@ -14,6 +14,7 @@
  */
 
 import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
+import { callPresentationSchema, type CallPresentation } from "./call-presentation.ts";
 
 /** The resource type of a call, as authorization and the live channel know it. */
 export const CALL_RESOURCE = "rtc.call";
@@ -239,6 +240,8 @@ export interface CallView {
   mediaEpoch: number;
   /** The agents that hear the room now, which whoever may see the call is shown, before joining too (AGH-111). Absent when none does. */
   listening?: ListeningState[];
+  /** The workspace file currently presented in the call, if one is (MA4; AGH-130). */
+  presenting?: CallPresentation;
 }
 
 export interface EndpointView {
@@ -267,7 +270,7 @@ export interface AgentParticipant {
  * participant, who turned it on and when, and whether notes are taken, which is when the live transcript is kept as
  * the host's (AGH-114). An attending agent hears without the host's act: `by` is then its own person (AGH-191).
  */
-export interface ListeningState { participant: string; by: string; since: number; notes: boolean }
+export interface ListeningState { participant: string; by: string; since: number; notes: boolean; name?: string; face?: AgentFace }
 
 /** A participant as the others in the call see them. */
 export interface ParticipantView {
@@ -414,6 +417,8 @@ export const listeningStateSchema = {
     by: { type: "string", minLength: 1, description: "Who turned hearing on, by user id; an attending agent's own person." },
     since: { type: "integer", minimum: 0, description: "When it was turned on, in milliseconds since 1970." },
     notes: { type: "boolean", description: "Whether notes are taken: the live transcript is then kept as the host's." },
+    name: { type: "string", minLength: 1, description: "The listening agent's display name, so people before joining see who listens." },
+    face: agentFaceSchema,
   },
 } as const;
 export const callViewSchema = {
@@ -424,6 +429,7 @@ export const callViewSchema = {
     mode: { enum: [...callModes] }, state: { enum: [...callStates] }, title: text, createdBy: text, createdAt: integer, startedAt: integer, endedAt: integer,
     policy: policySchema, policyRevision: integer, revision: integer, mediaEpoch: integer,
     listening: { type: "array", items: listeningStateSchema, description: "The agents that hear the room now; absent when none does." },
+    presenting: callPresentationSchema,
   },
 } as const;
 export const endpointViewSchema = {

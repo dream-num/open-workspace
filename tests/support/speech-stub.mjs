@@ -23,11 +23,75 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 
 export const SPEECH_KEY = "stub-speech-key-for-tests";
-export const SPEECH_MODELS = ["gpt-realtime-whisper", "whisper-1"];
+export const SPEECH_MODELS = ["gpt-realtime-whisper", "whisper-1", "tts-1"];
+const SYNTHESIS_MODELS = ["tts-1", "gpt-4o-mini-tts"];
 /** What the stand-in hears when a test said nothing else. */
 export const DEFAULT_SPEECH = "Remind the team about the review on Friday.";
 /** How much audio reveals one more word of a realtime session. */
 const WORD_SECONDS = 0.4;
+/** One 20 ms Opus silence packet (RFC 6716), matching platform/core OPUS_SILENCE. */
+const OPUS_SILENCE = Uint8Array.from([0xf8, 0xff, 0xfe]);
+
+const oggCrcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index++) {
+    let value = index << 24;
+    for (let bit = 0; bit < 8; bit++) value = value & 0x80000000 ? (value << 1) ^ 0x04c11db7 : value << 1;
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+function oggCrc(bytes) {
+  let value = 0;
+  for (let index = 0; index < bytes.byteLength; index++) {
+    const byte = index >= 22 && index < 26 ? 0 : bytes[index];
+    value = ((value << 8) ^ oggCrcTable[((value >>> 24) ^ byte) & 0xff]) >>> 0;
+  }
+  return value;
+}
+function oggPage(serial, sequence, flags, granule, packets) {
+  const lacing = [];
+  let body = 0;
+  for (const packet of packets) {
+    for (let left = packet.byteLength; left >= 255; left -= 255) lacing.push(255);
+    lacing.push(packet.byteLength % 255);
+    body += packet.byteLength;
+  }
+  const bytes = new Uint8Array(27 + lacing.length + body);
+  const view = new DataView(bytes.buffer);
+  bytes.set([0x4f, 0x67, 0x67, 0x53]);
+  bytes[5] = flags;
+  view.setBigUint64(6, BigInt(granule), true);
+  view.setUint32(14, serial, true);
+  view.setUint32(18, sequence, true);
+  bytes[26] = lacing.length;
+  bytes.set(lacing, 27);
+  let at = 27 + lacing.length;
+  for (const packet of packets) { bytes.set(packet, at); at += packet.byteLength; }
+  view.setUint32(22, oggCrc(bytes), true);
+  return bytes;
+}
+/** Deterministic Ogg Opus stream of `packetCount` 20 ms packets, readable by `readOggOpus` without decoding. */
+function stubOggOpus(packetCount) {
+  const head = new Uint8Array(19);
+  head.set(Buffer.from("OpusHead", "ascii"));
+  head[8] = 1; head[9] = 1;
+  new DataView(head.buffer).setUint32(12, 48_000, true);
+  const vendor = Buffer.from("speech-stub", "ascii");
+  const tags = new Uint8Array(8 + 4 + vendor.byteLength + 4);
+  tags.set(Buffer.from("OpusTags", "ascii"));
+  new DataView(tags.buffer).setUint32(8, vendor.byteLength, true);
+  tags.set(vendor, 12);
+  const pages = [oggPage(1, 0, 0x02, 0, [head]), oggPage(1, 1, 0, 0, [tags])];
+  let samples = 0, remaining = Math.max(1, packetCount);
+  while (remaining > 0) {
+    const batch = Math.min(remaining, 25);
+    remaining -= batch;
+    samples += batch * 960;
+    pages.push(oggPage(1, pages.length, remaining === 0 ? 0x04 : 0, samples, Array.from({ length: batch }, () => OPUS_SILENCE)));
+  }
+  return pages;
+}
 
 const json = (response, status, body, headers = {}) => {
   response.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -104,6 +168,9 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
   let scripts = [];
   let release;
   let held;
+  let speechDelayMs = 0;
+  let speechMsPerPacket = 20;
+  let fixedSpeechMs = 0;
   const requests = [];
   const sockets = new Set();
   const saidIn = (language) => says.get(language?.split("-")[0]) ?? says.get("") ?? DEFAULT_SPEECH;
@@ -112,7 +179,13 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
     try {
       const url = new URL(request.url ?? "/", "http://stub");
       const keyed = request.headers.authorization === `Bearer ${key}`;
-      if (url.pathname === "/stub/reset" && request.method === "POST") { says = new Map(); scripts = []; requests.length = 0; return json(response, 200, {}); }
+      if (url.pathname === "/stub/reset" && request.method === "POST") { says = new Map(); scripts = []; requests.length = 0; speechDelayMs = 0; fixedSpeechMs = 0; return json(response, 200, {}); }
+      if (url.pathname === "/stub/delay" && request.method === "POST") {
+        const body = JSON.parse((await bytesOf(request)).toString("utf8"));
+        if (typeof body.speechDelayMs === "number") speechDelayMs = Math.max(0, body.speechDelayMs);
+        if (typeof body.fixedSpeechMs === "number") fixedSpeechMs = Math.max(0, body.fixedSpeechMs);
+        return json(response, 200, {});
+      }
       if (url.pathname === "/stub/hold") { held = new Promise(resolve => { release = resolve; }); return json(response, 200, {}); }
       if (url.pathname === "/stub/release") { release?.(); held = undefined; return json(response, 200, {}); }
       if (url.pathname === "/stub/requests") return json(response, 200, requests);
@@ -142,6 +215,38 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
         if (held) await held;
         if (!SPEECH_MODELS.includes(form.model)) return json(response, 404, { error: { message: `The model ${form.model} does not exist.` } });
         return json(response, 200, { text: saidIn(form.language), duration: seconds });
+      }
+      if (url.pathname === "/v1/audio/speech" && request.method === "POST") {
+        const body = JSON.parse((await bytesOf(request)).toString("utf8"));
+        const format = body.response_format ?? "mp3";
+        const entry = { path: url.pathname, model: body.model, input: body.input, voice: body.voice, language: body.language, response_format: format, at: Date.now(), keyed };
+        requests.push(entry);
+        if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+        const scripted = scripts[0]?.status ? scripts.shift() : undefined;
+        if (scripted?.status === 429) return json(response, 429, { error: { message: "Rate limit reached for the stub." } }, scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
+        if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
+        if (held) await held;
+        if (!SYNTHESIS_MODELS.includes(body.model)) return json(response, 404, { error: { message: `The model ${body.model} does not exist.` } });
+        if (speechDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, speechDelayMs));
+        const text = String(body.input ?? "");
+        // Duration scales deterministically with text length (~40 ms per word, min 100 ms, max 4000 ms) unless fixed.
+        const durationMs = fixedSpeechMs > 0 ? fixedSpeechMs : Math.min(4000, Math.max(100, Math.ceil(text.length / 4) * speechMsPerPacket));
+        const packets = Math.max(1, Math.round(durationMs / 20));
+        if (format === "opus") {
+          const pages = stubOggOpus(packets);
+          response.writeHead(200, { "Content-Type": "audio/ogg" });
+          for (const page of pages) response.write(page);
+          return response.end();
+        }
+        if (format === "pcm") {
+          // 16-bit LE mono PCM at 24 kHz: 960 bytes per 20 ms frame.
+          response.writeHead(200, { "Content-Type": "audio/pcm" });
+          const frameBytes = new Uint8Array(960);
+          for (let i = 0; i < packets; i++) response.write(frameBytes);
+          return response.end();
+        }
+        response.writeHead(200, { "Content-Type": format === "wav" ? "audio/wav" : "audio/mpeg" });
+        return response.end(Buffer.from(`stub-${format}:${text}`));
       }
       return json(response, 404, { error: { message: "Not here." } });
     } catch (error) {

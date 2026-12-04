@@ -12,3 +12,12 @@ test("a local or unsaved selection has no remote passage reference until a nativ
   assert.deepEqual(cursor.contentRefs?.map(ref => ref.input), [{ id: "notes" }]);
   assert.deepEqual(cursor.viewState, { inlineSummary: { revision: 3 } });
 });
+
+test("collaborative document surface reports saved revision, unsaved or standalone state for document drafting", () => {
+  const saved = documentSurface("doc", "notes", { startOffset: 0, endOffset: 0 }, 5, "p1", true);
+  assert.deepEqual(saved.viewState, { inlineSummary: { revision: 5, beforeParagraph: "p1" }, document: { revision: 5, beforeParagraph: "p1" } });
+  const unsaved = documentSurface("doc", "notes", { startOffset: 0, endOffset: 0 }, undefined, undefined, true);
+  assert.deepEqual(unsaved.viewState, { document: { unsaved: true } });
+  const standalone = documentSurface("smartdoc", "notes", null, undefined, undefined, false);
+  assert.deepEqual(standalone.viewState, { document: { standalone: true } });
+});

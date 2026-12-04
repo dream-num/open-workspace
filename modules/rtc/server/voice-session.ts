@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CALL_RESOURCE, callOver } from "@open-workspace/core/call";
-import { CALL_AGENT_BOUNDS } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_BOUNDS, type CallAgentStage } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
@@ -77,6 +77,10 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   const mediaRenewMs = CALL_AGENT_BOUNDS.agentMediaRenewSeconds * 1000;
   let hearing: CallHearing | undefined, loop: CallAgentLoop | undefined;
   const prompts: CallPromptSource[] = [];
+  const stageListeners = new Set<(event: { call: string; utterance: string; stage: CallAgentStage; ms: number }) => void>();
+  const emitStage = (event: { call: string; utterance: string; stage: CallAgentStage; ms: number }) => {
+    for (const listener of [...stageListeners]) listener(event);
+  };
   const open = async (store: RtcRepository, workspace: string, call: string) => (await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined);
   // The agents in the call are RTC's own need of the session.
   const needs: CallVoiceNeed[] = [{ name: "rtc.agents", wanted: async (workspace, call) => (await open(repository, workspace, call)).length > 0 }];
@@ -299,10 +303,14 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
       prompts.push(part);
     },
     prompts: () => [...prompts],
+    onStage(listener) {
+      stageListeners.add(listener);
+      return () => { stageListeners.delete(listener); };
+    },
   };
 
   return {
-    source, registry, take, lost, settle,
+    source, registry, take, lost, settle, emitStage,
     /** The parts registered, for the holding that hands them a session once it carries audio (MA2, MA3). */
     parts: () => ({ hearing, loop }),
     /**

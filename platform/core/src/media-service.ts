@@ -73,7 +73,7 @@ export const mediaRpcStatus: Record<MediaRpcErrorCode, number> = {
   forbidden: 403,
 };
 /** `subject` says what a `not_found` did not find: a missing room means the call has to be placed again, a missing object only that it is gone. */
-export interface MediaRpcErrorBody { error: { code: MediaRpcErrorCode; message: string; subject?: "room" | "transport" | "producer" | "consumer" | "exit" } }
+export interface MediaRpcErrorBody { error: { code: MediaRpcErrorCode; message: string; subject?: "room" | "transport" | "producer" | "consumer" | "exit" | "entry" } }
 
 export interface MediaRtpCodec { kind?: "audio" | "video"; mimeType: string; clockRate?: number; channels?: number; parameters?: Record<string, unknown>; [field: string]: unknown }
 export interface MediaRtpCapabilities { codecs?: MediaRtpCodec[]; headerExtensions?: unknown[]; [field: string]: unknown }
@@ -107,6 +107,11 @@ export interface MediaNode {
    * networks as `127.0.0.1` or `10.0.0.0/8`. A service that does not say so makes no exit.
    */
   exits?: { addresses: string[] };
+  /**
+   * Whether it accepts an agent's voice as an entry (MA3; AGH-120), and from which addresses its deployment lets it.
+   * A service that does not say so makes no entry.
+   */
+  entries?: { addresses: string[] };
 }
 /**
  * The media ports as browsers are told of them. `addresses`: the announced addresses, or the address bound when none
@@ -131,11 +136,35 @@ export const mediaSrtpSuites = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_
 export interface MediaSrtpParameters { cryptoSuite: (typeof mediaSrtpSuites)[number]; keyBase64: string }
 /** An exit as made: paused until `exit.resume`, sending what the producer sends, untranscoded (section 7.1). */
 export interface MediaExit { exitHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true; sendSrtp?: MediaSrtpParameters }
+/**
+ * An entry as made (MA3; AGH-120): a plain RTP transport without comedia, connected to the one address the call voice
+ * service sends from, and an audio producer on it. The media service accepts packets from that address alone, and
+ * across hosts the entry carries SRTP.
+ */
+export interface MediaEntry {
+  entryHandle: string;
+  /** The producer made on the entry, which the workspace keeps as it keeps a device's: the call's devices consume it. */
+  producerHandle: string;
+  kind: "audio";
+  /** Where the entry listens: what the sender is told to send to. */
+  target: MediaExitTarget;
+  /** The media node's own SRTP parameters, for what it sends back (RTCP), when the entry carries SRTP. */
+  sendSrtp?: MediaSrtpParameters;
+}
+export interface MediaEntryRpc {
+  "entry.create": {
+    request: MediaEndpointRef & { operationId: string; source: MediaExitTarget; kind: "audio"; trackSource: Extract<TrackSource, "microphone">; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters };
+    response: MediaEntry;
+  };
+  /** Closes the entry and its producer. An entry that is already gone is answered `closed: false`. */
+  "entry.close": { request: MediaEndpointRef & { entryHandle: string }; response: { closed: boolean } };
+}
+export const mediaEntryMethods = ["entry.create", "entry.close"] as const satisfies readonly (keyof MediaEntryRpc)[];
 
 /** What the service reports on its own. `sequence` rises by one within a `bootId`. */
 export type MediaEvent = { sequence: number; at: number } & (
   /** An object closed without being asked: its transport's connection ended, its producer did, or its endpoint's lease ran out (`lease_expired`). */
-  | { type: "object.closed"; workspace: string; callId: string; epoch: number; endpointId: string; kind: "transport" | "producer" | "consumer" | "exit"; handle: string; reason: string }
+  | { type: "object.closed"; workspace: string; callId: string; epoch: number; endpointId: string; kind: "transport" | "producer" | "consumer" | "exit" | "entry"; handle: string; reason: string }
   /** A room is gone with everything in it: its worker died. The workspace places the call again under a new epoch. */
   | { type: "room.lost"; workspace: string; callId: string; epoch: number; reason: string }
 );
@@ -180,6 +209,14 @@ export interface MediaRpc {
   /** Starts sending, once the recorder said it is ready to receive; a video exit asks the sender for a key frame. */
   "exit.resume": { request: MediaEndpointRef & { exitHandle: string }; response: { paused: false } };
   "exit.close": { request: MediaEndpointRef & { exitHandle: string }; response: { closed: boolean } };
+  /**
+   * Makes an entry (MA3; AGH-120): a plain RTP transport without comedia connected to `source`, and an audio producer
+   * on it. Belongs to the agent's endpoint, so the lease, epoch and cascade of closing hold for it. A source outside
+   * the deployment's allowed addresses is `forbidden`; an entry across hosts carries `srtp`.
+   */
+  "entry.create": MediaEntryRpc["entry.create"];
+  /** Closes the entry and its producer. An entry that is already gone is answered `closed: false`. */
+  "entry.close": MediaEntryRpc["entry.close"];
 }
 /** The endpoints of one room whose media may go on. */
 export interface MediaLease extends MediaRoomRef {
@@ -198,7 +235,7 @@ export type MediaRpcMethod = keyof MediaRpc;
 export const mediaRpcMethods = [
   "node.describe", "room.create", "room.close", "operation.get", "transport.create", "transport.connect", "transport.restartIce", "transport.close",
   "producer.create", "producer.pause", "producer.resume", "producer.close", "consumer.create", "consumer.resume", "consumer.close",
-  "endpoint.close", "events.read", "lease.renew", "exit.create", "exit.resume", "exit.close",
+  "endpoint.close", "events.read", "lease.renew", "exit.create", "exit.resume", "exit.close", ...mediaEntryMethods,
 ] as const satisfies readonly MediaRpcMethod[];
 
 /*

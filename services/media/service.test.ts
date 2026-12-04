@@ -427,3 +427,45 @@ test("an exit sends one producer to an allowed recorder address only, is paused 
   assert.equal(fake.exits().has(again.exitHandle), false);
   await assert.rejects(call("exit.resume", { ...recorder, exitHandle: again.exitHandle }), refused("not_found"));
 });
+
+test("an entry accepts an agent's audio from allowed addresses only, exposes a consumable & recordable producer, and closes on agent lease expiry (MA3, AGH-120, HAT-33)", async (context) => {
+  const fake = fakeEngine();
+  let clock = 1_000_000;
+  const media = createMediaService({ engine: fake.engine, nodeId: "node-a", now: () => clock, leaseCheckMs: 0, exitAddresses: ["127.0.0.1"], entryAddresses: ["127.0.0.1", "10.2.0.0/16"] });
+  context.after(() => media.close());
+  const call = <M extends MediaRpcMethod>(method: M, request: MediaRpc[M]["request"]) => media.handle(method, request);
+  await call("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID(), leaseSeconds: 30 });
+  assert.deepEqual((await call("node.describe", {})).entries, { addresses: ["127.0.0.1", "10.2.0.0/16"] });
+
+  const agent = { callId: "call-1", epoch: 1, endpointId: "agent-ep" };
+  const entry = (source: { ip: string; port: number }, more: object = {}) =>
+    call("entry.create", { ...agent, operationId: randomUUID(), source, kind: "audio", trackSource: "microphone", rtpParameters: audio, ...more });
+
+  // Disallowed address or off-host without SRTP is refused.
+  await assert.rejects(entry({ ip: "203.0.113.7", port: 50000 }), refused("forbidden"));
+  await assert.rejects(entry({ ip: "10.2.1.5", port: 50000 }), refused("forbidden"));
+
+  const made = await entry({ ip: "127.0.0.1", port: 50000 });
+  assert.equal(made.kind, "audio");
+  assert.equal(made.target.ip, "127.0.0.1");
+  assert.ok(made.target.port > 0);
+  assert.equal(fake.entries().size, 1);
+
+  // A human participant consumes the agent's entry producer, and a recorder exit can record it too (HAT-33).
+  const bob = { callId: "call-1", epoch: 1, endpointId: "bob" };
+  const recv = await call("transport.create", { ...bob, direction: "recv", operationId: randomUUID() });
+  await call("transport.connect", { ...bob, transportHandle: recv.transportHandle, dtlsParameters: dtls });
+  const consumer = await call("consumer.create", { ...bob, transportHandle: recv.transportHandle, producerHandle: made.producerHandle, rtpCapabilities: audio, operationId: randomUUID() });
+  assert.equal(consumer.kind, "audio");
+  const recExit = await call("exit.create", { callId: "call-1", epoch: 1, endpointId: "rec:1", operationId: randomUUID(), producerHandle: made.producerHandle, target: { ip: "127.0.0.1", port: 40010 } });
+  assert.equal(recExit.kind, "audio");
+
+  // Agent lease expires after 3 seconds even in a 30-second room, closing entry, producer, consumer, and exit.
+  await call("lease.renew", { seconds: 30, rooms: [{ callId: "call-1", epoch: 1, endpoints: ["bob", "rec:1"], agents: ["agent-ep"] }] });
+  clock += 3500;
+  media.expire();
+  assert.equal(fake.entries().size, 0, "entry closed on agent lease expiry");
+  assert.equal(fake.exits().size, 0, "exit closed with entry's producer");
+  const events = (await call("events.read", { after: 0 })).events;
+  assert.ok(events.some((event) => event.type === "object.closed" && event.kind === "entry" && event.reason === "lease_expired"));
+});

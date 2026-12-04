@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Caption } from "@open-workspace/core/call-agent";
+import type { TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { writeOggOpus } from "@open-workspace/core/ogg-opus";
@@ -53,6 +54,7 @@ function pieces() {
 interface Utterance {
   id: string;
   participant: string;
+  track: string;
   startAt: number;
   /** The Opus packets of an utterance sent whole, and their length. */
   packets: Uint8Array[];
@@ -61,7 +63,12 @@ interface Utterance {
   reading?: Promise<void>;
 }
 
-export function liveRecognition(models: ModelService, log: (error: unknown, message: string) => void, now: () => number = Date.now): CallHearing {
+/** Keeps final captions in the host's live transcript while the hosting agent takes notes (AGH-114). */
+export interface LiveTranscriptKeeper {
+  append(workspace: string, source: LiveTranscriptSource, segment: TranscriptSegment): Promise<void>;
+}
+
+export function liveRecognition(models: ModelService, log: (error: unknown, message: string) => void, now: () => number = Date.now, keeper?: LiveTranscriptKeeper): CallHearing {
   return {
     async ready(context, tracks) {
       const availability = await models.available(LIVE_USE, context);
@@ -85,7 +92,25 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
       await session.hearIn(how.streams ? "pcm16" : "opus");
       const speaking = new Map<string, Utterance>();
       const pending = new Set<Promise<void>>();
-      const show = (caption: Caption) => session.caption(caption).catch((error) => log(error, "Showing a caption failed"));
+      const show = async (caption: Caption, track: string) => {
+        try {
+          await session.caption(caption);
+        } catch (error) {
+          log(error, "Showing a caption failed");
+          return;
+        }
+        // Only final captions while a hosting agent is taking notes enter the kept live transcript (AGH-114, HAT-32).
+        if (!caption.final || !keeper) return;
+        const source = session.kept();
+        if (!source) return;
+        const startMs = Math.max(0, caption.startAt - source.startedAt);
+        const endMs = Math.max(startMs + 1, (caption.endAt ?? now()) - source.startedAt);
+        const segment: TranscriptSegment = {
+          segmentId: caption.id, sourceTrack: track, startMs, endMs,
+          speaker: { endpointId: caption.participant }, text: caption.text, language: caption.language?.trim() || "und",
+        };
+        await keeper.append(workspace, source, segment).catch((error) => log(error, "Keeping a live transcript passage failed"));
+      };
 
       /** Recognizes an utterance sent whole, once its voice ended: one final caption. */
       async function whole(utterance: Utterance) {
@@ -97,7 +122,7 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
           audio: { bytes, mediaType: "audio/ogg", live: true, durationMs, async authorize() { if (signal.aborted) throw new WorkspaceError("forbidden", "The call is no longer heard."); } },
         }, context);
         const text = result.text.trim();
-        if (text) await show({ id: utterance.id, participant: utterance.participant, text, final: true, startAt: utterance.startAt, endAt: now(), ...(result.language ? { language: result.language } : {}) });
+        if (text) await show({ id: utterance.id, participant: utterance.participant, text, final: true, startAt: utterance.startAt, endAt: now(), ...(result.language ? { language: result.language } : {}) }, utterance.track);
       }
       /** Recognizes an utterance as it streams: partial captions of each segment, then final ones. */
       async function streamed(utterance: Utterance, stream: TranscriptStream) {
@@ -106,12 +131,12 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
           const segment = piece.segment ?? 0, text = piece.text.trim();
           if (!text || (!piece.final && shown.get(segment) === text)) continue;
           shown.set(segment, text);
-          await show({ id: `${utterance.id}-${segment}`, participant: utterance.participant, text, final: piece.final, startAt: utterance.startAt, ...(piece.final ? { endAt: now() } : {}) });
+          await show({ id: `${utterance.id}-${segment}`, participant: utterance.participant, text, final: piece.final, startAt: utterance.startAt, ...(piece.final ? { endAt: now() } : {}) }, utterance.track);
         }
         await stream.done;
       }
       function begin(heard: Extract<Heard, { type: "audio" }>): Utterance {
-        const utterance: Utterance = { id: randomUUID(), participant: heard.participant, startAt: now(), packets: [] };
+        const utterance: Utterance = { id: randomUUID(), participant: heard.participant, track: heard.track, startAt: now(), packets: [] };
         speaking.set(heard.track, utterance);
         if (heard.format === "pcm16") {
           const stream = pieces();

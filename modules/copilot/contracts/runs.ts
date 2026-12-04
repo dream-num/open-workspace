@@ -32,6 +32,8 @@ export interface ContextResource {
   kind?: string;
   /** The revision of its content the server read. */
   revision?: number;
+  /** Whether the file is protected (decision 0044): models never receive or change it. */
+  protected?: boolean;
   may: { read: boolean; edit: boolean };
 }
 
@@ -264,6 +266,35 @@ export function openPresentation(context?: { moduleId: string; providerId?: stri
   if (!whole || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
   const slide = (context.selection as { slide?: unknown } | undefined)?.slide;
   return { workspace: whole.resource.workspace, id: whole.resource.id, revision, ...(typeof slide === "string" && slide && { slide }) };
+}
+
+/**
+ * Why a draft cannot be placed into the open document now, where it is a doc or smart doc (BP19, GEN-015): it is
+ * protected, the person may only read it, their latest changes are still being saved, or it is a standalone snapshot.
+ */
+export function documentBlocked(context?: { moduleId: string; providerId?: string; viewState?: unknown; resources?: readonly unknown[] } | null) {
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
+  const resource = context.resources?.[0] as { protected?: boolean; may?: { edit?: boolean } } | undefined;
+  if (resource?.protected) return "protected" as const;
+  if (resource?.may?.edit === false) return "readOnly" as const;
+  const state = (context.viewState as { document?: { revision?: unknown; unsaved?: unknown; standalone?: unknown } } | undefined)?.document;
+  if (state?.unsaved) return "unsaved" as const;
+  if (!state || state.standalone || typeof state.revision !== "number") return "standalone" as const;
+}
+
+/**
+ * The open doc or smart doc at its saved collaboration revision (BP19; GEN-005, GEN-006): what a reviewed draft is
+ * inserted into or replaces. A standalone snapshot or an unsaved document offers none.
+ */
+export function openDocument(context?: { moduleId: string; providerId?: string; viewState?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
+  const source = context.contentRefs?.find(entry => entry.capability === "office.doc.read" &&
+    entry.resource.type === "drive.file" && entry.input.id === entry.resource.id);
+  const state = (context.viewState as { document?: { revision?: unknown; beforeParagraph?: unknown } } | undefined)?.document;
+  const revision = state?.revision;
+  if (!source || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  const beforeParagraph = typeof state?.beforeParagraph === "string" && state.beforeParagraph ? state.beforeParagraph : undefined;
+  return { workspace: source.resource.workspace, id: source.resource.id, revision, ...(beforeParagraph && { beforeParagraph }) };
 }
 
 /** One selected text box and its saved revision. Its words are fetched only after the author requests them. */

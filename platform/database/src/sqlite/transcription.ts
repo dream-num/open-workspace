@@ -15,9 +15,20 @@ export function sqliteTranscripts(database: SqliteDatabase): TranscriptRepositor
     forSource(workspace, owner, recording, revision) {
       return read("SELECT body FROM transcription_transcripts WHERE workspace_id=? AND owner_id=? AND recording_id=? AND source_revision=?", workspace, owner, recording, revision);
     },
+    forLive(workspace, call, delegation) {
+      return read("SELECT body FROM transcription_transcripts WHERE workspace_id=? AND source='live' AND call_id=? AND delegation_id=?", workspace, call, delegation);
+    },
+    forCall(workspace, call) {
+      const rows = database.prepare("SELECT body FROM transcription_transcripts WHERE workspace_id=? AND source='live' AND call_id=? ORDER BY revision DESC, id").all(workspace, call) as { body: string }[];
+      return rows.map(row => JSON.parse(row.body) as TranscriptRecord);
+    },
     add(record) {
-      return database.prepare("INSERT INTO transcription_transcripts (workspace_id,id,owner_id,recording_id,source_revision,revision,body) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
-        .run(record.workspace, record.id, record.owner, record.recordingRef.id, record.sourceRevision, record.revision, JSON.stringify(record)).changes === 1;
+      const source = record.source ?? (record.liveSource ? "live" : "recording");
+      const recording = record.recordingRef?.id ?? null;
+      const call = record.liveSource?.call ?? record.call ?? null;
+      const delegation = record.liveSource?.delegation ?? null;
+      return database.prepare("INSERT INTO transcription_transcripts (workspace_id,id,owner_id,source,recording_id,call_id,delegation_id,source_revision,revision,body) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
+        .run(record.workspace, record.id, record.owner, source, recording, call, delegation, record.sourceRevision, record.revision, JSON.stringify(record)).changes === 1;
     },
     put(record, expected) {
       return database.prepare("UPDATE transcription_transcripts SET revision=?, body=? WHERE workspace_id=? AND id=? AND revision=?")

@@ -1,6 +1,6 @@
 import * as mediasoup from "mediasoup";
 import type { types } from "mediasoup";
-import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { EngineRefusal, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The engine on mediasoup (RTC-003, RTC-030 to RTC-033), written against the pinned version's own declarations. A
@@ -176,6 +176,29 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
               close() { plain.close(); },
             };
             return exit;
+          } catch (error) {
+            plain.close();
+            throw error;
+          }
+        },
+        async createEntry({ source, kind, rtpParameters, srtp }) {
+          const plain = await router.createPlainTransport({
+            listenInfo: { protocol: "udp", ip: options.listenIp },
+            rtcpMux: source.rtcpPort === undefined, comedia: false,
+            ...(srtp ? { enableSrtp: true, srtpCryptoSuite: srtp.cryptoSuite } : {}),
+          });
+          try {
+            await asked(() => plain.connect({ ip: source.ip, port: source.port, ...(source.rtcpPort ? { rtcpPort: source.rtcpPort } : {}),
+              ...(srtp ? { srtpParameters: { cryptoSuite: srtp.cryptoSuite, keyBase64: srtp.keyBase64 } } : {}) }));
+            const producer = await asked(() => plain.produce({ kind, rtpParameters: rtpParameters as unknown as types.RtpParameters }));
+            const entry: EngineEntry = {
+              id: plain.id,
+              producer: producerOf(producer),
+              target: { ip: options.announcedAddress ?? options.listenIp, port: plain.tuple.localPort, ...(plain.rtcpTuple ? { rtcpPort: plain.rtcpTuple.localPort } : {}) },
+              ...(srtp && plain.srtpParameters?.cryptoSuite === srtp.cryptoSuite ? { sendSrtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: plain.srtpParameters.keyBase64 } } : {}),
+              close() { plain.close(); },
+            };
+            return entry;
           } catch (error) {
             plain.close();
             throw error;

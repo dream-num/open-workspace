@@ -1,5 +1,5 @@
 import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
-import type { MinutesDocumentRequest, Transcript } from "@open-workspace/core/call-artifacts";
+import type { MinutesDocumentRequest, SummaryItem, Transcript } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IdempotencyRepository } from "./idempotency.ts";
@@ -159,6 +159,8 @@ export interface MeetingMinutesSource {
   currentAction?(context: ExecutionContext, summary: string, item: string): Promise<MeetingActionProposal | undefined>;
   /** Automatic publication rechecks the original organizer and current policy at the point the file is stored. */
   read(context: ExecutionContext, request: MinutesDocumentRequest, automatic?: boolean): Promise<string>;
+  /** Metadata and items of a ready summary for posting back to its originating Chat space thread (AGH-253, AGH-180). */
+  describe?(workspace: string, summary: string): Promise<{ call: string; owner: string; revision: number; items: SummaryItem[]; document?: string } | undefined>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");
 

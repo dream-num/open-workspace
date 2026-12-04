@@ -31,7 +31,7 @@ export function createContexts(options: ContextOptions) {
       const file = await documents.find(caller, ref.id);
       const may = file && await documents.capabilities(caller, ref.id);
       if (!file || !may?.canRead) return "There is no such file, or you may not read it.";
-      return { ref: { workspace: ref.workspace, type: ref.type, id: ref.id }, name: file.name, kind: file.kind, revision: contentRevision(file), may: { read: true, edit: may.canEdit } };
+      return { ref: { workspace: ref.workspace, type: ref.type, id: ref.id }, name: file.name, kind: file.kind, revision: contentRevision(file), ...(file.protected ? { protected: true } : {}), may: { read: true, edit: may.canEdit } };
     }
     if (!authorization) return `This workspace cannot check who may read a ${ref.type}.`;
     try {

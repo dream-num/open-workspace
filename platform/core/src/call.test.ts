@@ -63,6 +63,9 @@ test("wire schemas require scoped bindings and preserve the source of each indep
   const transcript = { id: "t", recordingRef, sourceRevision: 1, state: "partial", language: "en", revision: 1, segments: [] };
   assert.equal(ajv.validate(transcriptSchema, transcript), true);
   assert.equal(ajv.validate(transcriptSchema, { ...transcript, recordingRef: { id: "r" } }), false);
+  const liveTranscript = { id: "t2", source: "live", liveSource: { call: "c", origin: { type: "meet.meeting", id: "m" }, owner: "ada", delegation: "d1", startedAt: 100 }, sourceRevision: 1, state: "ready", language: "en", revision: 1, segments: [] };
+  assert.equal(ajv.validate(transcriptSchema, liveTranscript), true);
+  assert.equal(ajv.validate(transcriptSchema, { id: "t3", sourceRevision: 1, state: "ready", language: "en", revision: 1, segments: [] }), false);
   const summary = { id: "s", transcriptRef: { ...recordingRef, type: "transcription.transcript", id: "t" }, sourceRevision: 1, revision: 1, state: "ready",
     structuredResult: [{ kind: "action", text: "Report the result", evidence: [{ transcriptRevision: 1, segmentId: "seg", startMs: 0, endMs: 15 }] }] };
   assert.equal(ajv.validate(summarySchema, summary), true);

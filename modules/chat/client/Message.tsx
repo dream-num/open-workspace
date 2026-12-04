@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -9,7 +9,7 @@ import { appById, kindById } from "@open-workspace/client-core/apps";
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -17,6 +17,7 @@ import { EmojiPicker } from "./Emoji";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
+import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -125,10 +126,19 @@ export function CallCardView({ id, notice, me, caller, time, ready }: { id: stri
 
 export function MeetingCardView({ meeting, ready }: { meeting: NonNullable<ChatMessage["meeting"]>; ready: boolean }) {
   const t = useT();
-  return <div className="ch-card meeting" role="group" aria-label={t("chat.meeting")}>
-    <Video size={20}/><span className="ch-card-name">{meeting.title || t("chat.meeting")}</span>
-    {meeting.link && ready ? <a className="ch-card-open" href={meeting.link} target={meeting.link.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">{t("chat.join")}</a>
-      : <span className="ch-card-open disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>}
+  const locale = useLocale();
+  const rich = Boolean(meeting.start || meeting.agenda);
+  return <div className={`ch-card meeting ${rich ? "rich" : ""}`} role="group" aria-label={t("chat.meeting")}>
+    <div className="ch-card-meeting-top">
+      <Video size={20} aria-hidden/>
+      <div className="ch-card-meeting-meta">
+        <span className="ch-card-name">{meeting.title || t("chat.meeting")}</span>
+        {meeting.start && meeting.end && <small className="ch-card-meeting-time">{formatMeetingRange(meeting.start, meeting.end, locale)}</small>}
+      </div>
+      {meeting.link && ready ? <a className="ch-card-open" href={meeting.link} target={meeting.link.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">{t("chat.join")}</a>
+        : <span className="ch-card-open disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>}
+    </div>
+    {meeting.agenda && <p className="ch-card-meeting-agenda">{meeting.agenda}</p>}
   </div>;
 }
 
@@ -205,6 +215,34 @@ export function VoiceMessage({ message }: { message: ChatMessage }) {
     {voice.transcript === "failed" && <p className="ch-voice-note">{t("chat.voice.noTranscript")}</p>}
     {open && voice.transcript === "ready" && <p className="ch-voice-transcript" lang={voice.language} dir="auto">{message.text}</p>}
     {problem && <p className="ch-voice-note" role="alert">{problem}</p>}
+  </div>;
+}
+
+/** Live card under a space agent's to-do reminder: the owner marks it done right from the card (AGH-234). */
+function TodoReminderCardView({ card }: { card: TodoReminderCard }) {
+  const t = useT();
+  const [state, setState] = useState(card.state);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => setState(card.state), [card.state]);
+  async function markDone() {
+    setBusy(true);
+    setError("");
+    try { await chatApi.completeTodo(card.todo); setState("done"); }
+    catch (failure) { setError(errorText(failure)); }
+    finally { setBusy(false); }
+  }
+  return <div className={`ch-todo-reminder ${state}`} role="group" aria-label={t("chat.todoReminder.card")} data-todo={card.todo} data-state={state}>
+    <div className="ch-todo-reminder-info">
+      <strong>{card.title}</strong>
+      <small>{card.owner.name ?? card.owner.id}{card.due ? ` · ${card.due}` : ""}</small>
+    </div>
+    {state === "done"
+      ? <span className="ch-chip ch-todo-done" role="status"><Check size={14} aria-hidden/>{t("chat.tasks.done")}</span>
+      : card.canComplete
+        ? <button type="button" className="text-button ch-todo-complete" disabled={busy} onClick={() => void markDone()}>{t("chat.tasks.markDone")}</button>
+        : <span className="ch-chip" title={t("chat.tasks.ownerOnly")}>{t("chat.tasks.openBadge")}</span>}
+    {error && <span className="ch-error" role="alert">{error}</span>}
   </div>;
 }
 
@@ -373,7 +411,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
         {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
-        {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
+        {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
+        {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}

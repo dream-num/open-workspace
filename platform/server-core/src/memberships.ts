@@ -16,6 +16,8 @@ export interface Memberships {
   of(userId: string): Promise<WorkspaceSummary[]>;
   /** Current active organization owners and administrators for fallback review. */
   administrators?(workspace: string): Promise<string[]>;
+  /** All member user ids of an organization (used by per-app data exporters). */
+  memberIds?(workspace: string): Promise<string[]>;
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**

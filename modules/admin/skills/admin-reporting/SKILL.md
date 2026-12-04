@@ -24,6 +24,7 @@ Open Workspace {{version}}. Use this when an administrator asks who did somethin
 - `capability:admin.task.list` with `states` such as `failed` or `waiting`, and a `queue`: each task with where it stands, what it waits for, its attempts and its last error.
 - `capability:admin.event.list`: the organization's events, newest first, as subscribers receive them.
 - `capability:workspace.module.list`: the deployment's services, whether the server runs each and whether the organization has it.
+- `capability:admin.export.sources` and `capability:admin.export.list`: the apps that can be exported for the organization and past data export jobs.
 
 ## Steps
 
@@ -32,6 +33,7 @@ Open Workspace {{version}}. Use this when an administrator asks who did somethin
 3. **A task that fails or waits**: read its last error and what it waits for. A task waiting for a request goes on once someone decides it (skill `admin-agent-permissions`): do not retry it. `capability:admin.task.retry` puts a failed or cancelled task back in its queue with its attempts counted afresh, after the cause is fixed; `capability:admin.task.cancel` stops one, at once while it waits and as soon as it can while it runs. A cancelled delivery or run does not happen: ask first, naming the task.
 4. **Events read back**: an app or an administrator reads the organization's events back from a cursor for `setting:workspace.events.retentionDays` days (7), for what a subscription missed. Longer keeps more of what happened readable by subscribers.
 5. **A service for the organization**: `capability:workspace.module.turn` with the `module` and `on`. Off, its capabilities are refused, its apps leave the launcher and its tasks stop at their next step; what it already did stays done. The services every other one stands on cannot be turned off. Ask first: it takes an app away from everyone. The list of services turned off is `setting:workspace.servicesOff`.
+6. **Organization data export (Takeout)**: in Admin › Security › Data export, or by capability. Call `capability:admin.export.sources` to see the registered apps, then `capability:admin.export.create` with the selected `apps` (and optional `users` or `retentionDays`; defaults to `setting:admin.dataExportRetentionDays`, 30 days). The job runs on the worker and writes a ZIP archive with a SHA-256 manifest into organization storage, never including secrets, password hashes, OAuth secrets, TOTP secrets, session tokens or private keys. Follow progress with `capability:admin.export.get` or `capability:admin.export.list`; download the archive from the job's `downloadUrl` while `ready` and unexpired (every request, completion and download is audited). Cancel a queued or running job with `capability:admin.export.cancel`, or delete a finished or expired archive with `capability:admin.export.delete` after asking first.
 
 ## Outside the workspace
 

@@ -62,6 +62,8 @@ import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
+import { sqliteDataExports } from "../sqlite/data-export.ts";
+import { postgresDataExports } from "../postgres/data-export.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -341,6 +343,12 @@ async function seeded() {
   await rtc.openAttendance(endpoint, "observed-grace", now + 1000);
   await rtc.putEndpoint({ ...endpoint, state: "left", seenAt: now + 5000, leftAt: now + 5000 });
   await rtc.closeAttendance("default", "call", now + 5000, endpoint.id);
+  await sqliteDataExports(database).create({
+    id: "export-1", workspace: "default", status: "ready", apps: ["drive", "chat"],
+    requestedBy: { id: "u-ada", name: "Ada" }, taskId: "task-export-1", createdAt: now,
+    startedAt: now + 100, completedAt: now + 500, expiresAt: now + 86_400_000,
+    archiveKey: "default-export-1.zip", archiveSize: 1024, archiveSha256: "e".repeat(64), fileCount: 2,
+  });
   database.close();
   return { directory, now };
 }
@@ -409,6 +417,7 @@ function expectedTables() {
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 3 },
     { table: "setup_steps", rows: 0 },
+    { table: "data_exports", rows: 1 },
   ];
 }
 
@@ -491,6 +500,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
+  assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
   assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);

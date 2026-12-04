@@ -27,6 +27,7 @@ import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
 import { calendarAccess } from "./access.ts";
@@ -369,7 +370,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
     configuration: calendarSettings,
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
@@ -413,6 +414,59 @@ export const calendar: ServerModule = {
       notifications, time, ...(localization ? { resolve: localization.resolve } : {}),
       // Addresses for the iTIP object an invitation carries by mail (RFC 5546).
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
+    });
+    // Organization data export (Takeout; BP18, ADP-050): exports calendars, events and business calendars.
+    services.find(DATA_EXPORTERS)?.register({
+      id: "calendar",
+      name: "Calendar",
+      description: "Organization calendars, events and business calendars (excluding guest management tokens).",
+      moduleId: "calendar",
+      async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
+        const owners = request.users ? [...request.users] : (await memberships?.memberIds?.(request.workspace)) ?? [];
+        const calendars = [];
+        for (const owner of owners) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          calendars.push(...await repository.calendars(request.workspace, owner));
+        }
+        const calendarIds = calendars.map((entry) => entry.id);
+        const events = [];
+        for (let start = 0; start < calendarIds.length; start += 500) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          const chunk = calendarIds.slice(start, start + 500);
+          events.push(...await repository.events(request.workspace, chunk, -8_640_000_000_000_000, 8_640_000_000_000_000));
+        }
+        const allBusiness = await repository.businessCalendars(request.workspace);
+        // When scoped to specific users, omit org-wide/resource business calendars and keep only those owned by scoped users.
+        const business = userFilter
+          ? allBusiness.filter((entry) => entry.owner.kind === "person" && userFilter.has(entry.owner.id))
+          : allBusiness;
+        writer.addJson("calendars.json", {
+          workspace: request.workspace,
+          count: calendars.length,
+          calendars: calendars.map((cal) => ({
+            id: cal.id, owner: cal.owner, name: cal.name, ...(cal.description ? { description: cal.description } : {}),
+            color: cal.color, ...(cal.timeZone ? { timeZone: cal.timeZone } : {}), primary: cal.primary,
+            organization: cal.organization, createdAt: cal.createdAt, updatedAt: cal.updatedAt,
+          })),
+        });
+        writer.addJson("events.json", {
+          workspace: request.workspace,
+          count: events.length,
+          events: events.map((ev) => ({
+            id: ev.id, calendar: ev.calendar, title: ev.title, ...(ev.description ? { description: ev.description } : {}),
+            ...(ev.location ? { location: ev.location } : {}), series: ev.series, attendees: ev.attendees,
+            busy: ev.busy, visibility: ev.visibility, createdBy: ev.createdBy, createdAt: ev.createdAt, updatedAt: ev.updatedAt,
+          })),
+        });
+        writer.addJson("business-calendars.json", {
+          workspace: request.workspace,
+          count: business.length,
+          businessCalendars: business.map((entry) => ({
+            id: entry.id, name: entry.name, owner: entry.owner, version: entry.version, createdAt: entry.createdAt,
+          })),
+        });
+      },
     });
     return {
       capabilities: [

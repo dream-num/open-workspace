@@ -10,6 +10,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { contactKnowledge } from "./knowledge.ts";
@@ -170,7 +171,7 @@ function contactCapabilities(repository: ContactsRepository, events: Events): Ca
 }
 
 export const contacts: ServerModule = {
-  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS], optional: [ACCOUNT_ADDRESSES, CAPABILITIES, IDENTITY, PASSAGE_SOURCES], events: changes },
+  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS], optional: [ACCOUNT_ADDRESSES, CAPABILITIES, IDENTITY, PASSAGE_SOURCES, DATA_EXPORTERS], events: changes },
   start(_host, services) {
     const memberships = services.get(MEMBERSHIPS), registry = services.find(CAPABILITIES);
     if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("contacts.contact", contactKnowledge(registry, services.get(CONTACTS_REPOSITORY), services.find(ACCOUNT_ADDRESSES), memberships));
@@ -187,6 +188,23 @@ export const contacts: ServerModule = {
         return new Map([[id, { owner: id, parents: [] }]]);
       },
     });
-    return { capabilities: contactCapabilities(services.get(CONTACTS_REPOSITORY), services.get(EVENTS)) };
+    const contactsRepository = services.get(CONTACTS_REPOSITORY);
+    services.find(DATA_EXPORTERS)?.register({
+      id: "contacts",
+      name: "Contacts",
+      description: "Personal address book contacts of organization members.",
+      moduleId: "contacts",
+      async export(request, writer) {
+        const owners = request.users ? [...request.users] : (await memberships.memberIds?.(request.workspace)) ?? [];
+        const entries = [];
+        for (const owner of owners) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          const list = await contactsRepository.list(request.workspace, owner);
+          for (const contact of list) entries.push({ owner, ...contact });
+        }
+        writer.addJson("contacts.json", { workspace: request.workspace, count: entries.length, contacts: entries });
+      },
+    });
+    return { capabilities: contactCapabilities(contactsRepository, services.get(EVENTS)) };
   },
 };

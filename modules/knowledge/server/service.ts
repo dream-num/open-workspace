@@ -188,9 +188,10 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     let narrowed: ResourceRef[] | undefined;
     const batchSize = shared ? 100 : Math.min(100, 2 * (limit + 1));
-    // A shared answer weighs a bounded number of candidates (design agent-host, section 9): at most 40 are checked
-    // for everyone present and at most five batches read, so a place where nothing passes does not scan the index.
-    let weighed = 0;
+    // A shared answer weighs a bounded number of candidates (design agent-host, section 9): passages of at most 40
+    // sources are checked for everyone present, however many passages each has, and at most five batches are read,
+    // so a place where nothing passes does not scan the index.
+    const weighed = new Set<string>();
     let batches = 0;
     for (;;) {
       const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity,
@@ -207,8 +208,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
         if (shared) {
-          if (weighed === AUDIENCE_DEFAULTS.candidates) return page();
-          weighed++;
+          const source = `${hit.passage.resource.type}\u0000${hit.passage.resource.id}`;
+          if (!weighed.has(source)) {
+            if (weighed.size === AUDIENCE_DEFAULTS.candidates) return page();
+            weighed.add(source);
+          }
           if (!await shared.readable(hit.passage.resource)) continue;
         }
         if (kept.length === limit) {

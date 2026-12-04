@@ -35,7 +35,8 @@ const seed: ServerModule = {
       await accounts.putUser({ id, name, email }, now, true);
       await services.get(ORGANIZATION_REPOSITORY).putMember("default", id, role, "active", "test", now);
       sessions[id] = randomUUID();
-      await accounts.putSession(createHash("sha256").update(sessions[id]).digest("hex"), id, now, now + 3_600_000);
+      // Thirty days: the digests' spec moves the clock on by days.
+      await accounts.putSession(createHash("sha256").update(sessions[id]).digest("hex"), id, now, now + 30 * 86_400_000);
     }
     for (const [person, name] of [["ada", "Mochi"], ["grace", "Pico"]] as const) {
       await accounts.putAgentAccount({ workspace: "default", id: "agent-" + person, person, name, createdAt: now, updatedAt: now });
@@ -53,6 +54,11 @@ const answering = process.argv[3] === "answers";
 const models = process.argv[3] === "summaries" ? standInModels() : undefined;
 const fixture = spaceAgentFixture({ ...(answering ? { answers: knowledgeStandIn(() => files) } : {}), ...(models ? { models: models.port } : {}) });
 if (!answering) fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
+
+// The clock runs on from where the spec moves it, so that a digest's 09:00 falls due without waiting (CA5).
+const realNow = Date.now.bind(Date);
+let offset = 0;
+Date.now = () => realNow() + offset;
 
 const key = randomUUID();
 const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
@@ -74,13 +80,17 @@ const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string }) => {
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number }) => {
   try {
     if (command === "stop") {
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if ("until" in command) {
+      // Moves the clock to just past a time, as if it had come.
+      offset += Math.max(0, command.until + 1_000 - Date.now());
+      process.send!({ ok: true });
     } else if ("use" in command) {
       // A use of the models module turned off, or on again, as an administrator would.
       if (command.off) models!.state.available[command.use] = { state: "not_enabled", reason: command.off };

@@ -310,6 +310,19 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
       await keeper.onEnded(event);
     },
   });
+  // The browser tests read and revoke an appointment before any place's module makes one (MA1, CA1): the route exists
+  // only when the server runs for the tests, and appoints the caller's own agent, in person, with empty lists.
+  if (context.config.testing) {
+    context.app.post("/workspace-api/testing/delegations", { preHandler: context.allow("write"), schema: { hide: true } }, async (request, reply) => {
+      const principal = await context.identify(request.raw);
+      if (!principal) return reply.code(401).send();
+      const caller = contextFor(principal, "page");
+      const body = (request.body ?? {}) as { place?: { type: "rtc.call" | "chat.conversation"; id: string }; role?: "host" | "spaceAgent" };
+      const agent = await own.agents.open(caller.workspace, { id: caller.actor.id, name: caller.actor.name }, `Agent ${caller.actor.id.slice(0, 8)}`);
+      return reply.send(await port.appoint(caller, { place: body.place ?? { type: "rtc.call", id: "call" }, role: body.role ?? "host", appointedBy: caller.actor.id, source: "consent",
+        agent: { kind: "personal", id: agent.id, name: agent.name, person: agent.person }, free: [], ask: [], never: [] }));
+    });
+  }
   const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);
   sweeping?.unref();
   return { capabilities, close: () => { stopListening?.(); if (sweeping) clearInterval(sweeping); } };

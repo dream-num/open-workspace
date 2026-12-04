@@ -16,6 +16,8 @@ export interface Memberships {
   of(userId: string): Promise<WorkspaceSummary[]>;
   /** Current active organization owners and administrators for fallback review. */
   administrators?(workspace: string): Promise<string[]>;
+  /** All member user ids of an organization (used by per-app data exporters). */
+  memberIds?(workspace: string): Promise<string[]>;
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**
@@ -34,9 +36,15 @@ export interface Memberships {
    * Called each time someone signs in, once their account is stored. Accepts what the organizations' rules accept
    * for them: invitations to their verified address, a verified domain of theirs, an organization open to everyone
    * the deployment admits. A deployment's administrator who signs in while the first organization has no owner
-   * becomes its owner.
+   * becomes its owner. When `workspace` is given (organization-configured SSO), admission is strictly scoped to that
+   * single organization and never admits the person to any other organization.
    */
-  admit(person: { user: User; emailVerified: boolean; administrator?: boolean }, now: number): Promise<void>;
+  admit(person: { user: User; emailVerified: boolean; administrator?: boolean; workspace?: string }, now: number): Promise<void>;
+  /**
+   * Answers which organization claims `domain` in `workspace_domains` and whether it is verified, so an organization's
+   * SSO provider cannot claim a domain verified by another organization (BP18, ADP-060).
+   */
+  domainOwner?(domain: string): Promise<{ workspace: string; verified: boolean } | undefined>;
   /** Invitations waiting for a person's verified address. */
   invitations(person: { user: User; emailVerified: boolean }, now: number): Promise<PendingInvitation[]>;
   /** Accepts or declines an invitation addressed to the person; answers with the organization joined, if any. */

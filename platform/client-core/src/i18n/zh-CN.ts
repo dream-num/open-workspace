@@ -714,4 +714,6 @@ export default {
   "workspace.setup.administrator.timeZone": "时区",
   "workspace.setup.administrator.fromBrowser": "取自此浏览器，之后可在管理控制台中更改。",
   "workspace.setup.administrator.wayIn": "你的账号 {email} 已创建。请选择登录方式以完成设置。",
+  "workspace.sso.companySso": "使用公司单点登录",
+  "workspace.sso.noneForDomain": "该域名未配置单点登录提供商。",
 } satisfies Record<string, string>;

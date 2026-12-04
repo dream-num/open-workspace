@@ -4,6 +4,7 @@ import type { User } from "@open-workspace/core/api";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository } from "./repository.ts";
 import type { BrowsersRepository, StoredApproval, StoredBrowserKey } from "./browsers-repository.ts";
+import type { SsoProvidersRepository, StoredSsoProvider } from "./sso-repository.ts";
 
 /*
  * What every store of accounts and sessions must do, as tests. Each database's implementation runs them
@@ -708,5 +709,48 @@ export function browsersRepositoryContract(name: string, make: () => Promise<{ a
     await browsers.useAuthenticator("cred-1", 3, 9);
     assert.deepEqual(plain(await browsers.authenticators(ada.id)), [{ ...authenticator, signCount: 3, usedAt: 9 }]);
     assert.deepEqual(await browsers.authenticators("u-eve"), []);
+  });
+}
+
+/** What every store of organization SSO providers and SAML assertion replay protection must do (BP18, ADP-060). */
+export function ssoRepositoryContract(name: string, make: () => Promise<SsoProvidersRepository> | SsoProvidersRepository) {
+  test(`${name}: SSO providers are scoped per organization, updated by version, discovered by domain and guard assertion replays`, async () => {
+    const store = await make();
+    const oidc: StoredSsoProvider = {
+      id: "idp-oidc", workspace: "default", protocol: "oidc", name: "Acme Okta", enabled: true, domains: ["acme.example"],
+      issuer: "https://idp.acme.example", clientId: "client-1", clientSecretRef: "secret:00000000-0000-4000-8000-000000000099",
+      scopes: ["openid", "profile", "email"], version: 1, createdBy: "u-ada", createdAt: 10, updatedAt: 10,
+    };
+    const saml: StoredSsoProvider = {
+      id: "idp-saml", workspace: "default", protocol: "saml", name: "Acme SAML", enabled: false, domains: ["acme.example", "subsidiary.example"],
+      idpEntityId: "https://saml.acme.example/metadata", ssoUrl: "https://saml.acme.example/sso", certificatePem: "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----",
+      version: 1, createdBy: "u-ada", createdAt: 20, updatedAt: 20,
+    };
+    await store.create(oidc);
+    await store.create(saml);
+    assert.deepEqual(plain(await store.list("default")), [oidc, saml]);
+    assert.deepEqual(await store.list("elsewhere"), []);
+    assert.deepEqual(plain(await store.get("idp-oidc")), oidc);
+    // Only enabled providers are returned by domain discovery.
+    assert.deepEqual((await store.byDomain("ACME.example")).map((entry) => entry.id), ["idp-oidc"]);
+    assert.deepEqual(await store.byDomain("subsidiary.example"), []);
+
+    // Optimistic locking on update.
+    assert.equal(await store.update({ ...saml, enabled: true, updatedAt: 30 }, 2), false);
+    assert.equal(await store.update({ ...saml, enabled: true, updatedAt: 30 }, 1), true);
+    assert.equal((await store.get("idp-saml"))?.version, 2);
+    assert.deepEqual((await store.byDomain("acme.example")).map((entry) => entry.id), ["idp-oidc", "idp-saml"]);
+
+    // Single-use SAML assertion replay protection.
+    assert.equal(await store.claimAssertion("idp-saml", "_assert-1", 500, 100), true);
+    assert.equal(await store.claimAssertion("idp-saml", "_assert-1", 600, 200), false, "replayed assertion rejected");
+    assert.equal(await store.claimAssertion("idp-saml", "_assert-1", 800, 500), true, "expired entry can be reclaimed");
+    await store.sweepAssertions(900);
+    assert.equal(await store.claimAssertion("idp-saml", "_assert-1", 1200, 900), true);
+
+    // Tenant-scoped remove.
+    assert.equal(await store.remove("elsewhere", "idp-saml"), false);
+    assert.equal(await store.remove("default", "idp-saml"), true);
+    assert.equal(await store.get("idp-saml"), undefined);
   });
 }

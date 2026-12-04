@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
+import {
+  BooleanNumber, DocumentFlavor, DrawingTypeEnum, generateRandomId, getBodySlice, getDocsEmptySnapshot,
+  ImageSourceType, JSONX, LocaleType, NamedStyleType, PositionedObjectLayoutType, TextX, TextXActionType,
+  WrapTextType, type IDocDrawingBase, type IDocumentData,
+} from "@univerjs/core";
+import { buildDocTransform, docDrawingPositionToTransform } from "@univerjs/docs";
 import type { FUniver } from "@univerjs/core/facade";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { DocBlock } from "../generate/doc-draft.ts";
+import { fitDocImageSize } from "../generate/illustration.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -234,4 +240,73 @@ export async function placeDocBlocks(api: FUniver, document: Document, blocks: r
     }
   }
   return { text: textOf(document.save()), blocks: blocks.length };
+}
+
+export interface DocImagePlacement {
+  source: string;
+  sourceType: ImageSourceType;
+  intrinsic: { width: number; height: number };
+  alt: string;
+  width?: number;
+  height?: number;
+  beforeParagraph?: string;
+}
+
+/**
+ * Inserts an inline image drawing into a doc or smart doc (BP19; GEN-009, GEN-011) at `beforeParagraph` or at the end
+ * of the document body. Uses Univer's native `doc.command.insert-doc-image` so collaboration and version history keep
+ * the drawing and its custom block as one atomic change.
+ */
+export async function placeDocImage(api: FUniver, document: Document, input: DocImagePlacement) {
+  const unitId = document.getId();
+  const size = fitDocImageSize(input.intrinsic, {
+    ...(input.width !== undefined ? { width: input.width } : {}),
+    ...(input.height !== undefined ? { height: input.height } : {}),
+  });
+  let insertOffset: number;
+  if (input.beforeParagraph !== undefined) {
+    const bodyParagraphs = [...(document.getBody().paragraphs ?? [])].sort((left, right) => left.startIndex - right.startIndex);
+    const index = bodyParagraphs.findIndex((p) => p.paragraphId === input.beforeParagraph);
+    if (index < 0) throw new WorkspaceError("precondition_failed", "The paragraph selected for insertion no longer exists.");
+    insertOffset = index === 0 ? 0 : bodyParagraphs[index - 1].startIndex + 1;
+  } else {
+    const stream = document.getBody().dataStream ?? "\r\n";
+    if (stream !== "\r\n") document.appendParagraph("");
+    insertOffset = Math.max(0, (document.getBody().dataStream ?? "\r\n").length - 2);
+  }
+  const drawingId = generateRandomId(6);
+  const docTransform = buildDocTransform(size.width, size.height);
+  const transform = docDrawingPositionToTransform(docTransform);
+  const drawing: IDocDrawingBase & { imageSourceType: ImageSourceType; source: string } = {
+    unitId,
+    subUnitId: unitId,
+    drawingId,
+    drawingType: DrawingTypeEnum.DRAWING_IMAGE,
+    imageSourceType: input.sourceType,
+    source: input.source,
+    transform,
+    docTransform,
+    behindDoc: BooleanNumber.FALSE,
+    title: input.alt,
+    description: input.alt,
+    layoutType: PositionedObjectLayoutType.INLINE,
+    wrapText: WrapTextType.BOTH_SIDES,
+    distB: 0,
+    distL: 0,
+    distR: 0,
+    distT: 0,
+  };
+  const ok = await api.executeCommand("doc.command.insert-doc-image", {
+    unitId,
+    drawings: [drawing],
+    textRange: { startOffset: insertOffset, endOffset: insertOffset, collapsed: true },
+  });
+  if (!ok) throw new DocError("The image could not be inserted into this document.");
+  return {
+    drawingId,
+    width: size.width,
+    height: size.height,
+    alt: input.alt,
+    sourceType: input.sourceType,
+  };
 }

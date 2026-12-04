@@ -62,7 +62,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
     if (temporary) context.after(() => removeTestDirectory(data));
   }
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
-  async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {
+  async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 600_000) {
     const now = Date.now();
     await database.accounts.putUser({ id, name: id, email: `${id}@example.com` }, now, true);
     await database.organization.putMember(workspace, id, role, "active", "test", now);

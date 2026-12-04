@@ -33,6 +33,8 @@ import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/documen
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { sanitizeExportPathSegment } from "@open-workspace/core/data-export";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
@@ -118,7 +120,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -935,6 +937,86 @@ export const files: ServerModule = {
       const requests = services.find(REQUESTS);
       if (requests) capabilities.push(...driveAccessRequests({ repository, authorization, requests, memberships }));
     }
+    // Organization data export (Takeout; BP18, ADP-050): exports Drive catalog, shared drives and file contents.
+    const MAX_EXPORT_FILE_BYTES = 50 * 1024 * 1024;
+    services.find(DATA_EXPORTERS)?.register({
+      id: "drive",
+      name: "Drive",
+      description: "Drive catalog metadata, shared drives with memberships, Office document snapshots and uploaded files.",
+      moduleId: "files",
+      async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
+        const allFiles = await repository.catalog(request.workspace);
+        const exportedFiles = allFiles.filter((file) => !userFilter || userFilter.has(file.owner));
+        const catalogRows = [];
+        for (const file of exportedFiles) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          let contentPath: string | undefined;
+          let contentSkipped: string | undefined;
+          if (file.kind !== "folder" && file.kind !== "project") {
+            const content = await repository.content(request.workspace, file.id);
+            const safeName = sanitizeExportPathSegment(file.name, file.kind);
+            if (content?.kind === "snapshot" && typeof content.body === "string") {
+              const rel = `files/${file.id}-${safeName}.json`;
+              writer.add(rel, content.body, "application/json");
+              contentPath = `drive/${rel}`;
+            } else if (content?.kind === "bytes") {
+              const key = blobOf(file.id, content);
+              const info = key ? await blobs.stat(key) : undefined;
+              if (key && info && info.size <= MAX_EXPORT_FILE_BYTES) {
+                const stream = await blobs.read(key);
+                const chunks: Buffer[] = [];
+                let readBytes = 0;
+                for await (const chunk of stream) {
+                  if (request.signal?.aborted) {
+                    stream.destroy();
+                    throw new WorkspaceError("conflict", "Export was cancelled.");
+                  }
+                  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+                  readBytes += buf.length;
+                  if (readBytes > MAX_EXPORT_FILE_BYTES) {
+                    stream.destroy();
+                    throw new WorkspaceError("invalid_input", `File "${file.name}" exceeds single-file export limit (${MAX_EXPORT_FILE_BYTES} bytes).`);
+                  }
+                  chunks.push(buf);
+                }
+                const rel = `files/${file.id}-${safeName}`;
+                writer.add(rel, Buffer.concat(chunks), content.mediaType ?? file.mediaType ?? "application/octet-stream");
+                contentPath = `drive/${rel}`;
+              } else if (info) {
+                contentSkipped = `File exceeds single-file export limit (${MAX_EXPORT_FILE_BYTES} bytes).`;
+              }
+            }
+          }
+          catalogRows.push({
+            id: file.id, name: file.name, kind: file.kind, owner: file.owner, parentId: file.parentId,
+            createdAt: file.createdAt, modifiedAt: file.modifiedAt,
+            ...(file.savedAt !== undefined ? { savedAt: file.savedAt } : {}),
+            ...(file.trashedAt !== undefined ? { trashedAt: file.trashedAt } : {}),
+            ...(file.mediaType ? { mediaType: file.mediaType } : {}),
+            ...(file.size !== undefined ? { size: file.size } : {}),
+            ...(contentPath ? { contentPath } : {}),
+            ...(contentSkipped ? { contentSkipped } : {}),
+          });
+        }
+        writer.addJson("catalog.json", { workspace: request.workspace, count: catalogRows.length, files: catalogRows });
+
+        const drives = await repository.teamDrives(request.workspace, "");
+        const sharedDrives = await Promise.all(drives.map(async (drive) => {
+          const members = await repository.teamDriveMembers(request.workspace, drive.id);
+          return {
+            id: drive.id, name: drive.name,
+            ...(drive.trashedAt !== undefined ? { trashedAt: drive.trashedAt } : {}),
+            settings: drive.settings,
+            members: members.map((entry) => ({ userId: entry.userId, name: entry.name, role: entry.role })),
+          };
+        }));
+        const filteredDrives = userFilter
+          ? sharedDrives.filter((drive) => drive.members.some((entry) => userFilter.has(entry.userId)))
+          : sharedDrives;
+        writer.addJson("shared-drives.json", { workspace: request.workspace, count: filteredDrives.length, sharedDrives: filteredDrives });
+      },
+    });
     return {
       status: (): ModuleStatus["files"] => ({ ready: true }), capabilities,
       async close() {

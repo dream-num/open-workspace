@@ -24,6 +24,14 @@ export type ModelKind = (typeof modelKinds)[number];
 export const modelNeeds = ["tools", "structured-output", "images-in"] as const;
 export type ModelNeed = (typeof modelNeeds)[number];
 
+/**
+ * Per-person usage allowances Google publishes for Business Plus AI features (BP19, GEN-013), enforced by the models
+ * module against its own usage records. A caller names the allowance a request counts against; `draw` defaults to
+ * `imageGeneration`.
+ */
+export const modelAllowances = ["docStyleImitation", "imageGeneration", "presentationGeneration"] as const;
+export type ModelAllowance = (typeof modelAllowances)[number];
+
 /** One place in one module that needs a model, declared in the module's manifest. */
 export interface ModelUseDeclaration {
   /** `<module>.<name>`, such as `minutes.summary`: the module's id comes first. */
@@ -140,13 +148,14 @@ export interface GenerateInput {
   priority?: "interactive" | "batch";
   maxOutputTokens?: number;
   temperature?: number;
-  /**
-   * Streams the answer: each piece of text as it arrives. Once a piece has arrived the call does not fall back to
+  /** Streams the answer: each piece of text as it arrives. Once a piece has arrived the call does not fall back to
    * another model; a failure after it ends the call.
    */
   onText?(delta: string): void;
   /** Stops the call, waiting or running. */
   signal?: AbortSignal;
+  /** Optional per-person allowance this call counts against (GEN-013). */
+  allowance?: ModelAllowance;
 }
 
 export interface ToolCall { id: string; name: string; input: unknown }
@@ -175,6 +184,8 @@ export interface EmbedInput {
   authorize?: () => Promise<void>;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
+  /** Optional per-person allowance this call counts against (GEN-013). */
+  allowance?: ModelAllowance;
 }
 export interface Embeddings {
   embeddings: number[][];
@@ -225,6 +236,8 @@ export interface TranscribeInput {
   hints?: string[];
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
+  /** Optional per-person allowance this call counts against (GEN-013). */
+  allowance?: ModelAllowance;
 }
 export interface StreamTranscribeInput {
   use: string;
@@ -258,6 +271,8 @@ export interface SpeakInput {
   voice?: string;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
+  /** Optional per-person allowance this call counts against (GEN-013). */
+  allowance?: ModelAllowance;
 }
 /**
  * Speech as an engine made it: the audio in memory with its media type, kept nowhere. An organization limits how
@@ -295,6 +310,8 @@ export interface DrawInput {
   shape?: ImageShape;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
+  /** Optional per-person allowance this call counts against (GEN-013). */
+  allowance?: ModelAllowance;
 }
 /** A picture as an engine drew it: the file in memory with its media type, kept nowhere by the models module. */
 export interface DrawnImage {

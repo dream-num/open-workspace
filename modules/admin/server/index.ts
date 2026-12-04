@@ -24,7 +24,10 @@ import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
 import { setupStepChanged } from "@open-workspace/core/setup";
+import { dataExportEvents } from "@open-workspace/core/data-export";
+import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { setupService } from "./setup.ts";
+import { dataExportService, dataExportSettings } from "./data-export.ts";
 
 /*
  * Admin (ADM-01 to ADM-06): the settings of every module, as the configuration service resolves them, for the
@@ -210,7 +213,14 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION, SETUP_REPOSITORY], provides: [SETUP], optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES], events: [groupSettingChanged, brandChanged, setupStepChanged] },
+  manifest: {
+    id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
+    requires: [CONFIGURATION, SETUP_REPOSITORY],
+    provides: [SETUP],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS],
+    configuration: dataExportSettings,
+    events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents)],
+  },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("admin", new URL("../skills/", import.meta.url));
@@ -218,12 +228,29 @@ export const admin: ServerModule = {
     // The organization's brand (U4): settings like any other, with its images kept through the workspace's storage.
     const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
     brand.serve(context);
+    // Organization data export (Takeout; BP18, ADP-050): queued on the worker, written to organization storage.
+    const configuration = services.get(CONFIGURATION);
+    const dataExport = dataExportService({
+      repository: services.find(DATA_EXPORT_REPOSITORY),
+      exporters: services.find(DATA_EXPORTERS),
+      tasks: services.find(TASKS),
+      blobs: services.find(BLOB_STORAGE)?.area(DATA_EXPORT_AREA),
+      configuration,
+      memberships: services.find(MEMBERSHIPS),
+      audit: services.find(AUDIT_LOG),
+      events: services.find(EVENTS),
+      isOn: async (workspace, moduleId) => {
+        const off = await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }).catch(() => undefined);
+        return !(off ?? []).includes(moduleId);
+      },
+    });
+    dataExport.serve(context);
     // The first set-up's steps, as the loaded modules declare them, and each organization's state of each (FR1).
     const setup = setupService({ repository: services.get(SETUP_REPOSITORY), modules: context.modules ?? [], probes: services.find(SETUP_PROBES), events: services.find(EVENTS),
       memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
     services.provide(SETUP, setup.setup);
     setup.serve(context.app);
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

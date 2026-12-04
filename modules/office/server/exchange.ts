@@ -15,7 +15,7 @@ import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-end
 import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
-import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+import { FileError, FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, importBuffer } from "@univerjs-pro/exchange-node";
@@ -25,10 +25,12 @@ import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
-import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { reviewHeld } from "@open-workspace/server-core/document-review";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
@@ -49,6 +51,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
+import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
@@ -82,7 +85,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
 export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB], configuration: settings,
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -124,6 +127,18 @@ export const exchange: ServerModule = {
       database: storage.files,
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
       blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
+    });
+    services.provide(EMBEDDED_FILES, {
+      async save({ unitId, userId, name, contentType, bytes }) {
+        const record = await fileService.createFile({
+          name, contentType, source: FileSource.UnitEmbedded, assign: unitId,
+          content: (async function* () { yield bytes; })(),
+        }, { userID: userId });
+        return { fileId: record.fileID };
+      },
+      async remove(fileId, userId) {
+        await fileService.deleteFile(fileId, { userID: userId }).catch(() => undefined);
+      },
     });
     // Versions and comments: names and pictures come from the organization the request works in.
     const userProvider = {
@@ -192,13 +207,78 @@ export const exchange: ServerModule = {
       admit: (context: ExecutionContext, capability: string, input: Record<string, unknown>) => registry.admitRoute(capability, input, context),
       admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
     };
+    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration));
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
-      reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)), ...(pipeline ? { pipeline } : {}),
+      reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
     });
+    // Fail-closed authorization for UniverFileService routes: UnitEmbedded assets follow the exact Drive, EN2
+    // protected-file, call-presentation, agent-delegation pipeline and AP5 review-hold rules of collaboration.ts.
+    const authorizeEmbeddedUnit = async (customData: Record<string, unknown>, unitId: string, action: "read" | "edit") => {
+      const context = customData.context as ExecutionContext | undefined;
+      if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to access this file.");
+      if (!documents || !unitId) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      const entry = await documents.entry(context.workspace, unitId);
+      if (!entry || entry.inTrash || entry.trashedAt !== undefined) {
+        throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      }
+      if (documents.protect) {
+        try {
+          await documents.protect(callerOf(context), unitId, "open");
+        } catch (error) {
+          throw new FileError("PERMISSION_DENIED", error instanceof Error ? error.message : "You do not have access to this file.");
+        }
+      }
+      const allowed = await documents.allowed(callerOf(context), unitId, action)
+        || (action === "read" && !agentCall(context) && Boolean(await services.find(CALL_PRESENTATIONS)?.mayViewPresented(context, unitId)));
+      if (!allowed) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      if (agentCall(context)) {
+        if (!pipeline) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+        await pipeline.admit(context, action === "read" ? "drive.file.read" : "drive.file.update", { id: unitId }).catch((error: unknown) => {
+          if (error instanceof WorkspaceError) throw new FileError("PERMISSION_DENIED", error.message);
+          throw error;
+        });
+        if (action === "edit" && holds) {
+          const held = await holds(context, unitId).catch((error: unknown) => {
+            if (error instanceof WorkspaceError) throw new FileError("PERMISSION_DENIED", error.message);
+            throw error;
+          });
+          if (held) throw new FileError("PERMISSION_DENIED", reviewHeld().message);
+        }
+      }
+    };
+    const isPersonalTransfer = (source: number) => source === FileSource.HttpImport || source === FileSource.HttpExport;
+    fileService.use("upload", async (ctx, next) => {
+      const context = ctx.customData.context as ExecutionContext | undefined;
+      if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to upload files.");
+      if (ctx.request.source === FileSource.UnitEmbedded) {
+        await authorizeEmbeddedUnit(ctx.customData, ctx.request.assign, "edit");
+      } else if (isPersonalTransfer(ctx.request.source)) {
+        if (ctx.request.assign && ctx.request.assign !== context.actor.id) {
+          throw new FileError("PERMISSION_DENIED", "File belongs to another user.");
+        }
+      } else {
+        throw new FileError("PERMISSION_DENIED", "Unsupported file upload source.");
+      }
+      await next();
+    });
+    const checkFileRead = async (ctx: { customData: Record<string, unknown>; record: { source: number; assign: string } }, next: () => Promise<void>) => {
+      if (isPersonalTransfer(ctx.record.source)) {
+        await next();
+        return;
+      }
+      if (ctx.record.source === FileSource.UnitEmbedded) {
+        await authorizeEmbeddedUnit(ctx.customData, ctx.record.assign, "read");
+        await next();
+        return;
+      }
+      throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+    };
+    fileService.use("signUrl", checkFileRead);
+    fileService.use("download", checkFileRead);
     const canonical = officeCanonicalPassages(service, storage.comments, collaborating.dataOf);
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"], officePassages, canonical);
     services.provide(PDF_PASSAGES, { async read(bytes) {
@@ -276,7 +356,8 @@ export const exchange: ServerModule = {
     });
     transport.register(worktreeEndpoint);
     // Exchange stores its source files and results through File: register File first.
-    transport.register(new UniverFileEndpoint(fileService));
+    // Revalidate downloads every time so revoked or protected assets are never served from browser cache.
+    transport.register(new UniverFileEndpoint(fileService, { downloadCacheMaxAgeSeconds: 0 }));
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
     const conversions = tasks ? queuedConversions(exchangeService, tasks, {
       concurrency: workers || 2,

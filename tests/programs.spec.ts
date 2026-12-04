@@ -68,11 +68,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
     "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
-    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write", "office_doc_place",
+    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
-    "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
-    "office_board_read", "office_board_add", "office_board_change", "office_document_export",
+    "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
+    "office_board_read", "office_board_add", "office_board_change", "office_document_export", "office_doc_spoken_get",
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
@@ -181,8 +181,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
     "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
-    // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
-    "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
+    // A person's own model (A2) and current AI allowances (BP19, GEN-013); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_allowances_get", "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",

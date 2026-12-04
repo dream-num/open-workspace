@@ -29,6 +29,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -200,12 +201,13 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       return found;
     },
-    admit: async ({ user, emailVerified, administrator }, now) => {
+    admit: async ({ user, emailVerified, administrator, workspace: scopedWorkspace }, now) => {
       // Pre-check guest invitations against each organization's trusted-domains policy outside the write transaction.
       // Fail closed on refusal or error: skip disallowed guest invitations without blocking sign-in to other orgs.
       const allowedInvitations = new Set<string>();
       if (emailVerified && user.email) {
         for (const invitation of await repository.invitationsFor(user.email, now)) {
+          if (scopedWorkspace && invitation.workspace !== scopedWorkspace) continue;
           if (invitation.role !== "guest") {
             allowedInvitations.add(invitation.id);
             continue;
@@ -226,22 +228,31 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
           return true;
         };
         // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
-        if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
+        if (!scopedWorkspace && administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
           const there = await store.member(DEFAULT_WORKSPACE, user.id);
           await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
         }
         if (emailVerified && user.email) {
           for (const invitation of await store.invitationsFor(user.email, now)) {
+            if (scopedWorkspace && invitation.workspace !== scopedWorkspace) continue;
             if (!allowedInvitations.has(invitation.id)) continue;
             await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
             await store.removeInvitation(invitation.id);
           }
           const held = await store.domain(domainOf(user.email) ?? "");
-          const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
+          const holder = held?.verifiedAt && (!scopedWorkspace || held.workspace === scopedWorkspace)
+            ? await store.organization(held.workspace) : undefined;
           if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
         }
-        for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
+        for (const workspace of await store.openOrganizations()) {
+          if (scopedWorkspace && workspace !== scopedWorkspace) continue;
+          await join(workspace, "member", "open");
+        }
       });
+    },
+    async domainOwner(domain) {
+      const entry = await repository.domain(domain.trim().toLowerCase());
+      return entry ? { workspace: entry.workspace, verified: entry.verifiedAt !== undefined } : undefined;
     },
     async invitations({ user, emailVerified }, now) {
       const mine = new Set((await repository.membershipsOf(user.id)).map((entry) => entry.workspace));
@@ -719,7 +730,7 @@ export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
     configuration: [...welcomeSettings, ...trustedDomainSettings],
-    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
+    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
       ...Object.values(groupAdminEvents), ...Object.values(trustedDomainEvents), invitationEntered,
       {
@@ -764,8 +775,87 @@ export const organization: ServerModule = {
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
     trusted = createTrustedDomains({ repository, configuration: services.find(CONFIGURATION), memberships, events });
-    services.provide(MEMBERSHIPS, memberships);
+    services.provide(MEMBERSHIPS, {
+      ...memberships,
+      memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
+    });
     services.provide(TRUSTED_DOMAINS, trusted.port);
+    services.find(DATA_EXPORTERS)?.register({
+      id: "organization",
+      name: "Organization",
+      description: "Organization profile, members directory, groups, verified domains, trusted partner domains and invitations (excluding invitation link tokens).",
+      moduleId: "organization",
+      async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
+        const [org, allMembers, allGroups, allDomains, allTrusted, allInvitations] = await Promise.all([
+          repository.organization(request.workspace),
+          repository.members(request.workspace),
+          repository.groups(request.workspace),
+          repository.domains(request.workspace),
+          repository.trustedDomains(request.workspace),
+          repository.invitations(request.workspace),
+        ]);
+        if (org) {
+          writer.addJson("organization.json", {
+            id: org.id, name: org.name, joinPolicy: org.joinPolicy, groupMembers: org.groupMembers, createdAt: org.createdAt,
+          });
+        }
+        const members = allMembers
+          .filter((entry) => !userFilter || userFilter.has(entry.userId))
+          .map((entry) => ({
+            userId: entry.userId, name: entry.name, ...(entry.email ? { email: entry.email } : {}),
+            ...(entry.reading ? { reading: entry.reading } : {}), role: entry.role, state: entry.state,
+            source: entry.source, joinedAt: entry.joinedAt,
+          }));
+        writer.addJson("members.json", { workspace: request.workspace, count: members.length, members });
+
+        const groups = await Promise.all(allGroups.map(async (group) => {
+          const [groupMembers, admins] = await Promise.all([
+            repository.groupMembers(request.workspace, group.id),
+            repository.groupAdministrators(request.workspace, group.id),
+          ]);
+          return {
+            id: group.id, name: group.name, ...(group.email ? { email: group.email } : {}),
+            ...(group.description ? { description: group.description } : {}), createdAt: group.createdAt,
+            members: groupMembers.map((entry) => ({ kind: entry.kind, id: entry.id, name: entry.name, ...(entry.email ? { email: entry.email } : {}) })),
+            administrators: admins.map((entry) => ({ userId: entry.userId, name: entry.name })),
+          };
+        }));
+        const filteredGroups = userFilter
+          ? groups.filter((group) => group.members.some((entry) => entry.kind === "user" && userFilter.has(entry.id)))
+          : groups;
+        writer.addJson("groups.json", { workspace: request.workspace, count: filteredGroups.length, groups: filteredGroups });
+
+        writer.addJson("domains.json", {
+          workspace: request.workspace,
+          domains: allDomains.map((entry) => ({
+            domain: entry.domain,
+            verified: entry.verifiedAt !== undefined,
+            ...(entry.verifiedAt !== undefined ? { verifiedAt: entry.verifiedAt } : {}),
+            addedAt: entry.addedAt,
+          })),
+        });
+        writer.addJson("trusted-domains.json", {
+          workspace: request.workspace,
+          domains: allTrusted.map((entry) => ({
+            domain: entry.domain, ...(entry.note ? { note: entry.note } : {}), addedBy: entry.addedBy, addedAt: entry.addedAt,
+          })),
+        });
+        const scopedEmails = userFilter
+          ? new Set(members.map((entry) => entry.email?.toLowerCase()).filter((email): email is string => Boolean(email)))
+          : undefined;
+        const filteredInvitations = userFilter
+          ? allInvitations.filter((entry) => userFilter.has(entry.invitedBy) || scopedEmails!.has(entry.email.toLowerCase()))
+          : allInvitations;
+        writer.addJson("invitations.json", {
+          workspace: request.workspace,
+          invitations: filteredInvitations.map((entry) => ({
+            id: entry.id, email: entry.email, role: entry.role, invitedBy: entry.invitedBy,
+            createdAt: entry.createdAt, expiresAt: entry.expiresAt,
+          })),
+        });
+      },
+    });
     // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);

@@ -1,7 +1,7 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
 import {
-  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, worktreeChange, worktreeRow, worktreeValues,
-  type ExportRow, type LocaleRow, type ReviewRow, type WorktreeRow,
+  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
+  type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
 } from "../schema/office.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -26,8 +26,13 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
   const openWorktree = sql("SELECT * FROM office_worktrees WHERE workspace_id = ? AND file_id = ? AND author = ? AND scope = ? AND state = 'written' ORDER BY created_at DESC LIMIT 1");
   const addWorktree = sql(`INSERT INTO office_worktrees (workspace_id, id, file_id, state, author, scope, base_revision, record, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const saveSpoken = sql(`INSERT INTO office_spoken_documents (workspace_id, id, source_id, file_id, source_revision, media_type, sections, task_id, created_at, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
+  const spokenById = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND id = ?");
+  const latestSpoken = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND source_id = ? ORDER BY created_at DESC, id DESC LIMIT 1");
   const read = (workspace: string, file: string) => { const row = locale.get(workspace, file) as LocaleRow | undefined; return row && localeRow(row); };
   const readExport = (workspace: string, id: string) => { const row = exported.get(workspace, id) as ExportRow | undefined; return row && exportRow(row); };
+  const readSpoken = (workspace: string, id: string) => { const row = spokenById.get(workspace, id) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); };
   return repositoryOf<OfficeRepository>(database, {
     locale: read,
     fixLocale: (record) => { fixLocale.run(...localeValues(record)); return read(record.workspace, record.file)!; },
@@ -49,5 +54,8 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     // The states come from the caller's own list, never from a request.
     moveWorktree: (record, from) => sql(`UPDATE office_worktrees SET state = ?, record = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})`)
       .run(...worktreeChange(record), record.workspace, record.id, ...from).changes > 0,
+    saveSpokenDocument: (record) => { saveSpoken.run(...spokenDocumentValues(record)); return readSpoken(record.workspace, record.id)!; },
+    latestSpokenDocument: (workspace, source) => { const row = latestSpoken.get(workspace, source) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); },
+    spokenDocument: readSpoken,
   });
 }

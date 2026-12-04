@@ -41,7 +41,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,office,exchange,knowledge,models", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member"), admin = await site.person("carol", "admin");
+  const owner = await site.person("ada", "owner", "default", 600_000), bob = await site.person("bob", "member", "default", 600_000), admin = await site.person("carol", "admin", "default", 600_000);
   await site.database.accounts.addAdministrator("ada@example.com", Date.now()); await site.database.accounts.claimAdministrator("ada@example.com", "ada");
   const ok = async (id: string, input: object = {}, reader = owner) => {
     const res = await site.capability(id, input, reader);

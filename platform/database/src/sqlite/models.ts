@@ -1,6 +1,6 @@
 import { modelsWithBudgets, type ModelsRepository, type ModelStore } from "@open-workspace/models-server/repository";
 import {
-  budgetColumns, budgetOfRow, budgetTotalsSql, budgetUsageColumns, budgetValues, totalsArguments, totalsOfRow, type BudgetRow, type TotalsRow,
+  allowanceUsedArguments, allowanceUsedSql, budgetColumns, budgetOfRow, budgetTotalsSql, budgetUsageColumns, budgetValues, totalsArguments, totalsOfRow, type BudgetRow, type TotalsRow,
   arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
   type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
 } from "../schema/models.ts";
@@ -34,11 +34,12 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, version, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
-  const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(20).fill("?").join(", ")})`);
-  const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(21).fill("?").join(", ")})`);
+  const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(21).fill("?").join(", ")})`);
+  const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(22).fill("?").join(", ")})`);
   const totals = sql(budgetTotalsSql("sqlite"));
+  const allowanceUsed = sql(allowanceUsedSql("sqlite"));
   const holdById = sql("SELECT * FROM models_budget_reservations WHERE id = ?");
-  const putHold = sql("INSERT INTO models_budget_reservations (" + budgetColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const putHold = sql("INSERT INTO models_budget_reservations (" + budgetColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const receipt = sql("SELECT * FROM models_usage WHERE budget_reservation_id = ?");
   const removeHold = sql("DELETE FROM models_budget_reservations WHERE id = ?");
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
@@ -91,6 +92,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       return (sql(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE ${predicates.join(" AND ")}`).get(...values) as { micros: number }).micros;
     },
     spentByMeter: (workspace, since) => Object.fromEntries((spentByMeter.all(workspace, since) as { meter: string; micros: number }[]).map((row) => [row.meter, Number(row.micros)])),
+    allowanceUsed: (workspace, actor, allowance, periodStart, periodEnd, now) =>
+      Number((allowanceUsed.get(...allowanceUsedArguments(workspace, actor, allowance, periodStart, periodEnd, now)) as { used: number }).used),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
     calls: (workspace, since) => Object.fromEntries((calls.all(workspace, since) as { use_id: string; calls: number }[]).map((row) => [row.use_id, Number(row.calls)])),
     features: (workspace) => (features.all(workspace) as FeatureRow[]).map(featureRow),

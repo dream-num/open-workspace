@@ -258,6 +258,45 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.equal((await store.usage("default", { outcome: "failed", limit: 10 })).length, 1);
   });
 
+  test(`${name}: per-person allowances count completed usage and live reservations atomically within each period (GEN-013)`, async () => {
+    const store = await make();
+    const decStart = Date.UTC(2026, 11, 1);
+    const janStart = Date.UTC(2027, 0, 1);
+    const febStart = Date.UTC(2027, 1, 1);
+    const limitOne = { allowance: { id: "docStyleImitation" as const, limit: 1, periodStart: decStart, periodEnd: janStart } };
+    const allowanceHold = (id: string, change: Partial<ModelBudgetReservation> = {}): ModelBudgetReservation => ({
+      id, workspace: "default", actor: "ada", meter: "service", month: decStart, at: decStart + 1_000, expiresAt: janStart, estimateMicros: 0,
+      allowance: "docStyleImitation", ...change,
+    });
+
+    // Two concurrent attempts for the same person with allowance = 1 admit only one.
+    const pair = [allowanceHold("allow-a"), allowanceHold("allow-b")];
+    const results = await Promise.all(pair.map((entry) => store.reserveBudget(entry, limitOne)));
+    assert.deepEqual(results.filter(Boolean), ["allowance"]);
+    const winner = pair[results.indexOf(undefined)];
+    assert.equal(await store.allowanceUsed("default", "ada", "docStyleImitation", decStart, janStart, decStart + 2_000), 1);
+
+    // Another person in the same org, another allowance, and another org are unaffected.
+    assert.equal(await store.allowanceUsed("default", "grace", "docStyleImitation", decStart, janStart, decStart + 2_000), 0);
+    assert.equal(await store.allowanceUsed("default", "ada", "imageGeneration", decStart, janStart, decStart + 2_000), 0);
+    assert.equal(await store.allowanceUsed("other", "ada", "docStyleImitation", decStart, janStart, decStart + 2_000), 0);
+    assert.equal(await store.reserveBudget(allowanceHold("grace-a", { actor: "grace" }), limitOne), undefined);
+
+    // A failed settlement releases the person's slot; a done settlement consumes it.
+    await store.settleBudget(winner.id, record("allow-failed", { at: winner.at, outcome: "failed", allowance: "docStyleImitation", costMicros: undefined }));
+    assert.equal(await store.allowanceUsed("default", "ada", "docStyleImitation", decStart, janStart, decStart + 3_000), 0);
+    const retry = allowanceHold("allow-retry", { at: decStart + 3_000 });
+    assert.equal(await store.reserveBudget(retry, limitOne), undefined);
+    await store.settleBudget(retry.id, record("allow-done", { at: retry.at, outcome: "done", allowance: "docStyleImitation" }));
+    assert.equal(await store.allowanceUsed("default", "ada", "docStyleImitation", decStart, janStart, decStart + 4_000), 1);
+    assert.equal(await store.reserveBudget(allowanceHold("allow-second", { at: decStart + 4_000 }), limitOne), "allowance");
+
+    // Next month starts at zero again.
+    assert.equal(await store.allowanceUsed("default", "ada", "docStyleImitation", janStart, febStart, janStart + 100), 0);
+    const nextMonthLimit = { allowance: { id: "docStyleImitation" as const, limit: 1, periodStart: janStart, periodEnd: febStart } };
+    assert.equal(await store.reserveBudget(allowanceHold("allow-jan", { month: janStart, at: janStart + 100, expiresAt: febStart }), nextMonthLimit), undefined);
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

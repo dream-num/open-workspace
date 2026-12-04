@@ -77,6 +77,8 @@ import { myAgentEvents, myAgents } from "./my-agents.ts";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
+import { ssoProviderEvents } from "@open-workspace/core/sso";
+import { orgSsoService } from "./sso-providers.ts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { checkLogoutToken, LogoutTokenError, seenTokens } from "./back-channel.ts";
 import { browserEvents } from "@open-workspace/core/protection";
@@ -153,7 +155,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, AGENT_DELEGATIONS, HOST_ACTS],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings],
       setup: [administratorStep],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -648,6 +650,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
     requireEncrypted,
   }) : undefined;
 
+  // Organization-managed external SSO providers (BP18, ADP-060): OIDC and SAML 2.0 SP per organization.
+  const orgSso = repository.sso && !installation ? orgSsoService({
+    page, secure, accounts: repository, sso: repository.sso, memberships, configuration: extra.configuration,
+    secrets: extra.secrets, events: extra.events, audit: extra.audit, startSession, requireEncrypted,
+    onBound: selfKept ? (user, issuer, organizations) => selfKept.bound(user, issuer, organizations) : undefined,
+  }) : undefined;
+
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
     // The workspace's own accounts have no address to go to: the page shows their steps itself.
     ...(own ? [{ id: OWN_ACCOUNTS, kind: "password" as const, name: "Open Workspace account" }] : []),
@@ -869,10 +878,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
       apps?.serve(app);
       selfKept?.serve(app);
       browserSide?.serve(app);
+      orgSso?.serve(app);
       return {
         capabilities: [
           ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
+          ...orgSso?.capabilities ?? [],
           // Where a member is signed in, and an administrator's sign-out (ADP-003). An installation console has no members.
           ...installation ? [] : [...sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events }), ...transportCapabilityList(transport)],
         ],

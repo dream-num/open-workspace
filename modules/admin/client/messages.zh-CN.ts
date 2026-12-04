@@ -280,6 +280,7 @@ export default {
   "admin.audit.kind.files": "所有文件相关操作",
   "admin.audit.kind.sharing": "共享",
   "admin.audit.kind.signIn": "登录和账号",
+  "admin.audit.kind.samlSignIn": "SAML 登录",
   "admin.audit.person": "用户",
   "admin.audit.personHint": "用户的 ID",
   "admin.audit.to": "结束日期",

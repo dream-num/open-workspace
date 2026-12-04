@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { accountRoutes, OWN_ACCOUNTS, type AccountStep, type PasskeyRequest } from "@open-workspace/core/accounts";
 import type { SignInMethod } from "@open-workspace/core/api";
+import { ssoRoutes, type PublicSsoProvider } from "@open-workspace/core/sso";
 import { signInAddress, takeSignInError } from "./account";
 import { useT } from "./i18n";
 import { AccountFailure, accountStep, failureText, getPasskey, passkeysHere } from "./own-account";
@@ -11,11 +12,29 @@ import { SignInCard, SignInField } from "./SignInCard";
  * What a workspace with accounts shows to someone it does not know yet. With accounts of the workspace's own (K7) it
  * follows Google's steps: the address, then a passkey first and the password as the other way, then the second step
  * when it is on; and a way to get back in. The company's provider, when there is one, is a button that leaves for it;
- * the server brings the browser back to the address it was on.
- *
- * The address step asks the server nothing: whether an account has the address is said to nobody.
+ * organization-configured SSO providers (BP18, ADP-060) are discovered strictly by email domain without disclosing
+ * unrelated tenants or whether an individual account exists.
  */
 type Step = "address" | "choose" | "password" | "code" | "forgot" | "sent";
+
+async function discoverOrgSso(email: string): Promise<PublicSsoProvider[]> {
+  try {
+    const response = await fetch(window.location.origin + ssoRoutes.discover, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+      cache: "no-store",
+    });
+    if (!response.ok) return [];
+    const data = await response.json() as { providers?: PublicSsoProvider[] };
+    return Array.isArray(data.providers) ? data.providers : [];
+  } catch {
+    return [];
+  }
+}
+
+const ssoStartHref = (provider: PublicSsoProvider) =>
+  `${window.location.origin}${provider.start}?return=${encodeURIComponent(window.location.hash)}`;
 
 export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const t = useT();
@@ -24,6 +43,8 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const ways = methods.filter((method) => method.start);
   const [step, setStep] = useState<Step>("address");
   const [email, setEmail] = useState("");
+  const [orgProviders, setOrgProviders] = useState<PublicSsoProvider[]>([]);
+  const [ssoOpen, setSsoOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
   const [code, setCode] = useState("");
@@ -53,36 +74,74 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
     finished(await accountStep<AccountStep>(accountRoutes.passkey, { credential: await getPasskey(options) }));
   });
   const providers = ways.map((method) => <a key={method.id} href={signInAddress(method)}>{t("workspace.continueWith", { provider: method.name })}</a>);
+  const discoveredLinks = orgProviders.map((provider) => (
+    <a key={provider.id} className="primary" href={ssoStartHref(provider)}>{t("workspace.continueWith", { provider: provider.name })}</a>
+  ));
 
   if (!own) {
-    return <SignInCard title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error}>
+    const lookupCompanySso = async () => {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("workspace.account.enterEmail"); return; }
+      setBusy(true);
+      setError("");
+      try {
+        const found = await discoverOrgSso(email.trim());
+        setOrgProviders(found);
+        if (found.length === 0) setError("workspace.sso.noneForDomain");
+        else if (found.length === 1) window.location.assign(ssoStartHref(found[0]));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return <SignInCard title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error}
+      onSubmit={ssoOpen ? () => void lookupCompanySso() : undefined}>
       {providers}
-      {!ways.length && <p>{t("workspace.thisWorkspaceHasNoWayOf")}</p>}
+      {!ways.length && !ssoOpen && <p>{t("workspace.thisWorkspaceHasNoWayOf")}</p>}
+      {!ssoOpen ? (
+        <button type="button" className="sign-in-text" onClick={() => { setError(""); setSsoOpen(true); }}>{t("workspace.sso.companySso")}</button>
+      ) : <>
+        <SignInField label={t("workspace.account.email")} type="email" inputMode="email" autoComplete="username" autoFocus value={email} onChange={setEmail}/>
+        <div className="sign-in-actions">
+          <button type="submit" className="primary" disabled={busy}>{t("workspace.account.next")}</button>
+        </div>
+        {discoveredLinks}
+      </>}
     </SignInCard>;
   }
 
   if (step === "address") {
-    const next = () => {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("workspace.account.enterEmail"); return; }
+    const next = async () => {
+      const trimmed = email.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) { setError("workspace.account.enterEmail"); return; }
+      setBusy(true);
+      setError("");
+      try {
+        setOrgProviders(await discoverOrgSso(trimmed));
+      } finally {
+        setBusy(false);
+      }
       go(passkeysHere() ? "choose" : "password");
     };
-    return <SignInCard className="own" title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error} onSubmit={next}>
+    return <SignInCard className="own" title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error} onSubmit={() => void next()}>
       <SignInField label={t("workspace.account.email")} type="email" inputMode="email" autoComplete="username webauthn" autoFocus value={email} onChange={setEmail}/>
       <div className="sign-in-actions">
         {passkeysHere() && <button type="button" className="sign-in-text" disabled={busy} onClick={() => void withPasskey()}>{t("workspace.account.signInWithPasskey")}</button>}
-        <button type="submit" className="primary">{t("workspace.account.next")}</button>
+        <button type="submit" className="primary" disabled={busy}>{t("workspace.account.next")}</button>
       </div>
       {providers.length > 0 && <p className="sign-in-or">{t("workspace.account.or")}</p>}
       {providers}
     </SignInCard>;
   }
 
-  const back = <button type="button" className="sign-in-text" onClick={() => { setPassword(""); go("address"); }}>{t("workspace.account.useAnotherAccount")}</button>;
+  const back = <button type="button" className="sign-in-text" onClick={() => { setPassword(""); setOrgProviders([]); go("address"); }}>{t("workspace.account.useAnotherAccount")}</button>;
 
   if (step === "choose") {
     return <SignInCard className="own" title={t("workspace.account.welcome")} person={email.trim()} error={error}>
       <p>{t("workspace.account.chooseLead")}</p>
-      <button type="button" className="primary" disabled={busy} onClick={() => void withPasskey()}>{t("workspace.account.usePasskey")}</button>
+      {discoveredLinks.length > 0 && <>
+        {discoveredLinks}
+        <p className="sign-in-or">{t("workspace.account.or")}</p>
+      </>}
+      <button type="button" className={discoveredLinks.length ? undefined : "primary"} disabled={busy} onClick={() => void withPasskey()}>{t("workspace.account.usePasskey")}</button>
       <button type="button" disabled={busy} onClick={() => go("password")}>{t("workspace.account.usePassword")}</button>
       <div className="sign-in-actions">{back}</div>
     </SignInCard>;
@@ -91,6 +150,10 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   if (step === "password") {
     const submit = () => attempt(async () => finished(await accountStep<AccountStep>(accountRoutes.password, { email: email.trim(), password })));
     return <SignInCard className="own" title={t("workspace.account.welcome")} person={email.trim()} error={error} onSubmit={() => void submit()}>
+      {discoveredLinks.length > 0 && <>
+        {discoveredLinks}
+        <p className="sign-in-or">{t("workspace.account.or")}</p>
+      </>}
       <SignInField label={t("workspace.account.enterPassword")} type={shown ? "text" : "password"} autoComplete="current-password" autoFocus value={password} onChange={setPassword}/>
       <label className="sign-in-check"><Checkbox checked={shown} onChange={(event) => setShown(event.target.checked)}/>{t("workspace.account.showPassword")}</label>
       <div className="sign-in-actions">

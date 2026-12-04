@@ -22,7 +22,8 @@
     "./own-accounts": "./own-accounts.ts",
     "./authenticator": "./authenticator.ts",
     "./totp": "./totp.ts",
-    "./browsers-repository": "./browsers-repository.ts"
+    "./browsers-repository": "./browsers-repository.ts",
+    "./sso-repository": "./sso-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

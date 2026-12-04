@@ -329,6 +329,61 @@ const passwordPolicy = (big: string) => `
 `;
 accountsMigrations.push({ id: 344, name: "a password's length and the passwords used before", sqlite: passwordPolicy("INTEGER"), postgres: passwordPolicy("BIGINT") });
 
+/*
+ * Organization-managed external single sign-on providers (BP18, ADP-060): OpenID Connect and SAML 2.0 Service
+ * Provider configurations per organization, plus durable single-use SAML assertion replay protection. OIDC client
+ * secrets live only as references into the sealed `secrets` table (`client_secret_ref`).
+ */
+const ssoProviders = (big: string) => `
+  CREATE TABLE sso_providers (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    protocol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    domains TEXT NOT NULL DEFAULT '[]',
+    issuer TEXT,
+    client_id TEXT,
+    client_secret_ref TEXT,
+    scopes TEXT,
+    idp_entity_id TEXT,
+    sso_url TEXT,
+    certificate_pem TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL
+  );
+  CREATE INDEX sso_providers_workspace ON sso_providers (workspace_id);
+  CREATE TABLE saml_assertions (
+    provider_id TEXT NOT NULL REFERENCES sso_providers (id) ON DELETE CASCADE,
+    assertion_id TEXT NOT NULL,
+    expires_at ${big} NOT NULL,
+    PRIMARY KEY (provider_id, assertion_id)
+  );
+  CREATE INDEX saml_assertions_expiry ON saml_assertions (expires_at);
+`;
+accountsMigrations.push({ id: 348, name: "organization SSO identity providers and SAML assertion replay cache", sqlite: ssoProviders("INTEGER"), postgres: ssoProviders("BIGINT") });
+
+export interface SsoProviderDbRow {
+  id: string; workspace_id: string; protocol: string; name: string; enabled: number | boolean; domains: string;
+  issuer: string | null; client_id: string | null; client_secret_ref: string | null; scopes: string | null;
+  idp_entity_id: string | null; sso_url: string | null; certificate_pem: string | null;
+  version: number; created_by: string; created_at: number | string; updated_at: number | string;
+}
+export const ssoProviderRow = (row: SsoProviderDbRow) => ({
+  id: row.id, workspace: row.workspace_id, protocol: row.protocol as "oidc" | "saml", name: row.name,
+  enabled: Boolean(Number(row.enabled)), domains: JSON.parse(row.domains) as string[],
+  ...(row.issuer !== null ? { issuer: row.issuer } : {}),
+  ...(row.client_id !== null ? { clientId: row.client_id } : {}),
+  ...(row.client_secret_ref !== null ? { clientSecretRef: row.client_secret_ref } : {}),
+  ...(row.scopes !== null ? { scopes: JSON.parse(row.scopes) as string[] } : {}),
+  ...(row.idp_entity_id !== null ? { idpEntityId: row.idp_entity_id } : {}),
+  ...(row.sso_url !== null ? { ssoUrl: row.sso_url } : {}),
+  ...(row.certificate_pem !== null ? { certificatePem: row.certificate_pem } : {}),
+  version: Number(row.version), createdBy: row.created_by, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
 /** How many passwords used before a new one is compared with: Windows Server's "Enforce password history" default. */
 export const PASSWORD_HISTORY = 24;
 

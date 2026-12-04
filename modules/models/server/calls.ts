@@ -7,13 +7,14 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  AgentMeter, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
-  TranscriptStream,
+  AgentMeter, DrawInput, DrawnImage, ImageShape, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio,
+  TranscribeInput, TranscriptResult, TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { budgetRefused, createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
 import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
+import { drawingEngineFor as sdkDrawing, type DrawingEngine } from "./engines/draw.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
 import { MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
@@ -46,7 +47,16 @@ import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelR
  * Reading aloud (V5; section 7 there) is a call like the others, through a use of the kind `speech`: the text an
  * organization lets a voice read at once goes to the model, the audio comes back in memory, and the attempt is
  * recorded as usage with its outcome. Neither the text nor the audio is kept.
+ *
+ * A picture (BP19; GEN-010) is a call like the others, through a use of the kind `image`: the description goes to
+ * the model, one picture comes back in memory, and the attempt is recorded as usage. Neither is kept here.
  */
+
+/**
+ * The longest description of a picture, in characters: what OpenAI's DALL·E 3 takes
+ * (platform.openai.com/docs/api-reference/images/create), the shortest limit among its current image models.
+ */
+export const MAX_IMAGE_PROMPT = 4000;
 
 /** A use as a module declared it, with the module. */
 /** A use a loaded module declares, with the inside agent's line its feature is metered in, where it names one. */
@@ -83,6 +93,7 @@ export interface CallsOptions {
   providerFor?(endpoint: Endpoint): Provider;
   speechFor?(endpoint: Endpoint): SpeechEngine;
   synthesisFor?(endpoint: Endpoint): SynthesisEngine;
+  drawingFor?(endpoint: Endpoint): DrawingEngine;
   /** What an organization set for reading aloud: the voice, and the most characters read at once. */
   reading?(context: ExecutionContext): Promise<{ voice?: string; maxCharacters: number }>;
   /** What the organization allows of a call; without it, everything its uses name. */
@@ -110,12 +121,12 @@ export const queueOf = (connection: string) => `models.${connection}`;
 export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
-type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | string[];
+type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | DrawnImage | string[];
 type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
-  operation: "generate" | "embed" | "transcribe" | "translate" | "speak";
+  operation: "generate" | "embed" | "transcribe" | "translate" | "speak" | "draw";
   use: DeclaredUse;
   context: ExecutionContext;
   priority: "interactive" | "batch";
@@ -125,6 +136,8 @@ interface Call {
   translate?: TranslateInput;
   /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
   speak?: { text: string; voice?: string; complete: boolean; authorize?: SpeakInput["authorize"] };
+  /** What an image model draws: the description and the shape asked for. */
+  draw?: { prompt: string; shape: ImageShape; authorize?: DrawInput["authorize"] };
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -203,6 +216,7 @@ export function createCalls(options: CallsOptions): Calls {
   const providerFor = options.providerFor ?? sdkProvider;
   const speechFor = options.speechFor ?? sdkSpeech;
   const synthesisFor = options.synthesisFor ?? sdkSynthesis;
+  const drawingFor = options.drawingFor ?? sdkDrawing;
   const streamWaitMs = options.streamWaitMs ?? 3_000;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
   const queues = new Map<string, QueueDefinition>();
@@ -418,7 +432,7 @@ export function createCalls(options: CallsOptions): Calls {
     const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
     const base = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
-    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize ?? call.speak?.authorize;
+    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize ?? call.speak?.authorize ?? call.draw?.authorize;
     if (authorizeSource) {
       try { await authorizeSource(); }
       catch (error) {
@@ -432,7 +446,7 @@ export function createCalls(options: CallsOptions): Calls {
       record(call, candidate, attempt, started, outcome, detail, tokens, budget, unbilled);
     try {
       if (!budget) call.dispatched = true;
-      else if (call.operation === "transcribe" || call.operation === "speak" || (call.operation === "translate" && endpoint.family === "deepl")) await budget.reserveUnmetered();
+      else if (call.operation === "transcribe" || call.operation === "speak" || call.operation === "draw" || (call.operation === "translate" && endpoint.family === "deepl")) await budget.reserveUnmetered();
       if (call.operation === "translate") {
         const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);
         await finish("done", undefined, answer.usage);
@@ -455,6 +469,13 @@ export function createCalls(options: CallsOptions): Calls {
         if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without audio.");
         await finish("done");
         return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType, characters: text.length, complete } };
+      }
+      if (call.operation === "draw") {
+        const { prompt, shape } = call.draw!;
+        const answer = await drawingFor(endpoint).draw({ model: model.model, prompt, shape, signal });
+        if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without a picture.");
+        await finish("done");
+        return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType } };
       }
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
@@ -526,7 +547,8 @@ export function createCalls(options: CallsOptions): Calls {
       const outcome = await making;
       // What the task keeps of the call is a count, never the answer: not the text, and not the audio.
       if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
-        : "bytes" in outcome.result ? { characters: outcome.result.characters }
+        : "characters" in outcome.result ? { characters: outcome.result.characters }
+        : "bytes" in outcome.result ? { images: 1 }
         : "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
       if (outcome.denied) return { sent: false };
       // The task fails as the call did, so the queue counts a service out of reach, and the person's task says why.
@@ -577,13 +599,14 @@ export function createCalls(options: CallsOptions): Calls {
 
   /** Tries the use's models in order until one answers. */
   async function call(operation: Call["operation"], useId: string, context: ExecutionContext,
-    input: GenerateInput | EmbedInput | TranslateInput | ((Recording | NonNullable<Call["speak"]>) & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
+    input: GenerateInput | EmbedInput | TranslateInput | ((Recording | NonNullable<Call["speak"]> | NonNullable<Call["draw"]>) & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
     selected?: (candidate: Candidate) => void): Promise<Answered> {
     const generate = operation === "generate" ? input as GenerateInput : undefined;
     const declared = uses.get(useId);
     const priority = input.priority ?? declared?.declaration.priority ?? (context.taskId ? "batch" : "interactive");
     const { use, list, notices, kept } = await admitted(useId, context, needsOf(generate), { priority, check: true });
     if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
+    if (operation !== "draw" && use.declaration.kind === "image") throw new WorkspaceError("invalid_input", "An image use must be called through draw.");
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
@@ -591,7 +614,7 @@ export function createCalls(options: CallsOptions): Calls {
       operation, use, context, selected, priority,
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
       ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput }
-        : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : { transcribe: input as Recording }),
+        : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : operation === "draw" ? { draw: input as NonNullable<Call["draw"]> } : { transcribe: input as Recording }),
     };
     let last = "";
     let retryAt: number | undefined;
@@ -605,7 +628,7 @@ export function createCalls(options: CallsOptions): Calls {
         const outcome = await attempt(current, candidate, index);
         if (outcome.ok) {
           const { result } = outcome;
-          return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
+          return notices.length && !Array.isArray(result) && ("usage" in result || operation === "draw") ? { ...result, notices } : result;
         }
         if (budgetDenied(outcome.denied)) {
           budgetRefusal = outcome.denied;
@@ -686,6 +709,18 @@ export function createCalls(options: CallsOptions): Calls {
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
     return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize }) as SpokenAudio;
+  }
+
+  /** Draws one picture through a use of the kind `image`: the description to the model, the file back in memory. */
+  async function draw(input: DrawInput, context: ExecutionContext): Promise<DrawnImage> {
+    const use = uses.get(input.use);
+    if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+    if (use.declaration.kind !== "image") throw new WorkspaceError("invalid_input", `${input.use} is not a use that draws pictures.`);
+    const prompt = input.prompt.trim();
+    if (!prompt) throw new WorkspaceError("invalid_input", "There is nothing to draw: describe the picture.");
+    // Cutting a description would draw something else than was asked for, so a long one is refused.
+    if (prompt.length > MAX_IMAGE_PROMPT) throw new WorkspaceError("invalid_input", `A picture's description is at most ${MAX_IMAGE_PROMPT} characters long.`);
+    return await call("draw", input.use, context, { prompt, shape: input.shape ?? "square", priority: input.priority, signal: input.signal, authorize: input.authorize }) as DrawnImage;
   }
 
   async function engineOf(candidate: Candidate) {
@@ -875,6 +910,7 @@ export function createCalls(options: CallsOptions): Calls {
       return { text: text(), done, partials: session.partials };
     },
     speak,
+    draw,
     async translate(input, context) {
       const use = uses.get(input.use);
       if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);

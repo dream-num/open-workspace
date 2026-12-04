@@ -511,3 +511,4 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-agent-faq li { display: flex; align-items: flex-start; gap: 8px; padding-block: 6px; }
 .ch-agent-faq li > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ch-agent-faq small { color: var(--ow-color-on-surface-variant); }
+.ch-agent-faq li.ch-agent-faq-edit { flex-direction: column; align-items: stretch; }

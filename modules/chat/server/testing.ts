@@ -82,6 +82,15 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.feedback("default", ["m1", "m2"])).map((entry) => [entry.message, entry.user, entry.verdict]), [["m1", "mei", "wrong"], ["m1", "bob", "wrong"], ["m2", "ada", "corrected"]]);
     assert.deepEqual(await store.feedback("default", []), []);
     assert.deepEqual(await store.feedback("other", ["m1"]), []);
+    // What was kept of a removed message goes with it; of a removed conversation, all of it.
+    await store.putResolution({ workspace: "default", conversation: "c2", thread: "t9", by: "ada", at: 8 });
+    await store.putFeedback({ workspace: "default", conversation: "c2", message: "m9", user: "bob", verdict: "helpful", at: 9 });
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c1", ["t1", "m1"]), ["q2"]);
+    assert.deepEqual([await store.resolution("default", "t1"), await store.faqs("default", "c1"), (await store.feedback("default", ["m1", "m2"])).map((entry) => entry.message)], [undefined, [], ["m2"]]);
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c1", []), []);
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c2"), ["q3"]);
+    assert.deepEqual([await store.resolution("default", "t9"), await store.feedback("default", ["m9"]), await store.faqs("default", "c2")], [undefined, [], []]);
+    assert.equal((await store.feedback("default", ["m2"])).length, 1);
   });
 
   test(`${name}: who asks for a space's digest is kept once each, and a digest once per reader and period, newest first`, async () => {
@@ -119,6 +128,20 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.unprompted("default", "c1", 0)).map((entry) => entry.message), ["m3"]);
     assert.deepEqual(await store.unprompted("default", "c2", 0), []);
     assert.equal((await store.unprompted("other", "c1", 0)).length, 1);
+    await store.releaseUnprompted("default", "m3");
+    assert.deepEqual(await store.unprompted("default", "c1", 0), []);
+  });
+
+  test(`${name}: places for unprompted messages counted and reserved in one transaction are never given past the limit`, async () => {
+    const store = await make();
+    // Twenty wakes at once for a limit of six, as managed mode reserves before it wakes the agent (AGH-032).
+    const reserved = await Promise.all(Array.from({ length: 20 }, (_, index) => store.atomically("default", async (inside) => {
+      if ((await inside.unprompted("default", "c9", 0)).length >= 6) return false;
+      await inside.putUnprompted({ workspace: "default", conversation: "c9", message: `q${index}`, thread: "", at: 500 + index });
+      return true;
+    })));
+    assert.equal(reserved.filter(Boolean).length, 6);
+    assert.equal((await store.unprompted("default", "c9", 0)).length, 6);
   });
 
   test(`${name}: conversations are kept, a direct message is found by its people, and only discoverable spaces are offered`, async () => {
@@ -207,6 +230,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.hasMessage("default", "new-id", "$new-event"), false);
     assert.equal(await store.hasMessage("other", "m3", "$m3"), false);
     assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id), ["m1", "m4"]);
+    assert.deepEqual((await store.messagesById("default", ["m4", "m1", "nothing"])).map((entry) => entry.id), ["m1", "m4"]);
+    assert.deepEqual(await store.messagesById("other", ["m1"]), []);
+    assert.deepEqual(await store.messagesById("default", []), []);
     await store.putMessage(message("m3", 3, { editedAt: 31, editEvent: "$m3-edit" }));
     assert.deepEqual((await store.messagesByEvents("default", ["$m3-edit"])).map((entry) => entry.id), ["m3"]);
     await assert.rejects(store.putMessage(message("x", 9, { eventId: "$m1" })));

@@ -7,6 +7,9 @@
 //   POST /v1/audio/speech        OpenAI's speech API, for reading aloud (V5): a WAV file of silence, one second long
 //                                unless a script's `seconds` says otherwise. Nothing is spoken; the request is kept
 //                                with its `input` and `voice`, so a test sees exactly which text was sent to be read
+//   POST /v1/images/generations  OpenAI's images API, for pictures (BP19): one PNG of a single colour as `b64_json`,
+//                                a 64th of the `size` asked for in each direction, so a test sees the shape without
+//                                a large file. Nothing is drawn; the request is kept with its `prompt` and `size`
 //   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { text } | { toolCalls }] }:
 //                                what the next calls of a model answer instead, in order. `text` is the answer to give,
 //                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
@@ -20,12 +23,13 @@
 // `node tests/support/model-stub.mjs` starts one on a free port and prints {"port":…} on its first line; the end-to-end
 // tests import `startModelStub`.
 import { createHash } from "node:crypto";
+import { crc32, deflateSync } from "node:zlib";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 
 export const STUB_KEY = "stub-key-for-tests";
 /** Named like real models, so that the module's catalog knows what each can do. */
-export const STUB_MODELS = ["gpt-4.1", "gpt-4.1-mini", "text-embedding-3-small", "whisper-1", "tts-1"];
+export const STUB_MODELS = ["gpt-4.1", "gpt-4.1-mini", "text-embedding-3-small", "whisper-1", "tts-1", "gpt-image-1"];
 
 const json = (response, status, body, headers = {}) => {
   response.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -47,6 +51,21 @@ function silence(seconds) {
   file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(8000, 24); file.writeUInt32LE(16000, 28);
   file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34); file.write("data", 36, "latin1"); file.writeUInt32LE(bytes, 40);
   return file;
+}
+/** A PNG file of one colour: 8-bit RGB, with the width and height given. */
+function picture(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const framed = Buffer.alloc(body.length + 8);
+    framed.writeUInt32BE(data.length, 0); body.copy(framed, 4); framed.writeUInt32BE(crc32(body), body.length + 4);
+    return framed;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  // Each row: the filter byte 0, then its pixels in the workspace's blue.
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from([11, 87, 208]))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 /** A value of a JSON Schema, as small as it can be. */
 function sample(schema) {
@@ -114,13 +133,14 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         return json(response, 200, scripted?.transcript ?? { task: "transcribe", text: "A short meeting.", language: "en", duration: 0.12,
           segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] });
       }
-      if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
+      if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech", "/v1/images/generations"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);
       requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
         tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [],
         ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}),
         ...(body.response_format?.type === "json_schema" ? { responseFormat: body.response_format.json_schema } : {}),
-        ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
+        ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}),
+        ...(url.pathname === "/v1/images/generations" ? { prompt: body.prompt, size: body.size, n: body.n } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);
       const index = queue?.findIndex(item =>
@@ -140,6 +160,13 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         const file = silence(scripted?.seconds ?? 1);
         response.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": file.length });
         return response.end(file);
+      }
+
+      if (url.pathname === "/v1/images/generations") {
+        if (body.model !== "gpt-image-1") return json(response, 400, { error: { message: `The model ${body.model} draws no images.`, type: "invalid_request_error" } });
+        const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
+        if (scripted?.delayMs) await new Promise((resolve) => setTimeout(resolve, scripted.delayMs));
+        return json(response, 200, { created: 0, data: [{ b64_json: picture(Math.round(width / 64), Math.round(height / 64)).toString("base64") }] });
       }
 
       if (url.pathname === "/v1/embeddings") {

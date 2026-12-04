@@ -58,3 +58,28 @@ test("the installed pack arranges a place, and what it names that is not offered
     console.warn = warn;
   }
 });
+
+test("file manager views, actions, kinds and grouped links are arranged the same way", () => {
+  const fileViews: NavigationEntry[] = [
+    { id: "view:home", type: "view" },
+    { id: "view:files", type: "view" },
+    { id: "link:ext-a:0", type: "link", group: "ext-a" },
+  ];
+  const createEntries: NavigationEntry[] = [
+    { id: "action:folder", type: "action" },
+    { id: "kind:doc", type: "kind" },
+  ];
+  const pack: InterfacePack = {
+    id: "custom", name: "Custom", version: "1.0.0", contract: INTERFACE_CONTRACT, reference: "docs/ui/",
+    tokens: { stylesheet: "tokens.css", contexts: { theme: ["light"] } },
+    arrange: {
+      navigation(place, offered) {
+        if (place === "files") return ["view:files", "view:home", NAVIGATION_SEPARATOR, ...offered.filter((entry) => entry.type === "link").map((entry) => entry.id)];
+        if (place === "create") return ["kind:doc", NAVIGATION_SEPARATOR, "action:folder"];
+      },
+    },
+  };
+  assert.equal(installPack(pack), true);
+  assert.deepEqual(ids(arrangeNavigation("files", fileViews)), ["view:files", "view:home", "separator", "link:ext-a:0"]);
+  assert.deepEqual(ids(arrangeNavigation("create", createEntries)), ["kind:doc", "separator", "action:folder"]);
+});

@@ -15,10 +15,11 @@ import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE, GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { listFiles, subscribe } from "./storage";
+import { loadSkinPart } from "./interface";
 import { catalogPublished } from "@open-workspace/core/language-packs";
 
-// The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
-const EditorShell = lazy(() => import("./editor/Editor"));
+// The editor shell loads with the first file that needs it (with the pack's editor skin), and the sign-in page only where people sign in.
+const EditorShell = lazy(() => Promise.all([import("./editor/Editor"), loadSkinPart("editor")]).then(([module]) => module));
 const SignIn = lazy(() => import("./SignIn"));
 const SignInOwed = lazy(() => import("./SignInOwed"));
 const NoOrganization = lazy(() => import("./NoOrganization"));

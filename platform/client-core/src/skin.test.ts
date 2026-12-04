@@ -42,7 +42,7 @@ test("the list holds each name once, in order", () => {
 });
 
 test("every skin styles only what the components list", () => {
-  assert.ok(own.length >= 5, "the client core's stylesheets are found");
+  assert.ok(own.length >= 1 && skins.length >= 5, "the client core's base stylesheets and the packs' skins are found");
   const off = [...own, ...skins].flatMap((path) => offContract(readFileSync(path, "utf8")).map((name) => `${relative(root, path)}: ${name}`));
   assert.deepEqual(off, [], "add a component's new class name or data attribute to skin.ts");
 });

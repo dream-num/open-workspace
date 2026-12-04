@@ -4,7 +4,7 @@ import "@fontsource-variable/google-sans";
 import "@fontsource-variable/roboto";
 import "@open-workspace/interface-google/tokens.css";
 import { google } from "@open-workspace/interface-google";
-import { installPack } from "@open-workspace/client-core/interface";
+import { installPack, loadSkinPart } from "@open-workspace/client-core/interface";
 // What every pack needs, then the pack's skin: its shared rules, and the products' bar and home pages after them so
 // that they win over those of equal weight.
 import "@open-workspace/client-core/base.css";
@@ -24,7 +24,7 @@ installPack(google);
 // language. If they cannot be fetched the app still starts, and shows what it has.
 const guestAddress = () => Boolean(publicPageFor(location.hash.slice(1)));
 const publicOnEntry = guestAddress();
-void Promise.allSettled([loadLocale(), ...(publicOnEntry ? [] : [loadWorkspaceLocalization()])]).then(() => {
+void Promise.allSettled([loadLocale(), loadSkinPart("panels"), ...(publicOnEntry ? [] : [loadWorkspaceLocalization()])]).then(() => {
   // Back or Forward may have crossed the workspace boundary while localization was in flight.
   if (guestAddress() !== publicOnEntry) { location.reload(); return; }
   ReactDOM.createRoot(document.getElementById("root")!).render(<Workspace/>);

@@ -43,7 +43,7 @@ test("migrated styles must use known tokens", () => {
 });
 
 test("the editor shell reads known interface tokens directly", () => {
-  const path = new URL("../platform/client-core/src/ui/ui.css", import.meta.url);
+  const path = new URL("../interfaces/google/skin/editor.css", import.meta.url);
   const css = readFileSync(path, "utf8");
   assert.doesNotMatch(css, /var\(\s*--g-/);
   assert.deepEqual(styleProblems(css), []);

@@ -28,11 +28,13 @@ import { arrangeEditor } from "./arrangement";
 import { editorFrame } from "../frames/own";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
-import "../ui/ui.css";
+import { loadSkinPart } from "../interface";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
 import { DraftDialog, type DraftPlace } from "./DraftDialog";
+
+void loadSkinPart("editor");
 
 type Control = () => unknown;
 /** `connecting`: a collaborated document waits for its connection to the server, as after a reload. */

@@ -14,6 +14,13 @@ import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./
 /** The version of this contract. A pack names the one it was built for and is refused at start if it differs. */
 export const INTERFACE_CONTRACT = 1;
 
+/**
+ * The parts of a skin that load on demand with the component that uses them rather than with the first page:
+ * the editor shell, the Share dialog, the people and recipient pickers and cards, the side panels, the embedded
+ * pages, voice input, and knowledge search.
+ */
+export type SkinPart = "editor" | "sharing" | "people" | "panels" | "embed" | "voice" | "knowledge";
+
 export interface InterfacePack {
   /** A short name, such as "google". */
   id: string;
@@ -31,12 +38,14 @@ export interface InterfacePack {
    */
   tokens: { stylesheet: string; contexts: Record<string, readonly string[]> };
   /**
-   * The stylesheets over the components' class names (`skinClasses` in skin.ts), which the application loads, in this
-   * order, after the client core's base.css. The stylesheets that load with a component's own chunk (the editor
-   * shell's ui/ui.css, the Share dialog's, the people picker's, voice input's, the side panels' and the embedded
-   * pages') stay beside their components.
+   * The stylesheets over the components' class names (`skinClasses` in skin.ts). `stylesheets` are loaded by the
+   * application, in order, after the client core's `base.css`. `parts` load lazily alongside the chunk of the
+   * component that uses them, so the first page carries only what it needs.
    */
-  skin?: { stylesheets: readonly string[] };
+  skin?: {
+    stylesheets: readonly string[];
+    parts?: Partial<Record<SkinPart, () => Promise<unknown>>>;
+  };
   /**
    * The frames, each given the places of frames/places.ts. Absent: the platform's own (frames/own.tsx), which draw the
    * places in order and lay out nothing. A frame keeps the class names and attributes the platform's own put on the
@@ -64,6 +73,8 @@ export interface InterfacePack {
 }
 
 let installed: InterfacePack | undefined;
+const requestedParts = new Set<SkinPart>();
+const loadedParts = new WeakMap<InterfacePack, Map<SkinPart, Promise<void>>>();
 
 /** Why a pack cannot be installed, or `undefined` when it can. */
 export function refusal(pack: InterfacePack): string | undefined {
@@ -71,6 +82,33 @@ export function refusal(pack: InterfacePack): string | undefined {
   if (pack.contract !== INTERFACE_CONTRACT) {
     return `The interface pack "${pack.id}" was built for contract ${pack.contract}; this workspace offers contract ${INTERFACE_CONTRACT}.`;
   }
+}
+
+/**
+ * Loads one part of the installed pack's skin, at most once per pack. Called beside a lazy component's `import()`
+ * or when a component module evaluates; a part requested before `installPack` runs is loaded as soon as a pack is
+ * installed.
+ */
+export function loadSkinPart(part: SkinPart): Promise<void> {
+  requestedParts.add(part);
+  const pack = installed;
+  if (!pack) return Promise.resolve();
+  const loader = pack.skin?.parts?.[part];
+  if (!loader) return Promise.resolve();
+  let cache = loadedParts.get(pack);
+  if (!cache) {
+    cache = new Map();
+    loadedParts.set(pack, cache);
+  }
+  let pending = cache.get(part);
+  if (!pending) {
+    pending = Promise.resolve().then(loader).then(() => undefined, (error) => {
+      cache.delete(part);
+      console.error(`The interface pack "${pack.id}" could not load skin part "${part}".`, error);
+    });
+    cache.set(part, pending);
+  }
+  return pending;
 }
 
 /**
@@ -84,6 +122,7 @@ export function installPack(pack: InterfacePack): boolean {
     return false;
   }
   installed = pack;
+  for (const part of requestedParts) void loadSkinPart(part);
   return true;
 }
 

@@ -4,7 +4,9 @@ import { useT } from "../i18n";
 import { Users } from "../ui/icons";
 import { recentPeople, rememberPick, searchPeople } from "./directory";
 import { editDraft, insideMention, mentionQueryAt, pickMention, type MentionDraft } from "./mentions";
-import "./people.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("people");
 
 /*
  * One picker of people for every app (PEO-003; decision 0030): the @ menu of any text that takes mentions, and the

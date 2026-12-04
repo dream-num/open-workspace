@@ -6,6 +6,9 @@ import { useLocale, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { composing } from "./text";
 import { X } from "./ui/icons";
+import { loadSkinPart } from "./interface";
+
+void loadSkinPart("panels");
 
 /*
  * The side panels apps offer in every header (FLW-001): a button for each, beside the apps launcher, as Workspace
@@ -63,7 +66,6 @@ export function AppPanels({ current }: { current: string }) {
   </>;
 }
 
-import "./panels.css";
 /*
  * The side panels apps contribute (`AppManifest.sidePanel`): a button for each in the header of every app and editor,
  * beside the apps launcher as Google puts Gemini's, and the one that is open on the right of the page. The page

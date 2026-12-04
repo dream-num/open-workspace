@@ -3,7 +3,9 @@ import { EMBED_PROTOCOL, embedRoutes, type EmbedEntry, type EmbedSessionView } f
 import { useT } from "../i18n";
 import { listenForApp, listenForPortal, type EmbedConnection } from "./connection";
 import { Picker } from "./Picker";
-import "./embed.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("embed");
 
 const Editor = lazy(() => import("./Editor"));
 

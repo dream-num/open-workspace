@@ -8,7 +8,7 @@ import type { EditorFrameProps, HomeFrameProps, ShellBarFrameProps } from "./pla
  *
  * Each keeps the class names of its outermost element and the attributes the platform's rules read: the apps'
  * stylesheets find a page's bar and an editor by them, and the editor's print restriction (`data-print-restricted`,
- * ui/ui.css) holds with any frame.
+ * base.css) holds with any frame.
  */
 
 /** The bar across the top of an app's page, with its places in order. */

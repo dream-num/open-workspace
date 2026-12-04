@@ -10,9 +10,6 @@
 .editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .editor-shell :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .editor-shell:fullscreen { background: var(--ow-color-page); }
-@media print {
-  .editor-shell[data-print-restricted] { display: none; }
-}
 .editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: var(--ow-control-height-60); padding-inline-end: 12px; }
 .editor-home { display: inline-grid; place-items: center; flex: 0 0 48px; width: 48px; height: var(--ow-control-height-48); margin-block: 7px 4px; margin-inline: 8px 0; border-radius: var(--ow-radius-circle); }
 .editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }

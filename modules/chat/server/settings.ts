@@ -86,6 +86,14 @@ export const chatSettings: ConfigDefinition[] = [
     description: "The most messages a space's agent posts in one space in a day without being mentioned (AGH-032)." }),
   setting({ key: "chat.agents.perThread", type: "integer", default: 1, minimum: 0, narrows: true, label: "Unprompted replies of a space agent in a thread",
     description: "How many times a space's agent replies unprompted in one thread before a person writes there again (AGH-212)." }),
+  setting({ key: "chat.agents.digestTime", type: "string", default: "09:00", label: "When a space agent's digest is made",
+    description: "The local time, as HH:MM in the organization's time zone, at which a space's daily or weekly digest is made (AGH-241). Reasoned: Google publishes no figure." }),
+  setting({ key: "chat.agents.digestWeekday", type: "integer", default: 1, minimum: 1, maximum: 7, label: "The day of a space agent's weekly digest",
+    description: "The day of the week a weekly digest is made, 1 for Monday to 7 for Sunday: the first working day of the week by default (AGH-241)." }),
+  setting({ key: "chat.agents.quietDays", type: "integer", default: 3, minimum: 1, label: "Days before a quiet thread is taken as closed",
+    description: "How many days without a reply close a long thread, so that a space's agent in managed mode posts its conclusion (AGH-242). Reasoned: Google publishes no figure." }),
+  setting({ key: "chat.agents.quietReplies", type: "integer", default: 10, minimum: 1, label: "Replies before a quiet thread is taken as closed",
+    description: "How many replies a thread needs before going quiet closes it (AGH-242)." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -161,6 +169,8 @@ export function chatSettingsOf(reader: SettingsReader) {
         untilRevoked: await value<boolean>(workspace, "chat.agents.untilRevoked"),
         waitSeconds: await value<number>(workspace, "chat.agents.waitSeconds"), perHour: await value<number>(workspace, "chat.agents.perHour"),
         perDay: await value<number>(workspace, "chat.agents.perDay"), perThread: await value<number>(workspace, "chat.agents.perThread"),
+        digestTime: await value<string>(workspace, "chat.agents.digestTime"), digestWeekday: await value<number>(workspace, "chat.agents.digestWeekday"),
+        quietDays: await value<number>(workspace, "chat.agents.quietDays"), quietReplies: await value<number>(workspace, "chat.agents.quietReplies"),
       };
     },
     /**

@@ -124,7 +124,7 @@ test("GEN-AT-07: with a sample document the proposal keeps the sample's headings
         { kind: "paragraph", text: "Autumn storms may delay exterior painting." },
       ],
     };
-    await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ promptIncludes: "<sample_headings>", text: JSON.stringify(drafted) }] } });
+    await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ promptIncludes: "<sample-headings-", text: JSON.stringify(drafted) }] } });
 
     await form.getByRole("button", { name: "Create", exact: true }).click();
     const preview = form.getByRole("article", { name: "Preview of the document" });

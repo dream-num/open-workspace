@@ -212,6 +212,13 @@ export async function placeDocBlocks(api: FUniver, document: Document, blocks: r
     const scratch = `${document.getId()}-${randomUUID()}`;
     const built = documentFromBlocks(api, scratch, snapshot.title ?? "", isModern(snapshot), blocks);
     await replaceContent(api, document, built.save());
+    // replaceContent keeps the document's trailing paragraph mark, so apply the final block's style explicitly.
+    const last = blocks.at(-1);
+    if (last) {
+      document.getParagraphs().at(-1)?.setStyle({
+        namedStyleType: last.kind === "heading" ? headingStyle(last.level ?? 2) : NamedStyleType.NORMAL_TEXT,
+      });
+    }
   } else if (insertIndex !== undefined) {
     for (let i = 0; i < blocks.length; i++) {
       const block = blocks[i];

@@ -240,7 +240,7 @@ scenario("GEN-AT-07: with a sample document the proposal keeps the sample's head
   const drafted = await tool("office.doc.draft", { instructions: "Write the Q3 East Bridge brief.", sample: sampleId });
   assert.equal(drafted.refused, false, JSON.stringify(drafted.output));
   const [asking] = await asked();
-  assert.match(said(asking, "user"), /<sample_headings>\n# Quarterly Brief\n## Key Wins\n## Open Risks\n<\/sample_headings>/);
+  assert.match(said(asking, "user"), /<sample-headings-[0-9a-f]+>\n\["# Quarterly Brief","## Key Wins","## Open Risks"\]\n<\/sample-headings-[0-9a-f]+>/);
   assert.match(said(asking, "user"), /Executive summary in crisp prose\./);
   assert.deepEqual(
     drafted.output.draft.blocks.filter((b: { kind: string }) => b.kind === "heading"),
@@ -279,4 +279,64 @@ scenario("GEN-011 / AP5: in a document whose agent changes need review, an agent
   const worktrees = await ok("office.worktree.list", { id: docId }) as DocumentWorktree[];
   assert.equal(worktrees.length, 1);
   assert.match(await readDoc(docId, assistant.headers), /## Proposed Section\nDrafted by agent\./);
+});
+
+scenario("placeDocBlocks preserves trailing paragraph styles on replace/empty and honors explicit beforeParagraph on insert", async (context, variables) => {
+  const { server, ada, ok, readDoc, tool, revision, call } = await workspace(context, variables);
+
+  // (a) Replacing a heading-only doc with a draft ending in a normal paragraph must NOT inherit HEADING_1.
+  const headingDoc = (await ok("office.document.create", { kind: "doc", name: "Heading only", text: "# Old Heading Only" })).id as string;
+  assert.equal(await readDoc(headingDoc), "# Old Heading Only");
+  const headingRev = await revision(headingDoc);
+  const replacedNormal = await ok("office.doc.place", {
+    id: headingDoc,
+    blocks: [{ kind: "heading", level: 2, text: "New Section" }, { kind: "paragraph", text: "Plain trailing paragraph." }],
+    mode: "replace", expectedRevision: headingRev,
+  });
+  assert.equal(replacedNormal.text, "## New Section\nPlain trailing paragraph.");
+  assert.equal(await readDoc(headingDoc), "## New Section\nPlain trailing paragraph.");
+
+  // (b) Placing a draft ending in a heading into an empty doc and via replace preserves the trailing heading style.
+  const emptyDoc = (await ok("office.document.create", { kind: "doc", name: "Trailing heading" })).id as string;
+  const emptyRev = await revision(emptyDoc);
+  const trailingBlocks = [
+    { kind: "heading", level: 1, text: "Title" },
+    { kind: "paragraph", text: "Opening line." },
+    { kind: "heading", level: 2, text: "Trailing Heading" },
+  ];
+  const filled = await ok("office.doc.place", { id: emptyDoc, blocks: trailingBlocks, mode: "insert", expectedRevision: emptyRev });
+  assert.equal(filled.text, "# Title\nOpening line.\n## Trailing Heading");
+  assert.equal(await readDoc(emptyDoc), "# Title\nOpening line.\n## Trailing Heading");
+  const replacedHeading = await ok("office.doc.place", {
+    id: headingDoc, blocks: trailingBlocks, mode: "replace", expectedRevision: await revision(headingDoc),
+  });
+  assert.equal(replacedHeading.text, "# Title\nOpening line.\n## Trailing Heading");
+  assert.equal(await readDoc(headingDoc), "# Title\nOpening line.\n## Trailing Heading");
+
+  // (c) mode: "insert" with explicit beforeParagraph inserts before that paragraph, and an unknown paragraph returns precondition_failed.
+  const seeded = (await ok("office.document.create", { kind: "doc", name: "Anchor test", text: "# Intro\nFirst paragraph.\nSecond paragraph." })).id as string;
+  const seededRev = await revision(seeded);
+  const snapshot = (await call("GET", `/workspace-api/files/${seeded}/content`)).body as { body?: { paragraphs?: { paragraphId?: string; startIndex: number }[] } };
+  const paragraphs = [...(snapshot.body?.paragraphs ?? [])].sort((a, b) => a.startIndex - b.startIndex);
+  const secondId = paragraphs[2]?.paragraphId;
+  assert.ok(secondId, "second paragraph has a native paragraphId");
+
+  const badAnchor = await server.capability("office.doc.place", {
+    id: seeded,
+    blocks: [{ kind: "paragraph", text: "Should not insert." }],
+    mode: "insert", expectedRevision: seededRev, beforeParagraph: "no-such-paragraph",
+  }, ada);
+  assert.equal(badAnchor.status, 412, JSON.stringify(badAnchor.body));
+  assert.equal(await readDoc(seeded), "# Intro\nFirst paragraph.\nSecond paragraph.");
+
+  const insertedBefore = await tool("office.doc.place", {
+    id: seeded,
+    blocks: [{ kind: "heading", level: 2, text: "Middle Heading" }, { kind: "paragraph", text: "Inserted middle paragraph." }],
+    mode: "insert", expectedRevision: seededRev, beforeParagraph: secondId,
+  });
+  assert.equal(insertedBefore.refused, false, JSON.stringify(insertedBefore.output));
+  const expectedInserted = "# Intro\nFirst paragraph.\n## Middle Heading\nInserted middle paragraph.\nSecond paragraph.";
+  assert.equal(insertedBefore.output.text, expectedInserted);
+  assert.equal(await readDoc(seeded), expectedInserted);
+  assert.equal(await revision(seeded), seededRev + 1);
 });

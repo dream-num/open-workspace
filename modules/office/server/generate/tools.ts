@@ -262,7 +262,10 @@ export function generationTools(options: GenerationOptions): Capability[] {
 
   const docDraft = capability<{ instructions: string; id?: string; expectedRevision?: number; style?: string; sample?: string; sources?: string[] }>({
     ...query, id: "office.doc.draft", openWorld: true,
-    acts: [{ act: "read", resource: "drive.file" }],
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
     description: "Drafts a document of headings and paragraphs from instructions, with the model the organization chose. Name source documents to take facts from, optional style guidance, and an optional sample document whose heading structure and writing tone to follow; the sample is never modified. Each file is read as the caller, and any unreadable or protected file refuses the request before any model is called. It changes nothing: a person reviews the proposal, and office.doc.place inserts or replaces it at expectedRevision.",
     input: {
       type: "object", required: ["instructions"], additionalProperties: false,

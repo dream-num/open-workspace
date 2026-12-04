@@ -115,11 +115,9 @@ test("host runs a meeting by the agenda in Chrome on desktop (1440×900) and pho
     console.log("MA5_DESKTOP_MEASURE", JSON.stringify({ pill: desktopPillBox, panel: desktopPanelBox }));
     await info.attach("meet-agenda-desktop", { body: await page.screenshot(), contentType: "image/png" });
 
-    // Switch to phone width (390×844), rejoin/switch on MeetPhone, and verify clean layout with zero horizontal overflow.
+    // Switch to phone width (390×844); Meet adapts in place to .meet-phone without unmounting the call.
     await page.setViewportSize({ width: 390, height: 844 });
-    const joinBtn = page.getByRole("button", { name: /Join now|Switch here/i });
-    await joinBtn.waitFor({ state: "visible", timeout: 10_000 });
-    await joinBtn.click();
+    await expect(page.locator(".meet-phone")).toBeVisible({ timeout: 10_000 });
     await expect(pill).toBeVisible({ timeout: 15_000 });
     const phonePillBox = await pill.boundingBox();
     expect(phonePillBox).not.toBeNull();

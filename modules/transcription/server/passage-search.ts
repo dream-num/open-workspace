@@ -8,7 +8,7 @@ export async function matchingPassages(source: Transcript, input: TranscriptPass
   signal?.throwIfAborted();
   const question = searchQuery(input.query);
   if (question.empty) throw new WorkspaceError("invalid_input", "Enter words to find in this transcript.");
-  const order = sortContext({ workspace: source.recordingRef.workspace, transcript: source.id, revision: source.revision, query: question.text });
+  const order = sortContext({ workspace: source.recordingRef?.workspace ?? source.liveSource?.call ?? source.id, transcript: source.id, revision: source.revision, query: question.text });
   const place = input.cursor === undefined ? [0] : decodeCursor(order, input.cursor);
   const position = place[0];
   if (place.length !== 1 || typeof position !== "number" || !Number.isSafeInteger(position) || position < 0 || position > source.segments.length) {

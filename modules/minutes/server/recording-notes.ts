@@ -64,7 +64,7 @@ export function recordingNotes(registry: CapabilityRegistry, tasks: Tasks, event
       await organizer(context, input.meeting);
       const revision = typeof checkpoint === "number" ? checkpoint : undefined;
       const heard = await registry.execute("transcription.transcript.get", { transcript: input.transcript, revision }, context, signal) as Transcript;
-      if (heard.recordingRef.id !== input.recording || heard.state !== "ready") throw new WorkspaceError("precondition_failed", "The selected recording's transcript is unavailable.");
+      if (heard.recordingRef?.id !== input.recording || heard.state !== "ready") throw new WorkspaceError("precondition_failed", "The selected recording's transcript is unavailable.");
       // A retry after a correction must find the first draft, even if the worker died just after creating it.
       if (revision === undefined) await saveCheckpoint(heard.revision);
       const { summary: existing } = await registry.execute("minutes.summary.find", { transcript: heard.id, revision: heard.revision }, context, signal) as { summary?: string };

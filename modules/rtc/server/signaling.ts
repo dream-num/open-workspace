@@ -46,6 +46,8 @@ interface Session extends MediaSession {
   known: Set<string>;
   /** The revision of each agent's state this client was told, by its appointment: a newer one is told as a live message. */
   agents: Map<string, number>;
+  /** Serialized listening state last told to this client: a change is sent as a live message (AGH-111). */
+  listening: string;
 }
 interface Watch {
   workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
@@ -135,6 +137,11 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         live.push({ type: "agent.state", participant: agent.participant, state: agent.state, ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) });
       }
       for (const delegation of [...session.agents.keys()]) if (!state.agents.some((agent) => agent.delegation === delegation)) session.agents.delete(delegation);
+      const listeningKey = JSON.stringify(state.listening);
+      if (session.listening !== listeningKey) {
+        session.listening = listeningKey;
+        live.push({ type: "listening", listening: state.listening });
+      }
       if (live.length) session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: live } satisfies SignalingLive));
     }
   }
@@ -236,7 +243,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         const member = await permissions.check(context, message.callId, "call.join");
         const opened: MediaSession = { context, workspace: context.workspace, call: message.callId, endpoint: message.endpointId, participant: claims.participant, connectionEpoch: claims.connectionEpoch ?? 0 };
         const snapshot = await media.open(opened, member, resume === true);
-        session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)), agents: new Map() };
+        session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)), agents: new Map(), listening: JSON.stringify(snapshot.call.listening ?? []) };
         clearTimeout(unopened);
         if (websocket!.open) enter(session);
         else await options.dropped?.(session); // The transport closed while the grant and media snapshot were being checked.

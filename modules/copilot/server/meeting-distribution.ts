@@ -38,9 +38,17 @@ export function meetingDistribution(options: { work: Work; registry: CapabilityR
     const source = await readForConfirmation(registry, "minutes.summary.get", { summary: id }, context) as MeetingSummary;
     if (source.state !== "ready" || !source.you?.export) return;
     const transcript = await readForConfirmation(registry, "transcription.transcript.get", { transcript: source.transcriptRef.id, revision: source.sourceRevision }, context) as Transcript;
-    const recording = await readForConfirmation(registry, "recording.recording.get", { recording: transcript.recordingRef.id }, context) as RecordingView;
-    if (recording.origin.type !== "meet.meeting") return;
-    const attendance = await readForConfirmation(registry, "meet.attendance.get", { meeting: recording.origin.id, call: recording.callId }, context) as AttendanceReport;
+    let meetingId: string, callId: string;
+    if (transcript.recordingRef) {
+      const recording = await readForConfirmation(registry, "recording.recording.get", { recording: transcript.recordingRef.id }, context) as RecordingView;
+      if (recording.origin.type !== "meet.meeting") return;
+      meetingId = recording.origin.id;
+      callId = recording.callId;
+    } else if (transcript.liveSource?.origin.type === "meet.meeting") {
+      meetingId = transcript.liveSource.origin.id;
+      callId = transcript.liveSource.call;
+    } else return;
+    const attendance = await readForConfirmation(registry, "meet.attendance.get", { meeting: meetingId, call: callId }, context) as AttendanceReport;
     if (attendance.state !== "ready") return;
     const attendees = [...new Set(attendance.attendees.map(row => row.user))].filter(person => person !== context.actor.id).sort();
     const recipients = await employees(context.workspace, attendees);

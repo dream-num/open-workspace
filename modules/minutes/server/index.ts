@@ -83,7 +83,9 @@ export const minutes: ServerModule = {
         const checked = await service.get(context, summary);
         if (checked.state !== "ready" || checked.revision !== expectedRevision) throw new WorkspaceError("conflict", "Review the current minutes revision before sending.");
         const { transcript } = await reader.read(context, checked.transcriptRef.id, checked.sourceRevision);
-        const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);
+        const organizer = transcript.recordingRef
+          ? await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id)
+          : transcript.liveSource?.owner;
         if (organizer !== context.actor.id) throw new WorkspaceError("forbidden", "Only the current meeting organizer may distribute these highlights.");
         return deliver();
       });
@@ -117,7 +119,9 @@ export const minutes: ServerModule = {
       if (minutes.state !== "ready" || expectedRevision !== undefined && minutes.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before proposing tasks.");
       const { transcript } = await reader.read(context, minutes.transcriptRef.id);
       if (transcript.revision !== minutes.sourceRevision) throw new WorkspaceError("conflict", "Generate minutes from the latest transcript before proposing tasks.");
-      const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);
+      const organizer = transcript.recordingRef
+        ? await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id)
+        : transcript.liveSource?.owner;
       if (context.actor.kind !== "person" || organizer !== context.actor.id) throw new WorkspaceError("forbidden", "Only the organizer of this meeting can propose its actions to employees.");
       return actionProposals(minutes);
     }

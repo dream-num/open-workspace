@@ -2,7 +2,7 @@ import { currentRelays } from "./relay-settings.ts";
 import { randomUUID } from "node:crypto";
 import {
   CALL_DEFAULTS, actionOfSource, actionsOf, callAllows, callOver, kindOfSource,
-  type CallAction, type JoinAnswer, type MediaObjectBinding, type ProducerView, type TrackSource,
+  type CallAction, type JoinAnswer, type ListeningState, type MediaObjectBinding, type ProducerView, type TrackSource,
 } from "@open-workspace/core/call";
 import {
   CALL_CODECS, SIGNALING_ROUTE, supportedCodecs,
@@ -17,7 +17,7 @@ import type { CallMembership, RtcPermissions } from "@open-workspace/server-core
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { putTimedEndpoint } from "./attendance.ts";
-import { callView } from "./call-service.ts";
+import { callView, listeningViews } from "./call-service.ts";
 import { MediaServiceError, mediaServiceClient, type MediaServiceClient } from "./media-client.ts";
 import type { EndpointRecord, MediaObjectRecord, RoomBindingRecord, RtcRepository } from "./repository.ts";
 import { iceServersFor } from "./turn.ts";
@@ -76,6 +76,8 @@ export interface MediaSession {
 export interface CallMediaState {
   /** The agents in the call now, each with what its tile shows and the revision of that (AGH-101). */
   agents: { delegation: string; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock; revision: number }[];
+  /** The agents hearing the room now, sent as a live message whenever it changes (AGH-111). */
+  listening: ListeningState[];
   over: boolean;
   /** The epoch the call's media is at, and whether its room is placed there: a session negotiates once it is. */
   ready: boolean;
@@ -542,8 +544,9 @@ export function createCallMedia({ repository, configuration, permissions, events
       };
       const may = (action: CallAction) => !action.startsWith("media.publish") ||
         (endpoint.mode === "publish" && !participant.stopped[action === "media.publishAudio" ? "audio" : action === "media.publishVideo" ? "video" : "screen"]);
+      const listening = await listeningViews(store, session.workspace, session.call);
       return {
-        call: callView(call), you: { participant: session.participant, endpoint: session.endpoint, role: member.role, actions: actionsOf(member.role, call.policy).filter(may) },
+        call: callView(call, listening), you: { participant: session.participant, endpoint: session.endpoint, role: member.role, actions: actionsOf(member.role, call.policy).filter(may) },
         producers: objects.filter((object) => object.kind === "producer").map(producerView), own,
         mediaEpoch: call.mediaEpoch, mediaVersion: binding.version, routerRtpCapabilities: binding.capabilities ?? {},
         codecs: { audio: [...CALL_CODECS.audio], video: [...CALL_CODECS.video] },
@@ -691,11 +694,12 @@ export function createCallMedia({ repository, configuration, permissions, events
       }
       const call = await repository.call(context.workspace, answer.call.id);
       if (!call) return answer;
+      const listening = await listeningViews(repository, call.workspace, call.id);
       try {
         const grant = await permissions.issue(context, call.id, answer.endpoint);
-        return { ...answer, call: callView(call), grant, signaling: SIGNALING_ROUTE, iceServers: await iceServers(answer.endpoint), media: { state: "ready" } };
+        return { ...answer, call: callView(call, listening), grant, signaling: SIGNALING_ROUTE, iceServers: await iceServers(answer.endpoint), media: { state: "ready" } };
       } catch (error) {
-        if (isWorkspaceError(error) && error.code === "not_configured") return { ...answer, call: callView(call), media: { state: "not_configured", reason: error.message } };
+        if (isWorkspaceError(error) && error.code === "not_configured") return { ...answer, call: callView(call, listening), media: { state: "not_configured", reason: error.message } };
         throw error;
       }
     },
@@ -716,7 +720,8 @@ export function createCallMedia({ repository, configuration, permissions, events
         const agents = (await store.callAgents(workspace, callId)).filter((agent) => agent.leftAt === undefined).map((agent) => ({
           delegation: agent.delegation, participant: agent.participant, state: agent.held && agent.state !== "blocked" ? "held" as const : agent.state, revision: agent.revision,
           ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) }));
-        return { agents, over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
+        const listening = call && !callOver(call.state) ? await listeningViews(store, workspace, callId) : [];
+        return { agents, listening, over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
       });
     },
     changesAfter: (workspace: string, call: string, oldest: number, state: CallMediaState) =>

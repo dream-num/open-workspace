@@ -28,7 +28,7 @@ export function MinutesSource({ summary, item, revision, evidence }: { summary: 
   if (!notes.result || !source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
   const point = notes.result.structuredResult[item];
   const segment = evidence === undefined ? undefined : point?.evidence[evidence]?.segmentId;
-  if (!point || (evidence !== undefined && !segment) || (revision !== undefined && notes.result.revision !== revision)) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
+  if (!point || (evidence !== undefined && !segment) || (revision !== undefined && notes.result.revision !== revision) || !source.result.recordingRef) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.minutes.title") }}
     back={point.todo ? `#/calendar/tasks/item/${encodeURIComponent(point.todo)}` : point.kind === "action" ? "#/calendar/tasks" : "#/meet"}
     target={{ transcript: source.result, summary, item, revision, segment }}/>;
@@ -40,7 +40,7 @@ export function TranscriptSource({ transcript, segment, revision }: { transcript
   if (source.problem) return <p role="alert">{t("meet.transcript.citationUnavailable")}</p>;
   if (!source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
   const passage = source.result.segments.find(item => item.segmentId === segment);
-  if (!passage || source.result.revision !== revision || source.result.state !== "ready") return <p role="alert">{t("meet.transcript.citationUnavailable")}</p>;
+  if (!passage || source.result.revision !== revision || source.result.state !== "ready" || !source.result.recordingRef) return <p role="alert">{t("meet.transcript.citationUnavailable")}</p>;
   return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.transcript.title") }} back="#/meet" target={{ passage }}/>;
 }
 

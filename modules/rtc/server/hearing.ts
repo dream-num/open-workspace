@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { callOver } from "@open-workspace/core/call";
-import type { Caption } from "@open-workspace/core/call-agent";
+import { callOver, type ListeningState } from "@open-workspace/core/call";
+import type { Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { CallVoiceNode, VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -9,7 +9,7 @@ import { exitAddressAllowed, loopbackAddress, type MediaSrtpParameters } from "@
 import type { CallExits, CallTrack } from "@open-workspace/server-core/call-exits";
 import type { CallHearing, CallHearingSession, Heard } from "@open-workspace/server-core/call-agents";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
-import { callView } from "./call-service.ts";
+import { callView, listeningViews } from "./call-service.ts";
 import { CallVoiceError, callVoiceClient, type CallVoiceClient } from "./call-voice-client.ts";
 import type { Captions } from "./captions.ts";
 import type { RtcRepository } from "./repository.ts";
@@ -53,6 +53,12 @@ export interface HearingOptions {
   mediaConfigured?(): Promise<boolean>;
   /** Told when a call's media may have changed, so that a track is followed at once. */
   onChange(listener: (workspace: string, call: string) => void): () => void;
+  /** Tells signaling sessions of a call to read its latest state immediately. */
+  poke?(workspace: string, call: string): void;
+  /** Asks for the call's voice session when hearing starts. */
+  wake?(workspace: string, call: string): Promise<void>;
+  /** Ends the call's voice session if nothing needs it after hearing stops. */
+  settle?(workspace: string, call: string): Promise<unknown>;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -71,7 +77,7 @@ interface Track {
 
 const idOf = (...parts: string[]) => createHash("sha256").update(parts.join("\n")).digest("base64url").slice(0, 32);
 
-export function createHearing({ repository, exits, configuration, captions, part, mediaConfigured, onChange, log, now = Date.now }: HearingOptions) {
+export function createHearing({ repository, exits, configuration, captions, part, mediaConfigured, onChange, poke, wake, settle, log, now = Date.now }: HearingOptions) {
   async function client(): Promise<CallVoiceClient | undefined> {
     const url = await configuration.value<string>("rtc.callVoiceUrl");
     const secret = await configuration.secret("rtc.callVoiceSecret");
@@ -100,27 +106,39 @@ export function createHearing({ repository, exits, configuration, captions, part
     return tracks.filter((track) => track.source === "microphone" && track.kind === "audio" && !agents.has(track.participant));
   }
 
+  /** The kept live transcript source while an active hosting agent is taking notes (AGH-114). */
+  async function keptSource(store: RtcRepository, workspace: string, call: string): Promise<LiveTranscriptSource | undefined> {
+    const record = await store.call(workspace, call);
+    if (!record || callOver(record.state)) return undefined;
+    const rows = await store.listening(workspace, call);
+    const noting = rows.find((row) => row.notes);
+    if (!noting) return undefined;
+    const agent = (await store.callAgents(workspace, call)).find((each) => each.participant === noting.participant && each.leftAt === undefined);
+    if (!agent || agent.role !== "host") return undefined;
+    return { call, origin: { type: record.originType, id: record.originId }, owner: agent.person, delegation: agent.delegation, startedAt: noting.since };
+  }
+
   /**
-   * Whether this deployment can hear a call at all (AGH-105): a recognition part is registered, a call voice service
-   * is configured (`rtc.callVoiceUrl` and `rtc.callVoiceSecret`), and a media service is configured.
+   * Whether this deployment can hear a call at all (AGH-105): a call voice service is configured
+   * (`rtc.callVoiceUrl` and `rtc.callVoiceSecret`), a recognition part is registered, and a media service is configured.
    */
   async function available(): Promise<Availability> {
-    if (!part()) return { state: "not_configured", reason: "Live captions need the transcription module, which this workspace does not run." };
     if (!await client()) return { state: "not_configured", reason: "This workspace has no call voice service, so nothing in a call can be heard. An administrator sets its address and secret." };
+    if (!part()) return { state: "not_configured", reason: "Live captions and room hearing need the transcription module, which this workspace does not run." };
     if (mediaConfigured && !await mediaConfigured()) return { state: "not_configured", reason: "This workspace has no media service, so a call has no audio to hear." };
     return { state: "ready" };
   }
 
   /**
    * Whether a call that is not heard may begin to be heard now, for this caller: refused with the reason where it
-   * cannot, never thinned out (AGH-105, AGH-304). There must be a recognition part, a call voice service and a media
+   * cannot, never thinned out (AGH-105, AGH-304). There must be a call voice service, a recognition part and a media
    * service, room at the service for the call's microphones, and room at the speech model's connection.
    */
   async function admit(context: ExecutionContext, call: string) {
-    const recognition = part();
-    if (!recognition) throw new WorkspaceError("not_configured", "Live captions need the transcription module, which this workspace does not run.");
     const voice = await client();
     if (!voice) throw new WorkspaceError("not_configured", "This workspace has no call voice service, so nothing in a call can be heard. An administrator sets its address and secret.");
+    const recognition = part();
+    if (!recognition) throw new WorkspaceError("not_configured", "Live captions and room hearing need the transcription module, which this workspace does not run.");
     const media = await exits.tracks(context.workspace, call);
     if (!media) throw new WorkspaceError("not_configured", "This workspace has no media service, so a call has no audio to hear.");
     if (media.over) throw new WorkspaceError("not_found", "This call is over.");
@@ -266,6 +284,7 @@ export function createHearing({ repository, exits, configuration, captions, part
     }
     const followOnce = () => following ??= follow().finally(() => { following = undefined; });
 
+    let currentKept = await keptSource(repository, workspace, call);
     const session: CallHearingSession = {
       workspace, call: callView(record), fence, signal,
       timed() {},
@@ -284,8 +303,11 @@ export function createHearing({ repository, exits, configuration, captions, part
           wake = undefined;
         }
       },
-      async caption(caption: Caption) { await captions.publish(workspace, call, fence, caption); },
-      kept: () => undefined,
+      async caption(caption: Caption) {
+        currentKept = await keptSource(repository, workspace, call).catch(() => currentKept);
+        await captions.publish(workspace, call, fence, caption);
+      },
+      kept: () => currentKept,
     };
 
     let followsChanges = false;
@@ -352,6 +374,73 @@ export function createHearing({ repository, exits, configuration, captions, part
     }
   }
 
-  return { available, needed, admit, carry, listeningAgents };
+  /** Turns an appointed agent's room hearing on or off, notifying every participant in the call (AGH-110, AGH-111). */
+  async function setListening(context: ExecutionContext, call: string, delegation: string, on: boolean, notes?: boolean, options?: { allowGuests?: boolean }): Promise<ListeningState[]> {
+    const checkGuests = async (store: RtcRepository) => {
+      if (options?.allowGuests !== false) return;
+      const participants = await store.participants(context.workspace, call);
+      if (participants.some((each) => each.admission === "admitted" && each.kind !== "agent" && each.role === "guest")) {
+        throw new WorkspaceError("forbidden", "Your organization does not let agents hear a meeting while a guest is present.");
+      }
+    };
+    if (on) {
+      const alreadyHeard = await repository.atomically(async (store) => {
+        const found = await store.call(context.workspace, call);
+        if (!found || callOver(found.state)) throw new WorkspaceError("conflict", "This call has ended.");
+        const agent = await store.callAgent(context.workspace, call, delegation);
+        if (!agent || agent.leftAt !== undefined) throw new WorkspaceError("not_found", "This agent is not in the call.");
+        await checkGuests(store);
+        return needed(store, context.workspace, call);
+      });
+      if (!alreadyHeard) await admit(context, call);
+    }
+    const list = await repository.atomically(async (store) => {
+      const found = await store.call(context.workspace, call);
+      if (!found) throw new WorkspaceError("not_found", "This call is unavailable to you.");
+      if (on && callOver(found.state)) throw new WorkspaceError("conflict", "This call has ended.");
+      const agent = await store.callAgent(context.workspace, call, delegation);
+      if (!agent || agent.leftAt !== undefined) throw new WorkspaceError("not_found", "This agent is not in the call.");
+      if (on) {
+        await checkGuests(store);
+        const existing = (await store.listening(context.workspace, call)).find((row) => row.participant === agent.participant);
+        await store.putListening({
+          workspace: context.workspace, call, participant: agent.participant, delegation,
+          by: existing?.by ?? context.actor.id, since: existing?.since ?? now(), notes: Boolean(notes),
+        });
+        if (agent.state === "idle" && !agent.held) {
+          await store.putCallAgent({ ...agent, state: "listening", revision: agent.revision + 1 });
+        }
+      } else {
+        await store.removeListening(context.workspace, call, agent.participant);
+        if (agent.state === "listening") {
+          await store.putCallAgent({ ...agent, state: "idle", revision: agent.revision + 1 });
+        }
+      }
+      if (!callOver(found.state)) await store.putCall({ ...found, revision: found.revision + 1 });
+      return callOver(found.state) ? [] : listeningViews(store, context.workspace, call);
+    });
+    if (on) await wake?.(context.workspace, call);
+    else await settle?.(context.workspace, call);
+    poke?.(context.workspace, call);
+    return list;
+  }
+
+  /** Drops queued voice audio at the call voice service immediately from the calling process (AGH-302). */
+  async function clearVoice(workspace: string, call: string, hold?: boolean): Promise<{ utterance?: string; playedMs: number }> {
+    const voice = await client();
+    if (!voice) return { playedMs: 0 };
+    const record = await repository.call(workspace, call);
+    if (!record) return { playedMs: 0 };
+    const sessionId = idOf("call-voice", workspace, call, String(record.mediaEpoch));
+    try {
+      const result = await voice.call("voice.clear", { sessionId, ...(hold !== undefined ? { hold } : {}) });
+      return { ...(result.utterance !== undefined ? { utterance: String(result.utterance) } : {}), playedMs: result.playedMs };
+    } catch (error) {
+      if (error instanceof CallVoiceError && error.code === "not_found") return { playedMs: 0 };
+      throw error;
+    }
+  }
+
+  return { available, needed, admit, carry, listeningAgents, setListening, clearVoice };
 }
 export type Hearing = ReturnType<typeof createHearing>;

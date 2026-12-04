@@ -273,8 +273,12 @@ export function spaceManagement(deps: ManagementDeps) {
         if (decision === "approve") {
           if (!spaceId) throw new WorkspaceError("precondition_failed", "The join request names no space.");
           const space = await repository.conversation(request.workspace, spaceId);
-          if (!space || space.deletedAt || space.kind !== "space") {
-            throw new WorkspaceError("precondition_failed", "This space is no longer available.");
+          if (!space || space.deletedAt || space.kind !== "space" || !space.discoverable) {
+            throw new WorkspaceError("precondition_failed", "This space is no longer available to join by request.");
+          }
+          const askerRole = (await chat.rolesOf(request.workspace, [request.asker.id])).get(request.asker.id);
+          if (!askerRole || askerRole === "guest") {
+            throw new WorkspaceError("precondition_failed", "The requester is no longer an active organization member eligible to join this space.");
           }
           const deciderMember = await repository.member(request.workspace, spaceId, decider.actor.id);
           const isSpaceManager = deciderMember?.state === "active" && deciderMember.role === "manager" && decider.role !== "guest";
@@ -349,6 +353,13 @@ export function spaceManagement(deps: ManagementDeps) {
     if (!under || under.ruling !== "free") {
       throw new WorkspaceError("forbidden", "Only the space's appointed agent, where the managers' admission rule allows it, may admit on a join request.");
     }
+    const space = await repository.conversation(context.workspace, conversationId);
+    if (!space || space.deletedAt || space.kind !== "space" || !space.discoverable || !space.settings.joinApproval) {
+      throw new WorkspaceError("precondition_failed", "This space does not accept join-request admissions.");
+    }
+    if (!appointed(under.record) || under.record.mode !== "managed" || !under.record.duties.includes("housekeeping")) {
+      throw new WorkspaceError("precondition_failed", "The space's agent must be in managed mode with housekeeping turned on to admit on join requests.");
+    }
     const result = await chat.admitJoin(context, conversationId, user);
     return result;
   }
@@ -418,6 +429,10 @@ export function spaceManagement(deps: ManagementDeps) {
     } else {
       const { member, role } = await chat.within(context, conversationId);
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't unpin messages (CHAT-064).");
+      // CHAT-004: members added without earlier history cannot inspect or unpin messages before their firstPosition.
+      if (stored && stored.conversation === conversationId && stored.position < member.firstPosition) {
+        throw new WorkspaceError("not_found", "There is no such pinned message.");
+      }
       const existing = await repository.pin(workspace, conversationId, messageId);
       if (!existing) return { conversation: conversationId, message: messageId, pinned: false };
       if (member.role !== "manager" && existing.pinnedBy !== context.actor.id) {
@@ -567,27 +582,47 @@ export function spaceManagement(deps: ManagementDeps) {
   }
 
   async function welcomeDue(workspace: string, task: WelcomeTask, cause: Pick<EventEnvelope, "id" | "correlationid">) {
-    const drained = await repository.atomically(workspace, (store) => store.clearPendingWelcomes(workspace, task.conversation, task.batchId));
-    if (!drained.length) return { welcomed: false, reason: "empty" };
+    const pending = await repository.pendingWelcomes(workspace, task.conversation, task.batchId);
+    if (!pending.length) return { welcomed: false, reason: "empty" };
+    const clearBatch = () => repository.atomically(workspace, (store) => store.clearPendingWelcomes(workspace, task.conversation, task.batchId));
     const space = await repository.conversation(workspace, task.conversation);
-    if (!space || space.deletedAt || space.kind !== "space" || space.encrypted) return { welcomed: false, reason: "gone" };
+    if (!space || space.deletedAt || space.kind !== "space" || space.encrypted) {
+      await clearBatch();
+      return { welcomed: false, reason: "gone" };
+    }
     const record = await repository.spaceAgent(workspace, space.id);
-    if (!appointed(record) || record.mode !== "managed" || !record.duties.includes("welcoming")) return { welcomed: false, reason: "mode" };
+    if (!appointed(record) || record.mode !== "managed" || !record.duties.includes("welcoming")) {
+      await clearBatch();
+      return { welcomed: false, reason: "mode" };
+    }
     const activeUsers: string[] = [];
-    for (const entry of drained) {
+    for (const entry of pending) {
       const member = await repository.member(workspace, space.id, entry.user);
       if (member?.state === "active") activeUsers.push(entry.user);
     }
-    if (!activeUsers.length) return { welcomed: false, reason: "left" };
+    if (!activeUsers.length) {
+      await clearBatch();
+      return { welcomed: false, reason: "left" };
+    }
     const registry = deps.registry();
     const acting = await deps.agents.underAppointment(workspace, space.id, cause);
-    if (!registry || !acting) return { welcomed: false, reason: "appointment" };
+    if (!registry || !acting) {
+      await clearBatch();
+      return { welcomed: false, reason: "appointment" };
+    }
     try {
       const result = await registry.execute("chat.agent.welcome", { conversation: space.id, users: activeUsers, batch: task.batchId }, acting.context);
+      await clearBatch();
       return { welcomed: true, result };
     } catch (error) {
-      if (!isWorkspaceError(error) || error.code !== "forbidden") deps.log?.(error);
-      return { welcomed: false, reason: "refused" };
+      // Terminal refusals clear the batch; transient errors keep chat_welcome_pending intact so maxAttempts retries cleanly.
+      if (isWorkspaceError(error) && (error.code === "forbidden" || error.code === "precondition_failed" || error.code === "not_found" || error.code === "invalid_input")) {
+        if (error.code !== "forbidden") deps.log?.(error);
+        await clearBatch();
+        return { welcomed: false, reason: "refused" };
+      }
+      deps.log?.(error);
+      throw error;
     }
   }
 
@@ -762,13 +797,18 @@ export function spaceManagement(deps: ManagementDeps) {
   }
 
   async function resolveFlag(input: Input, context: ExecutionContext) {
-    const { conversation } = await requireManager(context, String(input.conversation), true);
+    const { conversation, member } = await requireManager(context, String(input.conversation), true);
     const flagId = String(input.flag);
     const action = String(input.action) as "acknowledge" | "dismiss";
     const nextState: StoredFlag["state"] = action === "acknowledge" ? "acknowledged" : "dismissed";
     const updated = await repository.atomically(context.workspace, async (store) => {
       const current = await store.flag(context.workspace, flagId);
       if (!current || current.conversation !== conversation.id) throw new WorkspaceError("not_found", "There is no such rule violation flag in this space.");
+      const msg = await store.message(context.workspace, current.message);
+      // CHAT-004: managers added without earlier history cannot inspect or resolve flags for pre-join messages.
+      if (!msg || msg.conversation !== conversation.id || msg.removedAt || msg.position < member.firstPosition) {
+        throw new WorkspaceError("not_found", "There is no such rule violation flag in this space.");
+      }
       const next: StoredFlag = { ...current, state: nextState, resolvedBy: context.actor.id, resolvedAt: now() };
       await store.updateFlag(next);
       await events?.publish(context, "chat.agent.flag.resolved", {

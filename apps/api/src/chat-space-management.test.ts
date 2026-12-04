@@ -254,7 +254,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await ok<{ id: string }>("chat.conversation.get", { conversation: space }, mei)).id, space);
       const decided = await ok<{ proposal: InactiveView }>("chat.inactive.decide", { conversation: space, proposal: meiProp.id, decision: "remove" }, ada);
       assert.equal(decided.proposal.state, "removed");
+      // Bob is no longer in the space; Mei remains -> Mei was removed above!
       assert.equal((await refused("chat.conversation.get", { conversation: space }, mei)).code, "not_found");
+
+      // B1/B2/B5 full-stack regressions on SQLite & PostgreSQL:
+      // B1: invisible private space cannot be attached to relatedSpaces.
+      const secretSpace = (await ok<{ id: string }>("chat.conversation.create", {
+        kind: "space", name: `Secret ${channel}`, discoverable: false, people: [],
+      }, grace)).id;
+      const revNow = (await ok<{ agent: { revision: number } }>("chat.agent.get", { conversation: space }, ada)).agent.revision;
+      assert.equal((await refused("chat.agent.update", {
+        conversation: space, revision: revNow, relatedSpaces: [{ topic: "secret", conversation: secretSpace }],
+      }, ada)).code, "not_found");
+
+      // B5: manager added with history: none gets not_found on pre-join unpin & resolveFlag.
+      const preFlag = await ok<Message>("chat.message.send", { conversation: space, text: "Unsolicited vendor promotions here!" }, grace);
+      const openFlag = await until(async () => {
+        const listed = await ok<{ flags: FlagView[] }>("chat.flag.list", { conversation: space }, ada);
+        return listed.flags.find((entry) => entry.message === preFlag.id && entry.state === "open");
+      }, "pre-join open flag for B5");
+      await ok("chat.member.add", { conversation: space, people: [id("mei")], history: { mode: "none" } }, ada);
+      await ok("chat.member.update", { conversation: space, user: id("mei"), role: "manager" }, ada);
+      assert.equal((await refused("chat.message.unpin", { conversation: space, message: dec1.id }, mei)).code, "not_found");
+      assert.equal((await refused("chat.flag.resolve", { conversation: space, flag: openFlag.id, action: "dismiss" }, mei)).code, "not_found");
+
+      // B2: making space non-discoverable before approving Nina's pending join request fails precondition_failed and leaves request waiting.
+      await ok("chat.conversation.update", { conversation: space, discoverable: false }, ada);
+      const b2Approve = await server.capability("workspace.request.decide", { id: ninaReq.request!.id, decision: "approve" }, ada);
+      assert.equal(b2Approve.status, 412, JSON.stringify(b2Approve.body));
+      const ninaStillWaiting = (await ok<RequestView[]>("workspace.request.list", { role: "decider", states: ["waiting"] }, ada)).find((r) => r.id === ninaReq.request!.id);
+      assert.equal(ninaStillWaiting?.state, "waiting");
     });
   });
 }

@@ -467,16 +467,20 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const roles = await chat.rolesOf(context.workspace, people);
       return people.length && people.every((id) => roles.has(id) && roles.get(id) !== "guest") ? "ask" : "never";
     },
-    // Admitting on a join request (AGH-221): free only where the space's managers set an admission group rule matching
-    // the asker and the asker is an active non-guest member of the organization; otherwise a manager decides.
+    // Admitting on a join request (AGH-221): free only where the space is a live discoverable space requiring
+    // approval, the space's agent is appointed in managed mode with housekeeping on, and the asker is an active
+    // non-guest member matching the space's written admission group rule; otherwise a manager decides.
     async "chat.join.admit"(input, context, delegation) {
       const user = typeof input.user === "string" ? input.user : "";
       if (!user) return "never";
       const role = (await chat.rolesOf(context.workspace, [user])).get(user);
       if (!role || role === "guest") return "never";
-      if (!delegation.free.includes("chat.join.admit")) return "ask";
+      const space = await repository.conversation(context.workspace, delegation.place.id);
+      if (!space || space.deletedAt || space.kind !== "space" || !space.discoverable || !space.settings.joinApproval) return "never";
       const record = await repository.spaceAgent(context.workspace, delegation.place.id);
-      if (!record?.admitGroups?.length || !deps.memberships?.groupsOf) return "ask";
+      if (!appointed(record) || record.mode !== "managed" || !record.duties.includes("housekeeping")) return "never";
+      if (!delegation.free.includes("chat.join.admit")) return "ask";
+      if (!record.admitGroups?.length || !deps.memberships?.groupsOf) return "ask";
       const groups = await deps.memberships.groupsOf(context.workspace, user).catch(() => [] as string[]);
       return record.admitGroups.some((group) => groups.includes(group)) ? "free" : "ask";
     },
@@ -622,15 +626,18 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return intro || startHere ? { ...(intro ? { intro } : {}), ...(startHere ? { startHere } : {}) } : undefined;
   }
 
-  /** Related spaces for off-topic suggestions (AGH-223): each must be another live space in this organization. */
-  async function chosenRelated(workspace: string, conversation: string, value: unknown): Promise<Pick<SpaceAgentRoute, "conversation" | "topic">[]> {
+  /** Related spaces for off-topic suggestions (AGH-223): each must be another live space the caller can see. */
+  async function chosenRelated(context: ExecutionContext, conversation: string, value: unknown): Promise<Pick<SpaceAgentRoute, "conversation" | "topic">[]> {
     const asked = (value as { conversation: string; topic: string }[]).map((entry) => ({ conversation: entry.conversation.trim(), topic: entry.topic.trim() }));
     const kept: Pick<SpaceAgentRoute, "conversation" | "topic">[] = [];
     for (const entry of asked) {
       if (!entry.conversation || !entry.topic) throw new WorkspaceError("invalid_input", "Name another space and the topic it covers.");
       if (entry.conversation === conversation) throw new WorkspaceError("invalid_input", "Name another space, not this one.");
-      const target = await repository.conversation(workspace, entry.conversation);
+      const target = await repository.conversation(context.workspace, entry.conversation);
       if (!target || target.deletedAt || target.kind !== "space") throw new WorkspaceError("not_found", "There is no such space in this organization.");
+      const member = await repository.member(context.workspace, target.id, context.actor.id);
+      const visible = member?.state === "active" || (target.discoverable && context.role !== "guest");
+      if (!visible) throw new WorkspaceError("not_found", "There is no such space in this organization.");
       if (!kept.some((other) => other.conversation === entry.conversation)) kept.push(entry);
     }
     return kept;
@@ -687,7 +694,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       tone: toneOf(input.tone, before?.tone),
       rules: input.rules === undefined ? before?.rules ?? [] : chosenRules(input.rules),
       welcome: input.welcome === undefined ? before?.welcome : chosenWelcome(input.welcome),
-      relatedSpaces: input.relatedSpaces === undefined ? before?.relatedSpaces ?? [] : await chosenRelated(workspace, conversation.id, input.relatedSpaces),
+      relatedSpaces: input.relatedSpaces === undefined ? before?.relatedSpaces ?? [] : await chosenRelated(context, conversation.id, input.relatedSpaces),
       admitGroups: input.admitGroups === undefined ? before?.admitGroups ?? [] : await chosenAdmitGroups(workspace, input.admitGroups),
     };
     const baseLists = startingLists(SPACE_ROLE_ACTS);
@@ -760,7 +767,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const contacts = input.contacts === undefined ? before.contacts ?? [] : await chosenContacts(workspace, conversation.id, input.contacts);
     const rules = input.rules === undefined ? before.rules ?? [] : chosenRules(input.rules);
     const welcome = input.welcome === undefined ? before.welcome : chosenWelcome(input.welcome);
-    const relatedSpaces = input.relatedSpaces === undefined ? before.relatedSpaces ?? [] : await chosenRelated(workspace, conversation.id, input.relatedSpaces);
+    const relatedSpaces = input.relatedSpaces === undefined ? before.relatedSpaces ?? [] : await chosenRelated(context, conversation.id, input.relatedSpaces);
     const admitGroups = input.admitGroups === undefined ? before.admitGroups ?? [] : await chosenAdmitGroups(workspace, input.admitGroups);
     let delegation = found;
     if (!delegation || delegation.id !== before.delegation) throw noAgent();

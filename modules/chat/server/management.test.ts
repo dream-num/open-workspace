@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView, FlagView, InactiveMemberView, PinView } from "@open-workspace/chat-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
-import type { SpaceAgentView } from "@open-workspace/core/space-agent";
+import { SPACE_ROLE_ACTS, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { matchRuleViolation } from "./management.ts";
 import { as, chatFor, people, startHomeserver } from "./testing-setup.ts";
 
@@ -376,4 +376,160 @@ test("AGH-226 & AGH-227: inactive members past 90 days are proposed to managers 
   // Bob is no longer in the space; Mei remains!
   assert.equal((await refusal(world.call("chat.conversation.get", { conversation: world.space.id }, as("bob")))).code, "not_found");
   assert.equal((await world.call<ConversationView>("chat.conversation.get", { conversation: world.space.id }, as("mei"))).id, world.space.id);
+});
+
+test("B1: relatedSpaces enforces caller visibility, private spaces are not suggested to non-members, and spaces with guests do not suggest discoverable org spaces", async () => {
+  const world = await createSpace({}, ["grace", "bob"]);
+  // Private space created by Grace without Ada -> Ada cannot attach it to relatedSpaces (not_found).
+  const secretForGrace = await world.call<ConversationView>("chat.conversation.create", {
+    kind: "space", name: "Executive Compensation", discoverable: false, people: [],
+  }, as("grace"));
+  const invisibleErr = await refusal(world.call("chat.agent.appoint", {
+    conversation: world.space.id, duties: ["housekeeping"],
+    relatedSpaces: [{ topic: "compensation", conversation: secretForGrace.id }],
+  }, as("ada")));
+  assert.equal(invisibleErr.code, "not_found");
+
+  // Private space created by Ada (with Grace, NOT Bob) -> Ada can attach it,
+  // but because Bob is in world.space and NOT in privateFin, the agent MUST NOT suggest privateFin!
+  const privateFin = await world.call<ConversationView>("chat.conversation.create", {
+    kind: "space", name: "Private Treasury", description: "Treasury invoices and wire transfers", discoverable: false, people: ["grace"],
+  }, as("ada"));
+  await world.call("chat.agent.appoint", {
+    conversation: world.space.id, duties: ["answering", "housekeeping"],
+    relatedSpaces: [{ topic: "treasury wire transfers", conversation: privateFin.id }],
+  }, as("ada"));
+  const askedPrivate = await world.mention("where do we send treasury wire transfers?", "grace");
+  await world.deliver();
+  const privReplies = (await world.messages("bob", askedPrivate.id)).filter((m) => m.sender.kind === "app");
+  assert.equal(privReplies.length, 1);
+  assert.ok(!privReplies[0].text.includes("Private Treasury") && !privReplies[0].text.includes(privateFin.id), "private space must not be suggested when a member is not in it");
+
+  // A space that allows guests (with guest Hedy) must NOT suggest discoverable org spaces (even if configured or discoverable).
+  const orgBilling = await world.call<ConversationView>("chat.conversation.create", {
+    kind: "space", name: "Org Billing", description: "Quarterly billing invoices and payments", discoverable: true, people: ["grace"],
+  }, as("ada"));
+  const guestSpace = await world.call<ConversationView>("chat.conversation.create", {
+    kind: "space", name: "Partner Room", discoverable: false, allowsGuests: true, people: ["grace", "hedy"],
+  }, as("ada"));
+  await world.call("chat.agent.appoint", {
+    conversation: guestSpace.id, duties: ["answering", "housekeeping"],
+    relatedSpaces: [{ topic: "billing invoices", conversation: orgBilling.id }],
+  }, as("ada"));
+  const guestResource = { workspace: "acme", type: "chat.conversation", id: guestSpace.id };
+  const askedGuest = await world.call<ChatMessage>("chat.message.send", {
+    conversation: guestSpace.id, text: "@Mochi where do quarterly billing invoices go?",
+    mentions: [{ ref: { kind: "agent", id: "agent-ada", resource: guestResource }, start: 0, length: 6 }],
+  }, as("grace"));
+  await world.deliver();
+  const guestReplies = (await world.call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: guestSpace.id, thread: askedGuest.id }, as("hedy"))).messages.filter((m) => m.sender.kind === "app");
+  assert.equal(guestReplies.length, 1);
+  assert.ok(!guestReplies[0].text.includes("Org Billing") && !guestReplies[0].text.includes(orgBilling.id), "discoverable org space must not be suggested in a guest space");
+});
+
+test("B2: join-request approval validates discoverable and requester eligibility before committing", async () => {
+  const roles = new Map(people.map((person) => [person.id, person.role]));
+  const world = await createSpace({ roles }, ["grace"]);
+  await world.call("chat.conversation.update", { conversation: world.space.id, settings: { joinApproval: true } }, as("ada"));
+
+  // Lee requests to join, then Lee loses org membership before Ada approves.
+  const leeReq = await world.call<{ admitted: boolean; request?: WorkspaceRequest }>("chat.join.request", { conversation: world.space.id }, as("lee"));
+  assert.equal(leeReq.admitted, false);
+  roles.delete("lee");
+  const lostMemberErr = await refusal(world.call("workspace.request.decide", { id: leeReq.request!.id, decision: "approve" }, as("ada")));
+  assert.equal(lostMemberErr.code, "precondition_failed");
+  const stillWaiting1 = (await world.call<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"] }, as("ada"))).find((r) => r.id === leeReq.request!.id);
+  assert.equal(stillWaiting1?.state, "waiting", "failed approval must leave request waiting, not committed approved");
+
+  // Mei requests to join, then space becomes non-discoverable before Ada approves.
+  const meiReq = await world.call<{ admitted: boolean; request?: WorkspaceRequest }>("chat.join.request", { conversation: world.space.id }, as("mei"));
+  assert.equal(meiReq.admitted, false);
+  await world.call("chat.conversation.update", { conversation: world.space.id, discoverable: false }, as("ada"));
+  const notDiscoverableErr = await refusal(world.call("workspace.request.decide", { id: meiReq.request!.id, decision: "approve" }, as("ada")));
+  assert.equal(notDiscoverableErr.code, "precondition_failed");
+  const stillWaiting2 = (await world.call<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"] }, as("ada"))).find((r) => r.id === meiReq.request!.id);
+  assert.equal(stillWaiting2?.state, "waiting", "non-discoverable refusal must leave request waiting");
+});
+
+test("B3: chat.join.admit is role-only and refused when space or agent preconditions are not met", async () => {
+  const admitAct = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.join.admit");
+  assert.equal(admitAct && "only" in admitAct && admitAct.only, true, "chat.join.admit must be only: true");
+
+  const world = await createSpace({ groups: { lee: ["grp-eng"] }, groupNames: { "grp-eng": "Engineering" } }, ["grace"]);
+  await world.call("chat.conversation.update", { conversation: world.space.id, settings: { joinApproval: true } }, as("ada"));
+  await world.call("chat.agent.appoint", {
+    conversation: world.space.id, duties: ["housekeeping"], admitGroups: ["grp-eng"],
+    actRules: [{ capability: "chat.join.admit", ruling: "free" }],
+  }, as("ada"));
+
+  // While agent is in "mentioned" mode (not managed), direct chat.join.admit under appointment is refused.
+  const actingMentioned = (await world.agents!.underAppointment("acme", world.space.id, { id: "b3-1", correlationid: "b3-1" }))!;
+  const errMentioned = await refusal(world.call("chat.join.admit", { conversation: world.space.id, user: "lee" }, actingMentioned.context));
+  assert.equal(errMentioned.code, "forbidden");
+
+  // Turn on managed mode, then disable joinApproval -> guard refuses chat.join.admit.
+  await world.call("chat.agent.mode.set", { conversation: world.space.id, mode: "managed" }, as("ada"));
+  await world.call("chat.conversation.update", { conversation: world.space.id, settings: { joinApproval: false } }, as("ada"));
+  const actingNoApproval = (await world.agents!.underAppointment("acme", world.space.id, { id: "b3-2", correlationid: "b3-2" }))!;
+  const errNoApproval = await refusal(world.call("chat.join.admit", { conversation: world.space.id, user: "lee" }, actingNoApproval.context));
+  assert.equal(errNoApproval.code, "forbidden");
+});
+
+test("B4: welcomeDue preserves pending batch across transient errors and succeeds on retry", async () => {
+  let clock = 20_000_000;
+  const world = await createSpace({ now: () => clock }, ["grace"]);
+  await world.deliver();
+  await world.call("chat.agent.appoint", {
+    conversation: world.space.id, duties: ["welcoming"],
+    rules: ["Be kind."], welcome: { intro: "Hello!" },
+  }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.space.id, mode: "managed" }, as("ada"));
+  await world.call("chat.member.add", { conversation: world.space.id, people: ["bob"] }, as("ada"));
+  await world.deliver();
+
+  const pendingBefore = await world.repository.pendingWelcomes("acme", world.space.id);
+  assert.equal(pendingBefore.length, 1);
+  const batchId = pendingBefore[0].batchId;
+
+  // Inject a single transient provider send failure; welcomeDue must throw and keep chat_welcome_pending intact.
+  const originalSend = world.provider.send.bind(world.provider);
+  let failOnce = true;
+  world.provider.send = async (...args) => {
+    if (failOnce) { failOnce = false; throw new WorkspaceError("unavailable", "Temporary homeserver outage"); }
+    return originalSend(...args);
+  };
+  await assert.rejects(() => world.management!.welcomeDue("acme", { conversation: world.space.id, batchId }, { id: "try-1", correlationid: "try-1" }), /Temporary homeserver outage/);
+  assert.equal((await world.repository.pendingWelcomes("acme", world.space.id, batchId)).length, 1, "pending welcomes must survive transient failure");
+
+  // Retry succeeds, delivers the welcome once, and clears chat_welcome_pending.
+  const retry = await world.management!.welcomeDue("acme", { conversation: world.space.id, batchId }, { id: "try-2", correlationid: "try-2" });
+  assert.equal(retry.welcomed, true);
+  assert.equal((await world.repository.pendingWelcomes("acme", world.space.id, batchId)).length, 0, "pending welcomes cleared after success");
+  assert.equal((await world.messages()).filter((m) => m.sender.kind === "app" && m.text.includes("Hello!")).length, 1);
+});
+
+test("B5: a manager added without earlier history gets not_found on pre-join unpin and resolveFlag (CHAT-004)", async () => {
+  const world = await createSpace({}, ["grace"]);
+  await world.call("chat.agent.appoint", {
+    conversation: world.space.id, duties: ["housekeeping"],
+    rules: ["No vendor promotions or unsolicited sales pitches."],
+  }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.space.id, mode: "managed" }, as("ada"));
+
+  const prePinMsg = await world.call<ChatMessage>("chat.message.send", { conversation: world.space.id, text: "Pre-join pinned policy." }, as("ada"));
+  await world.call("chat.message.pin", { conversation: world.space.id, message: prePinMsg.id }, as("ada"));
+  const preFlagMsg = await world.call<ChatMessage>("chat.message.send", { conversation: world.space.id, text: "Check out our unsolicited vendor promotions!" }, as("grace"));
+  await world.deliver();
+  const [flag] = (await world.call<{ flags: FlagView[] }>("chat.flag.list", { conversation: world.space.id }, as("ada"))).flags;
+  assert.equal(flag.message, preFlagMsg.id);
+
+  // Add Mei with history: none, then promote Mei to manager.
+  await world.call("chat.member.add", { conversation: world.space.id, people: ["mei"], history: { mode: "none" } }, as("ada"));
+  await world.call("chat.member.update", { conversation: world.space.id, user: "mei", role: "manager" }, as("ada"));
+
+  // Mei cannot unpin the pre-join pin or resolve the pre-join flag (not_found), and both remain intact for Ada.
+  assert.equal((await refusal(world.call("chat.message.unpin", { conversation: world.space.id, message: prePinMsg.id }, as("mei")))).code, "not_found");
+  assert.equal((await refusal(world.call("chat.flag.resolve", { conversation: world.space.id, flag: flag.id, action: "dismiss" }, as("mei")))).code, "not_found");
+  assert.equal((await world.call<{ pins: PinView[] }>("chat.pin.list", { conversation: world.space.id }, as("ada"))).pins.length, 1);
+  assert.equal((await world.call<{ flags: FlagView[] }>("chat.flag.list", { conversation: world.space.id }, as("ada"))).flags[0].state, "open");
 });

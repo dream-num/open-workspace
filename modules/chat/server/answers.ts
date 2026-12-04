@@ -215,13 +215,14 @@ export function spaceAnswers(deps: AnswerDeps) {
     // Who is in the space, read once for this answer; every source it weighs is checked against it (AGH-010, AGH-011).
     const everyone = await readingOf(workspace, conversation);
     const admitted = new Map<string, ResourceRef>();
-    async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = []) {
+    async function reply(text: string, files: string[], kind: string, sources: ResourceRef[] = [], mentions: Mention[] = [], extraCheck?: () => Promise<void>) {
       const posted = await deps.agents.post(context, { conversation: id, thread, text, files, mentions, id: replyId(stored.id, kind) }, under!, async () => {
         // Checked again right before the answer is posted, against who is in the space now (AGH-011): what it cites
         // and every source that was let through to the model.
         const all = new Map(sources.map((source) => [`${source.type}\u0000${source.id}`, source]));
         if (kind === "answer") for (const [key, source] of admitted) all.set(key, source);
         if ((await everyone([...all.values()])).some((readable) => !readable)) throw new WorkspaceError("forbidden", "Someone in the space can no longer read what the answer was made from. Nothing is posted.");
+        await extraCheck?.();
       }, true);
       run.posted = true;
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032): the place its wake reserved,
@@ -323,7 +324,21 @@ export function spaceAnswers(deps: AnswerDeps) {
 
     // 4b. Off-topic thread suggestion (AGH-223, HAT-81): suggests once per thread the space where an off-topic question
     // belongs, checking configured related spaces first and then discoverable spaces in the organization.
+    // AX2 / guest isolation: never reveal a private space to non-members or a discoverable org space in a space with guests.
     if (asking.size > 0 && record.duties.includes("housekeeping")) {
+      const canSuggestSpace = async (targetId: string): Promise<boolean> => {
+        const liveSource = await repository.conversation(workspace, id);
+        if (!liveSource || liveSource.deletedAt) return false;
+        const target = await repository.conversation(workspace, targetId);
+        if (!target || target.deletedAt || target.kind !== "space" || target.id === id) return false;
+        const sourceMembers = await repository.activeMemberIds(workspace, id);
+        if (!sourceMembers.length) return false;
+        const sourceRoles = await chat.rolesOf(workspace, sourceMembers);
+        const hasGuest = Boolean(liveSource.allowsGuests) || sourceMembers.some((u) => sourceRoles.get(u) === "guest");
+        if (target.discoverable && !hasGuest) return true;
+        const targetMembers = new Set(await repository.activeMemberIds(workspace, target.id));
+        return sourceMembers.every((u) => targetMembers.has(u));
+      };
       const whole = await repository.timeline(workspace, id, { thread, from: 0, limit: 500, order: "asc" });
       const alreadySuggested = whole.some((entry) => entry.app && entry.sender === record.agent.id && entry.id.startsWith(ROUTE_PREFIX));
       if (!alreadySuggested) {
@@ -331,6 +346,7 @@ export function spaceAnswers(deps: AnswerDeps) {
         for (const route of record.relatedSpaces ?? []) {
           const target = await repository.conversation(workspace, route.conversation);
           if (!target || target.deletedAt || target.kind !== "space" || target.id === id) continue;
+          if (!await canSuggestSpace(target.id)) continue;
           const targetWords = meaningfulWords(`${route.topic} ${target.name} ${target.description ?? ""}`);
           const score = [...targetWords].filter((word) => asking.has(word)).length;
           if (score > 0 && (!best || score > best.score)) best = { id: target.id, name: target.name, score };
@@ -338,6 +354,7 @@ export function spaceAnswers(deps: AnswerDeps) {
         if (!best) {
           for (const target of await repository.discoverable(workspace)) {
             if (target.id === id || target.deletedAt) continue;
+            if (!await canSuggestSpace(target.id)) continue;
             const nameWords = meaningfulWords(target.name);
             const descWords = meaningfulWords(`${target.name} ${target.description ?? ""}`);
             const nameHits = [...nameWords].filter((word) => asking.has(word)).length;
@@ -347,7 +364,14 @@ export function spaceAnswers(deps: AnswerDeps) {
             }
           }
         }
-        if (best) return reply(words.offTopic(best.name, "#" + conversationRoute(best.id)), [], "offTopic");
+        if (best) {
+          const chosenId = best.id;
+          return reply(words.offTopic(best.name, "#" + conversationRoute(chosenId)), [], "offTopic", [], [], async () => {
+            if (!await canSuggestSpace(chosenId)) {
+              throw new WorkspaceError("forbidden", "Someone in the space can no longer see the suggested space. Nothing is posted.");
+            }
+          });
+        }
       }
     }
     return reply(words.unknown, [], "unknown");

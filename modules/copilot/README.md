@@ -19,6 +19,8 @@ In Chat, the selected conversation or thread and its attached Docs and Smart Doc
 
 In the Slides editor, `reviseSlideText` reads the selected saved text box, including a styled title, through the Office capability. The model proposes text for the existing paragraphs and style spans. The writer chooses whether to apply it.
 
+In an editable Slides presentation saved on the collaboration service, the panel offers **Create a presentation** (BP19). Its form (`client/PresentationPlan.tsx`) calls Office's `office.presentation.outline` for a plan the person changes, and `office.presentation.generate` when they approve it; the panel writes nothing itself and runs no model call of its own. The form belongs to the presentation it was opened on, so the person may go on editing the deck, and Approve reads the saved revision again. Where the feature is off, the person may only read the deck, or it is a snapshot, the entry is shown disabled with the reason. See [Office's design](../office/DESIGN.md#generated-content-bp19).
+
 In a saved Doc or Smart Doc the author can review a whole-body summary and accept or discard it. Refresh reads the current main body and excludes the last accepted summary. The assistant receives the checked source from Office and cannot write during generation.
 
 In Mail, **Ask about earlier mail** answers from the selected mailbox's All Mail. `copilot.mail.answer` returns an exact excerpt and the message reference that opens it. Each of up to five matching messages contributes its subject and the first 3,000 characters of its body. The caller's permissions, current matches and the cited text are checked before delivery to the configured model and before the answer is returned. This query keeps no assistant conversation history.

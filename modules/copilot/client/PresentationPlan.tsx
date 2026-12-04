@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { describeSurface } from "@open-workspace/client-core/surface";
+import { openPresentation, presentationBlocked } from "@open-workspace/copilot-contracts";
 import { capability } from "./availability";
 import { DocumentSources } from "./DocumentSources";
 
@@ -8,13 +10,27 @@ import { DocumentSources } from "./DocumentSources";
  * A presentation from instructions, in Slides' panel (BP19; GEN-001, GEN-002; docs/ui/copilot.md): what Gemini's
  * side panel does in three steps. The person describes the presentation and may add documents from Drive; the plan
  * comes back as steps they change, add to and delete, or have planned again; "Approve" makes the slides in the open
- * presentation at the revision it had when they opened this, each with its speaker notes. Nothing is written before
- * that click. Both steps are Office's capabilities, which a program calls the same way.
+ * presentation at its saved revision as it is at that click, each with its speaker notes. Nothing is written before
+ * then. Both steps are Office's capabilities, which a program calls the same way.
+ *
+ * The form belongs to the presentation it was opened on, by its id alone: the person may go on editing while the plan
+ * is shown, and the revision is read again when they approve. Changes not saved yet hold the approval back, with why.
  */
 
 interface Step { title: string; points: string[] }
 interface Plan { title: string; slides: Step[]; notices?: string[] }
-export interface OpenDeck { id: string; revision: number }
+export interface OpenDeck { workspace: string; id: string }
+
+/** The saved revision of the presentation the form belongs to, as its editor says it now, or why there is none. */
+function revisionNow(deck: OpenDeck): { revision: number } | { reason: string } {
+  const surface = describeSurface();
+  if (surface.surfaceId !== `slide:${deck.id}`) return { reason: "copilot.deck.notOpen" };
+  const blocked = presentationBlocked(surface);
+  const open = openPresentation(surface);
+  if (blocked === "unsaved") return { reason: "copilot.deck.unsaved" };
+  if (!open || open.id !== deck.id || open.workspace !== deck.workspace) return { reason: "copilot.deck.notOpen" };
+  return { revision: open.revision };
+}
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -39,12 +55,14 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
   }
   async function approve() {
     if (!plan) return;
+    const now = revisionNow(deck);
+    if ("reason" in now) { setError(t(now.reason)); return; }
     setBusy("making");
     setError(undefined);
     try {
       const answer = await callCapability<{ slides: unknown[]; notices?: string[] }>(capability("office.presentation.generate"), {
         outline: { title: plan.title, slides: plan.slides.map((step) => ({ title: step.title, points: step.points.filter((point) => point.trim()) })) },
-        ...(instructions.trim() ? { instructions } : {}), ...(sources.length ? { sources } : {}), id: deck.id, expectedRevision: deck.revision,
+        ...(instructions.trim() ? { instructions } : {}), ...(sources.length ? { sources } : {}), id: deck.id, expectedRevision: now.revision,
       });
       setMade({ count: answer.slides.length, notices: [...plan.notices ?? [], ...answer.notices ?? []] });
     } catch (failure) { setError(message(failure)); }
@@ -91,6 +109,7 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
       </ol>
       <button type="button" className="cp-chip" disabled={Boolean(busy)} onClick={() => setPlan({ ...plan, slides: [...plan.slides, { title: "", points: [] }] })}>{t("copilot.deck.addStep")}</button>
     </>}
+    {plan && !complete && <p className="cp-plan-note">{t("copilot.deck.needsTitles")}</p>}
     {error && <p role="alert" className="cp-plan-error">{error}</p>}
     {busy && <p role="status">{t(busy === "planning" ? "copilot.deck.planning" : "copilot.deck.making")}</p>}
     <div className="cp-plan-actions">

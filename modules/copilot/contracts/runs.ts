@@ -242,6 +242,19 @@ export function slideTitle(context?: { moduleId: string; providerId?: string; se
  * The open presentation at its saved revision, where its editor works on the collaboration service (BP19): what
  * generated slides are added to. A standalone snapshot or an unsaved presentation offers none.
  */
+/**
+ * Why slides cannot be added to the open presentation now, where it is one (BP19): the person may only read it, their
+ * own changes are still being saved, or it is a snapshot that is not on the collaboration service.
+ */
+export function presentationBlocked(context?: { moduleId: string; providerId?: string; viewState?: unknown; resources?: readonly unknown[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
+  const state = (context.viewState as { presentation?: { revision?: unknown; unsaved?: unknown; standalone?: unknown } } | undefined)?.presentation;
+  // The server's resolved context says what the person may do; the page's own description says nothing of it.
+  if ((context.resources?.[0] as { may?: { edit?: boolean } } | undefined)?.may?.edit === false) return "readOnly" as const;
+  if (state?.unsaved) return "unsaved" as const;
+  if (!state || state.standalone || typeof state.revision !== "number") return "standalone" as const;
+}
+
 export function openPresentation(context?: { moduleId: string; providerId?: string; viewState?: unknown; contentRefs?: ContentRef[] } | null) {
   if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
   const whole = context.contentRefs?.find(entry => entry.capability === "office.slide.read" && Object.keys(entry.input).length === 1 &&

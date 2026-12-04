@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import type { TransportRequest } from "@open-workspace/server-core/transport";
 import { isDeepStrictEqual } from "node:util";
 import type { Principal, Scope, User } from "@open-workspace/core/api";
 import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
@@ -176,6 +177,8 @@ export interface ServiceAccountsOptions {
   audiences: string[];
   tokenEndpoint: string;
   now?(): number;
+  /** Enforces the organization's encrypted connection requirement (ADP-030). */
+  requireEncrypted?(workspace: string, request: TransportRequest | undefined): Promise<void>;
 }
 
 export function serviceAccounts(options: ServiceAccountsOptions) {
@@ -237,7 +240,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
    * The token endpoint's `client_credentials` grant. The client proves itself with HTTP Basic or with `client_id` and
    * `client_secret` in the form, or with a signed assertion. The token is for the scopes the account has.
    */
-  async function exchange(body: Record<string, string | undefined>, request: { authorization?: string; address: string; id: string }) {
+  async function exchange(body: Record<string, string | undefined>, request: { authorization?: string; address: string; id: string; raw?: TransportRequest }) {
     const now = clock();
     const basic = basicCredentials(request.authorization);
     const assertion = body.client_assertion_type === CLIENT_ASSERTION_TYPE ? body.client_assertion : undefined;
@@ -274,6 +277,15 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
       if (account) await record(account, blocked ? "rate_limited" : "forbidden", request.id, now);
       // One answer for an account that does not exist, a wrong secret, a disabled account and an assertion used twice.
       throw new CredentialsError("invalid_client", "The client's credential is not valid.", 401);
+    }
+    try {
+      await options.requireEncrypted?.(account.workspace, request.raw);
+    } catch (error) {
+      if (error instanceof WorkspaceError) {
+        await record(account, "forbidden", request.id, now);
+        throw new CredentialsError("access_denied", error.message, error.code === "unavailable" ? 503 : 403);
+      }
+      throw error;
     }
     const asked = body.scope === undefined || body.scope === "" ? undefined : [...new Set(body.scope.split(" ").filter(Boolean))];
     if (asked && !asked.every((scope) => account.scopes.includes(scope))) {

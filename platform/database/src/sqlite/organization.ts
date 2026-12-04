@@ -1,8 +1,9 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -69,6 +70,13 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE workspace_domains.workspace_id = excluded.workspace_id
   `);
   const removeDomain = sql("DELETE FROM workspace_domains WHERE domain = ?");
+  const trustedDomains = sql("SELECT * FROM workspace_trusted_domains WHERE workspace_id = ? ORDER BY domain");
+  const trustedDomain = sql("SELECT * FROM workspace_trusted_domains WHERE workspace_id = ? AND domain = ?");
+  const putTrustedDomain = sql(`
+    INSERT INTO workspace_trusted_domains (workspace_id, domain, note, added_by, added_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, domain) DO UPDATE SET note = excluded.note, added_by = excluded.added_by, added_at = excluded.added_at
+  `);
+  const removeTrustedDomain = sql("DELETE FROM workspace_trusted_domains WHERE workspace_id = ? AND domain = ?");
   const groupColumns = `workspace_groups.*, (SELECT COUNT(*) FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count
     FROM workspace_groups`;
   const groups = sql(`SELECT ${groupColumns} WHERE workspace_id = ? ORDER BY name COLLATE NOCASE, id`);
@@ -169,6 +177,13 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     putDomain: (entry: OrganizationDomain) => void putDomain.run(entry.domain.toLowerCase(), entry.workspace, entry.verification, entry.verifiedAt ?? null, entry.addedAt),
     removeDomain: (name) => void removeDomain.run(name.toLowerCase()),
+    trustedDomains: (workspace) => (trustedDomains.all(workspace) as TrustedDomainRow[]).map(trustedDomainRow),
+    trustedDomain: (workspace, name) => {
+      const row = trustedDomain.get(workspace, name.toLowerCase()) as TrustedDomainRow | undefined;
+      return row && trustedDomainRow(row);
+    },
+    putTrustedDomain: (workspace, entry: TrustedDomain) => void putTrustedDomain.run(workspace, entry.domain.toLowerCase(), entry.note ?? null, entry.addedBy, entry.addedAt),
+    removeTrustedDomain: (workspace, name) => removeTrustedDomain.run(workspace, name.toLowerCase()).changes > 0,
     groups: (workspace) => (groups.all(workspace) as GroupRow[]).map(groupRow),
     group: (workspace, id) => {
       const row = group.get(workspace, id) as GroupRow | undefined;

@@ -2,6 +2,7 @@ import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
+import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -73,6 +74,12 @@ export interface OrganizationRepository {
   domain(domain: string): Promise<OrganizationDomain | undefined>;
   putDomain(domain: OrganizationDomain): Promise<void>;
   removeDomain(domain: string): Promise<void>;
+
+  /** Trusted partner domains allowlisted by an organization (BP18, ADP-040), sorted by domain. */
+  trustedDomains(workspace: string): Promise<TrustedDomain[]>;
+  trustedDomain(workspace: string, domain: string): Promise<TrustedDomain | undefined>;
+  putTrustedDomain(workspace: string, entry: TrustedDomain): Promise<void>;
+  removeTrustedDomain(workspace: string, domain: string): Promise<boolean>;
 
   groups(workspace: string): Promise<Group[]>;
   group(workspace: string, id: string): Promise<Group | undefined>;

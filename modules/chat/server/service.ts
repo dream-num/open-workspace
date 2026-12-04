@@ -19,6 +19,7 @@ import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -43,6 +44,7 @@ export interface ChatDeps {
   provider: ChatProvider;
   settings: ChatSettings;
   memberships?: Memberships;
+  trustedDomains?: TrustedDomains;
   serviceAccounts?: ServiceAccounts;
   documents?: Documents;
   authorization?: Authorization;
@@ -495,6 +497,7 @@ export function createChat(deps: ChatDeps) {
   }
 
   async function checkGuestDomain(workspace: string, user: string) {
+    await deps.trustedDomains?.checkUser(workspace, user, "message");
     const rules = await guestRules(workspace);
     if (!rules.domains.length) return;
     const [person] = await memberships?.people(workspace, [user]) ?? [];
@@ -865,6 +868,8 @@ export function createChat(deps: ChatDeps) {
         if (others.length !== 1) throw new WorkspaceError("invalid_input", "A direct message is between you and one other person.");
         if (role === "guest" && (!guests.directMessages || guestsAmong.length)) throw new WorkspaceError("forbidden", "Guests can't start direct messages here.");
         if (guestsAmong.length && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+        if (role === "guest") await deps.trustedDomains?.checkUser(workspace, context.actor.id, "message");
+        for (const guest of guestsAmong) await deps.trustedDomains?.checkUser(workspace, guest, "message");
         const existing = await repository.direct(workspace, directKey(context.actor.id, others[0]));
         if (existing && !existing.deletedAt) return service.conversation(context, existing.id);
       }

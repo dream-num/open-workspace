@@ -180,6 +180,8 @@ export default {
   "admin.setting.workspace.gateway.tlsCertificate.description": "网关提供 TLS 所用证书的 PEM 文件。没有证书及其密钥时，在提供 TLS 的组件后面使用纯 HTTP。",
   "admin.setting.workspace.gateway.tlsKey.label": "网关密钥",
   "admin.setting.workspace.gateway.tlsKey.description": "网关私钥的 PEM 文件。",
+  "admin.setting.workspace.trustedProxies.label": "受信任的代理",
+  "admin.setting.workspace.trustedProxies.description": "本服务器在检查加密连接时信任其 X-Forwarded-Proto 标头的反向代理 IP 地址或 CIDR 范围，例如 127.0.0.1 或 10.0.0.0/8。留空时不信任任何转发标头。",
   "admin.setting.workspace.log.label": "日志格式",
   "admin.setting.workspace.log.description": "服务器写日志的方式：text 为便于人阅读的文本行；json 为每行一个对象，含时间、级别、消息、机器、角色和请求 ID，供日志收集器读取。",
   "admin.setting.workspace.logLevel.label": "日志级别",

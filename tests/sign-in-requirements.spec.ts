@@ -153,6 +153,22 @@ test("a group that must use security keys signs in with one, and a synced passke
     await expect(lena.page.getByRole("heading", { name: "Add a security key" })).toBeVisible();
     await expect(account(lena.page, "Lena Synced")).toHaveCount(0);
     expect((await lena.page.request.get(api("files"))).status()).toBe(401);
+
+    // Kofi loses his key: Hedy removes it in "Help a member", and his next sign-in asks him to add another.
+    await authentication(hedy);
+    await hedy.getByLabel("Member", { exact: true }).selectOption({ label: `Kofi Keyed (${kofi.email})` });
+    const keys = hedy.getByRole("table", { name: "Passkeys" });
+    await expect(keys.getByRole("row")).toHaveCount(1);
+    await expect(keys).toContainText("Security key");
+    await keys.getByRole("button", { name: "Remove" }).click();
+    const removing = hedy.getByRole("dialog");
+    await expect(removing).toContainText("It no longer signs in");
+    await removing.getByRole("button", { name: "Remove" }).click();
+    await expect(hedy.getByRole("status").filter({ hasText: "they were signed out" })).toBeVisible();
+    await expect(hedy.getByText("This member has no passkey.")).toBeVisible();
+    await withPassword(kofi.page, kofi.email, kofi.password);
+    await expect(kofi.page.getByRole("heading", { name: "Add a security key" })).toBeVisible();
+    await expect(kofi.page.getByRole("button", { name: "Add a security key" })).toBeVisible();
   } finally {
     await forget(hedy, groupId, "identity.securityKey").catch(() => undefined);
     await kofi.close();

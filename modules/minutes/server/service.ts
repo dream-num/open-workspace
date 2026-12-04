@@ -93,7 +93,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     const { transcript } = await reader.read(context, id, revision);
     const own = await store.forSource(context.workspace, context.actor.id, id, transcript.revision);
     if (own) return { summary: own.id };
-    const organizer = await shared?.organizer(transcript.recordingRef.id);
+    const organizer = transcript.recordingRef ? await shared?.organizer(transcript.recordingRef.id) : transcript.liveSource?.owner;
     if (shared && organizer && organizer !== context.actor.id) {
       const row = await store.forSource(context.workspace, organizer, id, transcript.revision);
       if (row?.state === "ready" && await shared.check(row.id)) return { summary: row.id };
@@ -225,7 +225,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     await store.atomically(async repository => {
       signal.throwIfAborted();
       if (!await repository.put(next, row.revision)) throw changed();
-      await publish(context, next, transcript.recordingRef.id);
+      await publish(context, next, transcript.recordingRef?.id);
       if (items.some(point => point.kind === "action")) await events.publish(context, "minutes.actions.available", { summary: id, revision: next.revision }, { subject: id });
     });
     return { summary: id };

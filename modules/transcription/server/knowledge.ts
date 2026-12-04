@@ -11,17 +11,26 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
   async function open(context: ExecutionContext, id: string) {
     const transcript = await productRead<Transcript>(registry, context, "transcription.transcript.get", { transcript: id });
     if (transcript?.state !== "ready") return;
-    const recording = await productRead<RecordingView>(registry, context, "recording.recording.get", { recording: transcript.recordingRef.id });
-    if (!recording) return;
-    if (recording.drive && (await authorization?.protectedPlaces?.(context.workspace,
-      { workspace: context.workspace, type: "drive.file", id: recording.drive.file }))?.length) return;
-    return { transcript, recording };
+    if (transcript.recordingRef) {
+      const recording = await productRead<RecordingView>(registry, context, "recording.recording.get", { recording: transcript.recordingRef.id });
+      if (!recording) return;
+      if (recording.drive && (await authorization?.protectedPlaces?.(context.workspace,
+        { workspace: context.workspace, type: "drive.file", id: recording.drive.file }))?.length) return;
+      return { transcript, recording };
+    }
+    if (!transcript.liveSource) return;
+    return { transcript, live: transcript.liveSource };
   }
-  function passages(context: ExecutionContext, transcript: Transcript, recording: RecordingView, segment: TranscriptSegment) {
+  function passages(context: ExecutionContext, source: { transcript: Transcript; recording?: RecordingView; live?: NonNullable<Transcript["liveSource"]> }, segment: TranscriptSegment) {
+    const { transcript, recording, live } = source;
     const people = segment.speaker.confirmedUserId ? [segment.speaker.confirmedUserId] : [];
-    return productPassages({ context, type, id: transcript.id, revision: String(transcript.revision), at: recording.timeline.startedAt + segment.startMs,
+    const startedAt = recording ? recording.timeline.startedAt : live!.startedAt;
+    const places = recording
+      ? [{ type: "rtc.call", id: recording.callId }, { type: "recording.recording", id: recording.id }]
+      : [{ type: "rtc.call", id: live!.call }];
+    return productPassages({ context, type, id: transcript.id, revision: String(transcript.revision), at: startedAt + segment.startMs,
       href: "#/meet/transcript/" + encodeURIComponent(transcript.id) + "/" + transcript.revision + "?" + new URLSearchParams({ segment: segment.segmentId }),
-      places: [{ type: "rtc.call", id: recording.callId }, { type: "recording.recording", id: recording.id }], people, prefix: segment.segmentId,
+      places, people, prefix: segment.segmentId,
       fields: [["speech", segment.text]], language: segment.language });
   }
   return {
@@ -33,15 +42,21 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
       const pageOut = productPage(context, type, input);
       for (const id of ids) {
         const source = await open(context, id);
-        if (!source || (input.place && input.place.id !== (input.place.type === "rtc.call" ? source.recording.callId : source.recording.id))) continue;
-        const { transcript, recording } = source;
+        if (!source) continue;
+        if (input.place) {
+          const match = input.place.type === "rtc.call"
+            ? input.place.id === (source.recording?.callId ?? source.live?.call)
+            : source.recording !== undefined && input.place.id === source.recording.id;
+          if (!match) continue;
+        }
+        const { transcript } = source;
         let cursor: string | undefined;
         do {
           const page = await productRead<TranscriptMatches>(registry, context, "transcription.transcript.search", {
             transcript: id, revision: transcript.revision, query: input.query.slice(0, 500), limit: 50, ...(cursor && { cursor }),
           });
           if (!page) break;
-          for (const segment of page.segments) pageOut.add(passages(context, transcript, recording, segment));
+          for (const segment of page.segments) pageOut.add(passages(context, source, segment));
           cursor = page.nextCursor;
         } while (cursor);
       }
@@ -54,7 +69,7 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
       if (!Array.isArray(parts) || typeof parts[0] !== "string") return;
       const source = await open(context, resource.id);
       const segment = source?.transcript.segments.find(item => item.segmentId === parts[0]);
-      return segment && source && passages(context, source.transcript, source.recording, segment).find(hit => hit.key === key);
+      return segment && source && passages(context, source, segment).find(hit => hit.key === key);
     },
   };
 }

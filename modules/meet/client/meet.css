@@ -376,12 +376,20 @@ audio.mr-player { background: transparent; }
 .mc-agent-mark { position: absolute; top: 12px; left: 16px; }
 .mh-mark { display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; background: #a8c7fa; color: #062e6f;
   font: 500 11px/16px var(--ow-font-family-body); letter-spacing: .5px; }
-.mc-agent-pill { position: absolute; z-index: 5; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 8px;
+.mc-stage-pills { position: absolute; z-index: 5; top: 12px; right: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: calc(100% - 32px); }
+.mc-agent-pill { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 8px; max-width: 100%;
   border-radius: 48px; background: #3c4043; color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
+.mc-listening-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 16px 4px 8px; max-width: 100%;
+  border-radius: 48px; background: #3c4043; color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
+.mc-listening-pill span { min-width: 0; overflow-wrap: anywhere; }
 .mp-agent-name { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; }
 .mh-controls { margin-top: 8px; }
 .mh-controls h3 { margin: 16px 0 8px !important; font: 500 12px/16px var(--ow-font-family-body); letter-spacing: .1px; color: #444746; text-transform: uppercase; }
 .mh-controls p { color: #444746; }
+.mh-hearing { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #e3e3e3; }
+.mh-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font: 500 14px/20px var(--ow-font-family-body); color: #1f1f1f; }
+.mh-toggle input { width: 18px; height: 18px; accent-color: #0b57d0; }
+.mh-hint { margin: 0 !important; font: 400 12px/16px var(--ow-font-family-body); color: #444746; }
 .mh-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mh-action { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; border: 1px solid #747775; border-radius: 20px; background: transparent;
   color: #0b57d0; font: 500 14px/20px var(--ow-font-family-body) !important; }
@@ -390,6 +398,8 @@ audio.mr-player { background: transparent; }
 .mh-action:disabled, .mh-appoint:disabled, .mg-agent-start:disabled { background: rgba(31, 31, 31, .12); color: rgba(31, 31, 31, .38); border-color: transparent; }
 .mh-why { margin-top: 8px !important; font-size: 12px; }
 .mg-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-body); }
+.mg-listening { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; padding: 8px 14px; border-radius: 16px;
+  background: #e8f0fe; color: #062e6f; font: 500 13px/18px var(--ow-font-family-body); }
 .mg-agent-undo { height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: transparent; color: #0b57d0; font-weight: 500 !important; }
 .mg-agent-card { display: flex; align-items: center; gap: 12px; width: 322px; max-width: 100%; min-height: 64px; padding: 12px 16px; border-radius: 16px; background: #f0f4f9; text-align: left; }
 .mg-agent-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }

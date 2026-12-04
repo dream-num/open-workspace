@@ -3,7 +3,7 @@ import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
-import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer } from "@open-workspace/core/call";
+import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer, ListeningState } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
@@ -66,7 +66,7 @@ export interface MeetingView {
   /** What the caller is in it: its host, a co-host, invited, or none of these. */
   you: "host" | "cohost" | "invited" | "none";
   /** The call that runs it now, if one does. */
-  call?: { id: string; state: string; startedAt?: number };
+  call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
 }
 
 export interface MessageView { id: string; call: string; author: { id: string; name: string }; text: string; at: number }
@@ -188,7 +188,7 @@ export function createMeetService(options: {
       ...(occurrence ? { occurrence } : {}), languages: meeting.languages ?? {},
       access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
       you,
-      ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}) } } : {}),
+      ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}), ...(running.listening?.length ? { listening: running.listening } : {}) } } : {}),
     };
   }
 

@@ -267,7 +267,7 @@ export interface AgentParticipant {
  * participant, who turned it on and when, and whether notes are taken, which is when the live transcript is kept as
  * the host's (AGH-114). An attending agent hears without the host's act: `by` is then its own person (AGH-191).
  */
-export interface ListeningState { participant: string; by: string; since: number; notes: boolean }
+export interface ListeningState { participant: string; by: string; since: number; notes: boolean; name?: string; face?: AgentFace }
 
 /** A participant as the others in the call see them. */
 export interface ParticipantView {
@@ -414,6 +414,8 @@ export const listeningStateSchema = {
     by: { type: "string", minLength: 1, description: "Who turned hearing on, by user id; an attending agent's own person." },
     since: { type: "integer", minimum: 0, description: "When it was turned on, in milliseconds since 1970." },
     notes: { type: "boolean", description: "Whether notes are taken: the live transcript is then kept as the host's." },
+    name: { type: "string", minLength: 1, description: "The listening agent's display name, so people before joining see who listens." },
+    face: agentFaceSchema,
   },
 } as const;
 export const callViewSchema = {

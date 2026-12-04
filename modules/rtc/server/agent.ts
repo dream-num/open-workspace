@@ -59,6 +59,8 @@ export function createCallAgents(options: {
   log(error: unknown, message: string): void;
   /** Ends the call's voice session where nothing wants it any more, once an agent left (voice-session.ts). */
   settle?(workspace: string, call: string): Promise<unknown>;
+  /** Clears any queued agent speech at the call voice service immediately on hold or stop (AGH-302). */
+  clearVoice?(workspace: string, call: string, hold?: boolean): Promise<{ utterance?: string; playedMs: number }>;
   now?: () => number;
 }): RtcCallAgents {
   const { repository, events, media, log, now = Date.now } = options;
@@ -84,6 +86,8 @@ export function createCallAgents(options: {
       delete done.blocked;
       delete done.utterance;
       await store.putCallAgent(done);
+      // Leaving ends any room hearing held by this agent immediately (AGH-111).
+      await store.removeListening(workspace, call, agent.participant);
       const c = await store.call(workspace, call);
       const endpoint = await store.endpoint(workspace, agent.endpoint);
       if (c && endpoint && live(endpoint)) {
@@ -103,6 +107,7 @@ export function createCallAgents(options: {
     media.poke(workspace, call);
     // Closed at the media service by this process, now and first (AGH-302): nothing else this does may delay it. Out
     // of reach, the endpoint's own three seconds end it.
+    await options.clearVoice?.(workspace, call, true).catch((error) => log(error, "Clearing a leaving agent's voice at the call voice service failed"));
     await media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed"));
     // The call's voice session ends with what needed it, its last agent or anything else that registered a need: no
     // worker holds what nobody needs. Asked after the commit, outside it, as the needs are.
@@ -198,8 +203,12 @@ export function createCallAgents(options: {
         if (agent.held === held) return false;
         const at = now();
         const next: CallAgentRecord = { ...agent, held, revision: agent.revision + 1, ...(held ? { heldAt: at } : {}) };
-        // What it was saying is dropped with the hold; resumed, it starts from idle.
-        if (agent.state !== "blocked") { next.state = "idle"; delete next.utterance; }
+        // What it was saying is dropped with the hold; resumed, it returns to listening if hearing is on, else idle (AGH-175).
+        if (agent.state !== "blocked") {
+          const listens = !held && (await store.listening(workspace, call)).some((row) => row.participant === agent.participant);
+          next.state = listens ? "listening" : "idle";
+          delete next.utterance;
+        }
         if (!held) delete next.heldAt;
         await store.putCallAgent(next);
         const c = await store.call(workspace, call);
@@ -207,8 +216,11 @@ export function createCallAgents(options: {
         return true;
       });
       // The row is the hold: whoever holds the session reads it at its next renewal, and a run's next act is refused
-      // by it. Clearing the voice at the call voice service (`voice.clear`) joins here with that service (MA2).
-      if (changed) media.poke(workspace, call);
+      // by it. Clearing the voice at the call voice service (`voice.clear`) lands in this request (AGH-302).
+      if (changed) {
+        await options.clearVoice?.(workspace, call, held).catch((error) => log(error, "Clearing a held agent's voice at the call voice service failed"));
+        media.poke(workspace, call);
+      }
     },
 
     async state(workspace, call, delegation, state: AgentState, detail?: { utterance?: string; blocked?: AgentBlock }) {

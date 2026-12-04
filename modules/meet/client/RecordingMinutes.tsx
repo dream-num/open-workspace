@@ -124,7 +124,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   if (!available) return null;
   const found = read.result;
   if (found && target?.revision !== undefined && target.revision !== found.revision) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
-  const minutes = found?.transcriptRef.workspace === transcript.recordingRef.workspace && found.transcriptRef.id === transcript.id &&
+  const minutes = (!transcript.recordingRef || found?.transcriptRef.workspace === transcript.recordingRef.workspace) && found?.transcriptRef.id === transcript.id &&
     found.sourceRevision === transcript.revision ? found : undefined;
   const passages = minutes?.state === "ready" ? reviewPassages(minutes, transcript) : undefined;
   return <section aria-label={t("meet.minutes.title")} className="mr-transcript">

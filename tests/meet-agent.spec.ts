@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { TestContext } from "node:test";
 import { expect, test, type Page } from "@playwright/test";
+import { callVoiceStandIn } from "../apps/api/src/call-voice.testing.ts";
 import { mediaStandIn } from "../apps/api/src/rtc-media.testing.ts";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
+import { turnOnWithDefaults } from "./support/features";
+import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 
 /*
  * The agent that hosts a meeting, as people see it (MA1; docs/requirements-agent-host.md: HAT-25, HAT-28; AGH-100 to
@@ -139,6 +142,7 @@ test("without a media service, the host sees appointing disabled with the reason
     await openAgent(page, server.origin, "Mochi");
     const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "No media" });
     for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.goto("about:blank");
       await page.setViewportSize({ width, height });
       await page.goto(new URL(meeting.link, server.origin).href);
       const card = page.locator(".mg-agent-card");
@@ -152,5 +156,136 @@ test("without a media service, the host sees appointing disabled with the reason
     }
   } finally {
     await server.stop();
+  }
+});
+
+test("every participant sees when the agent listens and takes notes, before joining and in the call, on desktop and phone; off and captions-only hide it (HAT-29)", async ({ browser }, info) => {
+  test.setTimeout(240_000);
+  const closing: (() => unknown)[] = [];
+  const fakeContext = { after: (close: () => unknown) => { closing.push(close); } } as unknown as TestContext;
+  const mediaSecret = randomBytes(32).toString("hex");
+  const voiceSecret = randomBytes(32).toString("hex");
+  const media = await mediaStandIn(fakeContext, mediaSecret);
+  const voice = await callVoiceStandIn(fakeContext, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
+  const speech = await startSpeechStub();
+  const server = await freshServer(`${MODULES},recording,transcription`, "embedded", {
+    WORKSPACE_TESTING: "1",
+    WORKSPACE_RTC_MEDIA_URL: media.url,
+    WORKSPACE_RTC_MEDIA_SECRET: mediaSecret,
+    WORKSPACE_RTC_CALL_VOICE_URL: voice.url,
+    WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret,
+  });
+  const hostContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const memberContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const host = await hostContext.newPage();
+  const member = await memberContext.newPage();
+  try {
+    await signIn(host, server.link);
+    // Configure live transcription model and turn on live captions/hearing feature.
+    const conn = await call<{ id: string }>(host, server.origin, "models.connection.create", {
+      preset: "openai", name: "Speech stand-in", address: speech.url, key: SPEECH_KEY,
+    });
+    expect((await call<{ ok: boolean }>(host, server.origin, "models.connection.test", { id: conn.id })).ok).toBe(true);
+    await call(host, server.origin, "models.default.set", { kind: "transcription", model: { connection: conn.id, model: "gpt-realtime-whisper" } });
+    expect(await turnOnWithDefaults((id, input) => call(host, server.origin, id, input), ["transcription.live"])).toEqual(["transcription.live"]);
+
+    // Invite a second member (late joiner).
+    const invitation = await call<{ link: string }>(host, server.origin, "organization.invitation.create", { email: "grace@example.com", role: "member", link: true });
+    await member.goto(invitation.link);
+    await member.getByLabel("Your name").fill("Grace Hopper");
+    const pwdBtn = member.getByRole("button", { name: "Use a password instead" });
+    if (await pwdBtn.isVisible()) await pwdBtn.click();
+    await member.getByLabel("Create a password").fill("harbor lantern afternoon orchard");
+    await member.getByLabel("Confirm", { exact: true }).fill("harbor lantern afternoon orchard");
+    await member.getByRole("button", { name: "Create account" }).click();
+    await expect(member.getByRole("heading", { name: "Welcome, Grace Hopper" })).toBeVisible({ timeout: 30_000 });
+    await member.getByRole("button", { name: "Enter workspace" }).click();
+    await expect(member.getByRole("button", { name: /^Account: Grace Hopper/ })).toBeVisible({ timeout: 30_000 });
+
+    const agent = await openAgent(host, server.origin, "Mochi");
+    const { meeting } = await call<{ meeting: { id: string; code: string; link: string } }>(host, server.origin, "meet.meeting.create", { title: "Hearing notice drill", access: "open" });
+    const link = new URL(meeting.link, server.origin).href;
+
+    // Host joins, appoints Mochi, enables Take notes and Let the agent hear the room in Host controls.
+    await host.goto(link);
+    await host.getByRole("button", { name: "Join now" }).click();
+    await host.getByRole("button", { name: "Host controls" }).click();
+    const controls = host.locator(".mh-controls");
+    await controls.getByRole("button", { name: "Let my agent host" }).click();
+    await expect(host.locator('[data-kind="agent"][data-testid="tile"]')).toHaveCount(1, { timeout: 30_000 });
+
+    const notesSwitch = controls.getByRole("switch", { name: "Take notes" });
+    const hearSwitch = controls.getByRole("switch", { name: "Let the agent hear the room" });
+    await expect(hearSwitch).toBeEnabled({ timeout: 15_000 });
+    await notesSwitch.click();
+    await expect(notesSwitch).toBeChecked();
+    await hearSwitch.click();
+    await expect(hearSwitch).toBeChecked();
+
+    // Host sees the listening + notes notice and the agent tile says "Listening".
+    const hostNotice = host.getByTestId("listening-notice");
+    await expect(hostNotice).toBeVisible({ timeout: 15_000 });
+    await expect(hostNotice).toContainText(`${agent.label} is listening · Notes are taken`);
+    await expect(hostNotice).toHaveAttribute("data-notes", "true");
+    await expect(host.locator('[data-kind="agent"][data-testid="tile"]').getByRole("status")).toHaveText("Listening", { timeout: 15_000 });
+    const hostNoticeBox = await box(host, '[data-testid="listening-notice"]');
+    console.log("Listening + notes pill at 1440×900, CSS px:", Math.round(hostNoticeBox.width), Math.round(hostNoticeBox.height));
+    await info.attach("listening-notes-desktop-host", { body: await host.screenshot(), contentType: "image/png" });
+
+    // Late joiner Grace sees the listening + notes notice BEFORE joining, on desktop and phone widths (HAT-29).
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await member.goto("about:blank");
+      await member.setViewportSize({ width, height });
+      await member.goto(link);
+      const lobbyNotice = member.getByTestId("lobby-listening-notice");
+      await expect(lobbyNotice).toBeVisible({ timeout: 15_000 });
+      await expect(lobbyNotice).toContainText(`${agent.label} is listening · Notes are taken`);
+      await expect(lobbyNotice).toHaveAttribute("data-notes", "true");
+      const lobbyBox = await lobbyNotice.boundingBox();
+      expect(lobbyBox).not.toBeNull();
+      expect(lobbyBox!.x).toBeGreaterThanOrEqual(0);
+      expect(lobbyBox!.x + lobbyBox!.width).toBeLessThanOrEqual(width);
+      console.log(`Lobby listening notice at ${width}×${height}, CSS px:`, Math.round(lobbyBox!.width), Math.round(lobbyBox!.height));
+      await info.attach(`listening-notes-lobby-${width}`, { body: await member.screenshot(), contentType: "image/png" });
+    }
+
+    // Late joiner joins and sees the notice in the call on phone width (390×844) while host verifies desktop (1440×900).
+    await member.getByRole("button", { name: "Join now" }).click();
+    const memberNotice = member.getByTestId("listening-notice");
+    await expect(memberNotice).toBeVisible({ timeout: 15_000 });
+    await expect(memberNotice).toContainText(`${agent.label} is listening · Notes are taken`);
+    const phoneCallBox = await box(member, '[data-testid="listening-notice"]');
+    expect(phoneCallBox.x).toBeGreaterThanOrEqual(0);
+    expect(phoneCallBox.x + phoneCallBox.width).toBeLessThanOrEqual(390);
+    console.log("In-call listening notice at 390×844, CSS px:", Math.round(phoneCallBox.width), Math.round(phoneCallBox.height));
+    await info.attach("listening-notes-call-phone", { body: await member.screenshot(), contentType: "image/png" });
+
+    // Host turns Take notes OFF while still listening: notice drops "Notes are taken".
+    await notesSwitch.click();
+    await expect(notesSwitch).not.toBeChecked();
+    await expect(hostNotice).toHaveAttribute("data-notes", "false", { timeout: 15_000 });
+    await expect(hostNotice).toContainText(`${agent.label} is listening`);
+    await expect(hostNotice).not.toContainText("Notes are taken");
+    await expect(memberNotice).toHaveAttribute("data-notes", "false", { timeout: 15_000 });
+    await expect(memberNotice).not.toContainText("Notes are taken");
+
+    // Host turns hearing OFF: notice disappears for everyone (HAT-29).
+    await hearSwitch.click();
+    await expect(hearSwitch).not.toBeChecked();
+    await expect(hostNotice).toHaveCount(0, { timeout: 15_000 });
+    await expect(memberNotice).toHaveCount(0, { timeout: 15_000 });
+
+    // Captions-only (personal captions without agent hearing) NEVER shows "Notes are taken" or listening notice.
+    const callId = (await call<{ meeting: { call: { id: string } } }>(member, server.origin, "meet.meeting.get", { code: meeting.code })).meeting.call.id;
+    await call(member, server.origin, "meet.captions.set", { call: callId, on: true });
+    await expect(member.getByTestId("listening-notice")).toHaveCount(0);
+    await expect(host.getByTestId("listening-notice")).toHaveCount(0);
+    await call(member, server.origin, "meet.captions.set", { call: callId, on: false });
+  } finally {
+    await hostContext.close();
+    await memberContext.close();
+    await server.stop();
+    await speech.close();
+    for (const close of closing) await close();
   }
 });

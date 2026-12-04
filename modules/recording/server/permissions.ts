@@ -95,9 +95,11 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     await allowed(context, notes, "minutes.share");
     if (notes.source.type !== transcript) throw hidden();
     const text = await placement(notes.source);
-    if (text.source.type !== recording) throw hidden();
-    const audio = await placement(text.source);
-    return { revision: notes.revision, sources: [audio.file ? fileRef(context.workspace, audio.file) : audio.resource, text.resource, notes.resource] };
+    if (text.source.type === recording) {
+      const audio = await placement(text.source);
+      return { revision: notes.revision, sources: [audio.file ? fileRef(context.workspace, audio.file) : audio.resource, text.resource, notes.resource] };
+    }
+    return { revision: notes.revision, sources: [text.resource, notes.resource] };
   }
   return {
     registerJobs(service, source) {

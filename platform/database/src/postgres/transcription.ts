@@ -20,9 +20,20 @@ function transcripts(database: PostgresDatabase, reads: string[]) {
     forSource(on, workspace, owner, recording, revision) {
       return read(on, "SELECT body FROM transcription_transcripts WHERE workspace_id=$1 AND owner_id=$2 AND recording_id=$3 AND source_revision=$4", [workspace, owner, recording, revision]);
     },
+    forLive(on, workspace, call, delegation) {
+      return read(on, "SELECT body FROM transcription_transcripts WHERE workspace_id=$1 AND source='live' AND call_id=$2 AND delegation_id=$3", [workspace, call, delegation]);
+    },
+    async forCall(on, workspace, call) {
+      const { rows } = await on.query<{ body: string }>("SELECT body FROM transcription_transcripts WHERE workspace_id=$1 AND source='live' AND call_id=$2 ORDER BY revision DESC, id", [workspace, call]);
+      return rows.map(row => JSON.parse(row.body) as TranscriptRecord);
+    },
     async add(on, record) {
-      return (await on.query("INSERT INTO transcription_transcripts (workspace_id,id,owner_id,recording_id,source_revision,revision,body) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
-        [record.workspace, record.id, record.owner, record.recordingRef.id, record.sourceRevision, record.revision, JSON.stringify(record)])).rowCount === 1;
+      const source = record.source ?? (record.liveSource ? "live" : "recording");
+      const recording = record.recordingRef?.id ?? null;
+      const call = record.liveSource?.call ?? record.call ?? null;
+      const delegation = record.liveSource?.delegation ?? null;
+      return (await on.query("INSERT INTO transcription_transcripts (workspace_id,id,owner_id,source,recording_id,call_id,delegation_id,source_revision,revision,body) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING",
+        [record.workspace, record.id, record.owner, source, recording, call, delegation, record.sourceRevision, record.revision, JSON.stringify(record)])).rowCount === 1;
     },
     async put(on, record, expected) {
       return (await on.query("UPDATE transcription_transcripts SET revision=$1, body=$2 WHERE workspace_id=$3 AND id=$4 AND revision=$5",

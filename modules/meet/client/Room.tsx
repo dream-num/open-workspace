@@ -6,7 +6,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
-import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
+import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
@@ -21,7 +21,7 @@ import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
-import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
@@ -49,10 +49,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
-  useEffect(() => {
+  const loadMeeting = useCallback(() => {
     if (kind === "meeting") void callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id })
       .then((result) => { if (valid.current) setMeeting(result.meeting); }, (error) => { if (valid.current) setProblem(errorText(error)); });
   }, [kind, id]);
+  useEffect(loadMeeting, [loadMeeting]);
+  useLiveEvents(["meet.listening.*", "meet.agent.*"], loadMeeting, loadMeeting);
 
   const enter = useCallback(async () => {
     if (pending.current) return;
@@ -87,6 +89,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   // The agent that hosts the call, where one does (MA1): read again with every change of the call.
   const [revision, setRevision] = useState(0);
   const hosting = useHostingAgent(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
+  const refreshHosting = hosting.refresh;
+  // Live listening state and agent states pushed over the call's signaling channel, beside the snapshot (MA1, MA2).
+  const [liveListening, setLiveListening] = useState<ListeningState[]>();
+  const [liveAgentStates, setLiveAgentStates] = useState<Record<string, AgentState>>({});
+  const [listeningChange, setListeningChange] = useState<string>();
+  const previousListening = useRef<ListeningState[] | undefined>(undefined);
   const refresh = useCallback(async () => {
     if (!call || ended) return;
     try {
@@ -98,6 +106,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       else if (own?.admission === "denied") setEnded("meet.ended.denied");
       else if (joined?.admission.outcome === "wait" && own?.admission === "admitted") await enter();
       setSnapshot(next);
+      setLiveListening(undefined);
+      setLiveAgentStates({});
       setRevision(next.call.revision);
     } catch (error) {
       if (!valid.current) return;
@@ -106,7 +116,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       } else setProblem(errorText(error));
     }
   }, [call, ended, joined?.admission.outcome, enter]);
-  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*"], refresh, refresh);
+  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.listening.*", "meet.agent.*"], refresh, refresh);
   useEffect(() => {
     if (!call || ended) return;
     void refresh();
@@ -129,9 +139,52 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       : await callCapability<JoinAnswer>("rtc.call.join", { call, ...options });
     return again.grant ? { grant: again.grant, mediaEpoch: again.call.mediaEpoch } : undefined;
   }, [call, endpointId, kind, id, phone]);
-  // Captions this person reads for themselves (MA2): live messages of the call's media session.
+  // Captions this person reads for themselves (MA2), plus live listening and agent state notices.
   const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined, setProblem);
-  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, captions.live);
+  const captionsLive = captions.live;
+  const onLive = useCallback((messages: CallLiveMessage[]) => {
+    captionsLive(messages);
+    for (const message of messages) {
+      if (message.type === "listening") setLiveListening(message.listening);
+      else if (message.type === "agent.state") setLiveAgentStates((prev) => ({ ...prev, [message.participant]: message.state }));
+    }
+  }, [captionsLive]);
+  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive);
+  const currentListening = liveListening ?? snapshot?.call.listening ?? [];
+  const listeningKey = JSON.stringify(currentListening);
+  const listeningTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (listeningTimer.current !== undefined) window.clearTimeout(listeningTimer.current); }, []);
+  // Announce in the call when an agent turns hearing on or off (AGH-111).
+  useEffect(() => {
+    if (!snapshot) return;
+    const prev = previousListening.current;
+    previousListening.current = currentListening;
+    if (!prev) return;
+    const prevBy = new Map(prev.map((entry) => [entry.participant, entry]));
+    const nextBy = new Map(currentListening.map((entry) => [entry.participant, entry]));
+    const nameFor = (entry: ListeningState) => snapshot.participants.find((p) => p.id === entry.participant)?.user.name ?? entry.name ?? t("meet.hosting.mark");
+    let noticeText: string | undefined;
+    for (const entry of currentListening) {
+      const before = prevBy.get(entry.participant);
+      if (!before || (!before.notes && entry.notes)) {
+        noticeText = t(entry.notes ? "meet.hosting.listeningStartedNotes" : "meet.hosting.listeningStarted", { name: nameFor(entry) });
+        break;
+      }
+    }
+    if (!noticeText) {
+      for (const entry of prev) {
+        if (!nextBy.has(entry.participant)) {
+          noticeText = t("meet.hosting.listeningStopped", { name: nameFor(entry) });
+          break;
+        }
+      }
+    }
+    if (!noticeText) return;
+    setListeningChange(noticeText);
+    if (listeningTimer.current !== undefined) window.clearTimeout(listeningTimer.current);
+    listeningTimer.current = window.setTimeout(() => { setListeningChange(undefined); listeningTimer.current = undefined; }, 8000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listeningKey, Boolean(snapshot)]);
   // What this device captures for the call (call/local.ts): opened by this person's own act, and closed with the call.
   const [noise] = useState(() => createNoisePreference());
   const onPhone = useRef(phone);
@@ -158,6 +211,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [silenced, setSilenced] = useState(false);
   const [heard, setHeard] = useState(0);
 
+  const refreshAll = useCallback(() => { refreshHosting(); void refresh(); }, [refreshHosting, refresh]);
   const leave = async (everyone = false) => {
     try {
       if (everyone) await callCapability("rtc.call.end", { call });
@@ -229,7 +283,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     ...(own.tracks.screen ? [{ key: "own", name: self?.user.name ?? "", track: own.tracks.screen }] : []),
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
-  const agentState = (participant: string): AgentState | undefined => hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined;
+  const agentState = (participant: string): AgentState | undefined =>
+    liveAgentStates[participant] ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined);
   const tiles = people.map((person) => {
     // An agent publishes no video: its face is drawn here from its definition (AGH-101).
     if (person.kind === "agent") return <AgentTile key={person.id} person={person} state={agentState(person.id)} phone={phone}/>;
@@ -249,8 +304,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div>;
   });
   return <div className="mc">
+    <div className="mc-stage-pills">
+      <ListeningPill listening={currentListening} participants={snapshot.participants}/>
+      <AgentPill agent={hosting.agent}/>
+    </div>
     <RecordingPill status={recording.status}/>
-    <AgentPill agent={hosting.agent}/>
+    {listeningChange && <p className="mc-banner mc-listening-change" role="status">{listeningChange}</p>}
     {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
     {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}
     {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
@@ -275,7 +334,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
-      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} me={account?.principal?.user.id} refresh={hosting.refresh}/>}
+      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
@@ -562,7 +621,7 @@ function GreenRoom({ meeting, phone, onJoin, noise }: {
       <h1>{t("meet.green.ready")}</h1>
       {meeting?.title && <p className="mg-title">{meeting.title}</p>}
       <p className="mg-here">{here}</p>
-      {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host}/>}
+      {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening}/>}
       <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
       <p className="mg-other">{t("meet.green.otherWays")}</p>
       <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>

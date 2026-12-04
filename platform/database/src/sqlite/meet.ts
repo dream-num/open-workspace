@@ -1,13 +1,14 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  attendeeAgentColumns, attendeeAgentRow, attendeeAgentUpdate, attendeeAgentValues, attendeeNotesColumns, attendeeNotesRow, attendeeNotesUpdate, attendeeNotesValues,
   callAnswerColumns, callAnswerRow, callAnswerValues, callOpenQuestionColumns, callOpenQuestionRow, callOpenQuestionValues,
   meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
-  type AgendaRow, type AgentAppointmentRow, type CallAnswerRow, type CallOpenQuestionRow, type MeetingRow, type MessageRow,
+  type AgendaRow, type AgentAppointmentRow, type AttendeeAgentRow, type AttendeeNotesRow, type CallAnswerRow, type CallOpenQuestionRow, type MeetingRow, type MessageRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const sql = (text: string) => database.prepare(text);
@@ -37,6 +38,17 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const setAnswerOpenQuestion = sql("UPDATE meet_call_answers SET open_question_id = ? WHERE workspace_id = ? AND call_id = ? AND id = ?");
   const putOpenQuestion = sql(`INSERT INTO meet_open_questions (${callOpenQuestionColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const listOpenQuestions = sql("SELECT * FROM (SELECT * FROM meet_open_questions WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
+  const getAttendeeAgent = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? AND person_id = ?");
+  const listAttendeeAgents = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? ORDER BY updated_at, person_id");
+  const getAttendeeAgentByCall = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND call_id = ? AND person_id = ?");
+  const putAttendeeAgent = sql(`INSERT INTO meet_attendee_agents (${attendeeAgentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, meeting_id, person_id) DO UPDATE SET ${attendeeAgentUpdate}`);
+  const removeAttendeeAgent = sql("DELETE FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? AND person_id = ?");
+  const getAttendeeNotes = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND call_id = ? AND person_id = ?");
+  const getAttendeeNotesByMeeting = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND meeting_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1");
+  const listAttendeeNotesOfPerson = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?");
+  const putAttendeeNotes = sql(`INSERT INTO meet_attendee_notes (${attendeeNotesColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, call_id, person_id) DO UPDATE SET ${attendeeNotesUpdate}`);
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
@@ -69,5 +81,14 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
     setAnswerOpenQuestion: (workspace, call, answerId, openQuestionId) => void setAnswerOpenQuestion.run(openQuestionId, workspace, call, answerId),
     putOpenQuestion: (entry) => void putOpenQuestion.run(...callOpenQuestionValues(entry)),
     openQuestions: (workspace, call, limit = 200) => (listOpenQuestions.all(workspace, call, limit) as CallOpenQuestionRow[]).map(callOpenQuestionRow),
+    attendeeAgent: (workspace, meetingId, person) => { const row = getAttendeeAgent.get(workspace, meetingId, person) as AttendeeAgentRow | undefined; return row && attendeeAgentRow(row); },
+    attendeeAgents: (workspace, meetingId) => (listAttendeeAgents.all(workspace, meetingId) as AttendeeAgentRow[]).map(attendeeAgentRow),
+    attendeeAgentByCall: (workspace, call, person) => { const row = getAttendeeAgentByCall.get(workspace, call, person) as AttendeeAgentRow | undefined; return row && attendeeAgentRow(row); },
+    putAttendeeAgent: (entry) => void putAttendeeAgent.run(...attendeeAgentValues(entry)),
+    removeAttendeeAgent: (workspace, meetingId, person) => void removeAttendeeAgent.run(workspace, meetingId, person),
+    attendeeNotes: (workspace, call, person) => { const row = getAttendeeNotes.get(workspace, call, person) as AttendeeNotesRow | undefined; return row && attendeeNotesRow(row); },
+    attendeeNotesByMeeting: (workspace, meetingId, person) => { const row = getAttendeeNotesByMeeting.get(workspace, meetingId, person) as AttendeeNotesRow | undefined; return row && attendeeNotesRow(row); },
+    attendeeNotesOfPerson: (workspace, person, limit = 20) => (listAttendeeNotesOfPerson.all(workspace, person, limit) as AttendeeNotesRow[]).map(attendeeNotesRow),
+    putAttendeeNotes: (entry) => void putAttendeeNotes.run(...attendeeNotesValues(entry)),
   }, { readJoins: ["meeting", "meetingByCode"], joinMethods: ["insertMeeting"] });
 }

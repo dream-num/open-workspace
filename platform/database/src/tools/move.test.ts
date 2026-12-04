@@ -335,6 +335,8 @@ async function seeded() {
   });
   await meet.putCallAnswer({ id: "ans", workspace: "default", call: "call", visibility: "public", channel: "voice", status: "answered", askedBy: "grace", askedByName: "Grace", agentId: "agent-ada", agentName: "Mochi · Ada's agent", question: "What is the budget?", answer: "Budget is 100.", citations: [{ id: "c1", kind: "file", title: "Budget", excerpt: "Item Cost" }], at: now + 50 });
   await meet.putOpenQuestion({ id: "oq", workspace: "default", call: "call", question: "When do we ship?", askedBy: "grace", askedByName: "Grace", notedBy: "u-ada", notedByName: "Ada", at: now + 60 });
+  await meet.putAttendeeAgent({ workspace: "default", meeting: "moved-meeting", person: "grace", personName: "Grace", agentId: "agent-grace", agentName: "Pico", enabled: true, preparedUpdate: "QA is green.", call: "call", delegation: "d-att", updatedAt: now + 70 });
+  await meet.putAttendeeNotes({ id: "an1", workspace: "default", call: "call", meeting: "moved-meeting", meetingTitle: "Launch", person: "grace", agentId: "agent-grace", agentName: "Pico", preparedUpdate: "QA is green.", spokeUpdate: true, spokenText: "QA is green.", leftReason: "call_ended", items: [{ id: "ni1", kind: "question", speaker: "Ada", text: "Can Grace share the QA report?", at: now + 80 }], summary: "1 question for Grace.", createdAt: now + 70, updatedAt: now + 90, deliveredAt: now + 90 });
   const rtc = sqliteRtc(database);
   await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
     createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
@@ -392,7 +394,7 @@ function expectedTables() {
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
     { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
-    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 }, { table: "meet_agendas", rows: 1 }, { table: "meet_call_answers", rows: 1 }, { table: "meet_open_questions", rows: 1 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 }, { table: "meet_agendas", rows: 1 }, { table: "meet_call_answers", rows: 1 }, { table: "meet_open_questions", rows: 1 }, { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
@@ -564,6 +566,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresMeet(target).agendaByCall("default", "call"), await sqliteMeet(source).agendaByCall("default", "call"));
   assert.deepEqual(await postgresMeet(target).callAnswers("default", "call", { visibility: "public" }), await sqliteMeet(source).callAnswers("default", "call", { visibility: "public" }));
   assert.deepEqual(await postgresMeet(target).openQuestions("default", "call"), await sqliteMeet(source).openQuestions("default", "call"));
+  assert.deepEqual(await postgresMeet(target).attendeeAgents("default", "moved-meeting"), await sqliteMeet(source).attendeeAgents("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).attendeeNotes("default", "call", "grace"), await sqliteMeet(source).attendeeNotes("default", "call", "grace"));
   assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
   assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
   assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);

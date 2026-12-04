@@ -1,5 +1,5 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { AgentAppointmentRecord, AttendeeAgentRecord, AttendeeNotesRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
@@ -10,8 +10,11 @@ export function memoryMeet(): MeetRepository {
     agendas: new Map<string, { scopeKey: string; agenda: MeetingAgenda }>(),
     answers: [] as CallAnswerRecord[],
     openQuestions: [] as CallOpenQuestionRecord[],
+    attendeeAgents: new Map<string, AttendeeAgentRecord>(),
+    attendeeNotes: new Map<string, AttendeeNotesRecord>(),
   };
   const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
+  const key3 = (a: string, b: string, c: string) => JSON.stringify([a, b, c]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
     async meeting(workspace, id) { const found = state.meetings.get(id); return found && found.workspace === workspace ? copy(found) : undefined; },
@@ -85,6 +88,46 @@ export function memoryMeet(): MeetRepository {
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))
         .slice(-limit)
         .map(copy);
+    },
+    async attendeeAgent(workspace, meeting, person) {
+      const found = state.attendeeAgents.get(key3(workspace, meeting, person));
+      return found && copy(found);
+    },
+    async attendeeAgents(workspace, meeting) {
+      return [...state.attendeeAgents.values()]
+        .filter((entry) => entry.workspace === workspace && entry.meeting === meeting)
+        .sort((left, right) => left.updatedAt - right.updatedAt || left.person.localeCompare(right.person))
+        .map(copy);
+    },
+    async attendeeAgentByCall(workspace, call, person) {
+      const found = [...state.attendeeAgents.values()].find((entry) => entry.workspace === workspace && entry.call === call && entry.person === person);
+      return found && copy(found);
+    },
+    async putAttendeeAgent(record) {
+      state.attendeeAgents.set(key3(record.workspace, record.meeting, record.person), copy(record));
+    },
+    async removeAttendeeAgent(workspace, meeting, person) {
+      state.attendeeAgents.delete(key3(workspace, meeting, person));
+    },
+    async attendeeNotes(workspace, call, person) {
+      const found = state.attendeeNotes.get(key3(workspace, call, person));
+      return found && copy(found);
+    },
+    async attendeeNotesByMeeting(workspace, meeting, person) {
+      const matches = [...state.attendeeNotes.values()]
+        .filter((entry) => entry.workspace === workspace && entry.meeting === meeting && entry.person === person)
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.id.localeCompare(left.id));
+      return matches[0] && copy(matches[0]);
+    },
+    async attendeeNotesOfPerson(workspace, person, limit = 20) {
+      return [...state.attendeeNotes.values()]
+        .filter((entry) => entry.workspace === workspace && entry.person === person)
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.id.localeCompare(left.id))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putAttendeeNotes(record) {
+      state.attendeeNotes.set(key3(record.workspace, record.call, record.person), copy(record));
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

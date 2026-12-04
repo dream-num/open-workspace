@@ -197,7 +197,7 @@ export default {
   "models.feature.chat.voiceTranscripts.name": "语音消息转写",
   "models.feature.chat.voiceTranscripts.description": "每条语音消息发送后，使用语音模型将其转写成文字，供读者阅读和搜索。",
   "models.feature.office.generation.name": "生成演示文稿",
-  "models.feature.office.generation.description": "在幻灯片中根据说明制作演示文稿：先给出可供审阅的大纲，再生成带演讲者备注的幻灯片。会发送用户的说明以及其指定的来源文档。",
+  "models.feature.office.generation.description": "在幻灯片中根据说明制作演示文稿或单张幻灯片，并在文档中根据说明、来源文档和可选示例文档的风格起草文档，变更前先供审阅。会发送用户的说明、当前文档或演示文稿上下文、示例文档及其指定的来源文档。",
   "models.feature.translation.documents.name": "文档翻译",
   "models.feature.translation.documents.description": "把用户要求翻译的文档、表格或演示文稿翻译成新文件，会发送其中的文字。",
   "models.feature.translation.chat.name": "Chat 中的翻译",

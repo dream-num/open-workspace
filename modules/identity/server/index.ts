@@ -1,4 +1,4 @@
-import { personInPerson } from "@open-workspace/core/agent-delegation";
+import { personInPerson, startingLists } from "@open-workspace/core/agent-delegation";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
@@ -316,8 +316,9 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
       if (!personInPerson(caller)) throw new WorkspaceError("forbidden", "A person appoints an agent in person, signed in to the workspace: not through an app acting for them.", { detail: { resolution: "sign_in" }, retryable: false });
       const body = (request.body ?? {}) as { place?: { type: "rtc.call" | "chat.conversation"; id: string }; role?: "host" | "spaceAgent" };
       const agent = await own.agents.open(caller.workspace, { id: caller.actor.id, name: caller.actor.name }, `Agent ${caller.actor.id.slice(0, 8)}`);
-      return reply.send(await port.appoint(caller, { place: body.place ?? { type: "rtc.call", id: "call" }, role: body.role ?? "host", appointedBy: caller.actor.id, source: "consent",
-        agent: { kind: "personal", id: agent.id, name: agent.name, person: agent.person }, free: [], ask: [], never: [] }));
+      const role = body.role ?? "host";
+      return reply.send(await port.appoint(caller, { place: body.place ?? { type: "rtc.call", id: "call" }, role, appointedBy: caller.actor.id, source: "consent",
+        agent: { kind: "personal", id: agent.id, name: agent.name, person: agent.person }, ...startingLists(acts.of(role)) }));
     });
   }
   const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);

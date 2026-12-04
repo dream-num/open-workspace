@@ -32,8 +32,8 @@ interface Room { workspace: string; host: string; cohosts: string[]; open: boole
 /** A space of the stand-in: who manages it, for a space agent's asking (AGH-227). */
 interface Space { workspace: string; managers: string[] }
 
-/** The stand-in place and what its tests read of it. */
-function standIn() {
+/** The stand-in place and what its tests read of it. `policy: false` leaves the organization's rules to Copilot. */
+function standIn(options: { policy?: boolean } = {}) {
   const rooms = new Map<string, Room>();
   const spaces = new Map<string, Space>();
   const done: { act: string; room: string; by: string }[] = [];
@@ -49,13 +49,13 @@ function standIn() {
     return found;
   };
   const module: ServerModule = {
-    manifest: { id: "standin", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS, HOST_ACTS, AGENT_ACCOUNTS, REQUESTS], provides: [DELEGATION_POLICY] },
+    manifest: { id: "standin", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS, HOST_ACTS, AGENT_ACCOUNTS, REQUESTS], provides: options.policy === false ? [] : [DELEGATION_POLICY] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
       const delegations = services.get(AGENT_DELEGATIONS);
       const acts = services.get(HOST_ACTS);
       const agents = services.get(AGENT_ACCOUNTS);
-      services.provide(DELEGATION_POLICY, policy);
+      if (options.policy !== false) services.provide(DELEGATION_POLICY, policy);
       // A space agent's asking goes to the space's managers, whom the place says (AGH-227).
       services.get(REQUESTS).registerManagers({
         type: "chat.conversation",
@@ -67,6 +67,8 @@ function standIn() {
         place: "rtc.call",
         ended: async (delegation) => rooms.get(delegation.place.id)?.ended ? "place_ended" : rooms.get(delegation.place.id)?.host !== delegation.appointedBy ? "appointer_left" : undefined,
         mayStop: async (context, delegation) => Boolean(rooms.get(delegation.place.id)?.cohosts.includes(context.actor.id)),
+        // A room's name is shown to its hosts alone.
+        name: async (delegation, reader) => { const room = rooms.get(delegation.place.id); return room && (room.host === reader.actor.id || room.cohosts.includes(reader.actor.id)) ? `Room ${delegation.place.id}` : undefined; },
       });
       delegations.onEnd((delegation) => void heard.push(delegation));
       // The room's own rule for every act: the person the call is made for hosts it or co-hosts it now.
@@ -129,6 +131,9 @@ function standIn() {
               agent: { kind: "personal", id: own.id, name: own.name, person: own.person }, ...startingLists(acts.of("spaceAgent")),
               ...(typeof days === "number" && { expiresAt: Date.now() + days * 86_400_000 }) });
           } },
+        { definition: { ...common, id: "standin.room.appointable", kind: "query", effect: "none", acts: [{ act: "read", resource: "test.fixture" }], description: "Whether the caller may have their agent appointed to host, as a room shows it.",
+          input: { type: "object", properties: {} }, output: any },
+          run: (_input, context) => delegations.mayAppoint(context, "host") },
         { definition: { ...common, id: "standin.room.appointment", kind: "query", effect: "none", acts: [{ act: "read", resource: "test.fixture", target: "room" }], description: "The appointments in force in a room.", input: roomInput,
           output: { type: "object", properties: { inForce: { type: "array" }, heard: { type: "array" } } } },
           run: async ({ room }, context) => ({ inForce: await delegations.inForce(context.workspace, place(room)), heard: heard.filter((each) => each.place.id === room).map(({ id, ended }) => ({ id, ended })) }) },
@@ -438,6 +443,37 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       assert.equal((await api.capability("organization.member.remove", { userId: adaId }, admin)).status, 200);
       await until(async () => (await api.database.apps.delegations!.get(sixth.id))?.ended === "appointer_left");
     });
+
+    await t.test("My agents lists each appointment with its acts and its end, and revokes one there (AGH-005, AGP-041)", async () => {
+      const hana = await api.person(`hana-${tag}`, "member", "default", 900_000);
+      const ivo = await api.person(`ivo-${tag}`, "member", "default", 900_000);
+      const room = `mine-${tag}`;
+      await ok("standin.room.open", { room, cohosts: [`ivo-${tag}`] }, hana);
+      const delegation = await ok<AgentDelegation>("standin.room.appoint", { room }, hana);
+      interface Shown extends AgentDelegation { placeName?: string; inForce: boolean; acts: { capability: string; list: string; description?: string }[] }
+      const listed = async (who: Headers = hana) => (await ok<{ appointments: Shown[] }>("identity.delegation.list", {}, who)).appointments;
+      const [shown] = await listed();
+      assert.deepEqual([shown.id, shown.placeName, shown.inForce, shown.role, shown.expiresAt], [delegation.id, `Room ${room}`, true, "host", delegation.expiresAt]);
+      assert.deepEqual(shown.acts.map((act) => [act.list, act.capability]), [["never", "standin.room.rename"], ["ask", "standin.member.remove"], ["free", "standin.voice.say"], ["free", "standin.member.mute"], ["free", "standin.message.post"]]);
+      assert.equal(shown.acts.find((act) => act.capability === "standin.member.mute")?.description, "Does member.mute in a room, as its host or co-host.");
+      // Another person sees none of it, and cannot revoke it from My agents.
+      assert.deepEqual(await listed(ivo), []);
+      assert.equal((await refused("identity.delegation.revoke", { delegation: delegation.id }, ivo)).code, "not_found");
+      // Not through an app acting for the person, nor by the agent.
+      const app = await api.app(`my-agents-${tag}`, hana, "read write");
+      assert.equal((await refused("identity.delegation.list", {}, app.headers)).code, "forbidden");
+      assert.equal((await refused("identity.delegation.revoke", { delegation: delegation.id }, app.headers)).code, "forbidden");
+      assert.equal((await run(delegation.id, "identity.delegation.revoke", { delegation: delegation.id }, {}, hana)).refused?.code, "forbidden");
+      // Revoked: its next act is refused, it is listed as ended with who ended it, and revoking again answers it as it is.
+      const revoked = await ok<Shown>("identity.delegation.revoke", { delegation: delegation.id }, hana);
+      assert.deepEqual([revoked.inForce, revoked.ended, revoked.endedBy], [false, "stopped", `hana-${tag}`]);
+      assert.equal((await run(delegation.id, "standin.member.mute", { room }, {}, hana)).refused?.detail?.appointment?.ended, "stopped");
+      assert.deepEqual((await listed()).map((each) => [each.id, each.inForce, each.ended]), [[delegation.id, false, "stopped"]]);
+      assert.equal((await ok<Shown>("identity.delegation.revoke", { delegation: delegation.id }, hana)).endedAt, revoked.endedAt);
+      // The revocation is in the audit, as the person's own act.
+      const [record] = await audit({ capability: "identity.delegation.revoke", actor: `hana-${tag}`, outcome: "done", limit: 1 });
+      assert.equal(record.actor.agent, undefined);
+    });
   });
 
   await t.test("the net beneath the events: what ran out of time or whose place no longer holds is ended by the sweep's reads", async () => {
@@ -464,3 +500,38 @@ async function until(holds: () => Promise<boolean>, timeoutMs = 10_000) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: HAT-04: the organization forbids hosting agents for a group, and appointing says so with the rule and its level`, { timeout: 300_000, skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const place = standIn({ policy: false });
+  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, place.module]);
+  const admin = await api.person("root", "owner", "default", 900_000);
+  const ada = await api.person("ada", "member", "default", 900_000);
+  const bob = await api.person("bob", "member", "default", 900_000);
+  const sales = (await api.capability("organization.group.save", { name: "Sales" }, admin)).body.id as string;
+  assert.equal((await api.capability("organization.group.add", { id: sales, kind: "user", member: "ada" }, admin)).status, 200);
+  assert.equal((await api.capability("admin.setting.change", { key: "copilot.agentHosts", groupId: sales, value: false, expectedVersion: 0 }, admin)).status, 200);
+  for (const channel of ["HTTP", "MCP"] as const) await t.test(channel, async () => {
+    const call = async (id: string, input: object, who: Headers) => {
+      if (channel === "HTTP") { const answer = await api.capability(id, input, who); return answer.status === 200 ? { value: answer.body } : { error: answer.body }; }
+      const { body } = await api.mcp("tools/call", { name: toolName(id), arguments: input }, who);
+      return body.result.isError ? { error: body.result.structuredContent } : { value: JSON.parse(body.result.content[0].text) };
+    };
+    const room = `sales-${channel}`;
+    assert.equal((await call("standin.room.open", { room }, ada)).error, undefined);
+    // Appointing is shown disabled with the rule and its level, and refused with the same.
+    assert.deepEqual((await call("standin.room.appointable", {}, ada)).value, { allowed: false, rule: { key: "copilot.agentHosts", level: "group" },
+      because: "Agents may not be appointed to this role here: copilot.agentHosts is off, set by the group " + sales + "." });
+    const refusal = (await call("standin.room.appoint", { room }, ada)).error!;
+    assert.deepEqual([refusal.code, refusal.detail?.resolution, refusal.detail?.rule, refusal.detail?.level], ["forbidden", "forbidden_by_policy", "copilot.agentHosts", "group"]);
+    // copilot.policy.explain answers the same of appointing a host.
+    const explained = (await call("copilot.policy.explain", { capability: "meet.agent.appoint" }, ada)).value;
+    assert.deepEqual([explained.decision, explained.rule.key, explained.rule.level, explained.rule.value], ["forbidden", "copilot.agentHosts", "group", false]);
+    // Bob is not in Sales: he may.
+    assert.deepEqual((await call("standin.room.appointable", {}, bob)).value, { allowed: true });
+    assert.equal((await call("copilot.policy.explain", { capability: "meet.agent.appoint" }, bob)).value.decision, "allowed");
+    await call("standin.room.open", { room: `${room}-bob` }, bob);
+    assert.equal((await call("standin.room.appoint", { room: `${room}-bob` }, bob)).value.role, "host");
+  });
+});

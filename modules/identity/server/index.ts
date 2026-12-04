@@ -1,5 +1,5 @@
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
 import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
@@ -13,6 +13,7 @@ import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, hostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentDelegations, delegationEvents, noDelegations } from "./delegations.ts";
+import { delegationCapabilities } from "./delegation-capabilities.ts";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { chatPlatformEvents, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
@@ -199,7 +200,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       services.provide(AGENT_ACCOUNTS, agents);
       const running = signIn.serve(context);
       // Agents appointed to one place (AX1): kept beside the grants, ruled on in the pipeline, ended by what ends them.
-      running.close = keepDelegations(context, services, { apps, agents, serviceAccounts: signIn.serviceAccounts });
+      const kept = keepDelegations(context, services, { apps, agents, serviceAccounts: signIn.serviceAccounts });
+      running.close = kept.close;
+      running.capabilities = [...running.capabilities ?? [], ...kept.capabilities];
       // My agents (AGP-040): each person's agents, what each may do and what each did, from the grants and the audit
       // record kept here. Whoever runs the inside agent adds to it when asked, and is looked up only then.
       if (catalog) {
@@ -283,7 +286,7 @@ const DELEGATION_SWEEP_MS = 60_000;
  * ends an appointment: at once on the machine where it was committed, and again by the worker's delivery, which no
  * restart loses. Answers what stops it.
  */
-function keepDelegations(context: ServerContext, services: Services, own: { apps?: AppsRepository; agents: AgentAccounts; serviceAccounts: ServiceAccounts }): () => void {
+function keepDelegations(context: ServerContext, services: Services, own: { apps?: AppsRepository; agents: AgentAccounts; serviceAccounts: ServiceAccounts }): { close(): void; capabilities: Capability[] } {
   const acts = hostActs();
   services.provide(HOST_ACTS, acts);
   const store = own.apps?.delegations;
@@ -295,7 +298,10 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   const { port, rules } = keeper ?? noDelegations(acts);
   services.provide(AGENT_DELEGATIONS, port);
   services.find(CAPABILITIES)?.registerAgentDelegations(rules);
-  if (!keeper) return () => {};
+  if (!keeper) return { close: () => {}, capabilities: [] };
+  const catalog = services.find(CAPABILITIES);
+  // My agents lists a person's appointments and revokes one (AGH-005, AGP-041).
+  const capabilities = catalog ? delegationCapabilities({ port, repository: store!, registry: catalog, placeName: keeper.placeName }) : [];
   const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined));
   events?.subscribe({
     name: "identity.delegations", types: ["organization.member.changed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
@@ -306,7 +312,7 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   });
   const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);
   sweeping?.unref();
-  return () => { stopListening?.(); if (sweeping) clearInterval(sweeping); };
+  return { capabilities, close: () => { stopListening?.(); if (sweeping) clearInterval(sweeping); } };
 }
 
 export const identity = accountModule();

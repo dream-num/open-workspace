@@ -5,7 +5,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -21,6 +21,7 @@ import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
+import { PresentationStage, PresentFileDialog } from "./Presentation";
 import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
@@ -45,6 +46,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
   const [panel, setPanel] = useState<"people" | "chat" | "info" | "host" | "recording">();
+  const [presentDialog, setPresentDialog] = useState(false);
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -101,7 +103,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       } else setProblem(errorText(error));
     }
   }, [call, ended, joined?.admission.outcome, enter]);
-  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*"], refresh, refresh);
+  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.presentation.*"], refresh, refresh);
   useEffect(() => {
     if (!call || ended) return;
     void refresh();
@@ -213,6 +215,13 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </button>;
   };
   const sharing = own.screen === "on";
+  const presenting = snapshot.call.presenting;
+  const isPresentingFile = Boolean(presenting && presenting.presenter.participant === snapshot.you.participant);
+  const mayPresentFile = may("media.publishScreen") && !self?.stopped.screen;
+  const whyNoFilePresent = !mayPresentFile ? t("meet.call.publishNotAllowed")
+    : presenting && !isPresentingFile && !host ? t("meet.present.alreadyPresenting", { name: presenting.presenter.name })
+    : undefined;
+  const presentFileLabel = t(isPresentingFile ? "meet.control.stopPresenting" : "meet.present.button");
   const whyNoScreen = whyNot("media.publishScreen") ?? (canShareScreen() ? undefined : t("meet.call.screenUnsupported"));
   const presentLabel = t(sharing ? "meet.control.stopPresenting" : "meet.control.present");
   const cameraOf = (participant: string) => state?.remote.find((entry) => entry.producer.participant === participant && entry.producer.source === "camera");
@@ -252,7 +261,17 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
       <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
     {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} onBlocked={() => setSilenced(true)}/>)}
-    <div className="mc-body">{screens.length ? <div className="mc-presenting">
+    <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
+      {presenting && <PresentationStage
+        key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}`}
+        call={snapshot.call.id}
+        presenting={presenting}
+        isPresenter={isPresentingFile}
+        host={host}
+        phone={phone}
+        onChanged={() => void refresh()}
+        onError={setProblem}
+      />}
       {screens.map((screen) => <div key={screen.key} className="mc-tile mc-screen" data-participant={screen.name} data-testid="screen">
         {screen.track && <Track kind="video" track={screen.track}/>}
         {screen.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
@@ -281,6 +300,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
           disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}
         {!phone && <button type="button" className={`mc-button ${sharing ? "on" : ""}`} aria-label={presentLabel} aria-pressed={sharing} disabled={!!whyNoScreen || own.busy.includes("screen")}
           title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={22}/></button>}
+        <button type="button" className={`mc-button ${isPresentingFile ? "on" : ""}`} aria-label={presentFileLabel} aria-pressed={isPresentingFile} disabled={!!whyNoFilePresent}
+          title={whyNoFilePresent ?? presentFileLabel} data-testid="present-file-button" onClick={() => {
+            if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
+            else setPresentDialog(true);
+          }}><PresentationIcon size={22}/></button>
         <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
@@ -289,6 +313,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       </div>
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
     </footer>
+    {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
   </div>;
 }
 /**

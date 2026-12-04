@@ -12,6 +12,7 @@ import { capability, command, id, present, query } from "../tools/define.ts";
 import { initialContent } from "../tools/initial-content.ts";
 import type { ToolKit } from "../tools/kit.ts";
 import { savedResult } from "../tools/recovery.ts";
+import { protectedEdit } from "../tools/session.ts";
 import { presentations } from "../tools/slide.tools.ts";
 import { addSlides, readPresentation } from "../tools/slides.ts";
 import {
@@ -182,7 +183,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
     // folder a new presentation goes in.
     const target = adding ? await kit.fileOf(context, input.id!, "slide") : undefined;
     if (target) {
-      if (!await documents.allowed(owner, target.id, "edit")) throw new WorkspaceError("forbidden", "Editing this presentation requires edit access.");
+      if (!await documents.allowed(owner, target.id, "edit")) {
+        throw new WorkspaceError("forbidden", target.protected ? protectedEdit(target.name) : "Editing this presentation requires edit access.", target.protected ? { detail: { protected: true } } : {});
+      }
       const count = await kit.read(context, target, presentations, (_api, deck) => deck.getSlides().length, input.expectedRevision).catch((error: unknown) => { throw asPresentation(error); });
       if (input.at !== undefined && input.at > count + 1) throw new WorkspaceError("invalid_input", `at is a slide number from 1 to ${count + 1}.`);
     } else if (input.folder !== undefined) {

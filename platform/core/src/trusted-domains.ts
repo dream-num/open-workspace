@@ -30,7 +30,8 @@ export interface TrustedDomainsView {
   domains: TrustedDomain[];
 }
 
-const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/;
+const FORBIDDEN_ADDRESS_CHARS = /[\s<>,;"\u0000-\u001f\u007f]/;
 
 /** Normalizes and validates an external domain name, returning undefined when invalid. */
 export function normalizeTrustedDomain(input: string): string | undefined {
@@ -39,12 +40,13 @@ export function normalizeTrustedDomain(input: string): string | undefined {
   return cleaned;
 }
 
-/** Extracts the normalized domain part of an email address, or undefined when absent or malformed. */
+/** Extracts the normalized domain part of a single bare email address, or undefined when absent or malformed. */
 export function domainOfAddress(address: string | undefined): string | undefined {
   if (!address) return undefined;
   const trimmed = address.trim().toLowerCase();
+  if (!trimmed || FORBIDDEN_ADDRESS_CHARS.test(trimmed)) return undefined;
   const at = trimmed.lastIndexOf("@");
-  if (at <= 0 || at === trimmed.length - 1) return undefined;
+  if (at <= 0 || at === trimmed.length - 1 || trimmed.indexOf("@") !== at) return undefined;
   const domain = trimmed.slice(at + 1);
   return DOMAIN.test(domain) ? domain : undefined;
 }

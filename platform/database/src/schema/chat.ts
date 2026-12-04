@@ -497,6 +497,10 @@ export const chatStatements: ChatStatements = {
       UNION ALL SELECT 1 FROM chat_messages WHERE workspace_id = ? AND event_id = ? LIMIT 1`, workspace, id, workspace, eventId);
     return rows.length > 0;
   },
+  *messagesById(workspace, ids) {
+    if (!ids.length) return [];
+    return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) ORDER BY position`, workspace, ...ids)).map(messageRow);
+  },
   *messagesByEvents(workspace, eventIds) {
     if (!eventIds.length) return [];
     return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND (event_id IN (${list(eventIds)}) OR edit_event IN (${list(eventIds)})) ORDER BY position`,

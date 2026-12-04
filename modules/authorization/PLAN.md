@@ -74,6 +74,16 @@ Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `app
 - [x] Resolve folder and shared-drive coverage against live placement (AGP-022).
 - [x] Step 4. Review each module's declared acts against AGP-025, correct them in the modules, record the table in the design, and bind Mail's named recipients to an item's audience.
 
+## AX2: What everyone present may read
+
+Needs: W5, and the contracts of `platform/core/src/audience.ts` and `platform/server-core/src/audiences.ts`.
+
+- [x] The service behind `AUDIENCES`: `of`, `readable`, the registries of places and readers, the revision made from the people, reuse, the bounds as settings (`server/audiences.ts`).
+- [x] `readableAmong` on the service: for one person, where each resource of a type sits and which they may read, in one resolve and one load.
+- [x] The readers of Drive, Chat and Knowledge and the sources of RTC and Chat, each in its own module's `server/audience.ts`.
+
+Proves: HAT-05 to HAT-07 on the port (`server/audiences.test.ts`, `apps/api/src/audience-safety.test.ts`). MA3, MA6, CA2 and CA5 prove them end to end.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

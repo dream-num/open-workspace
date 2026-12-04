@@ -356,6 +356,9 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         return {
           providerId: providerId("office", "slide"),
           ...(active ? { selection: { slide: active.getId(), ...(box && { element: box }) } } : {}),
+          // The saved revision generated slides are added at (BP19), where the service counts revisions; while the
+          // person's own changes are still being saved there is none yet, and a standalone snapshot never has one.
+          viewState: { presentation: together ? saved ? { revision: deck.getPresentation().getRev() } : { unsaved: true } : { standalone: true } },
           contentRefs: [
             capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
             ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),

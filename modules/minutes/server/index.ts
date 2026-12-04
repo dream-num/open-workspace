@@ -117,8 +117,18 @@ export const minutes: ServerModule = {
       if (!await server.isOn(workspace, { fresh: true })) return undefined;
       const row = await services.get(MEETING_SUMMARIES).get(workspace, summary);
       if (!row || row.state !== "ready") return undefined;
-      const existing = await services.find(MINUTES_DOCUMENTS)?.find({ workspace, user: row.owner }, { summary, expectedRevision: row.revision }).catch(() => undefined);
-      return { call: row.call, owner: row.owner, revision: row.revision, items: row.structuredResult, ...(existing?.file ? { document: existing.file } : {}) };
+      const [existing, enriched] = await Promise.all([
+        services.find(MINUTES_DOCUMENTS)?.find({ workspace, user: row.owner }, { summary, expectedRevision: row.revision }).catch(() => undefined),
+        service.enrich(workspace, row.call, row.structuredResult),
+      ]);
+      const summaryView = { id: row.id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, state: row.state, revision: row.revision, ...enriched };
+      return {
+        call: row.call, owner: row.owner, revision: row.revision, items: enriched.structuredResult,
+        actions: actionProposals(summaryView),
+        ...(existing?.file ? { document: existing.file } : {}),
+        ...(enriched.parkedItems ? { parkedItems: enriched.parkedItems } : {}),
+        ...(enriched.openQuestions ? { openQuestions: enriched.openQuestions } : {}),
+      };
     } });
     async function actions(context: ExecutionContext, { summary, expectedRevision }: { summary: string; expectedRevision?: number }) {
       if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");

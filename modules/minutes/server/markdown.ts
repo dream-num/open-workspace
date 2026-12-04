@@ -18,6 +18,7 @@ export function summaryMarkdown(summary: MeetingSummary): string {
     for (const item of items) {
       lines.push(`- **${item.kind}** — ${literal(item.text)}`);
       if (item.confirmedInMeeting) lines.push("  - Confirmed in meeting");
+      if (item.acceptedInMeeting) lines.push("  - Accepted in the meeting (pending owner confirmation)");
       if (item.assigneeId) lines.push("  - Confirmed owner: " + literal(item.assigneeId));
       if (item.dueDate) lines.push("  - Confirmed due date: " + literal(item.dueDate));
       for (const cite of item.evidence) lines.push(`  - \`${time(cite.startMs)}–${time(cite.endMs)}\` · ${literal(cite.segmentId)} · v${cite.transcriptRevision}`);

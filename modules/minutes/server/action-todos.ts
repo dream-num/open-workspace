@@ -95,6 +95,7 @@ export function actionProposals(summary: MeetingSummary): MeetingActionProposal[
   return actions(summary.structuredResult).map(({ item, point, evidence, slot }) => {
     const id = "minutes-" + createHash("sha256").update(JSON.stringify([summary.transcriptRef.id, evidence, slot])).digest("hex");
     return { id, item, at: point.evidence[0].startMs, title: point.text, owner: point.assigneeId ?? point.suggestedOwner?.user,
-      due: point.dueDate ?? (point.dueCleared ? undefined : point.suggestedDue?.date) };
+      due: point.dueDate ?? (point.dueCleared ? undefined : point.suggestedDue?.date),
+      ...(point.acceptedInMeeting ? { acceptedInMeeting: true } : {}) };
   });
 }

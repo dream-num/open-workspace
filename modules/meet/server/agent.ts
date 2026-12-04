@@ -68,6 +68,7 @@ export interface MeetAgentOptions {
   events?: Pick<Events, "publish">;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
+  onRevoked?(workspace: string, call: string): void;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -82,8 +83,8 @@ interface Answer {
   appoint?: MayAppoint;
 }
 type Which = { call?: string; meeting?: string };
-type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; lists?: DelegationLists };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; lists?: DelegationLists };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor" };
 
 export function meetAgent(options: MeetAgentOptions) {
   const { repository, calls, events, log, now = Date.now } = options;
@@ -93,6 +94,8 @@ export function meetAgent(options: MeetAgentOptions) {
   const settingsOf = (row: AgentAppointmentRecord | undefined): CallAgentSettings | undefined => row && {
     series: row.series, ...(row.settings.notes !== undefined && { notes: row.settings.notes }), ...(row.settings.voice !== undefined && { voice: row.settings.voice }),
     ...(row.settings.language !== undefined && { language: row.settings.language }), ...(row.settings.quiet !== undefined && { quiet: row.settings.quiet }),
+    ...(row.settings.reviewBeforePost !== undefined && { reviewBeforePost: row.settings.reviewBeforePost }),
+    ...(row.settings.minutesShare !== undefined && { minutesShare: row.settings.minutesShare }),
   };
 
   /** The meeting a request is about and its running call, as the caller may see them. */
@@ -195,6 +198,9 @@ export function meetAgent(options: MeetAgentOptions) {
       await publish(actor, "meet.listening.changed", call, { on: false, participant: beforePlace.participant.id, by: delegation.endedBy ?? by?.actor.id ?? delegation.appointedBy, notes: false });
     }
     if (row) {
+      if (delegation.ended && delegation.ended !== "place_ended" && delegation.ended !== "expired") {
+        options.onRevoked?.(delegation.workspace, call);
+      }
       await publish(actor, "meet.agent.stopped", call,
         { delegation: delegation.id, account: delegation.agent.id, ...((delegation.endedBy ?? by?.actor.id) && { by: delegation.endedBy ?? by?.actor.id }), reason: delegation.ended ?? "stopped" });
     }
@@ -250,7 +256,16 @@ export function meetAgent(options: MeetAgentOptions) {
     const existing = await repository.agentAppointment(context.workspace, meeting.id);
     const settings: AgentAppointmentRecord["settings"] = {
       ...existing?.settings, ...(input.lists && { lists: input.lists }), ...(input.hear !== undefined && { hear: input.hear }), ...(input.notes !== undefined && { notes: input.notes }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }),
     };
+    if (input.reviewBeforePost !== undefined || input.minutesShare !== undefined) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
+    }
     const series = input.series ?? existing?.series ?? false;
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
     if (call && !callOver(call.state)) {
@@ -333,9 +348,18 @@ export function meetAgent(options: MeetAgentOptions) {
     const lists = input.lists ?? { free: current.delegation.free, ask: current.delegation.ask, never: current.delegation.never };
     const delegation = await needs(options.delegations()).update(context, current.delegation.id, input.revision, lists);
     const settings = { ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
-      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }) };
+      ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }) };
     const row = { ...current.row, settings, revision: current.row.revision + 1, updatedAt: now() };
     await repository.putAgentAppointment(row);
+    if (meeting && (input.reviewBeforePost !== undefined || input.minutesShare !== undefined)) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
+    }
     // If the agent is already listening, changing `notes` updates the live listening notice and kept transcript immediately (AGH-114).
     if (input.notes !== undefined && call && !callOver(call.state)) {
       const agents = options.agents();

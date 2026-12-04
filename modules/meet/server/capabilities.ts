@@ -1,3 +1,4 @@
+import { meetingConversationLinkSchema, meetingPostMinutesSettingsSchema } from "@open-workspace/core/call-after-meeting";
 import { attendanceChange, attendanceReport, attendanceSelection, type AttendanceChange, type AttendanceSelection } from "@open-workspace/core/call-attendance";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { attendanceCsv } from "./attendance.ts";
@@ -52,6 +53,8 @@ const meetingSchema = {
     },
     languages: languagesSchema,
     files: { type: "array", items: text, description: "Drive file ids attached to the meeting; still checked per participant before use." },
+    conversation: meetingConversationLinkSchema,
+    postMinutes: meetingPostMinutesSettingsSchema,
     access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
@@ -73,6 +76,8 @@ const fields = {
   cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
   languages: { ...languagesSchema, description: "The languages of its captions and its transcript, each its own. Given on a change, it replaces both; {} clears them." },
   files: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 100 }, description: "Drive file ids attached to the meeting for grounding agent answers; access is still checked for every participant." },
+  conversation: meetingConversationLinkSchema,
+  postMinutes: meetingPostMinutesSettingsSchema,
 } as const;
 const which = {
   meeting: { type: "string", description: "The meeting's id, from meet.meeting.list or meet.meeting.create." },
@@ -126,7 +131,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
       ...write, id: "meet.meeting.update", version: 1, module: "meet", effect: "write", idempotent: true,
       acts: [{ act: "edit", resource: "meet.meeting", target: "meeting", reaches: ["people"] }],
       description: "Changes a meeting, as its host or a co-host: title, schedule, access, guests, who is invited and, for the host, who co-hosts. Narrower rules apply to its running call at once: whoever they no longer let in is removed.",
-      input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, expectedRevision: { type: "integer", description: "The revision it was read at; a later change refuses this one." }, ...fields } },
+      input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, expectedRevision: { type: "integer", description: "The revision it was read at; a later change refuses this one." }, clearConversation: { type: "boolean", description: "True to unlink the meeting's Chat conversation." }, ...fields } },
       output: one("meeting", meetingSchema),
     },
     run: async ({ meeting, expectedRevision, ...change }, context) => ({ meeting: await service.update(context, meeting, change, expectedRevision) }),

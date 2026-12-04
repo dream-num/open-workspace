@@ -243,10 +243,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return Promise.all((await repository.connections()).map(shownConnection));
     }),
 
-    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits }>({
+    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits; models?: string[] }>({
       ...change, idempotent: false, id: "models.connection.create",
       acts: [{ act: "create", resource: "models.connection", undo: "models.connection.remove" }],
-      description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
+      description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own, plus optional model ids for servers that do not publish /v1/models. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
       input: {
         type: "object", required: ["preset"], additionalProperties: false,
         properties: {
@@ -255,6 +255,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           key: { type: "string", description: "The provider's key. Kept sealed; never shown again." },
           region: { type: "string", maxLength: 80, description: "Where the provider keeps and processes the data." },
           private: { type: "boolean", description: "It runs on the company's own machines." }, limits: limitsSchema,
+          models: {
+            type: "array", items: { type: "string", minLength: 1, maxLength: 160 }, maxItems: 100, uniqueItems: true,
+            description: "Optional model ids offered by a model server of the company's own, for servers that do not publish /v1/models or before testing.",
+          },
         },
       },
       output: connectionSchema,
@@ -266,6 +270,15 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       if (!address && !preset.address) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its address.`);
       if (address && !ADDRESS.test(address)) throw new WorkspaceError("invalid_input", "The address is an http or https URL, such as http://models.example.internal/v1.");
       if (preset.key === "required" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
+      const initialModels: string[] = [];
+      if (input.models?.length) {
+        const seen = new Set<string>();
+        for (const raw of input.models) {
+          const trimmed = raw.trim();
+          if (!trimmed) throw new WorkspaceError("invalid_input", "Each model id must be non-empty.");
+          if (!seen.has(trimmed)) { seen.add(trimmed); initialModels.push(trimmed); }
+        }
+      }
       const at = now();
       const id = `c${randomBytes(6).toString("hex")}`;
       const keyRef = await seal(input.key, undefined);
@@ -276,7 +289,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       };
       await repository.atomically(async (store) => {
         await store.putConnection(connection);
-        await announce(context, "models.connection.changed", { connection: id, change: "created", fields: [] }, id);
+        for (const modelId of initialModels) await store.putModel(entryOf(id, { id: modelId }));
+        await announce(context, "models.connection.changed", { connection: id, change: "created", fields: initialModels.length ? ["models"] : [] }, id);
       });
       calls.queue(connection);
       return shownConnection(connection);

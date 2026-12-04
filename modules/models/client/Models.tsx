@@ -226,13 +226,16 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
   const [region, setRegion] = useState("");
+  const [modelsText, setModelsText] = useState("");
   const [own, setOwn] = useState(presets[0]?.private ?? false);
   const chosen = presets.find((each) => each.id === preset);
+  const parsedModels = [...new Set(modelsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean))];
   const missing = !chosen || (!chosen.address && !address.trim()) || (chosen.key === "required" && !key.trim());
+  const addressHint = chosen?.address ?? (chosen?.id === "self-hosted" ? t("models.connections.selfHostedAddressHint") : t("models.connections.addressHint"));
   return <FormDialog title={t("models.connections.add")} action={t("models.connections.addAction")} disabled={missing} onClose={onClose}
     onSubmit={() => capability("models.connection.create", {
       preset, ...(name.trim() ? { name: name.trim() } : {}), ...(address.trim() ? { address: address.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}),
-      ...(region.trim() ? { region: region.trim() } : {}), private: own,
+      ...(region.trim() ? { region: region.trim() } : {}), private: own, ...(parsedModels.length ? { models: parsedModels } : {}),
     }).then(onDone)}>
     <p>{t("models.connections.addLead")}</p>
     <label className="md-field">{t("models.connections.kind")}
@@ -241,15 +244,21 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
         setAddress("");
         setKey("");
         setRegion("");
+        setModelsText("");
         setOwn(presets.find((entry) => entry.id === event.target.value)?.private ?? false);
       }}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</select></label>
     {chosen && <p className="md-hint">{chosen.description}</p>}
     <label className="md-field">{t("models.name")}<input value={name} placeholder={chosen?.name} onChange={(event) => setName(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.address")}
-      <input type="url" value={address} placeholder={chosen?.address ?? t("models.connections.addressHint")} required={!chosen?.address} onChange={(event) => setAddress(event.target.value)}/></label>
+      <input type="url" value={address} placeholder={addressHint} required={!chosen?.address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.key")}
       <input type="password" value={key} autoComplete="off" required={chosen?.key === "required"} onChange={(event) => setKey(event.target.value)}/></label>
     <p className="md-hint">{t("models.connections.keyHint")}</p>
+    {!chosen?.address && <>
+      <label className="md-field">{t("models.connections.models")}
+        <input value={modelsText} placeholder={t("models.connections.modelsPlaceholder")} onChange={(event) => setModelsText(event.target.value)}/></label>
+      <p className="md-hint">{t("models.connections.modelsHint")}</p>
+    </>}
     <label className="md-field">{t("models.connections.region")}<input value={region} onChange={(event) => setRegion(event.target.value)}/></label>
     <label className="md-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)}/>{t("models.connections.private")}</label>
   </FormDialog>;

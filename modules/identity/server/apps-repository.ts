@@ -317,6 +317,13 @@ export interface AppsRepository {
    * to sign in again and the grant stands.
    */
   expireTokensOf(grantId: string, now: number): Promise<number>;
+  /** Notes that a person signed the grant's app in at `at` (BP18). A later time replaces an earlier one, never the reverse. */
+  noteSignIn(grantId: string, at: number): Promise<void>;
+  /**
+   * The latest sign-in of the grant's app (BP18): what work the app queued, or a session it opened for a WebView,
+   * stands on once its tokens are gone. `undefined` for a grant nobody signed in through.
+   */
+  lastSignInOf(grantId: string): Promise<number | undefined>;
 
   /** The failed attempts counted under a key. */
   credentialAttempts(key: string): Promise<CredentialAttempts | undefined>;

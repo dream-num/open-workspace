@@ -120,6 +120,14 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES ($1, $2, $3, $4, $5, $3)", [id, userId, now, expiresAt, userAgent ?? null]);
     },
     async touchSession(on, id, now) { await on.query("UPDATE sessions SET seen_at = $1 WHERE id = $2", [now, id]); },
+    async signOut(on, workspace, userId, at) {
+      await on.query(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES ($1, $2, $3)
+        ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = GREATEST(member_sign_outs.signed_out_at, excluded.signed_out_at)`, [workspace, userId, at]);
+    },
+    async signedOutAt(on, workspace, userId) {
+      const [row] = (await on.query<{ signed_out_at: string }>("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = $2", [workspace, userId])).rows;
+      return row && Number(row.signed_out_at);
+    },
     async sessionsOf(on, userId, now) {
       return (await on.query<SessionDbRow>(`SELECT ${sessionColumns} FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`, [userId, now])).rows.map(sessionRow);
     },
@@ -183,5 +191,5 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
+  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt"] });
 }

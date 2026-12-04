@@ -34,6 +34,9 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
   const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES (?, ?, ?, ?, ?, ?)");
   const touchSession = database.prepare("UPDATE sessions SET seen_at = ? WHERE id = ?");
+  const signOut = database.prepare(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES (?, ?, ?)
+    ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = MAX(signed_out_at, excluded.signed_out_at)`);
+  const signedOutAt = database.prepare("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = ? AND user_id = ?");
   const sessionsOf = database.prepare(`SELECT ${sessionColumns} FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, id`);
   const session = database.prepare(`
     SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at FROM sessions
@@ -173,6 +176,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
     putSession: (id, userId, now, expiresAt, userAgent) => void putSession.run(id, userId, now, expiresAt, userAgent ?? null, now),
     touchSession: (id, now) => void touchSession.run(now, id),
+    signOut: (workspace, userId, at) => void signOut.run(workspace, userId, at),
+    signedOutAt(workspace, userId) { const row = signedOutAt.get(workspace, userId) as { signed_out_at: number } | undefined; return row && Number(row.signed_out_at); },
     sessionsOf: (userId, now) => (sessionsOf.all(userId, now) as unknown as SessionDbRow[]).map(sessionRow),
     session(id, now): SessionHolder | undefined {
       const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | null }) | undefined;
@@ -207,5 +212,5 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       staleAttempts.run(attemptsBefore);
       endedLinks.run(now);
     },
-  }, { joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
+  }, { joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt"] });
 }

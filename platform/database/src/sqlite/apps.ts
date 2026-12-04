@@ -241,6 +241,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   // A trust that ended, or ran out by its person's choice, is kept a day and then forgotten, as an ended token is.
   const oldTrusts = database.prepare("DELETE FROM oauth_trusts WHERE ended_at <= ?1 OR chosen_until <= ?1");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
+  const lastSignInOf = database.prepare("SELECT signed_in_at AS latest FROM oauth_grants WHERE id = ?");
+  const noteSignIn = database.prepare("UPDATE oauth_grants SET signed_in_at = ?1 WHERE id = ?2 AND (signed_in_at IS NULL OR signed_in_at < ?1)");
   const expireTokensOf = database.prepare("UPDATE oauth_tokens SET expires_at = ?1 WHERE grant_id = ?2 AND revoked_at IS NULL AND expires_at > ?1");
   const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at,
     nonce, auth_time, authorization_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -416,6 +418,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     touchServiceCredential: (id, now) => void touchCredential.run(now, id, now - 60_000),
     revokeTokensOf: (grantId, now) => void revokeTokensOf.run(now, grantId),
     expireTokensOf: (grantId, now) => Number(expireTokensOf.run(now, grantId).changes),
+    noteSignIn: (grantId, at) => void noteSignIn.run(at, grantId),
+    lastSignInOf(grantId) { const row = lastSignInOf.get(grantId) as { latest: number | null } | undefined; return row?.latest === null || row === undefined ? undefined : Number(row.latest); },
     credentialAttempts: (key) => { const row = attempts.get(key) as AttemptsRow | undefined; return row && attemptsOf(row); },
     failCredentialAttempt: (key, now, resetBefore) => Number((failAttempt.get(key, now, resetBefore) as { failures: number }).failures),
     blockCredentialAttempts: (key, until) => void blockAttempts.run(until, key),
@@ -465,5 +469,5 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);
     },
-  }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
+  }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust", "lastSignInOf"] });
 }

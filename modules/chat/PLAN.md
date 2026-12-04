@@ -123,6 +123,19 @@ Needs: M1, WA1, WA5 and AX1's port. Built against stand-ins of the keeper of app
 
 Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-agent.test.ts`, and in the browser in `tests/chat-space-agent.spec.ts`. HAT-72's last observation, the third question answered after the wait, is the managed wake of CA2.
 
+## CA2: Public answers
+
+Needs: CA1, AX2's port (AUDIENCES, used where installed), the knowledge module's answers (KG1).
+
+- [x] Resolved threads, frequent questions and feedback on both databases (migration 338); who answers what on the space's agent
+- [x] `chat.agent.answer`: the answer from what every member may read, checked again before posting; cannot answer here; handing over; frequent questions cited
+- [x] `chat.thread.resolve`, `chat.faq.list`, `chat.faq.update`, `chat.agent.feedback` with their events
+- [x] Managed mode's wake: the rules before any model, the wait, the limits, the managers told
+- [x] Copilot's run of the space's agent (`SPACE_AGENT_RUNS`)
+- [x] The page: file cards and feedback on an answer, Disputed, Resolve, who answers what, frequent questions
+
+Proves: HAT-75 to HAT-78 and HAT-18 in `server/answers.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-answers.test.ts`, and HAT-75 and HAT-78 in the browser in `tests/chat-space-answers.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

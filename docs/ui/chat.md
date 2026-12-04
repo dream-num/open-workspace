@@ -232,3 +232,8 @@ CA1 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-200 to AGH
 | The agent's messages | An app sender's message, with the "AI" mark and "Ada Lovelace's agent" after its name in 12px `on-surface-variant` | — |
 
 The browser scenario `tests/chat-space-agent.spec.ts` keeps a screenshot of the header, the reply in its thread and the next manager's appointment at 1440 × 900 and 390 × 844 for the review.
+
+### Public answers
+
+CA2. Google Chat's Gemini answers each asker in private, so a space agent's answer in a thread was not measured there either. It is an app sender's message as above, with the "AI" mark and whose agent it is; its cited files are Chat's file cards ([Drive cards](#a-space-and-its-threads-measured-on-2026-11-23)); under it Helpful and Wrong are text buttons 12px, the pressed one on the tonal surface, and Disputed is the External chip's error colors. A thread's starter or a manager has Resolve in the thread's header beside Follow, which becomes a Resolved chip. "About this agent" lists who answers what (a topic field and a member select per row) and the frequent questions, a proposed one with a Proposed chip and Accept and Remove. The browser scenario `tests/chat-space-answers.spec.ts` keeps a screenshot of the answer and of the frequent questions at 1440 × 900 and 390 × 844.
+

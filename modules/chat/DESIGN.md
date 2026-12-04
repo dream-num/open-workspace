@@ -207,6 +207,18 @@ Built by CA1 ([requirements-agent-host.md](../../docs/requirements-agent-host.md
 - **The organization's switches.** `chat.agents.allowed`, `chat.agents.managedMode` and `chat.agents.untilRevoked`, each for the whole organization, until AX6 gives the same the four levels of decision 0042.
 - **Not built by CA1.** The managed wake with its limits, which CA2 builds on the table of unprompted messages (`chat_agent_unprompted`, migration 337), and a member's "do not address me", which only an unprompted message could break.
 
+## Public answers
+
+Built by CA2 ([requirements-agent-host.md](../../docs/requirements-agent-host.md), AGH-210 to AGH-215, AGH-306; [the design](../../docs/design/agent-host.md), section 10). Chat names `SPACE_AGENT_RUNS`, `SHARED_FILE_ANSWERS` and `AUDIENCES` of the server core and nothing of Copilot or Knowledge.
+
+- **The answer is Chat's capability.** The space's sources are Chat's: the files sent in the space, the files its managers named and its messages. So the run's one act is `chat.agent.answer` (`server/answers.ts`), the role's alone (`only` in `SPACE_ROLE_ACTS`), which Copilot's run calls under the appointment's mark. Chat refuses it in any other run. It reads the message as the member the agent reads the space as, and answers once per message.
+- **Only what everyone may read.** A source is let through only where every current member may read it: through `AUDIENCES` where installed (AX2), else by asking Drive for each member and the message index for each member's first position, failing closed either way. The same check is made right before the provider takes the answer, against who is in the space then (AGH-011), inside the appointment's own check.
+- **In order.** An accepted frequent question whose meaningful words are in the question, cited by its thread, no model asked. Else the knowledge module's answer with its files as cards. Else, where a keyword search as the agent's person finds something that not everyone may read, "I cannot answer that here", naming nothing and sending nothing to a model (AGH-211). Else the person the managers named for a topic of the question, mentioned once in the thread (AGH-213). Else "I don't know". It never guesses.
+- **Unprompted answers count.** An answer to a message that did not mention the agent is recorded in `chat_agent_unprompted` for the limits.
+- **Managed mode's wake** (`server/managed.ts`). A posted message in a space whose agent is in managed mode with answering on is read once for `managedSkip`: who wrote it, an edit or a notice, whether it mentions the agent or anyone, whether a person answered in its thread, the agent's unprompted replies there since a person wrote, the space's unprompted messages in the hour and the day; and whether it asks something, by rules in English and Chinese. Only then a task of the queue `chat.agents` is queued for it, once, to run after `chat.agents.waitSeconds`. When it is due the rules are asked again; past a limit the appointer and the managers are told once in the window and nothing is posted.
+- **Resolving and frequent questions.** `chat.thread.resolve` is the thread's starter's or a manager's. Where the space's agent answers, it proposes an entry: the root's text and the agent's last answer in the thread, else the last reply. Managers accept, edit or remove it (`chat.faq.update`); members read the accepted ones; an entry goes with its thread.
+- **Feedback.** One verdict per member and answer; an answer is disputed while a wrong is later than the last manager's corrected, and the managers are told when it becomes disputed.
+
 ## Open
 
 The [verification report](VERIFICATION.md#remaining-release-gates) carries the open deployment and integration checks. M1.1 settles session issuance, the allowed SDK operations, the cutoff across active streams and renewal, and coordinated backup and restore. M1.4 qualifies full search and history authorization with production data sizes.
@@ -244,6 +256,13 @@ Left open by M1, each reversible, for the owner:
 - **Sites and knowledge sources as an agent's sources.** The contract lets the managers name a site or a knowledge source. Nothing answers yet, one member at a time, who may open either, so `chat.agent.appoint` and `.update` refuse them as `unsupported` and only Drive files and folders can be named. They are taken once their modules register a reader with `AUDIENCES` (AX2).
 - **The organization's policy.** Three settings of Chat's stand where AGH-030 asks for Admin › Apps › Workspace Agent › Spaces at four levels with `copilot.policy.explain`. AX6 replaces them.
 - **Renewing.** AGH-003 has the appointing manager asked to renew before the appointment ends. `chat.agent.update` renews; nothing asks yet.
+
+**Public answers (CA2).**
+
+- **The space's language.** The agent's fixed sentences ("I cannot answer that here", "I don't know", the hand-over) are in English, or Chinese where the run's context asks for it. AGH-308 asks for the space's language, which a space does not have yet.
+- **A member's "do not address me"** (AGH-203, WSA-031) and a member telling the agent to stay out of a thread (`declined` of `managedSkip`) have no capability yet.
+- **Budgets per space** (AGH-031) are AX6's: the knowledge module's answer use is metered as it is for anyone.
+- **Folders, sites and knowledge sources as sources** are not read by the answer: named Drive files and the files sent in the space are.
 
 ## Forwarding a message
 

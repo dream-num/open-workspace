@@ -198,6 +198,26 @@ function copyOf(slide: Slide): Partial<ISlidePage> {
   return { ...structuredClone(rest), elements: copied, elementOrder: elementOrder.map((id) => ids.get(id) ?? id) };
 }
 
+/**
+ * Puts one reviewed slide into a presentation (BP19, GEN-003), as Gemini's Insert and Replace do: after the slide
+ * named, or at the end without one; or in place of the slide named, which is removed. Answers the new slide.
+ */
+export async function placeSlide(api: FUniver, presentation: Presentation, wanted: NewSlide, mode: "insert" | "replace", slideId?: string) {
+  const before = presentation.getSlides();
+  const index = slideId === undefined ? -1 : before.findIndex((slide) => slide.getId() === slideId);
+  if (slideId !== undefined && index < 0) throw new SlideError("The selected slide is no longer available.");
+  if (mode === "replace" && index < 0) throw new SlideError("Replacing needs the native ID of the slide to replace.");
+  if (!wanted.title?.trim() && !wanted.body?.trim()) throw new SlideError("A slide to put in needs a title or text.");
+  const known = new Set(before.map((slide) => slide.getId()));
+  await addSlides(api, presentation, [wanted], index < 0 ? undefined : index + 2);
+  // Adding to a presentation that held only its first empty slide removed that slide already.
+  const replaced = mode === "replace" ? presentation.getSlides().find((slide) => slide.getId() === slideId) : undefined;
+  if (replaced) presentation.deleteSlide(replaced);
+  const made = presentation.getSlides().findIndex((slide) => !known.has(slide.getId()));
+  if (made < 0) throw new SlideError("The slide could not be added.");
+  return slideView(presentation, presentation.getSlides()[made], made + 1);
+}
+
 /** Changes one slide, or the order of the slides. */
 export function changeSlide(presentation: Presentation, change: SlideChange, given: { slide?: string | number; element?: string; text?: string; to?: number }) {
   const { slide, index } = slideAt(presentation, given.slide);

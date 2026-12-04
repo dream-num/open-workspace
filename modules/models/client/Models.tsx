@@ -52,8 +52,8 @@ type Meter = (typeof meters)[number];
 
 const tabs = ["connections", "models", "features", "policies", "usage"] as const;
 type Tab = (typeof tabs)[number];
-const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation"];
-const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"] };
+const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation", "image"];
+const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"], image: ["image"] };
 const same = (left?: Ref, right?: Ref) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 const keyOf = (ref: Ref) => `${ref.connection}/${ref.model}`;
 const refOf = (key: string): Ref | null => { const at = key.indexOf("/"); return at < 0 ? null : { connection: key.slice(0, at), model: key.slice(at + 1) }; };

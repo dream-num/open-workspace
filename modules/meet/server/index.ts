@@ -181,6 +181,7 @@ export const meet: ServerModule = {
       repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
       calendarEvents: () => services.find(CALL_EVENTS),
       agents: () => services.find(CALL_AGENTS),
+      audiences: () => services.find(AUDIENCES),
       capabilities: () => services.find(CAPABILITIES),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       now: timeService ? () => epochMilliseconds(timeService.now()) : Date.now,

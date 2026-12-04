@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent, personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
-import { callOver, hosts, type CallView, type ParticipantView } from "@open-workspace/core/call";
+import { CALL_RESOURCE, callOver, hosts, type CallView, type ParticipantView } from "@open-workspace/core/call";
 import {
   AGENDA_DEFAULTS, callAgendaCapabilities, computeTimekeeping, formatClosingSummary, formatDecisionAnnouncement,
   missingInviteeIds, parseCalendarAgenda, raisedHandQueue,
@@ -12,7 +12,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { isPlainDate } from "@open-workspace/intl/time";
-import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, carryAppointment } from "@open-workspace/server-core/agent-delegations";
+import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { CallAgendaNotes, CallAgents, CallPromptSource } from "@open-workspace/server-core/call-agents";
 import type { Calls, OriginEvents } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -62,6 +63,7 @@ export interface MeetAgendaOptions {
   memberships?: Pick<Memberships, "people">;
   calendarEvents?(): OriginEvents | undefined;
   agents?(): CallAgents | undefined;
+  audiences?(): Audiences | undefined;
   capabilities?(): Pick<CapabilityRegistry, "execute"> | undefined;
   inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
   settings(workspace: string): Promise<{ warningPercent: number; closingMinutes: number; offTopicSeconds: number }>;
@@ -139,9 +141,14 @@ export function meetAgenda(options: MeetAgendaOptions) {
     for (const resolve of [...set]) resolve();
   }
 
+  const MAX_QUEUED_PROMPTS = 32;
+
   function enqueue(workspace: string, callId: string, item: QueuedPrompt) {
     const key = keyOf(workspace, callId);
     const list = queues.get(key) ?? [];
+    if (list.length >= MAX_QUEUED_PROMPTS) {
+      list.splice(0, list.length - MAX_QUEUED_PROMPTS + 1);
+    }
     list.push(item);
     queues.set(key, list);
     wake(workspace, callId);
@@ -161,9 +168,14 @@ export function meetAgenda(options: MeetAgendaOptions) {
     if (which.call) {
       let call = await calls.get(context, which.call);
       if (!call && namesAgent(context)) {
-        // Appointed agent context: verify via active appointment on this call.
+        // Appointed agent context: only allow when this caller's AX1 mark and identity match the call's active appointment.
         const current = await options.inForce(context.workspace, which.call);
-        if (current?.meeting) {
+        if (
+          current?.meeting &&
+          appointmentMark(context) === current.delegation.id &&
+          context.actor.agent?.id === current.delegation.agent.id &&
+          context.actor.id === current.delegation.appointedBy
+        ) {
           const running = await calls.running(context.workspace, { type: MEETING_ORIGIN, id: current.meeting.id });
           if (running?.id === which.call) call = running;
         }
@@ -658,6 +670,22 @@ export function meetAgenda(options: MeetAgendaOptions) {
         }
       }
 
+      // Enforce AX2 audience safety before persisting or emitting the decision so a refusal leaves state untouched.
+      if (input.announce && call && item.materials?.length) {
+        const audiences = options.audiences?.();
+        if (!audiences) {
+          throw new WorkspaceError("forbidden", "The audience service is unavailable, so sources cannot be checked for everyone in the call.");
+        }
+        const check = await readableNow(
+          audiences,
+          { workspace: context.workspace, type: CALL_RESOURCE, id: call.id },
+          item.materials,
+        );
+        if (!check.all) {
+          throw new WorkspaceError("forbidden", "Not everyone present in this call may read all named sources.");
+        }
+      }
+
       const saved = await saveAgenda(scopeKey, next);
       await events?.publish(context, "meet.agenda.decided", {
         meeting: meeting.id,
@@ -687,7 +715,7 @@ export function meetAgenda(options: MeetAgendaOptions) {
             text: spokenText,
             interrupt: true,
             ...(item.materials?.length ? { sources: item.materials } : {}),
-          }, { ...context, requestId: randomUUID() }) as { utterance?: string };
+          }, carryAppointment(context, { ...context, requestId: randomUUID() })) as { utterance?: string };
           announced = res?.utterance;
         }
       }
@@ -711,7 +739,7 @@ export function meetAgenda(options: MeetAgendaOptions) {
       await cap.execute("rtc.hand.lower", {
         call: call.id,
         hands: [{ user: called.user.id, revision: called.handRevision }],
-      }, context);
+      }, carryAppointment(context, { ...context, requestId: randomUUID() }));
       const remaining = queue.slice(1).map((entry, index) => ({ ...entry, position: index + 1 }));
       await events?.publish(context, "meet.hand.called", {
         call: call.id,
@@ -768,12 +796,20 @@ export function meetAgenda(options: MeetAgendaOptions) {
     const participants = calls.participants ? await calls.participants(workspace, call.id).catch(() => []) : [];
     const generated: QueuedPrompt[] = [];
     let dirty = false;
+    let seedIfMissing = false;
+    const itemWarned = new Map<string, number>();
+    const itemOverrunWarned = new Map<string, number>();
+    let setClosingWarnedAt: number | undefined;
+    let setOffTopicSuggestedAt: { since: number; at: number } | undefined;
     const next: MeetingAgenda = { ...agenda, items: agenda.items.map((item) => ({ ...item })) };
 
     // 1. Opening prompt (AGH-140, AGH-141, HAT-42) when agenda starts in `planned` phase.
     if (next.phase === "planned" && !openedNotified.value && (next.items.length > 0 || next.goal || next.previousOpen)) {
       openedNotified.value = true;
-      if (!persisted) dirty = true;
+      if (!persisted) {
+        dirty = true;
+        seedIfMissing = true;
+      }
       const missingIds = missingInviteeIds(meeting, participants);
       const missingNames = await resolveNames(workspace, missingIds);
       const missingList = missingIds.map((id) => missingNames.get(id) ?? id);
@@ -804,7 +840,9 @@ export function meetAgenda(options: MeetAgendaOptions) {
     const currentItem = next.currentItemId ? next.items.find((item) => item.id === next.currentItemId && item.status === "current") : undefined;
     if (currentItem) {
       if (tk.overrun && currentItem.overrunWarnedAt === undefined) {
-        currentItem.overrunWarnedAt = now();
+        const at = now();
+        currentItem.overrunWarnedAt = at;
+        itemOverrunWarned.set(currentItem.id, at);
         dirty = true;
         generated.push({
           id: `overrun:${currentItem.id}:${currentItem.minutes}`,
@@ -813,7 +851,9 @@ export function meetAgenda(options: MeetAgendaOptions) {
           instructs: true,
         });
       } else if (tk.warningReached && !tk.overrun && currentItem.warnedAt === undefined) {
-        currentItem.warnedAt = now();
+        const at = now();
+        currentItem.warnedAt = at;
+        itemWarned.set(currentItem.id, at);
         dirty = true;
         const leftMin = Math.max(1, Math.ceil((tk.remainingSeconds ?? 0) / 60));
         generated.push({
@@ -825,7 +865,9 @@ export function meetAgenda(options: MeetAgendaOptions) {
       }
     }
     if (tk.closingSoon && next.closingWarnedAt === undefined && next.phase === "active") {
-      next.closingWarnedAt = now();
+      const at = now();
+      next.closingWarnedAt = at;
+      setClosingWarnedAt = at;
       dirty = true;
       const summary = formatClosingSummary(next, nextOccurrenceLabel(meeting));
       generated.push({
@@ -840,7 +882,9 @@ export function meetAgenda(options: MeetAgendaOptions) {
     if (next.phase === "active" && next.offTopicSince !== undefined && next.offTopicSuggestedAt === undefined) {
       const elapsedSec = Math.floor((now() - next.offTopicSince) / 1000);
       if (elapsedSec >= cfg.offTopicSeconds) {
-        next.offTopicSuggestedAt = now();
+        const at = now();
+        next.offTopicSuggestedAt = at;
+        setOffTopicSuggestedAt = { since: next.offTopicSince, at };
         dirty = true;
         generated.push({
           id: `offtopic:${next.offTopicSince}`,
@@ -870,7 +914,48 @@ export function meetAgenda(options: MeetAgendaOptions) {
     }
 
     if (dirty) {
-      await saveAgenda(scopeKey, next);
+      // Reload and merge only the timer flag fields atomically so concurrent host edits are never overwritten.
+      await repository.atomically(async (store) => {
+        const live = await store.agenda(workspace, scopeKey);
+        if (!live) {
+          if (seedIfMissing || itemWarned.size || itemOverrunWarned.size || setClosingWarnedAt !== undefined || setOffTopicSuggestedAt !== undefined) {
+            await store.putAgenda(scopeKey, { ...next, revision: Math.max(1, next.revision), updatedAt: now() });
+          }
+          return;
+        }
+        let changed = false;
+        const mergedItems = live.items.map((item) => {
+          const warnedAt = itemWarned.get(item.id);
+          const overrunWarnedAt = itemOverrunWarned.get(item.id);
+          if ((warnedAt !== undefined && item.warnedAt === undefined) || (overrunWarnedAt !== undefined && item.overrunWarnedAt === undefined)) {
+            changed = true;
+            return {
+              ...item,
+              ...(warnedAt !== undefined && item.warnedAt === undefined ? { warnedAt } : {}),
+              ...(overrunWarnedAt !== undefined && item.overrunWarnedAt === undefined ? { overrunWarnedAt } : {}),
+            };
+          }
+          return item;
+        });
+        const merged: MeetingAgenda = { ...live, items: mergedItems };
+        if (setClosingWarnedAt !== undefined && merged.closingWarnedAt === undefined) {
+          merged.closingWarnedAt = setClosingWarnedAt;
+          changed = true;
+        }
+        if (
+          setOffTopicSuggestedAt !== undefined &&
+          merged.offTopicSince === setOffTopicSuggestedAt.since &&
+          merged.offTopicSuggestedAt === undefined
+        ) {
+          merged.offTopicSuggestedAt = setOffTopicSuggestedAt.at;
+          changed = true;
+        }
+        if (changed) {
+          merged.revision = live.revision + 1;
+          merged.updatedAt = now();
+          await store.putAgenda(scopeKey, merged);
+        }
+      });
     }
     return generated;
   }

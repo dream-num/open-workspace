@@ -508,13 +508,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await w.as("gus")(cap, payload)).status, 403, `Gus refused on ${cap}`);
     }
 
-    // 2. Verify AX2 refuses announcing a decision backed by Ada's private file while Gus is present!
+    // 2. Verify AX2 refuses announcing a decision backed by Ada's private file while Gus is present,
+    //    AND leaves the agenda unchanged (decision never saved or emitted on AX2 403).
     const leaked = await w.as("ada")("meet.agenda.decide", {
       call: ada.call, kind: "decision", text: "Approve salary band", confirmed: true, announce: true,
     });
     assert.equal(leaked.status, 403, "AX2 refuses speaking decision whose item material Gus cannot read");
+    const afterRefusal = await w.as("ada")("meet.agenda.get", { call: ada.call });
+    assert.equal(afterRefusal.status, 200);
+    assert.equal(
+      afterRefusal.body.agenda.items.some((it: any) => it.decisions.some((d: any) => d.text === "Approve salary band")),
+      false,
+      "AX2 refusal must leave the agenda untouched without saving the blocked decision",
+    );
 
-    // 3. Unmarked agent context (no AX1 appointmentMark) is REFUSED agenda mutations!
+    // 3. Unmarked/other agent and non-participant service account are REFUSED meet.agenda.get AND mutations!
     const unmarkedAgentCtx: ExecutionContext = {
       workspace: "default",
       actor: { id: "ada", name: "Ada", kind: "person", agent: { id: "agent-ada", name: "Mochi" } },
@@ -526,6 +534,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
       () => w.getRegistry().execute("meet.agenda.advance", { call: ada.call, action: "next" }, unmarkedAgentCtx),
       /forbidden|appointed/i,
     );
+    const rogueAgentCtx: ExecutionContext = {
+      workspace: "default",
+      actor: { id: "carol", name: "Carol", kind: "person", agent: { id: "agent-carol", name: "RogueBot" } },
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: randomUUID(),
+    };
+    await assert.rejects(
+      () => w.getRegistry().execute("meet.agenda.get", { call: ada.call }, rogueAgentCtx),
+      /not_found|unavailable/i,
+    );
+    const serviceCtx: ExecutionContext = {
+      workspace: "default",
+      actor: { id: "svc-outsider", name: "Outside Service", kind: "service" },
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: randomUUID(),
+    };
+    await assert.rejects(
+      () => w.getRegistry().execute("meet.agenda.get", { call: ada.call }, serviceCtx),
+      /not_found|unavailable/i,
+    );
+
+    // 3b. A visibility: "private" Calendar event linked to a meeting NEVER leaks description/agenda into the call.
+    const privMeeting = await w.meeting("ada", { title: "Private Cal Test", access: "open", guests: true });
+    const privEv = await w.as("ada")("calendar.event.create", {
+      title: "Private HR Sync",
+      description: "Secret board memo\n- Executive comp (15m)",
+      visibility: "private",
+      time: { kind: "instant", start: new Date(w.getNow() - 60_000).toISOString(), end: new Date(w.getNow() + 30 * 60_000).toISOString() },
+      attachments: [{ type: "meet.meeting", id: privMeeting.id }],
+      agenda: { goal: "Confidential comp review", items: [{ title: "Secret comp", minutes: 15 }] },
+    });
+    assert.equal(privEv.status, 200, JSON.stringify(privEv.body));
+    const privJoin = await w.join("ada", privMeeting.code);
+    const privAgenda = await w.as("ada")("meet.agenda.get", { call: privJoin.call });
+    assert.equal(privAgenda.status, 200);
+    assert.equal(privAgenda.body.agenda.goal, undefined, "private Calendar event goal must not leak");
+    assert.equal(privAgenda.body.agenda.items.length, 0, "private Calendar event items must not leak");
+    privJoin.client.socket.close();
 
     // 4. OAuth app acting for Ada without a host grant is refused by the grant pipeline on agenda mutations and instruct!
     const oauthCtx: ExecutionContext = {

@@ -69,7 +69,7 @@ export function originEvents(options: { repository: CalendarRepository; events: 
       const windowFrom = pivot - 30 * DAY;
       const windowTo = pivot + 30 * DAY;
       const candidates = (await repository.events(workspace, calendars, windowFrom, windowTo))
-        .filter((record) => links(record, origin));
+        .filter((record) => links(record, origin) && record.visibility !== "private");
       if (!candidates.length) return undefined;
       const active = candidates.find((record) => under(record, pivot)) ?? candidates[0];
       const occs = around(active, pivot);

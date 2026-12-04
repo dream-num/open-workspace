@@ -197,7 +197,8 @@ export interface AccountsRepository {
   notePasswordLength(userId: string, length: number): Promise<void>;
   /** The hashes of the passwords a person used before, the latest first, at most as many as the policy compares. */
   passwordHistory(userId: string): Promise<string[]>;
-  removePassword(userId: string): Promise<void>;
+  /** Removes the password, retiring its hash into the history at `now` so removing and setting it again cannot bypass reuse. */
+  removePassword(userId: string, now?: number): Promise<void>;
 
   passkeys(userId: string): Promise<StoredPasskey[]>;
   passkey(id: string): Promise<StoredPasskey | undefined>;

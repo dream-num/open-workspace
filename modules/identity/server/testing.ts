@@ -222,10 +222,21 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     await store.putPassword(ada.id, "h3", 30, 18);
     assert.deepEqual(plain(await store.password(ada.id)), { hash: "h3", changedAt: 30, length: 18 });
     assert.deepEqual(await store.passwordHistory(ada.id), ["h2", "h1-rehashed"]);
+    // Removing a password retires its hash into the history too, even at the same timestamp, so removal cannot bypass reuse.
+    await store.removePassword(ada.id, 30);
+    assert.equal(await store.password(ada.id), undefined);
+    assert.deepEqual(await store.passwordHistory(ada.id), ["h3", "h2", "h1-rehashed"]);
+    await store.removePassword(ada.id, 31);
+    assert.deepEqual(await store.passwordHistory(ada.id), ["h3", "h2", "h1-rehashed"]);
     for (let index = 0; index < 30; index++) await store.putPassword(ada.id, `x${index}`, 100 + index, 12);
     const kept = await store.passwordHistory(ada.id);
     assert.equal(kept.length, 24);
     assert.equal(kept[0], "x28");
+    // Removing after a full history retires the current hash and prunes to the 24 most recent.
+    await store.removePassword(ada.id, 200);
+    const afterRemove = await store.passwordHistory(ada.id);
+    assert.equal(afterRemove.length, 24);
+    assert.deepEqual([afterRemove[0], afterRemove[1]], ["x29", "x28"]);
     assert.equal(await store.passwordHistory("grace").then((list) => list.length), 0);
   });
 

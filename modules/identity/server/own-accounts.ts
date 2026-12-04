@@ -966,7 +966,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const user = personally(context);
       if (!(await repository.password(user))) throw new WorkspaceError("not_found", "You have no password.");
       if (!(await repository.passkeys(user)).length) throw new WorkspaceError("conflict", "Your password is your last way to sign in. Add a passkey first.");
-      await repository.removePassword(user);
+      await repository.removePassword(user, clock());
       await forgetSecondStep(user);
       await changed(context, user, "password.removed");
       return waysIn(user);

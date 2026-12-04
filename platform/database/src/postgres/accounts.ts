@@ -37,11 +37,18 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
         ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at, length = COALESCE(excluded.length, account_passwords.length)
       `, [userId, hash, now, length ?? null]);
       await on.query(`DELETE FROM account_password_history WHERE user_id = $1 AND ctid NOT IN
-        (SELECT ctid FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC LIMIT ${PASSWORD_HISTORY})`, [userId]);
+        (SELECT ctid FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY})`, [userId]);
     },
     async notePasswordLength(on, userId, length) { await on.query("UPDATE account_passwords SET length = $1 WHERE user_id = $2", [length, userId]); },
-    passwordHistory: async (on, userId) => (await on.query<{ hash: string }>(`SELECT hash FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC LIMIT ${PASSWORD_HISTORY}`, [userId])).rows.map((row) => row.hash),
-    async removePassword(on, userId) { await on.query("DELETE FROM account_passwords WHERE user_id = $1", [userId]); },
+    passwordHistory: async (on, userId) => (await on.query<{ hash: string }>(`SELECT hash FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY}`, [userId])).rows.map((row) => row.hash),
+    async removePassword(on, userId, now = Date.now()) {
+      await on.query(`
+        WITH removed AS (DELETE FROM account_passwords WHERE user_id = $1 RETURNING user_id, hash)
+        INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, $2 FROM removed
+      `, [userId, now]);
+      await on.query(`DELETE FROM account_password_history WHERE user_id = $1 AND ctid NOT IN
+        (SELECT ctid FROM account_password_history WHERE user_id = $1 ORDER BY retired_at DESC, ctid DESC LIMIT ${PASSWORD_HISTORY})`, [userId]);
+    },
     passkeys: async (on, userId) => (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE user_id = $1 ORDER BY created_at, id", [userId])).rows.map(passkeyOf),
     async passkey(on, id) {
       const [row] = (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE id = $1", [id])).rows;

@@ -168,5 +168,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const records = (await capability("admin.audit.list", { capability: passwordReport.id }, ada)).body as { outcome: string }[];
     assert.ok(records.filter((record) => record.outcome === "done").length >= 2, JSON.stringify(records));
     assert.ok(records.some((record) => record.outcome === "forbidden"));
+
+    // Removing a password (when the account has a passkey) retires its hash into history so it cannot be chosen again.
+    const firstPassword = madePassword(20);
+    assert.equal((await choose(ada, firstPassword)).status, 200);
+    assert.equal((await capability("identity.password.remove", {}, ada)).status, 200);
+    const reusedAfterRemove = await choose(ada, firstPassword);
+    assert.deepEqual([reusedAfterRemove.status, (reusedAfterRemove.body as { reason?: string }).reason], [400, "reused"]);
+    assert.equal((await choose(ada, madePassword(20))).status, 200);
   });
 }

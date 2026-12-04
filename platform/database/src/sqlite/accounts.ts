@@ -81,6 +81,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at, length = COALESCE(excluded.length, account_passwords.length)
   `);
   const retirePassword = database.prepare("INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, ? FROM account_passwords WHERE user_id = ? AND changed_at <> ?");
+  const retireRemovedPassword = database.prepare("INSERT INTO account_password_history (user_id, hash, retired_at) SELECT user_id, hash, ? FROM account_passwords WHERE user_id = ?");
   const prunePasswords = database.prepare(`DELETE FROM account_password_history WHERE user_id = ?1 AND rowid NOT IN
     (SELECT rowid FROM account_password_history WHERE user_id = ?1 ORDER BY retired_at DESC, rowid DESC LIMIT ${PASSWORD_HISTORY})`);
   const passwordHistory = database.prepare(`SELECT hash FROM account_password_history WHERE user_id = ? ORDER BY retired_at DESC, rowid DESC LIMIT ${PASSWORD_HISTORY}`);
@@ -137,7 +138,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     },
     notePasswordLength: (userId, length) => void notePasswordLength.run(length, userId),
     passwordHistory: (userId) => (passwordHistory.all(userId) as { hash: string }[]).map((row) => row.hash),
-    removePassword: (userId) => void removePassword.run(userId),
+    removePassword(userId, now = Date.now()) {
+      retireRemovedPassword.run(now, userId);
+      removePassword.run(userId);
+      prunePasswords.run(userId);
+    },
     passkeys: (userId) => (passkeysOf.all(userId) as PasskeyRow[]).map(passkeyOf),
     passkey(id) {
       const row = passkeyById.get(id) as PasskeyRow | undefined;

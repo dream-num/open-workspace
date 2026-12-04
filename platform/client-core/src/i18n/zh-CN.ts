@@ -604,7 +604,7 @@ export default {
   "workspace.account.firstPasskey": "第一个通行密钥",
   "workspace.account.yourName": "你的姓名",
   "workspace.account.createPassword": "创建密码",
-  "workspace.account.passwordHint": "请使用 12 个或更多字符。几个词连在一起更容易记住。",
+  "workspace.account.passwordHint": "请使用 8 个或更多字符，或您的组织要求的长度。几个词连在一起更容易记住。",
   "workspace.account.confirmPassword": "确认",
   "workspace.account.passkeyLead": "通行密钥通过指纹、面容或屏幕锁定为你登录。无需记忆，也无法被钓鱼窃取。",
   "workspace.account.usePasskeyInstead": "改用通行密钥",

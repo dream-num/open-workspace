@@ -602,7 +602,7 @@ export default {
   "workspace.account.firstPasskey": "First passkey",
   "workspace.account.yourName": "Your name",
   "workspace.account.createPassword": "Create a password",
-  "workspace.account.passwordHint": "Use 12 or more characters. A few words together are easy to remember.",
+  "workspace.account.passwordHint": "Use 8 or more characters, or as many as your organization asks. A few words together are easy to remember.",
   "workspace.account.confirmPassword": "Confirm",
   "workspace.account.passkeyLead": "A passkey signs you in with your fingerprint, face or screen lock. Nothing to remember, and nobody can phish it.",
   "workspace.account.usePasskeyInstead": "Use a passkey instead",

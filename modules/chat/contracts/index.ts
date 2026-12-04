@@ -103,7 +103,13 @@ export interface FileCard {
   size?: number;
   /** Whether the reader may share it, and so grant it to the conversation. */
   canShare?: boolean;
+  /** Its posting gave the conversation's members this access: "can view" or "can edit" (CHAT-041; the owner's answer of 2026-12-04, item 10). */
+  shared?: SharedRole;
 }
+
+/** What posting a file gives the conversation's members on it, through Drive. */
+export const sharedRoles = ["viewer", "editor"] as const;
+export type SharedRole = (typeof sharedRoles)[number];
 
 /** A meeting in a message (CHAT-073): it starts or joins a meeting where Meet provides one. */
 export interface MeetingCard { title?: string; link?: string; code?: string }
@@ -358,6 +364,41 @@ export interface CatchUp {
   /** What the models module asks the reader to be told beside the answer, such as a budget nearly spent. */
   notices?: string[];
 }
+
+/** The use of the agent's summaries for a space: its digests and the conclusions of its threads (AGH-241, AGH-242), made by itself. */
+export const CHAT_SPACE_SUMMARIES_USE = "chat.spaceSummaries";
+
+export const digestFrequencies = ["daily", "weekly"] as const;
+export type DigestFrequency = (typeof digestFrequencies)[number];
+/** Posted in the space, which needs managed mode, or sent in private to the members who ask for it (AGH-241; the owner's answer 5). */
+export const digestDeliveries = ["posted", "private"] as const;
+export type DigestDelivery = (typeof digestDeliveries)[number];
+
+/** A space's digest as its managers set it, and what holds now. */
+export interface DigestView {
+  conversation: string;
+  /** Absent while the space has no digest. */
+  frequency?: DigestFrequency;
+  delivery?: DigestDelivery;
+  /** The local time it is made at, in the organization's time zone: 09:00 unless the managers chose another. */
+  at?: string;
+  timeZone?: string;
+  /** Where it goes now: posted only while managed mode is on; otherwise in private to those who asked. */
+  goes?: DigestDelivery;
+  /** When the next one is due, in milliseconds since 1970. */
+  next?: number;
+  /** Whether the caller asked for it in private. */
+  subscribed: boolean;
+  /** The caller's own private digests, newest first. */
+  mine: SpaceDigest[];
+}
+
+export const digestItemKinds = ["decision", "question", "file", "action"] as const;
+export type DigestItemKind = (typeof digestItemKinds)[number];
+/** One line of a digest, linked to its thread (AGH-241). */
+export interface DigestItem { kind: DigestItemKind; text: string; thread: string }
+/** A digest made: the one posted in the space, or a member's own. */
+export interface SpaceDigest { id: string; conversation: string; period: string; items: DigestItem[]; files: string[]; message?: string; at: number }
 
 /** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
 export interface HistoryPolicy { offers: HistoryMode[]; mode: HistoryMode; count: number; maxCount: number; locked: boolean }

@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
 import { token } from "@open-workspace/server-core/module";
@@ -94,6 +94,11 @@ export interface StoredMessage {
   mentions: string[];
   everyone: boolean;
   files: string[];
+  /**
+   * What its posting gave the conversation's members on each file, by file id (the owner's answer of 2026-12-04, item
+   * 10): a document posted into a conversation is a card sent as "can view" or "can edit".
+   */
+  shared?: Record<string, SharedRole>;
   meeting?: MeetingCard;
   notice?: Notice;
   /** A voice message's recording. */
@@ -156,6 +161,8 @@ export interface StoredSpaceAgent {
   expiresAt?: number;
   /** How the last appointment ended, for the managers who are told and may appoint anew (AGH-204). */
   ended?: { at: number; reason: DelegationEnd; agent: DelegatedAgent; appointedBy: string; by?: string };
+  /** The space's digest, set by its managers (CA5, AGH-241). */
+  digest?: DigestSettings;
   /** Raised by every change. */
   revision: number;
   changedAt: number;
@@ -179,7 +186,35 @@ export interface StoredFaq {
 /** What a member said of the agent's answer: helpful or wrong; a manager's `corrected` ends a dispute (AGH-215). */
 export interface AnswerFeedback { workspace: string; conversation: string; message: string; user: string; verdict: "helpful" | "wrong" | "corrected"; at: number }
 
+/** A space's digest as its managers set it (AGH-241): kept with the space's agent, so it stays when an appointment ends. */
+export interface DigestSettings {
+  frequency: DigestFrequency; delivery: DigestDelivery; at: string;
+  /** The space's last position when it was set: the first digest covers what came after. */
+  startsAfter: number;
+  changedBy: string; changedAt: number;
+}
+/** A digest made, posted (`reader` empty) or one member's own; one per reader and period. */
+export interface StoredDigest {
+  workspace: string; conversation: string; id: string; reader: string; period: string;
+  /** The last position it covered: the next one starts after it. */
+  through: number;
+  items: DigestItem[]; files: string[];
+  /** The message it was posted as. */
+  message?: string;
+  at: number;
+}
+/** A member who asked for the space's digest in private. */
+export interface DigestSubscriber { workspace: string; conversation: string; user: string; at: number }
+
 export interface ChatRepository {
+  /** Who asked for a space's digest in private, in the order they asked. */
+  digestSubscribers(workspace: string, conversation: string): Promise<DigestSubscriber[]>;
+  putDigestSubscriber(entry: DigestSubscriber): Promise<void>;
+  removeDigestSubscriber(workspace: string, conversation: string, user: string): Promise<void>;
+  /** Keeps a digest once per reader and period: answers false where that one was made already. */
+  putDigest(entry: StoredDigest): Promise<boolean>;
+  /** A reader's digests of a space, newest first; the posted ones under the empty reader. */
+  digests(workspace: string, conversation: string, reader: string, limit: number): Promise<StoredDigest[]>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

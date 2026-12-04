@@ -12,7 +12,7 @@ import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
-import { CALL_AGENT_ANSWERS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENT_ANSWERS, CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
@@ -43,6 +43,7 @@ import { PERSONAL_REPORT_CHAT } from "@open-workspace/server-core/chat-posts";
 import { dailyReportCapabilities } from "./daily-report.ts";
 import { secretaryRoutines } from "./secretary.ts";
 import { sharedMeetingMinutes } from "./shared-minutes.ts";
+import { absentMeetingRecaps, meetingRecapSettings } from "./meeting-recaps.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
 import { meetingDistribution } from "./meeting-distribution.ts";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
@@ -134,6 +135,7 @@ const settings: ServerConfigDefinition[] = [
   // The agent at work on its own (WA2). Each number is a published default an organization changes (AGENTS.md).
   ...workSettings,
   ...meetingPrepSettings,
+  ...meetingRecapSettings,
   // The skills people write (WA6): the organization's switch for its people's own.
   personalSkillsSetting,
   // The person's own rule of which flows' approvals their agent gives for them (WA4).
@@ -145,7 +147,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -269,7 +271,7 @@ export const copilot: ServerModule = {
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
-    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
+    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
     // The run of an agent appointed to a Chat space (CA2): its public answer, under the appointment Chat marked.
     services.provide(SPACE_AGENT_RUNS, spaceAgentRuns({ registry, models }));
@@ -326,6 +328,12 @@ export const copilot: ServerModule = {
     work.attach(runs);
     work.define();
     sharedMeetingMinutes({ work, registry, repository, events, tasks, time, localize: services.find(LOCALIZATION)?.resolve });
+    absentMeetingRecaps({
+      work, repository, configuration, agents, time, events, tasks, notifications, memberships,
+      calls: services.find(CALLS), documents: services.find(DOCUMENTS),
+      minutes: () => services.find(MEETING_MINUTES_SOURCE),
+      meetingInfo: () => services.find(CALL_MEETING_INFO),
+    });
     const daily = dailyReportCapabilities({ registry, repository, work, policy, time, memberships, documents: services.find(DOCUMENTS), chat: () => services.find(PERSONAL_REPORT_CHAT) });
     const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
     const distribution = meetingDistribution({ registry, repository, work, notifications, requests, memberships, minutes: () => services.find(MEETING_MINUTES_SOURCE) });

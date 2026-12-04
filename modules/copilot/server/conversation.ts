@@ -13,6 +13,7 @@ import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { notificationTexts } from "./notification-texts.ts";
 import { currentFollowup } from "./mail-followups.ts";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import { dayOf, effectiveWorkingHours, nextWorking } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
 import type { ITimeService } from "@open-workspace/intl/time";
@@ -51,7 +52,8 @@ export async function updatePersonalWork(store: CopilotRepository, work: StoredW
 export function createConversation(options: {
   repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute" | "definitions" | "check">; events?: Events; tasks?: Tasks; notifications?: Notifications;
   models: Pick<ModelService, "speak" | "generate">; now(): number; time: ITimeService;
-  documents?: Pick<Documents, "metadata">;
+  documents?: Pick<Documents, "metadata"> & Partial<Pick<Documents, "allowed">>;
+  minutes?: () => MeetingMinutesSource | undefined;
   active(context: ExecutionContext, work: StoredWork): Promise<boolean>;
   sourceActor(context: ExecutionContext): Promise<ExecutionContext>;
   contextFor(workspace: string, person: string): ExecutionContext;
@@ -93,6 +95,7 @@ export function createConversation(options: {
   function messageId(entry: StoredNotice) {
     if (entry.highlight) return "copilot.notify.conversation.highlight";
     if (entry.due) return "copilot.notify.conversation.due";
+    if (entry.meetingRecap) return "copilot.notify.conversation.meetingRecap";
     return "copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work");
   }
 
@@ -121,6 +124,60 @@ export function createConversation(options: {
         }
       } catch (error) {
         if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "unavailable", "conflict"].includes(error.code)) throw error;
+      }
+    }
+    let meetingRecap: AgentNotice["meetingRecap"];
+    if (entry.meetingRecap) {
+      const minutesSource = options.minutes?.();
+      const described = await minutesSource?.describe?.(context.workspace, entry.meetingRecap.summary);
+      if (described) {
+        const file = described.document ?? entry.meetingRecap.file;
+        let canRead = false;
+        if (minutesSource?.checkRead) {
+          try {
+            await minutesSource.checkRead(context, entry.meetingRecap.summary);
+            canRead = true;
+          } catch (error) {
+            if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "not_configured", "conflict"].includes(error.code)) throw error;
+          }
+        }
+        if (!canRead && file && options.documents?.allowed) {
+          canRead = await options.documents.allowed(callerOf(context), file, "read");
+        }
+        if (canRead) {
+          const decisions = described.items.filter((item) => item.kind === "decision").map((item) => item.text);
+          const actorId = context.actor.id;
+          const actions = described.actions
+            ? described.actions
+              .filter((action) => action.owner === actorId)
+              .map((action) => ({
+                title: action.title,
+                todo: action.id,
+                ...(action.due ? { dueDate: action.due } : {}),
+                ...(action.acceptedInMeeting ? { acceptedInMeeting: true } : {}),
+              }))
+            : described.items
+              .filter((item) => item.kind === "action" && item.assigneeId === actorId)
+              .map((item) => ({
+                title: item.text,
+                ...(item.todo ? { todo: item.todo } : {}),
+                ...(item.dueDate ? { dueDate: item.dueDate } : {}),
+                ...(item.acceptedInMeeting ? { acceptedInMeeting: true } : {}),
+              }));
+          const openQuestions = (described.openQuestions ?? []).map((item) => item.question);
+          const link = file ? `#/file/${file}` : `#/meet/minutes/${entry.meetingRecap.summary}/0`;
+          meetingRecap = {
+            summary: entry.meetingRecap.summary,
+            call: entry.meetingRecap.call,
+            ...(entry.meetingRecap.meeting ? { meeting: entry.meetingRecap.meeting } : {}),
+            ...(entry.meetingRecap.title ? { title: entry.meetingRecap.title } : {}),
+            decisions,
+            actions,
+            ...(openQuestions.length ? { openQuestions } : {}),
+            link,
+            ...(file ? { file } : {}),
+          };
+        }
       }
     }
     let preparation: AgentNotice["preparation"];
@@ -158,7 +215,7 @@ export function createConversation(options: {
       ...(report && { report: { id: report.id, name: report.name } }),
       ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
         recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
-      ...(minutes && { minutes }), ...(preparation && { preparation }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
+      ...(minutes && { minutes }), ...(meetingRecap && { meetingRecap }), ...(preparation && { preparation }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
   }
 
   async function readableOutput(context: ExecutionContext, format: HighlightFormat, id: string) {
@@ -269,7 +326,9 @@ export function createConversation(options: {
       for (let start = 0; start < entries.length; start += 4) {
         const batch = entries.slice(start, start + 4);
         const shown = await Promise.all(batch.map(entry => present(context, entry, work, actor)));
-        notices.push(...shown.filter((notice, index) => !batch[index].highlight || notice.highlight));
+        notices.push(...shown.filter((notice, index) =>
+          (!batch[index].highlight || notice.highlight) && (!batch[index].meetingRecap || notice.meetingRecap),
+        ));
       }
       return { session, ...(work.conversationClearedAt !== undefined && { generation: work.conversationClearedAt }), notices, highlightPreferences: highlightPreferences(work.chatHighlights), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
     },

@@ -100,6 +100,7 @@ export interface DueTodo { item: string; date: PlainDate }
 export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
   minutes?: { summary: string; recording: string };
+  meetingRecap?: { summary: string; call: string; meeting?: string; title?: string; file?: string };
   preparation?: { event: string; recurrenceId: string; start: string };
   due?: DueTodo;
   report?: string;

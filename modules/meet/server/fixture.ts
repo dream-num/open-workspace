@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { delegationsStandIn } from "./delegations.testing.ts";
 
@@ -24,11 +25,13 @@ const open: CapabilityDefinition = {
 };
 
 export const meetAgentFixture: ServerModule = {
-  manifest: { id: MODULE, version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [AGENT_ACCOUNTS], provides: [AGENT_DELEGATIONS] },
+  manifest: { id: MODULE, version: "0.0.0", platform: PLATFORM_API, testing: true, optional: [AGENT_ACCOUNTS], provides: [AGENT_DELEGATIONS] },
   start(_context, services) {
     services.provide(AGENT_DELEGATIONS, delegationsStandIn().port);
-    const accounts = services.get(AGENT_ACCOUNTS);
+    // A server for the tests without accounts has no agents: the module still keeps appointments there.
+    const accounts = services.find(AGENT_ACCOUNTS);
     return { capabilities: [{ definition: open, async run(input, context) {
+      if (!accounts) throw new WorkspaceError("not_configured", "This server has no accounts, so nobody has a Workspace Agent.");
       const account = await accounts.open(context.workspace, { id: context.actor.id, name: context.actor.name }, (input as { name: string }).name);
       return { id: account.id, label: account.label };
     } }] };

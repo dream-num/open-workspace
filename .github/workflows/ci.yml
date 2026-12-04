@@ -167,6 +167,14 @@ jobs:
           test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
           MEDIASOUP_WORKER_BIN="$PWD/node_modules/mediasoup/worker/out/Release/mediasoup-worker" node --test --test-name-pattern="installed media" ../../scripts/service-package.test.mjs
+      - name: The optional call voice service runs on its own dependencies
+        if: needs.changes.outputs.full == 'true'
+        run: |
+          cd services/call-voice
+          pnpm install --ignore-workspace --frozen-lockfile
+          # The Opus addon comes prebuilt and must load: without it the tests on libopus would be skipped unseen.
+          node -e "const { OpusEncoder } = require('@discordjs/opus'); new OpusEncoder(16000, 1)"
+          node --experimental-strip-types --no-warnings=ExperimentalWarning --test
       - if: needs.changes.outputs.full == 'true'
         run: pnpm build:client
       - if: needs.changes.outputs.full == 'true'

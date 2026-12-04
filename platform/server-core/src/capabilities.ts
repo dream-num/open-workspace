@@ -787,7 +787,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // What its module asks its person about whatever the rules say, and an administrator's own agent's
       // administration act, are asked first unless a rule forbids them (section 13.1).
       const forced = (context as GrantContext)[forcedAsk];
-      if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: forced.rule ?? ruling.rule, because: forced.because };
+      // Under an appointment it is the appointment's asking, by its rule, of whom the role says (the lead's reading, 2026-12-04).
+      if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: appointment?.delegation && appointment.ruling !== "never" ? { ...APPOINTMENT_RULE } : forced.rule ?? ruling.rule, because: forced.because };
       else if (ruling.decision === "allowed" && definition.administrative && definition.effect !== "none" && administratorsOwnAgent(context)) {
         ruling = { decision: "ask", rule: { ...ADMINISTRATION_RULE }, because: "Your agent asks you before each administration act, or once for a whole plan of them." };
       }
@@ -913,8 +914,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!appointments && appointmentMark(context) !== undefined) throw refusedByAppointment({ ruling: "never", because: "unappointed" });
     let asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; }, appointment);
     // The request an appointment's asking makes is kept apart from the agent's own and goes to whom the role says.
-    const appointed = appointment?.ruling === "ask" && appointment.delegation && asks?.decision === "ask"
-      ? { rules: role!.rules, input: role!.input, delegation: appointment.delegation, deciders: decidersOf(appointment) } : undefined;
+    // An act the appointment asks about, or one its module asks about whatever the rules say, in the appointment's run.
+    const appointed = appointment?.delegation && (appointment.ruling === "ask" || (appointment.ruling === "free" && context[forcedAsk])) && asks?.decision === "ask"
+      ? { rules: role!.rules, input: role!.input, delegation: appointment.delegation, deciders: decidersOf({ ...appointment, asks: appointment.asks ?? (appointment.delegation.role === "spaceAgent" ? "managers" : "appointer") }) } : undefined;
     let given = input ?? {};
     // A route checks its own request; of the capability's input it gives what names the resources.
     if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));

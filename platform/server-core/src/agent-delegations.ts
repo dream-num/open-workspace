@@ -16,10 +16,13 @@ import { token } from "./module.ts";
  * - A delegation covers only the run its place's module started for it. That module marks the run's context with
  *   `withAppointment` and binds the run's id with `bind`. The mark lives in one process and under a symbol, so the
  *   module that runs the agent, which builds each call's context anew, carries it onto that run's own calls with
- *   `carryAppointment`, and onto no other run's. A run restored from storage has no mark: it is known by its binding,
- *   and so is an asked act that runs after its approval, perhaps days later, by the binding of its request, which the
- *   keeper makes when the request is made under the delegation. `rule` takes a binding only for the delegation's own
- *   agent, and reads the delegation again as in force.
+ *   `carryAppointment`, and onto no other run's. A run restored from storage has no mark: the module that runs it
+ *   looks its own run's id up (`runAppointment`) and marks the restored run again. A run's id is the engine's own,
+ *   never the chain's `correlationId`, which events, queued tasks and flows copy onto what the run causes: what a
+ *   run causes downstream is no appointment's run (the review of 2026-12-04). An asked act that runs after its
+ *   approval, perhaps days later, is the appointment's by the binding of its request, which the pipeline makes when
+ *   the request is made under the delegation. `rule` takes a binding only for the delegation's own agent, and reads
+ *   the delegation again as in force.
  * - `rule` answers only for a context that names an agent, and only for a capability a role is offered (`HOST_ACTS`).
  *   In an appointment's run it always answers: "free" lets a call the rules would ask about run, "ask" asks, "never"
  *   refuses, and a call no delegation covers, because it ended or the call is for another place, is refused as
@@ -86,7 +89,12 @@ export type Appointing = { allowed: true } | {
  * is always named: it is the caller, or, where a rule makes the delegation, the person in whose name it is made, as a
  * series' appointment is made when someone else starts the call.
  */
-export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & { startsAt?: number; expiresAt?: number };
+export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & {
+  /** At most a short time after it is made (`APPOINT_AHEAD_MS` of the keeper); now when absent. */
+  startsAt?: number;
+  /** Absent: the place's default end, a day for a call and 90 days for a space. `null`: until revoked, where the organization allows it. */
+  expiresAt?: number | null;
+};
 
 /** How a capability names the place it acts on, so that a delegation of that place can cover its calls. */
 export interface DelegatedPlaceOf {
@@ -139,6 +147,12 @@ export interface AgentDelegations {
    * late call by it is known as the appointment's and refused, where without it the agent's ordinary rules would decide.
    */
   bind(delegation: string, binding: AppointmentBinding): Promise<void>;
+  /**
+   * The delegation a run of the agent was bound to, by the run's own id as its engine keeps it, ended or not: for the
+   * engine to mark a run it restores from storage with `withAppointment` again. A run's id is never a chain's
+   * `correlationId`, which work the run causes carries too.
+   */
+  runAppointment(workspace: string, run: string): Promise<string | undefined>;
   /** Told of every end, whoever made it. Answers the function that stops listening. */
   onEnd(listener: (delegation: AgentDelegation) => void): () => void;
   /**
@@ -259,8 +273,9 @@ export const agentOfContext = (context: Pick<ExecutionContext, "actor">): string
  * appointment says of a call, for the keeper and for the tests of the pipeline.
  *
  * 1. A capability no role is offered: nothing.
- * 2. Which appointment the run is under: its mark, else the binding of its run, else that of the request it resumes.
- *    A binding counts only for the delegation's own agent. A run under none: nothing, unless the act is a role's alone.
+ * 2. Which appointment the run is under: its mark, else the binding of the request it resumes. Nothing of the
+ *    context's chain counts: `correlationId` is copied onto events, tasks and flows the run causes. A binding counts
+ *    only for the delegation's own agent. A run under none: nothing, unless the act is a role's alone.
  * 3. The run is an appointment's. The delegation must be the context's agent's, in force, of a role that is offered
  *    the capability, for the place the input names, with the capability on one of its lists; else the call is refused
  *    as `unappointed`, with why the delegation ended where it did. A request bound to another delegation is refused so too.
@@ -276,14 +291,8 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   const otherwise = acts.some((act) => act.only) ? unappointed() : undefined;
   const agent = agentOfContext(context);
   const mark = appointmentMark(context);
-  const call = { mark, run: context.correlationId, request: resumes?.request };
-  const bindings = new Map<string, string>();
-  for (const binding of [call.run !== undefined && { run: call.run }, call.request !== undefined && { request: call.request }]) {
-    const to = binding ? await reads.bound(context.workspace, appointmentBindingKey(binding)) : undefined;
-    if (binding && to !== undefined) bindings.set(appointmentBindingKey(binding), to);
-  }
-  const under = appointmentOf(call, (key) => bindings.get(key));
-  const request = call.request === undefined ? undefined : bindings.get(appointmentBindingKey({ request: call.request }));
+  const request = resumes === undefined ? undefined : await reads.bound(context.workspace, appointmentBindingKey({ request: resumes.request }));
+  const under = appointmentOf({ mark, ...(resumes && { request: resumes.request }) }, () => request);
   if (under === undefined) return otherwise;
   const delegation = await reads.delegation(context.workspace, under);
   // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.

@@ -129,3 +129,73 @@ export function delegationRepositoryContract(name: string, make: (t: TestContext
     assert.equal(await store.bound("default", "run:r1"), "d1");
   });
 }
+
+/** A store kept in memory, held to the same contract: for the keeper's own tests. */
+export function memoryDelegations(): DelegationRepository {
+  let rows = new Map<string, { delegation: AgentDelegation; createdAt: number }>();
+  let bindings = new Map<string, { delegation: string; at: number }>();
+  const copy = (delegation: AgentDelegation) => structuredClone(delegation);
+  const standing = (each: AgentDelegation) => each.endedAt === undefined;
+  const alone = ["host", "spaceAgent"];
+  const newest = (a: { delegation: AgentDelegation; createdAt: number }, b: { delegation: AgentDelegation; createdAt: number }) => b.createdAt - a.createdAt || a.delegation.id.localeCompare(b.delegation.id);
+  const all = () => [...rows.values()];
+  const store: DelegationRepository = {
+    async add(delegation, createdAt) {
+      const taken = all().some(({ delegation: each }) => standing(each) && each.workspace === delegation.workspace && each.place.type === delegation.place.type && each.place.id === delegation.place.id
+        && each.role === delegation.role && (each.agent.id === delegation.agent.id || alone.includes(each.role)));
+      if (taken || rows.has(delegation.id)) return false;
+      rows.set(delegation.id, { delegation: copy(delegation), createdAt });
+      return true;
+    },
+    async get(id) { const row = rows.get(id); return row && copy(row.delegation); },
+    async at(workspace, place) {
+      return all().filter(({ delegation: each }) => standing(each) && each.workspace === workspace && each.place.type === place.type && each.place.id === place.id)
+        .sort((a, b) => a.createdAt - b.createdAt || a.delegation.id.localeCompare(b.delegation.id)).map(({ delegation }) => copy(delegation));
+    },
+    async ofAgent(workspace, agent) {
+      return all().filter(({ delegation: each }) => standing(each) && each.workspace === workspace && each.agent.id === agent).sort(newest).map(({ delegation }) => copy(delegation));
+    },
+    async ofPerson(workspace, person) {
+      return all().filter(({ delegation: each }) => standing(each) && each.workspace === workspace && (each.appointedBy === person || each.agent.person === person)).sort(newest).map(({ delegation }) => copy(delegation));
+    },
+    async listed(workspace, person, endedSince, limit) {
+      return all().filter(({ delegation: each }) => each.workspace === workspace && (each.appointedBy === person || each.agent.person === person) && (each.endedAt === undefined || each.endedAt >= endedSince))
+        .sort(newest).slice(0, limit).map(({ delegation }) => copy(delegation));
+    },
+    async change(delegation, expectedRevision) {
+      const row = rows.get(delegation.id);
+      if (!row || row.delegation.workspace !== delegation.workspace || row.delegation.revision !== expectedRevision || !standing(row.delegation)) return false;
+      const { expiresAt: _end, ...rest } = row.delegation;
+      row.delegation = { ...rest, free: [...delegation.free], ask: [...delegation.ask], never: [...delegation.never], ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }), revision: delegation.revision };
+      return true;
+    },
+    async end(id, end) {
+      const row = rows.get(id);
+      if (!row || !standing(row.delegation)) return undefined;
+      row.delegation = { ...row.delegation, endedAt: end.at, ended: end.reason, ...(end.by && { endedBy: end.by }), revision: row.delegation.revision + 1 };
+      return copy(row.delegation);
+    },
+    async bind(workspace, key, delegation, at) {
+      const full = `${workspace}\u0000${key}`;
+      if (!bindings.has(full)) bindings.set(full, { delegation, at });
+      return bindings.get(full)!.delegation;
+    },
+    async bound(workspace, key) { return bindings.get(`${workspace}\u0000${key}`)?.delegation; },
+    async requests(delegation) {
+      return [...bindings].filter(([key, value]) => value.delegation === delegation && key.split("\u0000")[1].startsWith("request:"))
+        .sort(([a, x], [b, y]) => x.at - y.at || a.localeCompare(b)).map(([key]) => key.split("\u0000")[1].slice("request:".length));
+    },
+    async due(now, limit) {
+      return all().filter(({ delegation: each }) => standing(each) && each.expiresAt !== undefined && each.expiresAt <= now)
+        .sort((a, b) => a.delegation.expiresAt! - b.delegation.expiresAt! || a.delegation.id.localeCompare(b.delegation.id)).slice(0, limit).map(({ delegation }) => copy(delegation));
+    },
+    async standing(after, limit) {
+      return all().filter(({ delegation: each }) => standing(each) && each.id > (after ?? "")).sort((a, b) => a.delegation.id.localeCompare(b.delegation.id)).slice(0, limit).map(({ delegation }) => copy(delegation));
+    },
+    async atomically(change) {
+      const before = { rows: structuredClone([...rows]), bindings: structuredClone([...bindings]) };
+      try { return await change(store); } catch (error) { rows = new Map(before.rows); bindings = new Map(before.bindings); throw error; }
+    },
+  };
+  return store;
+}

@@ -207,14 +207,24 @@ export const spaceAgentOffersSchema = {
 
 const all = { channels: ["http", "mcp", "cli", "automation"], openWorld: false, module: "chat", version: 1, execution: "inline", requires: { scopes: ["write"] } } as const;
 const manages: CapabilityAct[] = [{ act: "manage_access", resource: "chat.conversation", target: "conversation", reaches: ["people"] }];
+/**
+ * Appointing, changing, switching and stopping a space's agent are a person's own acts, made in person (AGH-002,
+ * AGH-013): Chat refuses every app, and the command line signs in as an app, so it does not offer them (the lead,
+ * 2026-12-04).
+ */
+const inPerson = {
+  channels: ["http", "mcp", "automation"],
+  leftOut: { cli: "An app never appoints, changes or stops a space's agent, and the command line signs in as an app. A manager does it in person, on the page or through a flow." },
+} as const;
+const inPersonSentence = " An app never does it: a person does it in person, on the page or through a flow.";
 const answer = { type: "object", required: ["agent"], properties: { agent: spaceAgentViewSchema, delegation: agentDelegationSchema } } as const;
 const revision = { type: "integer", minimum: 1, description: "The appointment's revision as read with chat.agent.get." } as const;
 
 /** The ids are the requirements' proposals (AGH-045). Chat registers them with its implementation (CA1). */
 export const spaceAgentCapabilities = {
   appoint: {
-    ...all, id: "chat.agent.appoint", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent: appointing is refused while another's appointment is in force, and for a caller that names an agent. Answers the space agent and its delegation.",
+    ...all, ...inPerson, id: "chat.agent.appoint", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "enable", resource: "copilot.agent" }],
+    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent: appointing is refused while another's appointment is in force, and for a caller that names an agent. Answers the space agent and its delegation." + inPersonSentence,
     input: {
       type: "object", required: ["conversation"], additionalProperties: false,
       properties: {
@@ -233,8 +243,8 @@ export const spaceAgentCapabilities = {
     output: { type: "object", properties: { agent: spaceAgentViewSchema, offers: spaceAgentOffersSchema } },
   },
   update: {
-    ...all, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent.",
+    ...all, ...inPerson, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
+    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
       properties: { conversation, revision, duties, sources, tone, contacts, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
@@ -242,14 +252,14 @@ export const spaceAgentCapabilities = {
     output: answer,
   },
   mode: {
-    ...all, id: "chat.agent.mode.set", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Turns managed mode on or off for a space's agent, as a manager of the space, and posts a notice in the space. Turned off, what the agent was doing unprompted is cancelled within five seconds and it acts only when mentioned. Refused where the organization forbids managed mode, and for a caller that names an agent. Answers the space agent.",
+    ...all, ...inPerson, id: "chat.agent.mode.set", kind: "command", effect: "write", idempotent: true, acts: manages,
+    description: "Turns managed mode on or off for a space's agent, as a manager of the space, and posts a notice in the space. Turned off, what the agent was doing unprompted is cancelled within five seconds and it acts only when mentioned. Refused where the organization forbids managed mode, and for a caller that names an agent. Answers the space agent." + inPersonSentence,
     input: { type: "object", required: ["conversation", "mode"], additionalProperties: false, properties: { conversation, mode: { enum: [...spaceAgentModes] } } },
     output: answer,
   },
   stop: {
-    ...all, id: "chat.agent.stop", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "disable", resource: "copilot.agent" }],
-    description: "Ends an agent's appointment to a Chat space, as its appointer, any manager of the space or an administrator: within five seconds nothing more is posted, what waited is dropped, and the other managers are told. Its earlier messages stay. Answers the ended delegation.",
+    ...all, ...inPerson, id: "chat.agent.stop", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "disable", resource: "copilot.agent" }],
+    description: "Ends an agent's appointment to a Chat space, as its appointer, any manager of the space or an administrator: within five seconds nothing more is posted, what waited is dropped, and the other managers are told. Its earlier messages stay. Answers the ended delegation." + inPersonSentence,
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
     output: { type: "object", required: ["delegation"], properties: { delegation: agentDelegationSchema } },
   },

@@ -16,6 +16,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
+import type { Skills } from "@open-workspace/server-core/skills";
 import { audienceReading } from "./everyone.ts";
 import { asksToConclude } from "./summaries.ts";
 import { systemContext } from "./projection.ts";
@@ -126,6 +127,7 @@ export interface AnswerDeps {
   audiences(): Audiences | undefined;
   /** Place-scoped memory for this space alone (AX3; AGH-015, HAT-10). Never personal memory. */
   placeMemory?(): PlaceMemoryService | undefined;
+  skills?(): Pick<Skills, "forRole"> | undefined;
   documents?: Documents;
   events?: Events;
   notifications?: Pick<Notifications, "notify">;
@@ -338,13 +340,24 @@ export function spaceAnswers(deps: AnswerDeps) {
       }
     }
 
-    // 2. Knowledge, over what everyone in the space may read.
+    // 2. Knowledge, over what everyone in the space may read, guided by the space's active managing skill (AGH-020, AGH-021).
     const knowledge = deps.answers();
     const files = await spaceFiles(workspace, id, record);
     let found: KnowledgeAnswer = { found: false, sources: [] };
     if (knowledge && question) {
       const each = async (resource: ResourceRef) => (await everyone([resource]))[0] === true;
-      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal);
+      const skillsPort = deps.skills?.();
+      const activeSkill = skillsPort?.forRole
+        ? (await skillsPort.forRole(workspace, "spaceAgent", record.skill).catch(() => undefined)) ?? (await skillsPort.forRole(workspace, "spaceAgent").catch(() => undefined))
+        : undefined;
+      const guidance = activeSkill || record.instructions || record.tone
+        ? {
+          ...(activeSkill ? { skill: { name: activeSkill.name, instructions: activeSkill.instructions } } : {}),
+          ...(record.instructions ? { extraInstructions: record.instructions } : {}),
+          ...(record.tone ? { tone: record.tone } : {}),
+        }
+        : undefined;
+      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
     }
     if (found.found && found.answer) {
       const cited = [...new Set(found.sources.filter((source) => source.resource.type === "drive.file").map((source) => source.resource.id))];

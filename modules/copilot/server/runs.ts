@@ -8,6 +8,7 @@ import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskView } from "@open-workspace/core/mention-task";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ActivitySkillRef } from "@open-workspace/core/skills";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
@@ -126,6 +127,8 @@ export interface BackgroundTask {
   use?: string;
   /** Additional system guidance appended to this background run's system prompt. */
   systemExtra?: string;
+  /** The active hosting or managing skill used by this background run, recorded on activity and proposals (AX4; AGH-020). */
+  roleSkill?: ActivitySkillRef;
   /**
    * Set for a run whose answer others hear or read, the agent speaking in a call or posting in a space (AX2;
    * shared-place.ts): `prompt` and `tools` are then not used. The model is given the turn as data, the role's acts
@@ -183,7 +186,7 @@ interface Live {
   /** The person's agent, named on the actor of every call the run makes. */
   self?: AgentActor;
   /** A run of the agent on its own, with what woke it (WA2). */
-  background?: { source: WorkSource };
+  background?: { source: WorkSource; roleSkill?: ActivitySkillRef };
   /** The answer a run asked for one gave (WA4). */
   answer?: { given: boolean; value?: unknown };
   /** A run whose answer others hear or read (AX2): the tools it was offered, and the sources it was given. */
@@ -925,9 +928,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             throw new Proposed(reason);
           }
           if (!options.work) throw error;
+          const detailRule = isWorkspaceError(error) ? (error.toBody().detail as { rule?: { key: string; level: string } } | undefined)?.rule : undefined;
           const proposal = await options.work.propose(live.base, {
             capability: tool.capability, input, effect: tool.effect, why: isWorkspaceError(error) ? error.message : "The agent's rules ask its person first.",
+            ...(detailRule ? { rule: detailRule } : {}),
             source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
+            ...(live.background.roleSkill ? { skill: live.background.roleSkill } : {}),
           });
           const reason = `This waits for ${live.base.actor.name}'s yes as request ${proposal.request}. Go on with what you may do, and do not try it again.`;
           live.gates.set(call, { allow: false, outcome: "proposed", reason });
@@ -1041,7 +1047,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const deciding = acting(live);
         const forbidden = async (ruled: AgentDecision) => {
           if (live.background) {
-            await options.work?.record(live.base, { capability: tool.capability, effect: tool.effect, outcome: "refused", source: live.background.source, run: live.record.id, request: deciding.requestId, ...(ruled.rule ? { rule: ruled.rule } : {}), reason: ruled.because }).catch(() => undefined);
+            await options.work?.record(live.base, {
+              capability: tool.capability, effect: tool.effect, outcome: "refused", source: live.background.source, run: live.record.id, request: deciding.requestId,
+              ...(ruled.rule ? { rule: ruled.rule } : {}), reason: ruled.because,
+              ...(live.background.roleSkill ? { skill: live.background.roleSkill } : {}),
+            }).catch(() => undefined);
           }
           return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
         };
@@ -1054,6 +1064,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const proposal = await options.work.propose(live.base, {
             capability: tool.capability, input: tool.request ? tool.request(input) : input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
             source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
+            ...(live.background.roleSkill ? { skill: live.background.roleSkill } : {}),
           });
           return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as request ${proposal.request}. Go on with what you may do, and do not try it again.` });
         }
@@ -1677,6 +1688,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const record: StoredRun = {
         id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt: shown, answer: "",
         profileVersion: profile.version, provider: chosen.id, use: runUse, startedAt: at, steps: [], artifacts: [],
+        ...(input.roleSkill && input.roleSkill.source === "organization" ? { skills: [{ id: input.roleSkill.id, name: input.roleSkill.name, scope: "organization", how: "named" }] } : {}),
       };
       await repository.atomically(async (store) => {
         const found = await store.session(context.workspace, sessionId);
@@ -1691,7 +1703,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       });
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
-        stopping: false, ended: false, background: { source }, ...(input.answer ? { answer: { given: false } } : {}),
+        stopping: false, ended: false, background: { source, ...(input.roleSkill ? { roleSkill: input.roleSkill } : {}) }, ...(input.answer ? { answer: { given: false } } : {}),
         ...(shared ? { shared: { run: shared, offered: new Set<string>(), checked: new Map<string, ResourceRef>(), passages: new Map<string, KnowledgePassage>(), withheld: false } } : {}),
       };
       if (self) live.self = self;

@@ -1,5 +1,6 @@
 import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, FlagView, InactiveMemberView, PinView, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
+import type { RoleSkillSummary } from "@open-workspace/core/skills";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
@@ -32,11 +33,13 @@ export interface Draft { quote?: string; text: string; mentions?: Mention[]; eve
 const capability = (id: string) => id;
 
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
-export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
+export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers; availableSkills?: RoleSkillSummary[] }
 export interface SpaceAgentSettings {
   duties?: SpaceAgentDuty[];
   sources?: { type: string; id: string }[];
   tone?: string;
+  skill?: string;
+  instructions?: string;
   contacts?: SpaceAgentContact[];
   rules?: string[];
   welcome?: SpaceAgentWelcome;

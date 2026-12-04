@@ -210,9 +210,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     // Appointments (identity.delegation.*) are kept only with accounts, not in a local workspace.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
-    // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
-    // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
-    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
+    // Skills a person writes (WA6) and role skills for hosting/managing (AX4): listed, read, written, copied and turned off
+    // by an assistant; turning on, sharing and publishing are the person's or an administrator's, and a draft needs the
+    // organization's chat model.
+    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list", "copilot_skill_roles",
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",

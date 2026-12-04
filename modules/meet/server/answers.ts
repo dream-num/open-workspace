@@ -269,6 +269,8 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
       spoken,
       files,
       ...(language ? { language } : {}),
+      ...(row.settings.skill ? { skill: row.settings.skill } : {}),
+      ...(row.settings.instructions ? { instructions: row.settings.instructions } : {}),
       verify,
     }, signal);
 

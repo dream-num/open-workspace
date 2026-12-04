@@ -12,6 +12,7 @@ import type { ListeningState, ParticipantView } from "@open-workspace/core/call"
 import type { AgentState, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import { ROLE_INSTRUCTIONS_LIMIT, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
 import { Avatar } from "./common";
 
 /*
@@ -46,6 +47,8 @@ export interface HostingAgent {
   agents?: CallAgentSummary[];
   floor?: CallAgentFloor;
   settings?: CallAgentSettings;
+  skill?: ActivitySkillRef;
+  availableSkills?: RoleSkillSummary[];
   waiting?: boolean;
   appoint?: MayAppoint;
   pending?: CallPendingConfirmation[];
@@ -338,15 +341,22 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [hearWhy, setHearWhy] = useState<string>();
+  const [chosenSkill, setChosenSkill] = useState("");
+  const [extraInstructions, setExtraInstructions] = useState("");
+  const [skillSaved, setSkillSaved] = useState(false);
   // Read afresh whenever the controls open: what the organization allows changes without the call changing.
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    setChosenSkill(agent?.settings?.skill ?? "");
+    setExtraInstructions(agent?.settings?.instructions ?? "");
+  }, [agent?.settings?.skill, agent?.settings?.instructions]);
   useEffect(() => {
     let active = true;
     void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || t("meet.hosting.hearUnavailable")); }, () => undefined);
     return () => { active = false; };
   }, [call, t]);
   const act = async (work: () => Promise<unknown>) => {
-    setProblem(undefined); setBusy(true);
+    setProblem(undefined); setSkillSaved(false); setBusy(true);
     try { await work(); refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
   const person = agent?.participant;
@@ -361,6 +371,8 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
   const listenDisabledReason = agent?.delegation && agent.delegation.appointedBy !== me ? t("meet.hosting.onlyHostListen") : (!isListening ? hearWhy : undefined);
   const updateAdmitRule = (patch: Partial<CallAgentAdmitRule>) =>
     void act(() => callCapability("meet.agent.update", { call, revision: agent!.delegation!.revision, admitRule: { ...admitRule, ...patch } }));
+  const availableSkills = agent?.availableSkills ?? [];
+  const skillChanged = chosenSkill !== (agent?.settings?.skill ?? "") || extraInstructions !== (agent?.settings?.instructions ?? "");
   return <section className="mh-controls" aria-labelledby="mh-title">
     <h3 id="mh-title">{t("meet.hosting.title")}</h3>
     {person && agent?.delegation ? <>
@@ -369,6 +381,38 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
         <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
           <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
       </div>
+      {agent.skill && <div className="mh-skill">
+        <div className="mh-skill-active">
+          <span>{t("meet.hosting.skillLabel")}</span>
+          <strong>{agent.skill.name}</strong>
+          <small>{agent.skill.source === "organization" ? t("meet.hosting.skillOrg") : t("meet.hosting.skillShipped")}</small>
+        </div>
+        {!notAppointer && <>
+          {availableSkills.length > 0 && <label className="mh-field">
+            <span>{t("meet.hosting.skillChoose")}</span>
+            <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+              onChange={(event) => { setChosenSkill(event.target.value); setSkillSaved(false); }}>
+              <option value="">{t("meet.hosting.skillDefault")}</option>
+              {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
+            </select>
+          </label>}
+          <label className="mh-field">
+            <span>{t("meet.hosting.instructionsLabel")}</span>
+            <textarea rows={2} maxLength={ROLE_INSTRUCTIONS_LIMIT} value={extraInstructions} disabled={busy}
+              aria-label={t("meet.hosting.instructionsLabel")} placeholder={t("meet.hosting.instructionsPlaceholder")}
+              onChange={(event) => { setExtraInstructions(event.target.value); setSkillSaved(false); }}/>
+          </label>
+          <p className="mh-hint">{t("meet.hosting.skillSecurityHint")}</p>
+          <button type="button" className="mh-action" disabled={busy || !skillChanged}
+            onClick={() => void act(async () => {
+              await callCapability("meet.agent.update", {
+                call, revision: agent.delegation!.revision, skill: chosenSkill, instructions: extraInstructions,
+              });
+              setSkillSaved(true);
+            })}>{t("meet.hosting.skillSave")}</button>
+          {skillSaved && <p className="mh-hint" role="status">{t("meet.hosting.skillSaved")}</p>}
+        </>}
+      </div>}
       <div className="mh-hearing">
         <label className="mh-toggle" title={listenDisabledReason}>
           <span>{t("meet.hosting.hearLabel")}</span>
@@ -435,7 +479,16 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
       </div>}
     </> : <>
       <p>{t("meet.hosting.explain")}</p>
-      <button type="button" className="mh-appoint" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { call }))}>{t("meet.hosting.appoint")}</button>
+      {!why && availableSkills.length > 0 && <label className="mh-field">
+        <span>{t("meet.hosting.skillChoose")}</span>
+        <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+          onChange={(event) => setChosenSkill(event.target.value)}>
+          <option value="">{t("meet.hosting.skillDefault")}</option>
+          {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
+        </select>
+      </label>}
+      <button type="button" className="mh-appoint" disabled={busy || !!why} title={why}
+        onClick={() => void act(() => callCapability("meet.agent.appoint", { call, ...(chosenSkill ? { skill: chosenSkill } : {}) }))}>{t("meet.hosting.appoint")}</button>
       {why && <p className="mh-why">{why}</p>}
     </>}
     {meeting && <SeriesMemorySection meeting={meeting} canManage/>}

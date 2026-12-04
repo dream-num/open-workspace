@@ -3,6 +3,7 @@ import type { JsonSchema } from "./capability.ts";
 import { errorCodes, resolutions, type ErrorCode, type Resolution } from "./errors.ts";
 import { grantItemSchema, type GrantItem } from "./grant.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
+import { activitySkillRefSchema, type ActivitySkillRef } from "./skills.ts";
 import { taskStates, type TaskState } from "./task.ts";
 
 /** A person's selected name or face changed in the workspace that published the event. */
@@ -150,6 +151,8 @@ export interface ActivityStep {
   attempts: number;
   /** Every audit record of the operation, oldest first. */
   records: string[];
+  /** The hosting or managing skill the appointed agent used (AX4; AGH-020). */
+  skill?: ActivitySkillRef;
   /** Offered only where the capability declares an undo; otherwise why not, and the act stands as `outcome` says. */
   undo: { available: boolean; capability?: string; reason?: string; undoneAt?: number };
 }
@@ -172,6 +175,8 @@ export interface ActivityTask {
   startedAt: number;
   endedAt: number;
   state: ActivityState;
+  /** The hosting or managing skill the appointed agent used in this task (AX4; AGH-020). */
+  skill?: ActivitySkillRef;
   steps: ActivityStep[];
 }
 
@@ -219,6 +224,7 @@ export const activityStepSchema: JsonSchema = {
     queued: { type: "object", required: ["task"], properties: { task: text, state: { enum: [...taskStates] } } },
     attempts: { type: "integer", minimum: 1, description: "More than one: the same act was retried." },
     records: { type: "array", items: text },
+    skill: activitySkillRefSchema,
     undo: { type: "object", required: ["available"], properties: { available: { type: "boolean" }, capability: text, reason: text, undoneAt: time } },
   },
 };
@@ -231,6 +237,7 @@ export const activityTaskSchema: JsonSchema = {
     for: { enum: ["person", "organization"] },
     from: { type: "object", required: ["kind"], properties: { kind: { enum: [...activitySources] }, name: text } },
     title: text, startedAt: time, endedAt: time, state: { enum: [...activityStates] },
+    skill: activitySkillRefSchema,
     steps: { type: "array", items: activityStepSchema },
   },
 };

@@ -289,15 +289,15 @@ export const copilot: ServerModule = {
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
     const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
-    // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
-    // The run of an agent appointed to a Chat space (CA2): its public answer, under the appointment Chat marked.
-    services.provide(SPACE_AGENT_RUNS, spaceAgentRuns({ registry, models }));
-    // Finding meeting times and drafting agendas for a Chat space (CA6).
-    services.provide(SPACE_MEETING_PLANNER, spaceMeetingPlanner({ models, use: CHAT_USE, log: (error) => app.log.error(error) }));
-    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
+    // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
+    // The run of an agent appointed to a Chat space (CA2): its public answer, under the appointment Chat marked.
+    services.provide(SPACE_AGENT_RUNS, spaceAgentRuns({ registry, models, skills: skills.port, work }));
+    // Finding meeting times and drafting agendas for a Chat space (CA6).
+    services.provide(SPACE_MEETING_PLANNER, spaceMeetingPlanner({ models, use: CHAT_USE, log: (error) => app.log.error(error) }));
+    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     const storage = services.find(BLOB_STORAGE);
     const recordings = storage && voiceFiles(repository, storage.area("agent-voice"));
     const runs = createRuns({
@@ -332,6 +332,8 @@ export const copilot: ServerModule = {
     services.find(CALL_VOICE_SESSIONS)?.loop(callAgentLoop({
       runs, registry, models, configuration,
       documents: services.find(DOCUMENTS),
+      skills: skills.port,
+      work,
       voiceSessions: () => services.find(CALL_VOICE_SESSIONS),
       hostActs: () => services.find(HOST_ACTS),
       placeMemory: placeMemory.port,
@@ -342,6 +344,7 @@ export const copilot: ServerModule = {
       audiences: () => services.find(AUDIENCES),
       audienceAnswers: () => services.find(AUDIENCE_ANSWERS),
       documents: services.find(DOCUMENTS),
+      skills: skills.port,
     }));
     work.attach(runs);
     work.define();

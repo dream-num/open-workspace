@@ -4,7 +4,7 @@ import type { PlaceMemoryCategory, PlaceMemoryEntry, PlaceMemoryKind } from "@op
 import type {
   ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
-import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
+import type { AgentSkillRole, SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
 import type { SelectedRunSources } from "./selected-sources.ts";
 
@@ -66,6 +66,10 @@ export interface StoredSkill {
   /** The organization's skill: its text, and the person's skill it was published from. */
   text?: SkillText;
   publishedFrom?: string;
+  /** When set, this skill is for hosting meetings (`host`) or managing Chat spaces (`spaceAgent`) (AGH-021). */
+  role?: AgentSkillRole;
+  /** True when this organization skill is the default replacing the shipped skill for `role`. */
+  roleDefault?: boolean;
 }
 
 /** A person's choice for one skill. */

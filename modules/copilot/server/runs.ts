@@ -896,7 +896,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // The assistant never holds more than its person does at this moment.
     if (options.isOn && !await options.isOn(base.workspace)) return { allow: false, outcome: "refused", reason: "Copilot is turned off in this organization." };
     if (base.delegation) {
-      const principal = await options.delegation?.(base.delegation.grant, base.actor);
+      // A run an app started before its person was signed out of the organization stays ended once they sign in again (ADP-003).
+      const principal = await options.delegation?.(base.delegation.grant, base.actor, undefined, live.record.startedAt);
       if (!principal?.workspace || principal.workspace.id !== base.workspace || principal.user.id !== base.actor.id || principal.via?.grant !== base.delegation.grant) {
         return { allow: false, outcome: "refused", reason: "The application no longer has permission to act for you." };
       }

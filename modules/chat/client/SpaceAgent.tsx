@@ -3,6 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
+import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
@@ -79,12 +80,17 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [stopping, setStopping] = useState(false);
   const [contacts, setContacts] = useState<SpaceAgentContact[]>([]);
   const [faqs, setFaqs] = useState<FaqEntry[]>([]);
+  const [memories, setMemories] = useState<PlaceMemoryEntry[]>([]);
+  const [memoryCategory, setMemoryCategory] = useState<PlaceMemoryCategory>("rule");
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [editingMemory, setEditingMemory] = useState<{ id: string; text: string; category: PlaceMemoryCategory; version: number }>();
   // The frequent question a manager is editing, with its words as they type them (AGH-214).
   const [editing, setEditing] = useState<{ id: string; question: string; answer: string }>();
   const [busy, setBusy] = useState(false);
   // The switch shows what was asked at once, and goes back if the server refuses it.
   const [mode, setMode] = useState<SpaceAgentView["mode"]>();
   const may = conversation.may.appointAgent;
+  const spaceMemoryCategories: readonly PlaceMemoryCategory[] = ["rule", "open_item", "decision", "faq", "contact", "note"];
   const load = () => void chatApi.spaceAgent(conversation.id).then((found) => {
     setRead(found);
     const agent = found.agent;
@@ -93,6 +99,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     setSources(agent?.sources ?? []);
     setContacts(agent?.contacts ?? []);
     if (agent) void chatApi.faqs(conversation.id).then((found) => setFaqs(found.entries), () => setFaqs([]));
+    void chatApi.spaceMemories(conversation.id).then((found) => setMemories(found.entries), () => setMemories([]));
     setMode(undefined);
     setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
   }, (failure) => setError(errorText(failure)));
@@ -146,6 +153,41 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "remove"))}>{t("chat.faq.remove")}</button>}
     </li>)}</ul> : <p className="ch-note">{t("chat.faq.none")}</p>}
   </section>;
+  const memoryList = <section className="ch-agent-memory" aria-label={t("chat.spaceMemory.title")}>
+    <h3>{t("chat.spaceMemory.title")}</h3>
+    <p className="ch-note">{t("chat.spaceMemory.intro")}</p>
+    {memories.length ? <ul>{memories.map((entry) => editingMemory?.id === entry.id ? <li key={entry.id} className="ch-agent-memory-edit">
+      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={editingMemory.category} disabled={busy}
+        onChange={(event) => setEditingMemory({ ...editingMemory, category: event.target.value as PlaceMemoryCategory })}>
+        {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("chat.spaceMemory.editText")} value={editingMemory.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        onChange={(event) => setEditingMemory({ ...editingMemory, text: event.target.value })}/>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" disabled={busy} onClick={() => setEditingMemory(undefined)}>{t("chat.spaceMemory.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy || !editingMemory.text.trim()}
+          onClick={() => void act(() => chatApi.updateSpaceMemory(conversation.id, entry.id, editingMemory.version, { text: editingMemory.text.trim(), category: editingMemory.category })).then((done) => { if (done) setEditingMemory(undefined); })}>{t("chat.spaceMemory.save")}</button>
+      </div>
+    </li> : <li key={entry.id}>
+      <span><small className="ch-chip">{t(`chat.spaceMemory.category.${entry.category}`)}</small>{entry.text}</span>
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => setEditingMemory({ id: entry.id, text: entry.text, category: entry.category, version: entry.version })}>{t("chat.spaceMemory.edit")}</button>}
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => void act(() => chatApi.forgetSpaceMemory(conversation.id, entry.id))}>{t("chat.spaceMemory.forget")}</button>}
+    </li>)}</ul> : <p className="ch-note">{t("chat.spaceMemory.empty")}</p>}
+    {manages && <div className="ch-agent-memory-add">
+      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={memoryCategory} disabled={busy}
+        onChange={(event) => setMemoryCategory(event.target.value as PlaceMemoryCategory)}>
+        {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("chat.spaceMemory.add")} value={memoryDraft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        placeholder={t("chat.spaceMemory.placeholder")} onChange={(event) => setMemoryDraft(event.target.value)}/>
+      <button type="button" className="text-button" disabled={busy || !memoryDraft.trim()}
+        onClick={() => void act(() => chatApi.addSpaceMemory(conversation.id, memoryDraft.trim(), memoryCategory)).then((done) => { if (done) setMemoryDraft(""); })}>{t("chat.spaceMemory.add")}</button>
+    </div>}
+    {manages && memories.length > 0 && <button type="button" className="text-button destructive" disabled={busy}
+      onClick={() => void act(() => chatApi.clearSpaceMemory(conversation.id))}>{t("chat.spaceMemory.clear")}</button>}
+  </section>;
   const offers = read?.offers;
   const appointable = [...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
     ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
@@ -196,6 +238,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {sourceList}
       {(manages || contacts.length > 0) && contactList}
       {faqList}
+      {memoryList}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
@@ -215,6 +258,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         {toneField}
         {sourceList}
       </>}
+      {memoryList}
       {!manages && <p className="ch-note" role="note">{t(`chat.why.${(may as { why: string }).why}`)}</p>}
     </>}
     {error && <p className="ch-error" role="alert">{error}</p>}

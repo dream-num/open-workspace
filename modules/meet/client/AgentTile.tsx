@@ -10,6 +10,7 @@ import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgentState, CallAgentSettings, MayAppoint } from "@open-workspace/core/call-agent";
+import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { Avatar } from "./common";
 
@@ -153,11 +154,77 @@ function useRefusal() {
   return (appoint: MayAppoint | undefined) => appoint && !appoint.allowed ? t(`meet.hosting.refusal.${appoint.reason ?? "not_host"}`) : undefined;
 }
 
+const seriesMemoryCategories: readonly PlaceMemoryCategory[] = ["decision", "action_item", "parked", "preference", "note"];
+
+/**
+ * Shared memory for a meeting series (AX3; AGH-015, AGH-016): decisions, open action items, parked items and
+ * host preferences recalled at the next occurrence's opening, strictly apart from personal memory.
+ */
+function SeriesMemorySection({ meeting, canManage }: { meeting: string; canManage: boolean }) {
+  const t = useT();
+  const [entries, setEntries] = useState<PlaceMemoryEntry[]>([]);
+  const [category, setCategory] = useState<PlaceMemoryCategory>("decision");
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState<{ id: string; text: string; category: PlaceMemoryCategory; version: number }>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  const load = useCallback(() => {
+    void callCapability<{ entries: PlaceMemoryEntry[] }>("copilot.place.memory.list", { placeKind: "meeting_series", placeId: meeting })
+      .then((found) => setEntries(found.entries), () => setEntries([]));
+  }, [meeting]);
+  useEffect(load, [load]);
+
+  const act = async (work: () => Promise<unknown>) => {
+    setProblem(undefined); setBusy(true);
+    try { await work(); load(); return true; }
+    catch (error) { setProblem(errorText(error)); return false; }
+    finally { setBusy(false); }
+  };
+
+  return <div className="mh-memory" role="region" aria-label={t("meet.seriesMemory.title")}>
+    <h4>{t("meet.seriesMemory.title")}</h4>
+    <p className="mh-hint">{t("meet.seriesMemory.intro")}</p>
+    {entries.length ? <ul className="mh-memory-list">{entries.map((entry) => editing?.id === entry.id ? <li key={entry.id} className="mh-memory-edit">
+      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={editing.category} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, category: event.target.value as PlaceMemoryCategory })}>
+        {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("meet.seriesMemory.editText")} value={editing.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, text: event.target.value })}/>
+      <div className="mh-actions">
+        <button type="button" className="mh-action" disabled={busy || !editing.text.trim()}
+          onClick={() => void act(() => callCapability("copilot.place.memory.update", { placeKind: "meeting_series", placeId: meeting, id: entry.id, expectedVersion: editing.version, text: editing.text.trim(), category: editing.category })).then((ok) => { if (ok) setEditing(undefined); })}>{t("meet.seriesMemory.save")}</button>
+        <button type="button" className="mh-action" disabled={busy} onClick={() => setEditing(undefined)}>{t("meet.seriesMemory.cancel")}</button>
+      </div>
+    </li> : <li key={entry.id}>
+      <span className="mh-memory-text"><span className="mh-memory-chip">{t(`meet.seriesMemory.category.${entry.category}`)}</span>{entry.text}</span>
+      {canManage && <span className="mh-memory-btns">
+        <button type="button" className="mh-memory-btn" disabled={busy} onClick={() => setEditing({ id: entry.id, text: entry.text, category: entry.category, version: entry.version })}>{t("meet.seriesMemory.edit")}</button>
+        <button type="button" className="mh-memory-btn" disabled={busy} onClick={() => void act(() => callCapability("copilot.place.memory.forget", { placeKind: "meeting_series", placeId: meeting, id: entry.id }))}>{t("meet.seriesMemory.forget")}</button>
+      </span>}
+    </li>)}</ul> : <p className="mh-hint">{t("meet.seriesMemory.empty")}</p>}
+    {canManage && <div className="mh-memory-add">
+      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={category} disabled={busy}
+        onChange={(event) => setCategory(event.target.value as PlaceMemoryCategory)}>
+        {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("meet.seriesMemory.add")} value={draft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        placeholder={t("meet.seriesMemory.placeholder")} onChange={(event) => setDraft(event.target.value)}/>
+      <button type="button" className="mh-memory-btn" disabled={busy || !draft.trim()}
+        onClick={() => void act(() => callCapability("copilot.place.memory.add", { placeKind: "meeting_series", placeId: meeting, text: draft.trim(), category })).then((ok) => { if (ok) setDraft(""); })}>{t("meet.seriesMemory.add")}</button>
+    </div>}
+    {canManage && entries.length > 0 && <button type="button" className="mh-memory-btn mh-stop" disabled={busy}
+      onClick={() => void act(() => callCapability("copilot.place.memory.clear", { placeKind: "meeting_series", placeId: meeting }))}>{t("meet.seriesMemory.clear")}</button>}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+  </div>;
+}
+
 /**
  * The host's controls for the agent, in the call (AGH-102, AGH-175): appoint where one may, and once it hosts, take
  * over, let it host again and stop it, each disabled with the reason for whoever may not.
  */
-export function HostingAgentControls({ call, agent, listening, me, refresh }: { call: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
+export function HostingAgentControls({ call, meeting, agent, listening, me, refresh }: { call: string; meeting?: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
   const t = useT();
   const said = useAgentStateText();
   const refusal = useRefusal();
@@ -219,6 +286,7 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
       <button type="button" className="mh-appoint" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { call }))}>{t("meet.hosting.appoint")}</button>
       {why && <p className="mh-why">{why}</p>}
     </>}
+    {meeting && <SeriesMemorySection meeting={meeting} canManage/>}
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
   </section>;
 }

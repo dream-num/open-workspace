@@ -105,7 +105,8 @@ export function startMentionDispatch(options: Options) {
   // An entry of `acts` with `when` applies whenever its property is given, an empty list included: no files, no property.
   const inputOf = (task: StoredMentionTask) => ({ task: task.id, ...(task.files.length > 0 && { files: task.files }) });
   async function callerFor(task: StoredMentionTask, author: ExecutionContext, grantId: string): Promise<DispatchContext> {
-    const principal = await options.identity?.delegation?.(grantId, author.actor);
+    // A task mentioned before its author was signed out of the organization stays ended once they sign in again (ADP-003).
+    const principal = await options.identity?.delegation?.(grantId, author.actor, undefined, task.createdAt);
     if (principal?.kind !== "person" || principal.user.id !== task.author || principal.workspace?.id !== task.workspace
       || principal.workspace.role === "guest" || principal.via?.client !== task.connector || principal.via.grant !== grantId) throw noGrant();
     // A person waiting for first consent has an empty queue ceiling. Their newly admitted delegation starts here.

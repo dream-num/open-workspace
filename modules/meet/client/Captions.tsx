@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ClosedCaption } from "@open-workspace/client-core/ui/icons";
@@ -40,7 +40,10 @@ export interface CallCaptions {
   toggle(): Promise<void>;
 }
 
-export function useCallCaptions(call: string | undefined): CallCaptions {
+const permanentRefusal = (error: unknown) =>
+  error instanceof CapabilityRefusal && (error.code === "not_configured" || error.code === "not_enabled" || error.code === "unsupported" || error.code === "forbidden");
+
+export function useCallCaptions(call: string | undefined, onProblem?: (message: string | undefined) => void): CallCaptions {
   const t = useT();
   const [store] = useState(() => createCaptionStore());
   const [on, setOn] = useState(false);
@@ -69,15 +72,18 @@ export function useCallCaptions(call: string | undefined): CallCaptions {
   const toggle = useCallback(async () => {
     if (!call) return;
     setBusy(true);
+    onProblem?.(undefined);
     try {
       const answer = await callCapability<{ on: boolean }>(CAPTIONS_SET, { call, on: !reading.current });
       setOn(answer.on);
       if (!answer.on) store.clear();
     } catch (error) {
-      // Refused, as where the call cannot be heard now: the button says why and is disabled.
-      setWhy(errorText(error));
+      const message = errorText(error);
+      // Permanent refusals disable the button with the reason; transient failures notify and allow retrying.
+      if (permanentRefusal(error) || !onProblem) setWhy(message);
+      onProblem?.(message);
     } finally { setBusy(false); }
-  }, [call, store]);
+  }, [call, onProblem, store]);
   return { on, busy, why, captions, live, toggle };
 }
 

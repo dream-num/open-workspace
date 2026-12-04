@@ -125,7 +125,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     return again.grant ? { grant: again.grant, mediaEpoch: again.call.mediaEpoch } : undefined;
   }, [call, endpointId, kind, id, phone]);
   // Captions this person reads for themselves (MA2): live messages of the call's media session.
-  const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined);
+  const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined, setProblem);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, captions.live);
   // What this device captures for the call (call/local.ts): opened by this person's own act, and closed with the call.
   const [noise] = useState(() => createNoisePreference());

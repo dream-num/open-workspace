@@ -31,7 +31,6 @@
 .mh-report-dialog table { width: 100%; margin-block: 16px; border-collapse: collapse; overflow-wrap: anywhere; }
 .mh-report-dialog th, .mh-report-dialog td { padding: 6px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; vertical-align: top; }
 @media (max-width: 600px) {
-  .mc-caption-text { font-size: 18px; line-height: 24px; }
   .mh-report-dialog thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .mh-report-dialog tbody, .mh-report-dialog tr, .mh-report-dialog td { display: block; }
   .mh-report-dialog tr { padding-block: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); }
@@ -168,6 +167,7 @@
 .mc-caption-name { display: flex; align-items: center; gap: 8px; font: 500 16px/24px var(--ow-font-family-display); }
 .mc-caption-ai { padding: 0 6px; border-radius: 4px; background: #a8c7fa; color: #062e6f; font-size: 12px; line-height: 18px; }
 .mc-caption-text { margin: 0; font: 400 24px/32px var(--ow-font-family-body); overflow-wrap: anywhere; }
+@media (max-width: 600px) { .mc-caption-text { font-size: 18px; line-height: 24px; } }
 .mc-bar { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 80px; padding: 0 16px; }
 .mc-bar-start { display: flex; align-items: center; gap: 12px; min-width: 0; font: 500 16px/24px var(--ow-font-family-display); white-space: nowrap; overflow: hidden; }
 .mc-divider { width: 1px; height: 16px; background: #5f6368; }

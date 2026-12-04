@@ -9,7 +9,10 @@ import { CALL_ATTENDANCE, CALLS, type Calls, type StartCall } from "@open-worksp
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { callAudience } from "./audience.ts";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -33,7 +36,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE] },
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE] },
     start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
       services.find(SERVER_SKILLS)?.add("rtc", new URL("../skills/", import.meta.url));
@@ -121,6 +124,8 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },
       };
       services.provide(CALLS, port);
+      // Who is present in a call, for what an agent may say to the room (AX2).
+      services.find(AUDIENCES)?.register(callAudience(repository, members, services.find(AGENT_ACCOUNTS)));
       services.provide(CALL_ATTENDANCE, createAttendance(repository, bus));
       // A call's tracks for a recorder, and the exits that send them there (R5; RTC-038).
       services.provide(CALL_EXITS, running.exits);

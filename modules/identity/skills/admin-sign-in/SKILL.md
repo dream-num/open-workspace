@@ -73,7 +73,7 @@ The page is Admin › Security › Authentication. Each holds from each member's
 - `setting:identity.secondStepFrom`: a date as YYYY-MM-DD from which the second step is required, so that people can be told first. Not set: at once.
 - `setting:identity.secondStepEnrollmentDays`: days a new member has, from when their account was made, before either requirement applies to them. 0 unless changed.
 - `setting:identity.securityKey`: `required` asks for a security key, a passkey whose authenticator says it cannot be synced; a password, a code or a synced passkey is then not enough. Usually set for a group. Before you require it, ask whether those people have a key: without one they cannot get in.
-- Someone who lost their authenticator and their backup codes: `capability:identity.secondstep.reset` with their `userId` takes their second step off and ends their sessions; where it is required, they set it up again at their next sign-in. It cannot be undone, shows no code and signs nobody in. Do it only once the administrator knows it is that person who asks.
+- Someone who lost their authenticator and their backup codes: `identity.secondstep.reset` (an account capability, offered where the workspace keeps accounts of its own) with their `userId` takes their second step off and ends their sessions; where it is required, they set it up again at their next sign-in. It cannot be undone, shows no code and signs nobody in. Do it only once the administrator knows it is that person who asks.
 
 ### Signing a member out
 

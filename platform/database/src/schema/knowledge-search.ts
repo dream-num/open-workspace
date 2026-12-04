@@ -19,9 +19,9 @@ const metadata = `
 
 // The native PostgreSQL rank depends on the indexed words. Calculate it once for identical input,
 // then use the original opaque passage IDs for its tie break. These are derived indexes, without ACL decisions.
-const groupAdditions = (rows: string) => `
+const groupAdditions = (rows: string, vector = "to_tsvector('simple',min(words))") => `
   INSERT INTO knowledge_lexical_groups(workspace_id,signature,terms,first_id,passages)
-    SELECT workspace_id,word_signature,to_tsvector('simple',min(words)),min(id),count(*) FROM ${rows}
+    SELECT workspace_id,word_signature,${vector},min(id),count(*) FROM ${rows}
     GROUP BY workspace_id,word_signature ORDER BY workspace_id,word_signature
   ON CONFLICT(workspace_id,signature) DO UPDATE SET
     first_id=least(knowledge_lexical_groups.first_id,excluded.first_id),passages=knowledge_lexical_groups.passages+excluded.passages;`;
@@ -76,4 +76,38 @@ export const knowledgeFieldsMigration: Migration = {
   postgres: signature + metadata + `
     UPDATE knowledge_resources m SET (passage_revision,passage_updated_at)=(SELECT passage::jsonb->>'revision',(passage::jsonb->>'updatedAt')::bigint
       FROM knowledge_passages p WHERE p.workspace_id=m.workspace_id AND p.resource_key=m.resource_key LIMIT 1);` + postgres,
+};
+
+// Knowledge words are already segmented by Intl.Segmenter and joined with spaces. Building tsvectors directly
+// avoids PostgreSQL's default text parser (which delegates character classification to OS LC_CTYPE iswalpha and
+// silently drops CJK tokens under locales that do not classify ideographs as alphabetic).
+const localeIndependentPostgres = `
+  CREATE FUNCTION knowledge_words_vector(text) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT AS $$
+    SELECT COALESCE((
+      SELECT string_agg('''' || replace(replace(w, '\\', '\\\\'), '''', '''''') || ''':' || least(n, 16383), ' ')::tsvector
+      FROM (
+        SELECT lower(w) AS w, row_number() OVER (ORDER BY pos) AS n
+        FROM unnest(string_to_array($1, ' ')) WITH ORDINALITY AS t(w, pos)
+        WHERE w <> '' AND octet_length(lower(w)) <= 2046
+      ) tokens
+    ), ''::tsvector) $$;
+  CREATE OR REPLACE FUNCTION knowledge_source_terms(text) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT AS $$
+    SELECT array_to_tsvector(COALESCE(
+      array_agg(lower(word)) FILTER (WHERE word <> '' AND octet_length(lower(word)) <= 2046),
+      ARRAY[]::text[]
+    )) FROM jsonb_object_keys($1::jsonb) AS keys(word) $$;
+  UPDATE knowledge_resources SET term_counts=term_counts WHERE term_counts IS NOT NULL;
+  CREATE OR REPLACE FUNCTION knowledge_lexical_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    ${groupAdditions("added", "knowledge_words_vector(min(words))")} RETURN NULL; END $$;
+  CREATE OR REPLACE FUNCTION knowledge_lexical_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    ${removeGroups} ${groupAdditions("added", "knowledge_words_vector(min(words))")} RETURN NULL; END $$;
+  UPDATE knowledge_lexical_groups g SET terms=knowledge_words_vector(src.words)
+    FROM (SELECT workspace_id,word_signature,min(words) AS words FROM knowledge_passages GROUP BY workspace_id,word_signature) src
+    WHERE g.workspace_id=src.workspace_id AND g.signature=src.word_signature;
+  CREATE INDEX knowledge_words_search ON knowledge_passages USING gin(knowledge_words_vector(words));`;
+
+export const knowledgeLexicalTokensMigration: Migration = {
+  id: 420, name: "locale-independent lexical vectors for pre-tokenized knowledge words",
+  sqlite: "SELECT 1;",
+  postgres: localeIndependentPostgres,
 };

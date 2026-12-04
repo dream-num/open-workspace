@@ -1,8 +1,7 @@
 import type { CandidateCursor, IndexCandidate, IndexQuery } from "@open-workspace/knowledge-server/repository";
-import { currentPassage, passageFilters, resourceJoin, resourceRevision, type Argument, type IndexSql } from "../knowledge.ts";
+import { currentPassage, passageFilters, postgresWordsQuery, resourceJoin, resourceRevision, type Argument, type IndexSql } from "../knowledge.ts";
 
-const words = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
-  FROM jsonb_array_elements_text($2::jsonb) AS input(word))`;
+const words = postgresWordsQuery("$2");
 interface Group { signature: string; first: string; score: number }
 
 function canPrecede(group: Group, cutoff: CandidateCursor) {

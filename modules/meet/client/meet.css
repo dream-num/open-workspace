@@ -404,3 +404,50 @@ audio.mr-player { background: transparent; }
 .mg-agent-text strong { font: 500 14px/20px var(--ow-font-family-body); color: #1f1f1f; }
 .mg-agent-text small { font: 400 12px/16px var(--ow-font-family-body); color: #444746; }
 .mg-agent-start { width: 80px; height: 40px; flex: none; border: 0; border-radius: 20px; background: #e9eef6; color: #0b57d0; font: 500 14px/20px var(--ow-font-family-body) !important; }
+
+/* Sources side panel (MA6; AGH-150 to AGH-154; docs/ui/meet.md, "Sources panel") using workspace color tokens. */
+.ms { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 0 16px 16px; overflow-y: auto; color: var(--ow-color-on-surface); font: 400 14px/20px var(--ow-font-family-body); }
+.ms-intro { margin: 0; padding: 10px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: 12px; line-height: 16px; }
+.ms-ask { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ms-scope { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ms-scope button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; }
+.ms-scope button.active { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ms-private-note { margin: 0; font-size: 12px; line-height: 16px; color: var(--ow-color-on-surface-variant); }
+.ms-private-note a { color: var(--ow-color-primary); }
+.ms-ask-row { display: flex; gap: 8px; }
+.ms-ask-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.ms-ask-row button { flex: none; height: 40px; padding: 0 16px; border: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
+.ms-ask-row button:disabled { background: var(--ow-color-divider-soft); color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ms-hint, .ms-empty { margin: 0; font-size: 13px; color: var(--ow-color-on-surface-variant); }
+.ms-section { display: flex; flex-direction: column; gap: 8px; }
+.ms-section h3 { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font: 500 12px/16px var(--ow-font-family-body); letter-spacing: .1px; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
+.ms-list { display: flex; flex-direction: column; gap: 10px; }
+.ms-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ms-card-private { border-color: var(--ow-color-primary); background: var(--ow-color-surface-tonal); }
+.ms-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ms-agent-name { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ow-color-on-surface); }
+.ms-meta { font-size: 11px; color: var(--ow-color-on-surface-variant); }
+.ms-question { margin: 0; font-size: 13px; color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
+.ms-question span { font-weight: 500; color: var(--ow-color-on-surface); }
+.ms-answer { margin: 0; font-size: 14px; line-height: 20px; color: var(--ow-color-on-surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ms-status { align-self: flex-start; padding: 2px 8px; border-radius: var(--ow-radius-12); font-size: 11px; font-weight: 500; }
+.ms-status-withheld { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.ms-status-unknown { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.ms-citations { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.ms-citation { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
+.ms-citation-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.ms-kind { padding: 1px 6px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font-size: 11px; font-weight: 500; }
+.ms-link { color: var(--ow-color-primary); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.ms-link:hover { text-decoration: underline; }
+.ms-title { color: var(--ow-color-on-surface); overflow-wrap: anywhere; }
+.ms-restricted { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-on-surface-variant); }
+.ms-citation-head time { margin-inline-start: auto; color: var(--ow-color-on-surface-variant); font-size: 11px; }
+.ms-excerpt { margin: 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--ow-color-divider-soft); color: var(--ow-color-on-surface-variant); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.ms-open-action { display: flex; align-items: center; margin-top: 2px; }
+.ms-note-btn { height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-primary); font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; }
+.ms-note-btn:disabled { opacity: .6; cursor: default; }
+.ms-noted { font-size: 12px; font-weight: 500; color: var(--ow-color-primary); }
+.ms-open-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ms-open-list li { padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); }
+.ms-open-list p { margin: 0 0 4px; font-size: 13px; color: var(--ow-color-on-surface); overflow-wrap: anywhere; }
+.ms-open-list small { font-size: 11px; color: var(--ow-color-on-surface-variant); }

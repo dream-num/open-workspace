@@ -2,7 +2,7 @@ import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type D
 import { listeningStateSchema, participantViewSchema, type CallOrigin, type ListeningState, type Transitions } from "./call.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
-import { resourceRefSchema } from "./resource.ts";
+import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
  * The agent in a call (MA1 to MA3; requirements-agent-host, AGH-100 to AGH-125 and AGH-300 to AGH-305;

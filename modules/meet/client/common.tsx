@@ -6,7 +6,12 @@ import type { ListeningState } from "@open-workspace/core/call";
  * the check of the page's messages (scripts/messages.mjs) does not take them for message ids.
  */
 const dotted = (...parts: string[]) => parts.join(".");
-export const MEET_EVENTS = { meetings: dotted("meet", "meeting", "*"), messagePosted: dotted("meet", "message", "posted") };
+export const MEET_EVENTS = {
+  meetings: dotted("meet", "meeting", "*"),
+  messagePosted: dotted("meet", "message", "posted"),
+  answerPosted: dotted("meet", "answer", "posted"),
+  openQuestionNoted: dotted("meet", "openquestion", "noted"),
+};
 export const CALL_ORIGIN = dotted("meet", "call");
 /** The service Meet's calls are held on, as the session names it among the organization's services turned off. */
 export const CALLS_SERVICE = "rtc";

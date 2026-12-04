@@ -118,6 +118,12 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
       const delegation = kept.get(id);
       if (delegation && live(delegation)) bindings.set(appointmentBindingKey(binding), id);
     },
+    async runAppointment(workspace, run) {
+      const id = bindings.get(appointmentBindingKey({ run }));
+      const found = id ? kept.get(id) : undefined;
+      return found?.workspace === workspace ? found.id : undefined;
+    },
+    async mayAppoint() { return { allowed: true as const }; },
     onEnd(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async rule(context, definition, input) {
       if (!namesAgent(context)) return undefined;

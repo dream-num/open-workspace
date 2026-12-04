@@ -158,8 +158,6 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notice_send", "notifications_notice_list",
     "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
-    // Meet's testing module opens a person's agent for the hosting agent's scenarios, until AX1's keeper is merged.
-    "meetagentfixture_agent_open",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",

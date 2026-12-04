@@ -194,7 +194,9 @@ function standIn(options: { policy?: boolean } = {}) {
   return { module, rooms, done, heard, held };
 }
 
-const withoutCopilot = installed.filter((module) => module.manifest.id !== "copilot" && module.manifest.id !== "agui");
+// The stand-in takes Meet's and Chat's places (`rtc.call` and `chat.conversation`) to test AX1's keeper directly on the port.
+const withoutPlaces = installed.filter((module) => module.manifest.id !== "meet" && module.manifest.id !== "chat");
+const withoutCopilot = withoutPlaces.filter((module) => module.manifest.id !== "copilot" && module.manifest.id !== "agui");
 interface Refusal { code: string; message: string; detail?: { resolution?: string; rule?: string; level?: string; request?: { id: string; state: string }; appointment?: { because: string; delegation?: string; ended?: string }; revision?: number } }
 interface Ran { output?: { done: string }; refused?: Refusal }
 
@@ -554,7 +556,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: HAT-04: t
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) t.after(() => pg.stop());
   const place = standIn({ policy: false });
-  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, place.module]);
+  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...withoutPlaces, place.module]);
   const admin = await api.person("root", "owner", "default", 900_000);
   const ada = await api.person("ada", "member", "default", 900_000);
   const bob = await api.person("bob", "member", "default", 900_000);

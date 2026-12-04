@@ -173,14 +173,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await server.capability("chat.announcement.publisher", { conversation: elsewhere.id, account: account.id, enabled: true }, owner)).status, 200);
       const organization = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation: elsewhere.id, agent: account.id }, owner);
       assert.deepEqual(organization.agent.agent, { kind: "organization", id: account.id, name: `Atlas ${channel}` });
-      assert.equal(fixture.delegations.get(own.delegation.id)?.ended, "replaced");
+      assert.equal((await fixture.delegations().get("default", own.delegation.id))?.ended, "replaced");
       const swapped = (await ok<{ messages: Message[] }>("chat.message.list", { conversation: elsewhere.id }, grace)).messages.flatMap((message) => message.notice?.kind === "agent" ? [message.notice] : []);
       assert.deepEqual(swapped.map((notice) => [notice.change, notice.agent?.id, notice.reason]), [["appointed", OLIVES_AGENT, undefined], ["stopped", OLIVES_AGENT, "replaced"], ["appointed", account.id, undefined]]);
       assert.deepEqual((await events("chat.agent.stopped")).map((event) => event.data as { conversation: string; reason: string }).filter((data) => data.conversation === elsewhere.id).map((data) => data.reason), ["replaced"]);
       // The space records the new appointment, which its managers change and its agent's mention wakes.
       assert.equal((await ok<{ agent: View }>("chat.agent.mode.set", { conversation: elsewhere.id, mode: "managed" }, owner)).agent.mode, "managed");
       assert.equal((await ok<{ agent: View }>("chat.agent.mode.set", { conversation: elsewhere.id, mode: "mentioned" }, owner)).agent.mode, "mentioned");
-      assert.equal(fixture.delegations.all().filter((delegation) => delegation.place.id === elsewhere.id && delegation.endedAt === undefined).length, 1);
+      assert.equal((await fixture.delegations().inForce("default", { type: "chat.conversation", id: elsewhere.id })).length, 1);
       // Given one space, it is offered in no other, and taken back it stops.
       assert.equal((await refused("chat.agent.stop", { conversation: elsewhere.id }, grace)).code, "forbidden");
       assert.equal((await server.capability("chat.announcement.publisher", { conversation: elsewhere.id, account: account.id, enabled: false }, owner)).status, 200);
@@ -190,7 +190,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await server.capability("organization.member.remove", { userId: id("ada") }, owner)).status, 200);
       await until(async () => (await stopped()).length > 0, "the end of the appointment");
       assert.deepEqual(await stopped(), [{ conversation, agent: mochi, reason: "appointer_left" }]);
-      assert.equal(fixture.delegations.get(appointed.delegation.id)?.ended, "appointer_left");
+      assert.equal((await fixture.delegations().get("default", appointed.delegation.id))?.ended, "appointer_left");
       assert.equal((await view(grace)).agent, undefined);
       assert.deepEqual((await notices(grace)).at(-1), { kind: "agent", change: "stopped", people: [id("ada")], agent: { kind: "personal", id: mochi, name: `Mochi${channel}`, of: id("ada") }, reason: "appointer_left" });
       const told = await until(async () => {

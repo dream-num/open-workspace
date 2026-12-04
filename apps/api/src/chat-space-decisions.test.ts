@@ -68,7 +68,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       // Ada, who appointed it, sets adding to the decision log to be done (AGH-227): it starts as a proposal.
       assert.ok(delegation.ask.includes("chat.agent.decision"));
       const appointer: ExecutionContext = { workspace: "default", role: "member", actor: { id: id("ada"), name: id("ada"), kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "set-free" };
-      await fixture.delegations.port.update(appointer, delegation.id, delegation.revision,
+      await fixture.delegations().update(appointer, delegation.id, delegation.revision,
         { free: [...delegation.free, "chat.agent.decision"], ask: delegation.ask.filter((each) => each !== "chat.agent.decision") });
       const decide = async (question: string, decision: string, who: Headers) => {
         const root = await ok<Message>("chat.message.send", { conversation, text: question }, grace);

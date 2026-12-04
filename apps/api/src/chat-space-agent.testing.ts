@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
-import { standInDelegations, standInRuns } from "@open-workspace/chat-server/space-agent-testing";
+import { standInRuns } from "@open-workspace/chat-server/space-agent-testing";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { AGENT_DELEGATIONS, HOST_ACTS, carryAppointment } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, carryAppointment, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SPACE_AGENT_RUNS, type SpaceAgentWake } from "@open-workspace/server-core/space-agents";
@@ -45,20 +45,19 @@ export function spaceAgentFixture(options: {
   /** Holds people's agents to a rule that lets them change files in Drive, as Copilot's rules do, for a server without Copilot (CA5's decision log). */
   agentsChangeFiles?: boolean;
 } = {}) {
-  // Ends are told after the call that made them, as on a machine other than the one that ended them.
-  const delegations = standInDelegations({ later: true });
+  let delegations!: AgentDelegations;
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {
     manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true,
-      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }, AUTHORIZATION] },
+      requires: [AGENT_DELEGATIONS],
+      provides: [SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }, AUTHORIZATION] },
     start(_host, services) {
+      delegations = services.get(AGENT_DELEGATIONS);
       if (options.answers) services.provide(SHARED_FILE_ANSWERS, options.answers);
       // The models module's stand-in, for the space agent's summaries (CA5), where the test runs without the models module.
       if (options.models) services.provide(MODELS, options.models);
       if (options.agentsChangeFiles) services.find(AUTHORIZATION)?.registerAgentLimits?.({ limit: async () => ({ access: "change", rule: "copilot.agentAppDrive", level: "default" }) });
-      services.provide(AGENT_DELEGATIONS, delegations.port);
-      services.provide(HOST_ACTS, delegations.hostActs);
       services.provide(SPACE_AGENT_RUNS, runs.port);
       runs.state.act = async (context, wake) => {
         const text = state.answers?.(wake);
@@ -66,7 +65,8 @@ export function spaceAgentFixture(options: {
         const run = runs.wakes.at(-1)!.run;
         // As Copilot's runs do: each call's context is built field by field, in the run's chain.
         const built: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
-        const call = state.restored ? built : carryAppointment(context, built);
+        const restored = state.restored ? await delegations.runAppointment(context.workspace, run) : undefined;
+        const call = state.restored ? (restored ? withAppointment(built, { id: restored }) : built) : carryAppointment(context, built);
         // With answers given, the run gives the public answer as Copilot's does (CA2); else it posts what the test says.
         await (options.answers ? services.find(CAPABILITIES)!.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, call)
           : services.find(CAPABILITIES)!.execute("chat.message.send", { conversation: wake.space.conversation, thread: wake.thread, text }, call))
@@ -75,7 +75,7 @@ export function spaceAgentFixture(options: {
       return {};
     },
   };
-  return { module, delegations, runs, state };
+  return { module, delegations: () => delegations, runs, state };
 }
 
 /** Knowledge as far as these answers need it: the refund file answers "refund", the board file "margin". */

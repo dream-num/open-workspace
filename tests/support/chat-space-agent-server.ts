@@ -90,9 +90,9 @@ process.on("message", async (command: "stop" | { encrypt: string } | { leave: st
       process.disconnect();
     } else if ("allow" in command) {
       // A manager sets an act of the space's agent to be done, as AX1's My agents will let its appointer (AGH-227).
-      const delegation = fixture.delegations.all().find((entry) => entry.place.id === command.conversation && entry.endedAt === undefined)!;
+      const delegation = (await fixture.delegations().inForce("default", { type: "chat.conversation", id: command.conversation }))[0]!;
       const appointer = { workspace: "default", role: "member" as const, actor: { id: delegation.appointedBy, name: delegation.appointedBy, kind: "person" as const }, scopes: ["read", "write"], channel: "http" as const, requestId: "allow" };
-      await fixture.delegations.port.update(appointer, delegation.id, delegation.revision,
+      await fixture.delegations().update(appointer, delegation.id, delegation.revision,
         { free: [...delegation.free, command.allow], ask: delegation.ask.filter((each) => each !== command.allow) });
       process.send!({ ok: true });
     } else if ("until" in command) {

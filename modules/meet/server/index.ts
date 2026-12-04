@@ -1,7 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, callAgentEvents } from "@open-workspace/core/call-agent";
-import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
@@ -56,7 +56,7 @@ export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, AGENT_ACCOUNTS,
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }],
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }],
     configuration: settings, events,
   },
   async start(context, services) {
@@ -96,10 +96,36 @@ export const meet: ServerModule = {
     services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
-    // The agent that hosts a meeting (MA1). The delegations may start after Meet: they are bound when first found,
-    // and then told how a call's appointment ends by its place and that Meet wants to hear of every end.
-    let bound: AgentDelegations | undefined, unheard: (() => void) | undefined;
+    // The agent that hosts a meeting (MA1). The delegations and host-acts registry may start after Meet: they are bound
+    // when first found, registering the hosting role's acts, how a call's appointment ends by its place, and that Meet
+    // wants to hear of every end.
+    let bound: AgentDelegations | undefined, offeredTo: HostActs | undefined, unheard: (() => void) | undefined;
+    const callOf = (input: Readonly<Record<string, unknown>>) => typeof input.call === "string" && input.call ? { type: "rtc.call" as const, id: input.call } : undefined;
+    const whenHost: Record<string, string> = {
+      "meet.agent.say": "Speak into the call while hosting it.",
+      "rtc.participant.restrict": "Mute or restrict a participant's microphone or camera during the call.",
+      "rtc.hand.lower": "Lower a participant's raised hand after calling on them.",
+      "meet.message.post": "Post an in-call message to the meeting's chat.",
+      "rtc.participant.admit": "Admit someone from the waiting room according to the host's admission rule.",
+      "rtc.participant.remove": "Remove a disruptive participant from the call.",
+      "rtc.call.end": "End the call for everyone when the meeting concludes.",
+      "recording.recording.start": "Start recording the call when asked.",
+      "recording.recording.stop": "Stop a recording of the call.",
+      "meet.meeting.update": "Never: only a person changes a meeting's settings.",
+      "meet.agent.appoint": "Never: an agent never appoints an agent.",
+      "meet.agent.update": "Never: only the appointer changes an appointment.",
+      "meet.agent.resume": "Never: only the appointer lifts a hold.",
+      "meet.listening.set": "Never: only the host turns hearing on or off.",
+    };
     const delegations = () => {
+      const acts = services.find(HOST_ACTS);
+      if (acts && acts !== offeredTo) {
+        offeredTo = acts;
+        for (const act of CALL_ROLE_ACTS.host) {
+          try { acts.register({ ...act, role: "host", placeOf: callOf, when: whenHost[act.capability] ?? "Never: only a person does this." }); }
+          catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
+        }
+      }
       const found = services.find(AGENT_DELEGATIONS);
       if (found && found !== bound) {
         bound = found;

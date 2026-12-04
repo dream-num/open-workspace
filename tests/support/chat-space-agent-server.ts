@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
 import { knowledgeStandIn, spaceAgentFixture } from "../../apps/api/src/chat-space-agent.testing.ts";
+import { standInModels } from "../../modules/chat/server/space-agent.testing.ts";
 import { compose, installed } from "../../apps/api/src/server.ts";
 import { CHAT_REPOSITORY } from "../../modules/chat/server/repository.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
@@ -34,7 +35,8 @@ const seed: ServerModule = {
       await accounts.putUser({ id, name, email }, now, true);
       await services.get(ORGANIZATION_REPOSITORY).putMember("default", id, role, "active", "test", now);
       sessions[id] = randomUUID();
-      await accounts.putSession(createHash("sha256").update(sessions[id]).digest("hex"), id, now, now + 3_600_000);
+      // Thirty days: the digests' spec moves the clock on by days.
+      await accounts.putSession(createHash("sha256").update(sessions[id]).digest("hex"), id, now, now + 30 * 86_400_000);
     }
     for (const [person, name] of [["ada", "Mochi"], ["grace", "Pico"]] as const) {
       await accounts.putAgentAccount({ workspace: "default", id: "agent-" + person, person, name, createdAt: now, updatedAt: now });
@@ -48,8 +50,16 @@ const seed: ServerModule = {
 // the refund policy and board minutes are named by the spec; else it posts a fixed reply in the thread (CA1).
 const files = { refund: "", board: "" };
 const answering = process.argv[3] === "answers";
-const fixture = spaceAgentFixture(answering ? { answers: knowledgeStandIn(() => files) } : {});
+// With "summaries" the models module is a stand-in that quotes each message it is given (CA5).
+const models = process.argv[3] === "summaries" ? standInModels() : undefined;
+// With summaries, Office keeps the decision log, and people's agents may change files in Drive as Copilot's rules let them.
+const fixture = spaceAgentFixture({ ...(answering ? { answers: knowledgeStandIn(() => files) } : {}), ...(models ? { models: models.port, agentsChangeFiles: true } : {}) });
 if (!answering) fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
+
+// The clock runs on from where the spec moves it, so that a digest's 09:00 falls due without waiting (CA5).
+const realNow = Date.now.bind(Date);
+let offset = 0;
+Date.now = () => realNow() + offset;
 
 const key = randomUUID();
 const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
@@ -64,20 +74,36 @@ const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: postgres ? "postgres" : "sqlite",
   WORKSPACE_DATABASE_URL: await postgres?.database(), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist",
   WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: "files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed",
+  WORKSPACE_MODULES: `files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed${models ? ",exchange,office,features" : ""}`,
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
 const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } }) => {
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number } | { allow: string; conversation: string }) => {
   try {
     if (command === "stop") {
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if ("allow" in command) {
+      // A manager sets an act of the space's agent to be done, as AX1's My agents will let its appointer (AGH-227).
+      const delegation = (await fixture.delegations().inForce("default", { type: "chat.conversation", id: command.conversation }))[0]!;
+      const appointer = { workspace: "default", role: "member" as const, actor: { id: delegation.appointedBy, name: delegation.appointedBy, kind: "person" as const }, scopes: ["read", "write"], channel: "http" as const, requestId: "allow" };
+      await fixture.delegations().update(appointer, delegation.id, delegation.revision,
+        { free: [...delegation.free, command.allow], ask: delegation.ask.filter((each) => each !== command.allow) });
+      process.send!({ ok: true });
+    } else if ("until" in command) {
+      // Moves the clock to just past a time, as if it had come.
+      offset += Math.max(0, command.until + 1_000 - Date.now());
+      process.send!({ ok: true });
+    } else if ("use" in command) {
+      // A use of the models module turned off, or on again, as an administrator would.
+      if (command.off) models!.state.available[command.use] = { state: "not_enabled", reason: command.off };
+      else delete models!.state.available[command.use];
+      process.send!({ ok: true });
     } else if ("files" in command) {
       Object.assign(files, command.files);
       process.send!({ ok: true });

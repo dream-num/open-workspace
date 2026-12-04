@@ -129,6 +129,8 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!(await options.policy(context.workspace)).hosting) return no("organization");
     const agents = options.agents(), delegations = options.delegations();
     if (!agents || !delegations) return no("not_installed");
+    const allowedByPolicy = await delegations.mayAppoint?.(context, "host");
+    if (allowedByPolicy && !allowedByPolicy.allowed) return { allowed: false, reason: "organization", message: allowedByPolicy.because };
     const ready = await agents.ready(context.workspace);
     if (!ready.ready) return { allowed: false, reason: "no_media", message: ready.reason };
     const account = await ownAgent(context.workspace, context.actor.id);
@@ -392,7 +394,6 @@ export function meetAgent(options: MeetAgentOptions) {
     // A host who is no longer the host appointed nobody for this call.
     if (meeting.host !== row.host) { await repository.removeAgentAppointment(workspace, meetingId); return; }
     if (!(await options.policy(workspace)).hosting) return;
-    const as: ExecutionContext = { workspace, actor: { id: meeting.host, name: meeting.host, kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: randomUUID() };
     // The notice may come before the call's own transaction is committed: it is looked for again for a moment.
     let view = await calls.running(workspace, { type: MEETING_CALLS, id: meetingId });
     for (let tries = 0; view?.id !== call && tries < 10; tries++) {
@@ -400,16 +401,17 @@ export function meetAgent(options: MeetAgentOptions) {
       view = await calls.running(workspace, { type: MEETING_CALLS, id: meetingId });
     }
     if (view?.id !== call) return;
-    const delegation = await appointTo(as, meeting, view, { series: row.series, settings: row.settings }, "policy");
+    const sys = system(workspace);
+    const delegation = await appointTo(sys, meeting, view, { series: row.series, settings: row.settings }, "policy");
     if (row.settings.hear) {
       try {
         const policy = await options.policy(workspace);
-        if ((await hearingAvailability(as)).state === "ready") {
+        if ((await hearingAvailability(sys)).state === "ready") {
           const agents = options.agents();
           const there = await agents?.get(workspace, call, delegation.id);
           if (agents && there) {
-            await agents.listening(as, call, delegation.id, true, Boolean(row.settings.notes), { allowGuests: policy.hearingWithGuests !== false });
-            await publish(as, "meet.listening.changed", call, { on: true, participant: there.participant.id, by: meeting.host, notes: Boolean(row.settings.notes) });
+            await agents.listening(sys, call, delegation.id, true, Boolean(row.settings.notes), { allowGuests: policy.hearingWithGuests !== false });
+            await publish(sys, "meet.listening.changed", call, { on: true, participant: there.participant.id, by: meeting.host, notes: Boolean(row.settings.notes) });
           }
         }
       } catch (error) { log(error, "Starting room hearing for a waiting appointment failed"); }
@@ -485,6 +487,14 @@ export function meetAgent(options: MeetAgentOptions) {
         const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);
         if (!row) return false;
         return runs(context, await repository.meeting(delegation.workspace, row.meeting), delegation.place.id).catch((error) => { if (isWorkspaceError(error)) return false; throw error; });
+      },
+      async name(delegation: AgentDelegation, reader: ExecutionContext) {
+        const row = await repository.agentAppointmentOfCall(delegation.workspace, delegation.place.id);
+        const meeting = row && await repository.meeting(delegation.workspace, row.meeting);
+        if (!meeting) return undefined;
+        const user = reader.actor.id, administrator = reader.role === "owner" || reader.role === "admin";
+        if (!(administrator || meeting.host === user || meeting.cohosts.includes(user) || meeting.invitees.includes(user))) return undefined;
+        return meeting.title || meeting.code;
       },
     },
     /** The longest a hosting appointment lasts when no setting says: 24 hours, Google Meet's longest meeting (AGH-003). */

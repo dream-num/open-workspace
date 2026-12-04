@@ -37,7 +37,7 @@ export function failureText(error: unknown): string {
   const known: Record<string, string> = {
     wrong: "workspace.account.wrong", "slow-down": "workspace.account.slowDown", used: "workspace.account.used",
     exists: "workspace.account.exists", short: "workspace.account.passwordShort", long: "workspace.account.passwordLong", common: "workspace.account.passwordCommon",
-    personal: "workspace.account.passwordPersonal",
+    personal: "workspace.account.passwordPersonal", reused: "workspace.account.passwordReused", "sign-in-again": "workspace.owed.signInAgainReason",
   };
   return (error.reason && known[error.reason]) ?? error.message;
 }

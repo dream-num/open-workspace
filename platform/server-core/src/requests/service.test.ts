@@ -421,3 +421,32 @@ test("a task whose step waits for a request goes on when it is approved, and fai
   assert.deepEqual([lapsed?.state, lapsed?.error?.message], ["failed", `Request ${of(lapses)} lapsed: nobody decided it within its life.`]);
   assert.equal(runs, 1);
 });
+
+test("an act asked about under an appointment goes to whom its role says, and is withdrawn with the reason when it can no longer happen (AX1)", async () => {
+  const { requests, news, published } = setup();
+  requests.registerManagers({ type: "chat.conversation", managedBy: async (context) => ["grace", "hedy"].includes(context.actor.id) ? ["space-1"] : [], people: async () => ["grace", "hedy"] });
+  const definition = { id: "chat.message.post", description: "Posts a message." };
+  const act = { capability: definition.id, input: { conversation: "space-1", text: "Hello" }, targets: [] };
+  const asks = { decision: "ask" as const, rule: { key: "workspace.agentAppointment", level: "appointment" }, because: "The agent asks a manager." };
+  const agent = person("ada", "member", { actor: { id: "ada", name: "ada", kind: "person", agent: { id: "agent-ada", name: "Mochi" } } });
+  const deciders = [[{ kind: "managers" as const, type: "chat.conversation", id: "space-1" }]];
+  const asked = (await requests.confirmation(agent, definition, act, asks, { make: true, under: "d1", deciders }))!;
+  assert.deepEqual([asked.route, asked.key.startsWith("appointment:")], [[["managers:chat.conversation:space-1"]], true]);
+  // The same act asked by the agent's own rules, or under another appointment, is another asking.
+  const own = (await requests.confirmation(agent, definition, act, { ...asks, rule: { key: "copilot.agentAppChat", level: "default" } }, { make: true }))!;
+  const other = (await requests.confirmation(agent, definition, act, asks, { make: true, under: "d2", deciders }))!;
+  assert.deepEqual([own.id === asked.id, other.id === asked.id, own.route], [false, false, [["person:ada"]]]);
+  news.length = 0;
+  // The appointment ended: the request is taken back, whoever it waited on is told with the reason, and it cannot be approved.
+  const withdrawn = (await requests.withdraw("default", asked.id, "The agent's appointment to this space was stopped."))!;
+  assert.deepEqual([withdrawn.state, withdrawn.reason, published.at(-1)], ["cancelled", "The agent's appointment to this space was stopped.", "cancelled"]);
+  assert.deepEqual(news.map((entry) => [entry.what, entry.recipients.sort()]), [["cancelled", ["ada", "grace", "hedy"]]]);
+  assert.equal((await refusal(requests.decide(person("grace"), asked.id, "approve"))).code, "not_found", "it is gone for those it waited on");
+  assert.deepEqual((await requests.list(person("grace"), { role: "decider" })).map((request) => request.id), [other.id], "the managers see it gone");
+  assert.match(refusalWith(withdrawn, "approve_yourself", "").message, /was taken back: The agent's appointment to this space was stopped\./);
+  // Only a waiting request of the organization is withdrawn, once.
+  assert.equal(await requests.withdraw("default", asked.id, "Again."), undefined);
+  assert.equal(await requests.withdraw("other", other.id, "Not ours."), undefined);
+  assert.equal(await requests.withdraw("default", "none", "Nothing."), undefined);
+  assert.equal(news.length, 1);
+});

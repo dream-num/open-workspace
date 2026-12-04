@@ -1,5 +1,5 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention } from "@open-workspace/chat-contracts";
+import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, SharedRole } from "@open-workspace/chat-contracts";
 
 /*
  * The message provider behind Chat (DESIGN, Layers; COM-08). It carries the workspace's conversations over as rooms,
@@ -26,6 +26,12 @@ export interface ProviderMessage {
   app?: { connector: string; name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
   everyone: boolean;
   files: string[];
+  /**
+   * What the server's own post gave the conversation on its files (the owner's answer of 2026-12-04, item 10). Never
+   * sent to or read from the provider: set on the server's own send before it is projected, so that no client of the
+   * room can claim a grant that was not made.
+   */
+  shared?: Record<string, SharedRole>;
   meeting?: MeetingCard;
   /** The provider's event of the thread's root, for a reply. */
   root?: string;

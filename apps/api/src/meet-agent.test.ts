@@ -9,11 +9,10 @@ import type { CallSnapshot, JoinAnswer, ParticipantView } from "@open-workspace/
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { delegationsStandIn } from "@open-workspace/meet-server/fixture";
 import { mediaStandIn } from "./rtc-media.testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 import { installed } from "./server.ts";
@@ -21,8 +20,8 @@ import { installed } from "./server.ts";
 /*
  * The host appoints their agent (MA1, second step; docs/requirements-agent-host.md: HAT-25 and HAT-28 as far as the
  * server goes, HAT-01 and HAT-02 as Meet sees them; AGH-002 to AGH-004, AGH-102, AGH-103, AGH-105, AGH-175, AGH-302),
- * on both databases, over HTTP and MCP. The appointments are kept by the stand-in of agent-delegations.testing.ts
- * until AX1's keeper is merged; the media service is the stand-in of rtc-media.testing.ts. No audio flows.
+ * on both databases, over HTTP and MCP, against Identity's AX1 keeper of agent delegations. The media service is the
+ * stand-in of rtc-media.testing.ts. No audio flows.
  */
 
 interface Appointment { delegation?: AgentDelegation; participant?: ParticipantView; state?: AgentState; waiting?: boolean; settings?: Record<string, unknown>; appoint?: MayAppoint }
@@ -32,22 +31,20 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", options:
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44001 }, webRtcServer: true });
-  const delegations = delegationsStandIn();
-  let accounts!: AgentAccounts, registry!: CapabilityRegistry;
-  const fixture: ServerModule = {
-    manifest: { id: "delegationfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS, CAPABILITIES], provides: [AGENT_DELEGATIONS] },
+  let accounts!: AgentAccounts, registry!: CapabilityRegistry, delegations!: AgentDelegations;
+  const probe: ServerModule = {
+    manifest: { id: "meetagentprobe", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS, CAPABILITIES, AGENT_DELEGATIONS] },
     start(_ctx, services) {
-      accounts = services.get(AGENT_ACCOUNTS); registry = services.get(CAPABILITIES);
-      services.provide(AGENT_DELEGATIONS, delegations.port);
+      accounts = services.get(AGENT_ACCOUNTS); registry = services.get(CAPABILITIES); delegations = services.get(AGENT_DELEGATIONS);
       return {};
     },
   };
   const app = await accountsServer(t, {
-    WORKSPACE_TESTING: "1", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-meet-agent-tests", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,delegationfixture",
+    WORKSPACE_TESTING: "1", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-meet-agent-tests", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,meetagentprobe",
     WORKSPACE_WORKER: "embedded", WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
     ...(options.media !== false && { WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret }),
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
-  }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  }, [...installed, probe]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const who: Record<string, Headers> = { olga: await app.person("olga", "owner") };
   for (const id of ["ada", "bob", "cho", "dan"]) who[id] = await app.person(id, "member");
   // Ada and Bob have a Workspace Agent each; Dan never opened his.
@@ -90,7 +87,8 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", options:
   const agentsIn = async (call: string, as: string) => (await http<CallSnapshot>("rtc.call.get", { call }, as)).participants.filter((each) => each.kind === "agent" && each.admission === "admitted");
   const acting = (person: string, agent: { id: string; label: string }): ExecutionContext => ({ workspace: "default", actor: { id: person, name: person, kind: "person", agent: { id: agent.id, name: agent.label } },
     scopes: ["read", "write"], channel: "automation", requestId: randomUUID() });
-  return { app, media, delegations, who, http, tool, refused, meeting, join, eventually, events, agentsIn, acting, mochi, pixel, registry: () => registry };
+  const standingDelegations = () => app.database.apps.delegations!.standing(undefined, 100);
+  return { app, media, delegations, standingDelegations, who, http, tool, refused, meeting, join, eventually, events, agentsIn, acting, mochi, pixel, registry: () => registry };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -110,7 +108,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const waiting = await ws.tool<Appointment>("meet.agent.appoint", { meeting: id }, "ada");
     assert.deepEqual({ waiting: waiting.waiting, delegation: waiting.delegation }, { waiting: true, delegation: undefined });
     assert.equal((await ws.http<Appointment>("meet.agent.get", { meeting: id }, "bob")).waiting, true);
-    assert.equal(ws.delegations.kept.size, 0);
+    assert.equal((await ws.standingDelegations()).length, 0);
 
     // Bob is the first to arrive and opens the call: the appointment is made in Ada's name all the same.
     const bob = await ws.join(code, "bob");
@@ -219,7 +217,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await ws.agentsIn(call, "ada"), []);
     const third = await ws.http<Appointment>("meet.agent.appoint", { call }, "ada");
     const revoked = Date.now();
-    await ws.delegations.port.end({ workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, scopes: [], channel: "page", requestId: randomUUID() }, third.delegation!.id, "stopped");
+    await ws.delegations.end({ workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, scopes: [], channel: "page", requestId: randomUUID() }, third.delegation!.id, "stopped");
     await ws.eventually(() => ws.agentsIn(call, "ada"), (agents) => agents.length === 0, "the agent left once its appointment was revoked", 5000);
     assert.ok(Date.now() - revoked < CALL_AGENT_BOUNDS.stopSeconds * 1000);
     await ws.eventually(() => ws.events("meet.agent.stopped"), (events) => events.length === 3, "everyone is told of each end once");
@@ -236,7 +234,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.http("rtc.call.end", { call: first }, "ada");
     const ended = await ws.eventually(() => ws.events("meet.agent.stopped"), (events) => events.length === 1, "the appointment ended with the call");
     assert.deepEqual(ended[0].data, { call: first, delegation: one.delegation!.id, account: ws.mochi.id, reason: "place_ended" });
-    assert.equal(ws.delegations.kept.get(one.delegation!.id)!.ended, "place_ended");
+    assert.equal((await ws.delegations.get("default", one.delegation!.id))?.ended, "place_ended");
     await ws.refused("meet.agent.hold", { call: first }, "ada", 404);
     await ws.refused("meet.agent.appoint", { call: first }, "ada", 409, /ended/);
     // The series still waits, and the meeting held again gets an appointment of its own.
@@ -277,7 +275,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(off.appoint!.message!, /organization does not let agents host/);
     await ws.refused("meet.agent.appoint", { call }, "ada", 403, /organization does not let agents host/);
     await ws.refused("meet.agent.appoint", { meeting: id }, "ada", 403);
-    assert.equal(ws.delegations.kept.size, 0);
+    assert.equal((await ws.standingDelegations()).length, 0);
     assert.deepEqual(await ws.agentsIn(call, "ada"), []);
   });
 
@@ -290,7 +288,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.refused("meet.agent.appoint", { meeting: id }, "ada", 503, /no media service/);
     const call = (await ws.join(code, "ada")).call.id;
     await ws.refused("meet.agent.appoint", { call }, "ada", 503, /no media service/);
-    assert.equal(ws.delegations.kept.size, 0, "no appointment was kept for an agent that cannot join");
+    assert.equal((await ws.standingDelegations()).length, 0, "no appointment was kept for an agent that cannot join");
     assert.deepEqual(await ws.agentsIn(call, "ada"), []);
   });
 }

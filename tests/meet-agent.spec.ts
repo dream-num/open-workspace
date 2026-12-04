@@ -11,12 +11,11 @@ import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
  * The agent that hosts a meeting, as people see it (MA1; docs/requirements-agent-host.md: HAT-25, HAT-28; AGH-100 to
  * AGH-102, AGH-105, AGH-175, AGH-302, AGH-309). The media service is the stand-in of apps/api/src/rtc-media.testing.ts,
  * started here: an agent joins only where a media service is configured, and it carries no audio before MA3. The
- * appointments are kept by Meet's testing module (`meetagentfixture`) until AX1's keeper is merged; it also opens Ada's
- * agent, which a person otherwise does by talking to it. Without a grant key no browser sets up media here, which is
- * not what these scenarios are about. Measures are logged and the screens attached, for docs/ui/meet.md.
+ * appointments are kept by Identity's real AX1 delegation keeper. Without a grant key no browser sets up media here,
+ * which is not what these scenarios are about. Measures are logged and the screens attached, for docs/ui/meet.md.
  */
 
-const MODULES = `${WITH_AI},rtc,meet,meetagentfixture`;
+const MODULES = `${WITH_AI},rtc,meet`;
 
 async function standIn() {
   const closing: (() => unknown)[] = [];
@@ -38,6 +37,11 @@ async function call<T = any>(page: Page, origin: string, id: string, input: obje
   return await response.json() as T;
 }
 
+async function openAgent(page: Page, origin: string, name: string): Promise<{ label: string }> {
+  const current = await call<{ version: number }>(page, origin, "copilot.agent.get", {});
+  return call<{ label: string }>(page, origin, "copilot.agent.update", { name, expectedVersion: current.version });
+}
+
 const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
 
 test("the host appoints their agent before the meeting; it hosts as a co-host marked AI, and the host takes over, resumes and stops it (HAT-25)", async ({ page }, info) => {
@@ -47,7 +51,7 @@ test("the host appoints their agent before the meeting; it hosts as a co-host ma
   const server = await freshServer(MODULES, "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: media.secret });
   try {
     await signIn(page, server.link);
-    const agent = await call<{ label: string }>(page, server.origin, "meetagentfixture.agent.open", { name: "Mochi" });
+    const agent = await openAgent(page, server.origin, "Mochi");
     expect(agent.label).toBe("Mochi · Ada Lovelace's agent");
     const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "Monday review" });
     await page.goto(new URL(meeting.link, server.origin).href);
@@ -135,7 +139,7 @@ test("without a media service, the host sees appointing disabled with the reason
   const server = await freshServer(MODULES, "embedded", { WORKSPACE_TESTING: "1" });
   try {
     await signIn(page, server.link);
-    await call(page, server.origin, "meetagentfixture.agent.open", { name: "Mochi" });
+    await openAgent(page, server.origin, "Mochi");
     const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "No media" });
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.goto("about:blank");

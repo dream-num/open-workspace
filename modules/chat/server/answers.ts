@@ -14,6 +14,8 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import { audienceReading } from "./everyone.ts";
+import { asksToConclude } from "./summaries.ts";
 import { systemContext } from "./projection.ts";
 import type { AnswerFeedback, ChatRepository, StoredConversation, StoredFaq, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 import { answerState, type Chat } from "./service.ts";
@@ -27,7 +29,7 @@ import type { SpaceAgents } from "./space-agent.ts";
  * 1. An accepted frequent question that matches, cited by its thread (AGH-214). Words alone decide it: no model.
  * 2. Otherwise Knowledge's answer over the files sent in the space, the files the managers named and the space's
  *    messages, each source let through only where everyone in the space may read it, asked of the audience service
- *    (AX2) when it is installed and of each member otherwise. Its files are cited as cards (AGH-210).
+ *    (AX2). Its files are cited as cards (AGH-210).
  * 3. Nothing found: where something the agent's person may read would answer and not everyone may, "I cannot answer
  *    that here" (AGH-211), found by a keyword search that sends nothing to a model; else the person the managers name
  *    for the topic is mentioned, once in a thread (AGH-213); else it says it does not know. It never guesses.
@@ -93,6 +95,9 @@ export interface AnswerDeps {
   documents?: Documents;
   events?: Events;
   notifications?: Pick<Notifications, "notify">;
+  /** A thread's conclusion from what every member may read (CA5, AGH-242): asked for by a mention, it is the answer. */
+  conclusion?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, thread: string):
+    Promise<{ text: string; sources: ResourceRef[] } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -124,20 +129,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
   }
 
-  /**
-   * Who is in the space, read once for one answer (design, section 9, "Calling the port"): every candidate source and
-   * the check right before posting are asked of this one reading. The audience is read once and each check reads who
-   * is present again, so a change of people fails closed; a space of more than 500 people reads nothing. The
-   * authorization module always provides the audience service; where it is not there, nothing is readable.
-   */
-  async function readingOf(workspace: string, conversation: StoredConversation): Promise<(resources: readonly ResourceRef[]) => Promise<boolean[]>> {
-    const nothing = async (resources: readonly ResourceRef[]) => resources.map(() => false);
-    const audiences = deps.audiences();
-    if (!audiences) return nothing;
-    const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
-    if (!audience || audience.principals.length > AUDIENCE_DEFAULTS.principals) return nothing;
-    return async (resources) => resources.length ? (await audiences.readable(audience, resources)).map((verdict) => verdict.readable) : [];
-  }
+  const readingOf = audienceReading({ audiences: deps.audiences });
 
   /**
    * The files the space may answer from: the files the managers named and those sent in its newest 100 messages that
@@ -231,6 +223,13 @@ export function spaceAnswers(deps: AnswerDeps) {
       // keyed by the asked message, which stays; kept here too where nothing reserved it.
       if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: stored.id, thread, at: now() });
       return { message: posted.id, kind };
+    }
+
+    // A member who asks the agent to sum up a thread, where it makes summaries, is answered with the thread's conclusion (AGH-242).
+    if (deps.conclusion && record.duties.includes("summaries") && asksToConclude(question)) {
+      const replied = asked.thread || (await repository.timeline(workspace, id, { thread, from: 0, limit: 1, order: "asc" })).length;
+      const made = replied ? await deps.conclusion(context, record, conversation, thread) : undefined;
+      if (made) return reply(made.text, [], "conclusion", made.sources);
     }
 
     // 1. A frequent question the managers accepted.
@@ -447,9 +446,9 @@ export function spaceAnswers(deps: AnswerDeps) {
         cli: "Only the run of the agent appointed to a space gives a public answer there. A member asks with chat.agent.ask or mentions the agent; a program reads the answer with chat.message.list.",
       },
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-      description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
+      description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

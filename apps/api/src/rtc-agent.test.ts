@@ -40,29 +40,18 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
   let voices!: CallVoiceSessions;
   // The calls whose session a need of the test's wants, as captions turned on will (MA2); `failing` makes it throw.
   const captions = new Set<string>(), failing = new Set<string>();
-  let calls!: Calls, agents!: CallAgents, accounts!: AgentAccounts, keeper!: KeptConnections, registry!: CapabilityRegistry, attendance!: CallAttendance;
+  let calls!: Calls, agents!: CallAgents, accounts!: AgentAccounts, keeper!: KeptConnections, registry!: CapabilityRegistry, attendance!: CallAttendance, delegations!: AgentDelegations;
   const roster = new Map<string, Set<string>>();
-  // The appointments, kept as a place's module would have the delegations keep them: in force until ended.
-  const appointments = new Map<string, AgentDelegation>();
-  const ended: { id: string; reason: string; by: string }[] = [];
-  const delegations: Pick<AgentDelegations, "inForce" | "end"> = {
-    async inForce(_workspace, place) { return [...appointments.values()].filter((each) => each.place.id === place.id && each.endedAt === undefined); },
-    async end(context, id, reason) {
-      const found = appointments.get(id)!;
-      if (found.endedAt === undefined) { Object.assign(found, { endedAt: Date.now(), ended: reason }); ended.push({ id, reason, by: context.actor.id }); }
-      return found;
-    },
-  };
   const fixture: ServerModule = {
-    manifest: { id: "agentfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, CALL_AGENTS, CALL_VOICE_SESSIONS, AGENT_ACCOUNTS, KEPT_CONNECTIONS, CAPABILITIES, CALL_ATTENDANCE], provides: [AGENT_DELEGATIONS] },
+    manifest: { id: "agentfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, CALL_AGENTS, CALL_VOICE_SESSIONS, AGENT_ACCOUNTS, KEPT_CONNECTIONS, CAPABILITIES, CALL_ATTENDANCE, AGENT_DELEGATIONS] },
     start(_ctx, services) {
       calls = services.get(CALLS); agents = services.get(CALL_AGENTS); accounts = services.get(AGENT_ACCOUNTS); keeper = services.get(KEPT_CONNECTIONS);
       registry = services.get(CAPABILITIES); attendance = services.get(CALL_ATTENDANCE); voices = services.get(CALL_VOICE_SESSIONS);
+      delegations = services.get(AGENT_DELEGATIONS);
       voices.need({ name: "agentfixture.captions", async wanted(_workspace, call) {
         if (failing.has(call)) throw new Error("The captions cannot be read now.");
         return captions.has(call);
       } });
-      services.provide(AGENT_DELEGATIONS, delegations as AgentDelegations);
       calls.origin({ type: "meet.meeting", async admit(ctx, origin) {
         const members = roster.get(origin.id);
         return { outcome: members?.has(ctx.actor.id) ? "admit" : "deny", role: [...members ?? []][0] === ctx.actor.id ? "host" : "participant", source: "room.member", reason: "On the room's roster" };
@@ -99,9 +88,10 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
   /** The person's agent appointed to host a call, as Meet does once it checked that the person hosts it. */
   async function appoint(owner: string, call: string, name = "Mochi") {
     const account = await accounts.open("default", { id: owner, name: owner }, name);
-    const delegation: AgentDelegation = { id: randomUUID(), workspace: "default", place: { type: "rtc.call", id: call }, role: "host", appointedBy: owner,
-      agent: { kind: "personal", id: account.id, name: account.name, person: owner }, free: [], ask: [], never: [], source: "consent", startsAt: Date.now() - 1, expiresAt: Date.now() + 3_600_000, revision: 1 };
-    appointments.set(delegation.id, delegation);
+    const delegation = await delegations.appoint(person(owner), {
+      place: { type: "rtc.call", id: call }, role: "host", appointedBy: owner,
+      agent: { kind: "personal", id: account.id, name: account.name, person: owner }, free: [], ask: [], never: [], source: "consent", expiresAt: Date.now() + 3_600_000,
+    });
     const participant = await agents.join(person(owner), call, delegation, { id: account.id, name: account.label, of: owner, hosting: true, face: { shape: "cat", color: "#1a73e8", eyes: "#ffffff" } });
     return { account, delegation, participant };
   }
@@ -152,7 +142,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
     await eventually(() => keeper.held("rtc.voice"), (held) => list.every((call) => !held.includes(`${call}:default`)), "the process let go of leases that are another's");
     return died;
   }
-  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, killHolders, roster, appointments, ended, delegations,
+  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, killHolders, roster, delegations: () => delegations,
     calls: () => calls, agents: () => agents, keeper: () => keeper, registry: () => registry, attendance: () => attendance, rtc: app.database.rtc };
 }
 
@@ -410,7 +400,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // The appointment ended and its notice never came: whoever holds the session reads the appointments again at its
     // next renewal, a second away, and the agent leaves (section 8 of the design).
-    Object.assign(ws.appointments.get(first.delegation.id)!, { endedAt: Date.now(), ended: "stopped" });
+    await ws.app.database.apps.delegations!.end(first.delegation.id, { at: Date.now(), reason: "stopped" });
     await ws.eventually(admitted, (agents) => agents.length === 0, "the agent left once its appointment was found ended", 5000);
     await ws.eventually(() => ws.rtc.voiceSession("default", call.id), (session) => session?.state === "ended", "the session ended once no agent needed it", 5000);
 
@@ -423,7 +413,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.app.capability("rtc.participant.remove", { call: call.id, participant: second.participant.id }, ws.who.bob)).status, 403);
     const removed = await ws.tool<{ participant: ParticipantView }>("rtc.participant.remove", { call: call.id, participant: second.participant.id }, ws.who.ada);
     assert.deepEqual({ admission: removed.participant.admission, kind: removed.participant.kind }, { admission: "removed", kind: "agent" });
-    assert.deepEqual(ws.ended, [{ id: second.delegation.id, reason: "removed", by: "ada" }], "its appointment ended with the removal, in the remover's name");
+    const endedRecord = await ws.delegations().get("default", second.delegation.id);
+    assert.deepEqual({ id: endedRecord?.id, reason: endedRecord?.ended, by: endedRecord?.endedBy }, { id: second.delegation.id, reason: "removed", by: "ada" }, "its appointment ended with the removal, in the remover's name");
     assert.equal(await ws.agents().get("default", call.id, second.delegation.id), undefined);
     assert.equal(ws.media.calls.filter((made) => made.method === "endpoint.close").at(-1)?.request.endpointId, second.participant.endpoints[0].id);
 

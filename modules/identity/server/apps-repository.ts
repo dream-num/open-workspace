@@ -1,3 +1,4 @@
+import type { DelegationRepository } from "./delegations-repository.ts";
 import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
@@ -361,6 +362,11 @@ export interface AppsRepository {
   /** Drops codes that ran out and tokens that ended long ago. */
   sweep(now: number): Promise<void>;
   atomically<T>(change: (store: AppsRepository) => Promise<T>): Promise<T>;
+  /**
+   * Agents' appointments to one place (AX1), where the store keeps them: beside the grants, with transactions of
+   * their own. Without it nobody is appointed. Absent on the store a transaction is handed.
+   */
+  delegations?: DelegationRepository;
 }
 
 export const APPS_REPOSITORY = token<AppsRepository>("identity.apps-repository", "the store of apps, their grants and tokens");

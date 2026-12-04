@@ -158,8 +158,6 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notice_send", "notifications_notice_list",
     "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
-    // Meet's testing module opens a person's agent for the hosting agent's scenarios, until AX1's keeper is merged.
-    "meetagentfixture_agent_open",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
@@ -194,6 +192,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
+    // Where the person's agent is appointed to a meeting or a space, and revoking it there (AX1).
+    "identity_delegation_list", "identity_delegation_revoke",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
     // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",

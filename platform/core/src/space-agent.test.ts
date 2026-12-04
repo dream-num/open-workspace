@@ -20,7 +20,7 @@ const hour = 3_600_000;
 test("a managing agent never removes a member or another's message, changes the space or grants a file, whatever a manager sets (AGH-227)", () => {
   assert.deepEqual(offerProblems(SPACE_ROLE_ACTS), []);
   const starts = startingLists(SPACE_ROLE_ACTS);
-  assert.deepEqual(starts.free, ["chat.message.send", "chat.agent.answer"]);
+  assert.deepEqual(starts.free, ["chat.message.send", "chat.agent.answer", "chat.agent.digest", "chat.agent.conclude"]);
   for (const id of ["chat.member.remove", "chat.member.update", "chat.conversation.update", "chat.file.grant", ...SPACE_REFUSES_AGENTS]) {
     assert.ok(starts.never.includes(id), id);
     assert.equal(delegationListProblems({ ...starts, never: starts.never.filter((each) => each !== id), ask: [...starts.ask, id] }, SPACE_ROLE_ACTS).length, 1, `${id} cannot be made a proposal`);
@@ -38,6 +38,9 @@ test("a managing agent never removes a member or another's message, changes the 
   // The public answer is the role's alone: no other run of any agent gives one (CA2).
   const answer = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.agent.answer")!;
   assert.equal(roleActRuling(answer, { listed: "outside", appointed: false }), "never");
+  // Appending to the decision log is a proposal to the managers until they set it to "do" (CA5, AGH-227).
+  assert.ok(starts.ask.includes("chat.agent.decision"));
+  assert.deepEqual(delegationListProblems({ ...starts, ask: starts.ask.filter((each) => each !== "chat.agent.decision"), free: [...starts.free, "chat.agent.decision"] }, SPACE_ROLE_ACTS), []);
 });
 
 test("a space agent acts by itself only in managed mode with a duty turned on (AGH-202)", () => {

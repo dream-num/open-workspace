@@ -13,7 +13,7 @@ Four things had to be chosen: whose agent takes the role, how the people in a ca
 ## Decision
 
 1. **The host's own agent hosts.** A meeting's host appoints their own Workspace Agent for that one meeting. It acts for the host, with the host's access cut by the levels' rules, and with no other person's.
-2. **An appointment is a grant bound to one meeting or one space.** It is limited in time, revoked at once, shown wherever the agent appears and recorded like every grant of decision 0069. It adds a role in a place and no access to files.
+2. **An appointment is a grant bound to one meeting or one space.** It is limited in time, revoked at once, shown wherever the agent appears and recorded like every grant of decision 0069. It adds a role in a place and no access to files. It is made, changed and revoked only by a person in person: never by an agent, nor by an app acting for its person.
 3. **The host turns hearing on, and everyone is shown it.** Every participant's audio is transcribed for the hosting agent only once the host turned it on, and for as long as it is on every client shows that the agent is listening. No participant is asked for consent.
 4. **Once appointed, the agent is the host.** It speaks without being named and hosts by the meeting's goal. Without asking it mutes, admits by the host's rule, speaks, presents, posts in-call messages and does what else among the host's controls takes nothing from anyone that they cannot take back at once.
 5. **Three acts ask the host first** (the lead's reading). Removing a person, ending the call for everyone and starting a recording ask the host by default, and the host may set each otherwise.

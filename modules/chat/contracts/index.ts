@@ -103,7 +103,13 @@ export interface FileCard {
   size?: number;
   /** Whether the reader may share it, and so grant it to the conversation. */
   canShare?: boolean;
+  /** Its posting gave the conversation's members this access: "can view" or "can edit" (CHAT-041; the owner's answer of 2026-12-04, item 10). */
+  shared?: SharedRole;
 }
+
+/** What posting a file gives the conversation's members on it, through Drive. */
+export const sharedRoles = ["viewer", "editor"] as const;
+export type SharedRole = (typeof sharedRoles)[number];
 
 /** A meeting in a message (CHAT-073): it starts or joins a meeting where Meet provides one. */
 export interface MeetingCard { title?: string; link?: string; code?: string }
@@ -312,7 +318,7 @@ export interface ConversationPermissions {
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
  * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering"];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "summaries"];
 
 /** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
 export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
@@ -333,7 +339,66 @@ export interface ConversationAgent {
   of?: ChatPerson;
   face?: AgentFace;
   mode: SpaceAgentMode;
+  /** Its duty of summaries is on (AGH-240): the unread line offers each reader a private catch-up. */
+  summaries?: true;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Summaries of a space's agent (CA5; requirements-agent-host, AGH-240 to AGH-243). Chat declares its uses of the
+// models module, each in an AI feature that is off until an administrator turns it on (AGH-034, decision 0054).
+
+/** The use of a reader's private catch-up on their unread messages (AGH-240): asked by the reader, made for them alone. */
+export const CHAT_CATCH_UP_USE = "chat.catchUp";
+
+/** A point of a catch-up, with the messages it rests on, each opened under its reader's own access. */
+export interface CatchUpPoint { text: string; links: { message: string; thread?: string }[] }
+
+/** A reader's private catch-up on their unread messages, as chat.agent.catchup answers it (AGH-240). */
+export interface CatchUp {
+  conversation: string;
+  /** How many unread messages it was made from; none means no model was asked. */
+  count: number;
+  /** More were unread than one catch-up reads: the oldest are summarized. */
+  more?: true;
+  points: CatchUpPoint[];
+  /** What the models module asks the reader to be told beside the answer, such as a budget nearly spent. */
+  notices?: string[];
+}
+
+/** The use of the agent's summaries for a space: its digests and the conclusions of its threads (AGH-241, AGH-242), made by itself. */
+export const CHAT_SPACE_SUMMARIES_USE = "chat.spaceSummaries";
+
+export const digestFrequencies = ["daily", "weekly"] as const;
+export type DigestFrequency = (typeof digestFrequencies)[number];
+/** Posted in the space, which needs managed mode, or sent in private to the members who ask for it (AGH-241; the owner's answer 5). */
+export const digestDeliveries = ["posted", "private"] as const;
+export type DigestDelivery = (typeof digestDeliveries)[number];
+
+/** A space's digest as its managers set it, and what holds now. */
+export interface DigestView {
+  conversation: string;
+  /** Absent while the space has no digest. */
+  frequency?: DigestFrequency;
+  delivery?: DigestDelivery;
+  /** The local time it is made at, in the organization's time zone: 09:00 unless the managers chose another. */
+  at?: string;
+  timeZone?: string;
+  /** Where it goes now: posted only while managed mode is on; otherwise in private to those who asked. */
+  goes?: DigestDelivery;
+  /** When the next one is due, in milliseconds since 1970. */
+  next?: number;
+  /** Whether the caller asked for it in private. */
+  subscribed: boolean;
+  /** The caller's own private digests, newest first. */
+  mine: SpaceDigest[];
+}
+
+export const digestItemKinds = ["decision", "question", "file", "action"] as const;
+export type DigestItemKind = (typeof digestItemKinds)[number];
+/** One line of a digest, linked to its thread (AGH-241). */
+export interface DigestItem { kind: DigestItemKind; text: string; thread: string }
+/** A digest made: the one posted in the space, or a member's own. */
+export interface SpaceDigest { id: string; conversation: string; period: string; items: DigestItem[]; files: string[]; message?: string; at: number }
 
 /** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
 export interface HistoryPolicy { offers: HistoryMode[]; mode: HistoryMode; count: number; maxCount: number; locked: boolean }

@@ -368,7 +368,7 @@ audio.mr-player { background: transparent; }
  * pills' height and radius, and the lobby card takes the measured card for Gemini's notes. The "AI" mark is this
  * workspace's own, in the colours of a button that is on.
  */
-.mc-agent { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.mc-tile.mc-agent { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
 .mc-agent-face { display: grid; place-items: center; }
 .mc-agent-state { color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
 .mc-agent-mark { position: absolute; top: 12px; left: 16px; }

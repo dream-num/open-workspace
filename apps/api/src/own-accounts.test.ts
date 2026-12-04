@@ -187,7 +187,7 @@ for (const engine of engines) {
       assert.deepEqual((await step.link(token)).body, { kind: "invitation", email: "bob@example.com", workspaceName: "My organization", invitedByName: "Ada Lovelace", role: "member", accountExists: false });
 
       // A common password, his own name, or a short one is refused with the reason; the link stays good.
-      for (const [password, reason] of [["password1234", "common"], ["Bob Example 1", "personal"], ["too short", "short"]]) {
+      for (const [password, reason] of [["password1234", "common"], ["Bob Example 1", "personal"], ["short", "short"]]) {
         const refused = await step.createWithPassword(token, "Bob Example", password);
         assert.equal(refused.status, 400);
         assert.equal(refused.body.reason, reason, password);

@@ -7,6 +7,7 @@ import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentContact, type SpaceA
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
+import { DigestSection } from "./Digest";
 import { Avatar } from "./Message";
 
 /*
@@ -195,6 +196,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {sourceList}
       {(manages || contacts.length > 0) && contactList}
       {faqList}
+      {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
+      {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
         ? t("chat.spaceAgent.until", { date: displayDate(agent.expiresAt, locale, { dateStyle: "long" }) }) : t("chat.spaceAgent.untilRevoked")}</p>
       <p className="ch-note">{t("chat.spaceAgent.whom", { name: appointedBy })}</p>

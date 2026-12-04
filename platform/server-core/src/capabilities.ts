@@ -11,6 +11,7 @@ import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
+import { appointmentMark, type AgentDelegations, type DelegationAnswer } from "./agent-delegations.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
 import { recordedFirst, Unrecorded, withAuditNotes, type AuditRecord, type AuditRepository } from "./audit.ts";
@@ -18,7 +19,7 @@ import { actedResource, reversibleAct } from "./undo.ts";
 import { fingerprintOf, type IdempotencyEntry, type IdempotencyRepository } from "./idempotency.ts";
 import type { RequestRecord } from "./requests/repository.ts";
 import { digestOfConfirmed, fingerprintOfAct, refOf, refusalWith, type Requests } from "./requests/service.ts";
-import type { Act, ConfirmedAct, RequestRef } from "@open-workspace/core/request";
+import type { Act, ConfirmedAct, RequestRef, RequestRoute } from "@open-workspace/core/request";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { principalSetup, type WithSetup } from "./setup-session.ts";
@@ -42,6 +43,11 @@ import { subjectOf, type LocalizationResolver } from "./localization.ts";
  *   9. in testing, the output against its schema, so that no schema says one thing while the code does another;
  *  10. the audit record of a command, or of any call refused (audit.ts), with the task, the operation and the grant
  *      items a person's activity shares with it (AGP-044).
+ *
+ * An agent's call of an act a role is offered is also put to whoever keeps agents' appointments (AX1,
+ * agent-delegations.ts), with the rules of step 3: in the run a place started for an appointment, the appointment's
+ * lists let the act run without asking, ask whom the role says, or refuse it, and an act no appointment in force
+ * covers is refused. In any other run they say nothing, save of an act that is a role's alone.
  *
  * The events a command's change causes are published by the module, in the change's transaction (events/bus.ts).
  */
@@ -134,9 +140,23 @@ export class Picture {
   }
 }
 
+/**
+ * What the pipeline asks of whoever keeps agents' appointments to a place (AX1; `AgentDelegations`): what an
+ * appointment says of one call, and the binding of each request made under one.
+ */
+export interface AppointmentRules extends Pick<AgentDelegations, "rule" | "bind"> {
+  /** Whether any role is offered the capability. Asked first, so that every other call is not put to the keeper. */
+  offers(capability: string): boolean;
+}
+
+/** The rule an act is asked about or refused by where an appointment's own lists say so; the organization's rule where its policy does. */
+export const APPOINTMENT_RULE = { key: "workspace.agentAppointment", level: "appointment" } as const;
+
 export interface CapabilityRegistry {
   recheckTask(context: ExecutionContext, reach: TaskReach): Promise<void>;
   registerGrantStore(store: GrantStore): void;
+  /** The keeper of agents' appointments, asked about every agent's call of an act a role is offered (AX1). */
+  registerAgentDelegations(rules: AppointmentRules): void;
   registerAgentResources(resources: AgentResources): void;
   registerAgentPolicy(policy: AgentPolicy): void;
   /** What a run shows before it starts an act. Execution always checks the current rule again. */
@@ -463,7 +483,28 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   let policy = defaultAgentPolicy;
   let grants: GrantStore | undefined;
   let resources: AgentResources | undefined;
+  let appointments: AppointmentRules | undefined;
   const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
+
+  /** The refusal of an act an appointment forbids, or that no appointment in force covers (AGH-103, HAT-02, HAT-28). */
+  function refusedByAppointment(answer: DelegationAnswer): WorkspaceError {
+    const rule = answer.policy ?? APPOINTMENT_RULE;
+    const ends: Record<NonNullable<DelegationAnswer["ended"]>, string> = {
+      stopped: "it was stopped", expired: "its time ran out", place_ended: "its call or space ended", appointer_left: "whoever appointed the agent may no longer appoint there",
+      agent_paused: "the agent was paused", removed: "the agent was removed from the place", replaced: "another appointment took its place",
+    };
+    const message = answer.because !== "unappointed"
+      ? answer.policy ? "The organization's rules do not let an appointed agent do this." : "The agent's appointment says it never does this."
+      : answer.ended ? `The agent's appointment has ended: ${ends[answer.ended]}. It does no act of its role there any more.`
+        : "Only an agent appointed to this place does this, in the run its appointment started, and no appointment in force covers this call.";
+    return new WorkspaceError("forbidden", message, { retryable: false, detail: {
+      resolution: "forbidden_by_policy", rule: rule.key, level: rule.level,
+      appointment: { because: answer.because, ...(answer.delegation && { delegation: answer.delegation.id }), ...(answer.ended && { ended: answer.ended }) },
+    } });
+  }
+  /** Whom an act asked about under an appointment is decided by: its appointer, or the managers of its place. */
+  const decidersOf = ({ delegation, asks }: DelegationAnswer): RequestRoute | undefined => !delegation ? undefined
+    : asks === "managers" ? [[{ kind: "managers", type: delegation.place.type, id: delegation.place.id }]] : [[{ kind: "person", id: delegation.appointedBy }]];
 
 
   const nothingOff: ReadonlySet<string> = new Set();
@@ -505,6 +546,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     registerGrantStore(store) {
       if (grants) throw new Error("Two modules provide agent grant items.");
       grants = store;
+    },
+    registerAgentDelegations(rules) {
+      if (appointments) throw new Error("Two modules keep agents' appointments.");
+      appointments = rules;
     },
     registerAgentResources(provider) {
       if (resources) throw new Error("Two modules resolve agent resources.");
@@ -727,7 +772,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void): Promise<AgentDecision | undefined> {
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void, appointment?: DelegationAnswer): Promise<AgentDecision | undefined> {
     const { id } = definition;
     /** The rule whose asking waits for the act to be known: a confirmation, or an exception to a rule that forbids. */
     let asks: AgentDecision | undefined;
@@ -736,16 +781,35 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // A service account has no person who could be asked: a rule nobody set does not ask it, and what it may do
       // was given to it on each resource. A rule that a level did set asks those who answer for it.
       let ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && context.actor.kind === "service" ? { ...decided, decision: "allowed" } : decided;
+      // An appointment in force lets its agent do, in the run its place started, what a rule would ask about first
+      // (AGH-001). It answers nothing else: what its module asks about whatever the rules say is still asked below.
+      if (appointment?.ruling === "free" && ruling.decision === "ask") ruling = { ...ruling, decision: "allowed" };
       // What its module asks its person about whatever the rules say, and an administrator's own agent's
       // administration act, are asked first unless a rule forbids them (section 13.1).
       const forced = (context as GrantContext)[forcedAsk];
-      if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: forced.rule ?? ruling.rule, because: forced.because };
+      // Under an appointment it is the appointment's asking, by its rule, of whom the role says (the lead's reading, 2026-12-04).
+      if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: appointment?.delegation && appointment.ruling !== "never" ? { ...APPOINTMENT_RULE } : forced.rule ?? ruling.rule, because: forced.because };
       else if (ruling.decision === "allowed" && definition.administrative && definition.effect !== "none" && administratorsOwnAgent(context)) {
         ruling = { decision: "ask", rule: { ...ADMINISTRATION_RULE }, because: "Your agent asks you before each administration act, or once for a whole plan of them." };
       }
       // Every agent's act, a person's own agent's too, is asked about by a request: it is made once the act is known,
       // after every other check, and decided by the person on the request's page.
       const own = !context.delegation && context.actor.kind !== "service";
+      if (appointment?.delegation) operation.appointment = appointment.delegation.id;
+      // A rule that forbids still forbids an appointed agent (decision 0042), and nobody is asked to except it there.
+      if (appointment && ruling.decision === "forbidden") {
+        operation.rule = auditedRule(ruling);
+        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+      }
+      if (appointment?.ruling === "never") {
+        operation.rule = { ...(appointment.policy ?? APPOINTMENT_RULE), decision: "forbidden" };
+        throw refusedByAppointment(appointment);
+      }
+      // What the appointment says is asked about first is asked of whom its role says, whatever the agent's own rules allow.
+      if (appointment?.ruling === "ask" && !forced) {
+        ruling = { decision: "ask", rule: { ...(appointment.policy ?? APPOINTMENT_RULE) },
+          because: appointment.asks === "managers" ? "The agent asks a manager of the space before it does this there." : "The agent asks whoever appointed it before it does this there." };
+      }
       if (ruling.decision === "forbidden") {
         operation.rule = auditedRule(ruling);
         // A rule that may be excepted asks the administrator it names (AGP-011, check 1). Nobody excepts themselves:
@@ -761,7 +825,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // ran so once the call goes on (`trusted` in run). A rule that forbids still forbids, above; nothing else is
       // skipped. A task's credential (a mention's) and a service account are never trusted.
       const trustedUntil = context.delegation?.trustedUntil;
-      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
+      // A terminal's trust is its person's word on their own app's calls, never on what an appointment asks.
+      if (ruling.decision === "ask" && !confirmedInput && !own && !appointment && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
         trusting?.({ rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil });
       } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
@@ -838,7 +903,20 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const answered = context[inPerson] === true || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
     let trusted: Trusted | undefined;
-    let asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; });
+    // What an appointment says of an agent's call of an act a role is offered (AX1). The input names the place, so it
+    // is looked at only where it is the capability's; any other is refused for its input below, before anything runs.
+    // A module that resumes one request names it: its binding then stands for the run's mark, which is gone.
+    const role = agentCall(context) && appointments?.offers(id) && input && typeof input === "object" && !Array.isArray(input) && (fromRoute || validInput(input))
+      ? { rules: appointments, input: input as Record<string, unknown> } : undefined;
+    const resumed = context[forcedAsk]?.request;
+    const appointment = role ? await role.rules.rule(context, definition, role.input, resumed ? { request: resumed } : undefined) : undefined;
+    // A mark nobody reads would let an appointment's run pass as any other: it is refused where no keeper answers.
+    if (!appointments && appointmentMark(context) !== undefined) throw refusedByAppointment({ ruling: "never", because: "unappointed" });
+    let asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; }, appointment);
+    // The request an appointment's asking makes is kept apart from the agent's own and goes to whom the role says.
+    // An act the appointment asks about, or one its module asks about whatever the rules say, in the appointment's run.
+    const appointed = appointment?.delegation && (appointment.ruling === "ask" || (appointment.ruling === "free" && context[forcedAsk])) && asks?.decision === "ask"
+      ? { rules: role!.rules, input: role!.input, delegation: appointment.delegation, deciders: decidersOf({ ...appointment, asks: appointment.asks ?? (appointment.delegation.role === "spaceAgent" ? "managers" : "appointer") }) } : undefined;
     let given = input ?? {};
     // A route checks its own request; of the capability's input it gives what names the resources.
     if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
@@ -1009,8 +1087,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
           policyException = exception.id;
           ruling = { decision: "ask", rule: forced?.rule ?? ruling.rule, because: forced?.because ?? "The person responsible must review this action before it runs." };
         }
-        return requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, policyException,
+        const request = await requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, policyException,
+          ...(appointed && { under: appointed.delegation.id, deciders: appointed.deciders }),
           ...(forced ? { message: forced.because, title: forced.title } : policyException ? { message: ruling.because } : {}) });
+        // Each request made under an appointment is bound to it: the approved act runs again from storage, perhaps
+        // days later and with no mark, and is the appointment's by this binding alone (AGH-227).
+        if (request && appointed) await appointed.rules.bind(appointed.delegation.id, { request: request.id });
+        return request;
       };
       const found = await findApproval(act, !pinned && !checking && !caller.preview);
       const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false, detail: { resolution: "original_confirmation_changed" } });
@@ -1018,6 +1101,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
       if (found?.state !== "approved" && unresolved !== undefined) throw unresolved;
       if (found?.state !== "approved") throw refused(found);
+      if (appointed) {
+        // The appointment is read again by the request's binding before the approved act runs: one that ended while
+        // the request waited, or was changed to forbid the act, lets nothing through on an old yes.
+        const still = await appointed.rules.rule(caller, definition, appointed.input, { request: found.id });
+        if (still?.delegation?.id !== appointed.delegation.id || still.ruling === "never") {
+          const refusal = still ?? { ruling: "never" as const, because: "unappointed" as const };
+          operation.rule = { ...(refusal.policy ?? APPOINTMENT_RULE), decision: "forbidden" };
+          throw refusedByAppointment({ ...refusal, ruling: "never" });
+        }
+      }
       confirmation = found;
       operation.confirmedBy = found.id;
       confirmedInput = fingerprintOf(id, given);

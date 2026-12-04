@@ -239,7 +239,8 @@ export const chat: ServerModule = {
     const queue = services.find(TASKS);
     queue?.defineQueue({ name: "chat.agents", concurrency: 2, timeoutMs: 120_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });
     const managed = managedWake({
-      chat: service, repository, settings, agents: spaceAgent, events, notifications: services.find(NOTIFICATIONS), log,
+      chat: service, repository, settings, agents: spaceAgent, events, notifications: services.find(NOTIFICATIONS),
+      delegationPolicy: () => services.find(DELEGATION_POLICY), log,
       async schedule(task, runAfter, key, cause) {
         await queue?.enqueue(MANAGED_TASK, task, systemContext(cause.workspace, cause.id), { runAfter, idempotencyKey: key });
       },

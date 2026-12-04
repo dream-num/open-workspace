@@ -1,4 +1,4 @@
-import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
+import { checkedAudioSeconds, linePoolMeters } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
@@ -265,7 +265,7 @@ export function budgetTotalsSql(engine: "sqlite" | "postgres") {
   let slot = 0;
   const sql = `SELECT COALESCE(SUM(amount), 0) AS organization,
       COALESCE(SUM(CASE WHEN actor_id = ? THEN amount ELSE 0 END), 0) AS person,
-      COALESCE(SUM(CASE WHEN actor_id = ? AND meter = ? THEN amount ELSE 0 END), 0) AS line,
+      COALESCE(SUM(CASE WHEN actor_id = ? AND meter IN (?, ?, ?) THEN amount ELSE 0 END), 0) AS line,
       COALESCE(SUM(CASE WHEN place_type = ? AND place_id = ? THEN amount ELSE 0 END), 0) AS place
     FROM (SELECT cost_micros AS amount, ${actorId} AS actor_id, meter, place_type, place_id FROM models_usage WHERE workspace_id = ? AND at >= ? AND at < ?
       UNION ALL SELECT estimate_micros AS amount, actor_id, meter, place_type, place_id FROM models_budget_reservations WHERE workspace_id = ? AND month_at = ? AND expires_at > ?) charges`;
@@ -274,5 +274,7 @@ export function budgetTotalsSql(engine: "sqlite" | "postgres") {
 export function totalsArguments(hold: ModelBudgetReservation) {
   const end = new Date(hold.month);
   end.setUTCMonth(end.getUTCMonth() + 1);
-  return [hold.actor, hold.actor, hold.meter, hold.place?.type ?? "", hold.place?.id ?? "", hold.workspace, hold.month, end.getTime(), hold.workspace, hold.month, hold.at];
+  const pool = linePoolMeters(hold.meter);
+  const [m1, m2, m3] = [pool[0], pool[1] ?? pool[0], pool[2] ?? pool[0]];
+  return [hold.actor, hold.actor, m1, m2, m3, hold.place?.type ?? "", hold.place?.id ?? "", hold.workspace, hold.month, end.getTime(), hold.workspace, hold.month, hold.at];
 }

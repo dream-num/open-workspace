@@ -83,7 +83,7 @@ after(() => { for (const directory of directories) removeTestDirectory(directory
 function budgetHold(id: string, at: number): ModelBudgetReservation {
   const date = new Date(at);
   return { id, workspace: "default", actor: "u-ada", meter: "service", month: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
-    at, expiresAt: at + 60_000, estimateMicros: 20 };
+    at, expiresAt: at + 60_000, estimateMicros: 20, place: { type: "rtc.call", id: "call-move" } };
 }
 
 async function seeded() {
@@ -229,6 +229,7 @@ async function seeded() {
   await models.settleBudget("paid", {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
+    place: { type: "rtc.call", id: "call-move" },
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -580,9 +581,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);
   assert.equal(await modelsMoved.audioSeconds("default", now), 12.75);
   const paid = movedUsage.find(row => row.id === "u1")!;
+  assert.deepEqual(paid.place, { type: "rtc.call", id: "call-move" });
   await modelsMoved.settleBudget("paid", paid);
   assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 15, "replaying a settled receipt after migration does not debit it again");
   assert.equal(await modelsMoved.reserveBudget(budgetHold("after-move", now), { line: 35 }), "line", "the in-progress reservation still consumes the remaining budget");
+  assert.equal(await modelsMoved.reserveBudget(budgetHold("after-move-place", now), { place: 35 }), "place", "the in-progress reservation still preserves its place attribution");
   await modelsMoved.settleBudget("in-progress", { ...paid, id: "finished-after-move", costMicros: 2 });
   assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 17);
   const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];

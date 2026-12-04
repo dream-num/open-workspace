@@ -110,7 +110,11 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       const predicates = ["workspace_id = $1", "at >= $2"];
       const values: (string | number)[] = [workspace, since];
       if (actor !== undefined) predicates.push(`(actor::json->>'id') = $${values.push(actor)}`);
-      if (meter !== undefined) predicates.push(`meter = $${values.push(meter)}`);
+      if (meter !== undefined) {
+        const list = Array.isArray(meter) ? meter : [meter];
+        if (list.length === 1) predicates.push(`meter = $${values.push(list[0])}`);
+        else if (list.length > 1) predicates.push(`meter IN (${list.map((m) => `$${values.push(m)}`).join(", ")})`);
+      }
       if (place !== undefined) {
         predicates.push(`place_type = $${values.push(place.type)}`);
         predicates.push(`place_id = $${values.push(place.id)}`);

@@ -136,6 +136,11 @@ export interface UseSetting {
   changedBy: string;
 }
 
+/** Meters that share a person's `models.budget.ownWorkMonthlyLimit` pool (AGH-031): own work, meeting hosting, and space managing. */
+export const ownWorkPoolMeters = ["onItsOwn", "meetingHost", "spaceAgent"] as const;
+export const linePoolMeters = (meter: ModelMeter): readonly ModelMeter[] =>
+  (ownWorkPoolMeters as readonly string[]).includes(meter) ? ownWorkPoolMeters : [meter];
+
 /** How one attempt at a call ended. */
 export type UsageOutcome = "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled";
 
@@ -241,7 +246,7 @@ export interface ModelsRepository {
    * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
    * when `actor` names them: what its budgets are held against (A2).
    */
-  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter, place?: UsagePlace): Promise<number>;
+  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter | readonly ModelMeter[], place?: UsagePlace): Promise<number>;
   reserveBudget(hold: ModelBudgetReservation, limits: ModelBudgetLimits): Promise<ModelBudgetLimit | undefined>;
   settleBudget(id: string, usage: UsageRecord): Promise<void>;
   /** The same, by meter: what each line cost since a time. A line with no call is left out. */

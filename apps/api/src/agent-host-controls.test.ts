@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Ajv } from "ajv";
 import { toolName } from "@open-workspace/core/capability";
+import { callActPolicySchema, type CallActPolicy } from "@open-workspace/core/call-agent";
 import { startingLists } from "@open-workspace/core/agent-delegation";
 import type { ActivityTask } from "@open-workspace/core/agent-activity";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -240,21 +242,57 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(explained.rule.level, "organization");
       }
 
-      // Group rule disables managed mode for a group containing Ada; Ada cannot turn managed mode on while Hedy can!
+      // Verify meet.agent.get actPolicies strictly match callActPolicySchema (B2: no extraneous keys).
+      const { meeting } = await http<{ meeting: { id: string } }>("meet.meeting.create", { title: "AX6 Policy Call" });
+      const agentView = await http<{ actPolicies?: CallActPolicy[] }>("meet.agent.get", { meeting: meeting.id });
+      assert.ok(Array.isArray(agentView.actPolicies) && agentView.actPolicies.length > 0, "expected actPolicies from meet.agent.get");
+      const validateActPolicy = new Ajv({ allErrors: true, allowUnionTypes: true }).compile(callActPolicySchema);
+      for (const entry of agentView.actPolicies) {
+        assert.equal(validateActPolicy(entry), true, `invalid CallActPolicy: ${JSON.stringify(entry)} (${JSON.stringify(validateActPolicy.errors)})`);
+      }
+      const removePolicy = agentView.actPolicies.find((entry) => entry.capability === "rtc.participant.remove");
+      assert.deepEqual(removePolicy, {
+        capability: "rtc.participant.remove",
+        most: "never",
+        rule: { key: "copilot.agentHostRemoveParticipant", level: "organization" },
+        locked: { level: "organization", reason: "Hosts remove participants in person." },
+      });
+
+      // Group rule disables managed mode for a group containing Ada; Ada cannot turn managed mode on, and even an
+      // unrestricted co-manager (Hedy) cannot turn managed mode on for Ada's appointment (B1).
       const group = await http<{ id: string }>("organization.group.save", { name: "Restricted Spaces" });
       await http("organization.group.add", { id: group.id, kind: "user", member: "ada" });
       await setOrgSetting("copilot.agentSpaceManagedMode", false, { scope: "group", groupId: group.id });
-      const space = await http<{ id: string }>("chat.conversation.create", { kind: "space", name: "Policy Space", people: ["ada"] });
+      const space = await http<{ id: string }>("chat.conversation.create", { kind: "space", name: "Policy Space", people: ["ada", "bob"] });
       await http("chat.member.update", { conversation: space.id, user: "ada", role: "manager" });
       // Open Hedy's and Ada's agents first via copilot.agent.get
       await http("copilot.agent.get", {}, ada);
+      await http("copilot.agent.get", {}, hedy);
       await http("chat.agent.appoint", { conversation: space.id }, ada);
       const adaManaged = await httpRaw("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, ada);
       assert.equal(adaManaged.status, 403);
       assert.equal(adaManaged.body.detail?.rule, "copilot.agentSpaceManagedMode");
       assert.equal(adaManaged.body.detail?.level, "group");
-      // Hedy (not in the group) CAN turn managed mode on.
+      const hedyOnAdaManaged = await httpRaw("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, hedy);
+      assert.equal(hedyOnAdaManaged.status, 403);
+      assert.equal(hedyOnAdaManaged.body.detail?.rule, "copilot.agentSpaceManagedMode");
+
+      // Hedy stops Ada's appointment, appoints her own agent, and turns managed mode on (Hedy is not in the group).
+      await http("chat.agent.stop", { conversation: space.id }, hedy);
+      await http("chat.agent.appoint", { conversation: space.id, duties: ["answering"] }, hedy);
       await http("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, hedy);
+
+      // Now disable copilot.agentSpaceManagedMode at org level: autonomous wakes on the ALREADY-managed space stop immediately (B1).
+      await setOrgSetting("chat.agents.waitSeconds", 0);
+      await setOrgSetting("copilot.agentSpaceManagedMode", false);
+      try {
+        await http("chat.message.send", { conversation: space.id, text: "Can anyone share the policy update?" }, bob);
+        await new Promise((r) => setTimeout(r, 500));
+        const policyTimeline = await http<{ messages: { app?: unknown; text: string }[] }>("chat.message.list", { conversation: space.id }, hedy);
+        assert.equal(policyTimeline.messages.filter((m) => Boolean(m.app)).length, 0, "disabling copilot.agentSpaceManagedMode must immediately stop autonomous wakes on already-managed spaces");
+      } finally {
+        await setOrgSetting("copilot.agentSpaceManagedMode", true);
+      }
     });
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -326,9 +364,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(policyView.budget.spaceMonthlyLimitMicros, spentSpace);
       }
 
-      // Reset budgets so HAT-18/19 are unconstrained.
+      // Unset per-place limits and set ownWorkMonthlyLimit right at already-spent meetingHost + spaceAgent total (B3):
+      // both meetingHost and spaceAgent must be blocked against the shared ownWorkMonthlyLimit pool on SQLite & Postgres!
       await setOrgSetting("models.budget.meetingLimit", undefined);
       await setOrgSetting("models.budget.spaceMonthlyLimit", undefined);
+      const beforePool = await http<{ budget: { meters: Record<string, number> } }>("models.policy.get");
+      const sharedSpent = (beforePool.budget.meters.onItsOwn ?? 0) + (beforePool.budget.meters.meetingHost ?? 0) + (beforePool.budget.meters.spaceAgent ?? 0);
+      assert.ok(sharedSpent > 0);
+      await setOrgSetting("models.budget.ownWorkMonthlyLimit", sharedSpent / 1e6);
+      const blockedPoolMeet = await httpRaw("ax6fixture.call.run", { delegation: callB.id, action: "model", use: "ax6fixture.hostTurn", text: "Blocked by shared ownWork pool?" });
+      assert.equal(blockedPoolMeet.status, 429);
+      assert.equal(blockedPoolMeet.body.detail?.state, "budget");
+      const blockedPoolSpace = await httpRaw("ax6fixture.call.run", { delegation: spaceDlg.id, action: "model", use: "ax6fixture.spaceTurn", text: "Blocked by shared ownWork pool?" });
+      assert.equal(blockedPoolSpace.status, 429);
+      assert.equal(blockedPoolSpace.body.detail?.state, "budget");
+
+      // Reset budgets so HAT-18/19 are unconstrained.
+      await setOrgSetting("models.budget.ownWorkMonthlyLimit", undefined);
     });
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -393,6 +445,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       // 2) Bob writes a commitment, and the space agent proposes a pending to-do for Bob under its appointment.
       const commitMsg = await http<{ id: string }>("chat.message.send", { conversation: space.id, text: "I'll send the security checklist by Friday." }, bob);
+      await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
       await fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

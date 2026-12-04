@@ -460,7 +460,7 @@ const mayAppointSchema = {
     rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
   },
 } as const satisfies JsonSchema;
-const callActPolicySchema = {
+export const callActPolicySchema = {
   type: "object", required: ["capability", "most"], additionalProperties: false,
   properties: {
     capability: { type: "string" },

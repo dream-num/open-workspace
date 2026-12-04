@@ -173,16 +173,15 @@ export function meetAgent(options: MeetAgentOptions) {
   /** Effective policy ceilings for every host act, for the UI and callers (AGH-030, HAT-16). */
   async function actPoliciesOf(workspace: string, person: string): Promise<CallActPolicy[]> {
     const policy = options.delegationPolicy?.();
-    return Promise.all(offer.map(async (act) => {
+    return Promise.all(offer.map(async (act): Promise<CallActPolicy> => {
       const held = await policy?.most(workspace, person, "host", act.capability);
       const most: ListedRuling = held && RULING_ORDER[held.ruling] < RULING_ORDER[act.most] ? held.ruling : act.most;
-      return {
-        capability: act.capability,
-        most,
-        ...(held && (RULING_ORDER[held.ruling] < RULING_ORDER[act.most] || held.locked)
-          ? { policy: { key: held.rule.key, level: held.rule.level, ...(held.locked ? { locked: held.locked } : {}) } }
-          : {}),
-      };
+      const entry: CallActPolicy = { capability: act.capability, most };
+      if (held && (RULING_ORDER[held.ruling] < RULING_ORDER[act.most] || held.locked)) {
+        entry.rule = { key: held.rule.key, level: held.rule.level };
+        if (held.locked) entry.locked = { level: held.locked.level, reason: held.locked.reason };
+      }
+      return entry;
     }));
   }
 

@@ -863,19 +863,23 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const { conversation } = await manages(context, String(input.conversation));
     const { workspace } = context;
     const mode = input.mode as SpaceAgentMode;
+    const { delegation } = await reconciled(workspace, conversation.id);
     if (mode === "managed") {
       if (!(await settings.agents(workspace)).managedMode) {
         throw new WorkspaceError("forbidden", "Your organization does not let a space's agent act by itself. It acts when a member mentions it.", { detail: { resolution: "forbidden_by_policy", rule: "chat.agents.managedMode", level: "organization" } });
       }
-      const spacePolicy = await deps.delegationPolicy?.()?.space?.(workspace, context.actor.id);
-      if (spacePolicy && !spacePolicy.managedMode) {
-        throw new WorkspaceError("forbidden", spacePolicy.managedBecause ?? "Space agents may not run in managed mode here.", {
-          ...(spacePolicy.managedModeRule ? { detail: { resolution: "forbidden_by_policy", rule: spacePolicy.managedModeRule.key, level: spacePolicy.managedModeRule.level } } : {}),
-          retryable: false,
-        });
+      const actors = delegation && delegation.appointedBy !== context.actor.id
+        ? [context.actor.id, delegation.appointedBy] : [context.actor.id];
+      for (const actorId of actors) {
+        const spacePolicy = await deps.delegationPolicy?.()?.space?.(workspace, actorId);
+        if (spacePolicy && !spacePolicy.managedMode) {
+          throw new WorkspaceError("forbidden", spacePolicy.managedBecause ?? "Space agents may not run in managed mode here.", {
+            ...(spacePolicy.managedModeRule ? { detail: { resolution: "forbidden_by_policy", rule: spacePolicy.managedModeRule.key, level: spacePolicy.managedModeRule.level } } : {}),
+            retryable: false,
+          });
+        }
       }
     }
-    const { delegation } = await reconciled(workspace, conversation.id);
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
       if (!appointed(current) || !delegation || current.delegation !== delegation.id) throw noAgent();

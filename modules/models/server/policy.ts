@@ -7,6 +7,7 @@ import { dataKinds, PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-works
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
 import { presetOf } from "./presets.ts";
+import { linePoolMeters } from "./repository.ts";
 import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsagePlace } from "./repository.ts";
 
 /*
@@ -219,7 +220,7 @@ export async function budgetOf(configuration: ConfigurationService, repository: 
   const since = monthStart(now);
   const spentMicros = await repository.spent(context.workspace, since);
   const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id) : undefined;
-  const lineSpentMicros = line !== undefined ? await repository.spent(context.workspace, since, context.actor.id, meter) : undefined;
+  const lineSpentMicros = line !== undefined && meter ? await repository.spent(context.workspace, since, context.actor.id, linePoolMeters(meter)) : undefined;
   const placeSpentMicros = placeLimit !== undefined && place ? await repository.spent(context.workspace, since, undefined, meter, place) : undefined;
   const state: BudgetState = {
     state: "ok", spentMicros, interactive, warnPercent: warnPercent ?? 90,

@@ -1,4 +1,4 @@
-import { checkedAudioSeconds, modelsWithBudgets } from "./repository.ts";
+import { checkedAudioSeconds, linePoolMeters, modelsWithBudgets } from "./repository.ts";
 import type { FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelConnection, ModelEntry, ModelsRepository, ModelStore, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
@@ -29,11 +29,12 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     },
     async totals(hold) {
       const totals = { organization: 0, person: 0, line: 0, place: 0 };
+      const pool = linePoolMeters(hold.meter);
       const count = (actor: string, meter: UsageRecord["meter"], amount: number, place?: UsageRecord["place"]) => {
         totals.organization += amount;
         if (actor === hold.actor) {
           totals.person += amount;
-          if (meter === hold.meter) totals.line += amount;
+          if (pool.includes(meter)) totals.line += amount;
         }
         if (hold.place && place && place.type === hold.place.type && place.id === hold.place.id) totals.place += amount;
       };
@@ -112,9 +113,10 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async pendingMoves() { return [...state.pending].sort(); },
     async moved(workspace) { state.pending.delete(workspace); },
     async spent(workspace, since, actor, meter, place) {
+      const meters = meter === undefined ? undefined : Array.isArray(meter) ? meter : [meter];
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since
         && (actor === undefined || record.actor.id === actor)
-        && (meter === undefined || record.meter === meter)
+        && (meters === undefined || meters.includes(record.meter))
         && (place === undefined || (record.place?.type === place.type && record.place?.id === place.id)))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
     },

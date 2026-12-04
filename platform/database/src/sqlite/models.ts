@@ -87,7 +87,11 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       const predicates = ["workspace_id = ?", "at >= ?"];
       const values: (string | number)[] = [workspace, since];
       if (actor !== undefined) { predicates.push("json_extract(actor, '$.id') = ?"); values.push(actor); }
-      if (meter !== undefined) { predicates.push("meter = ?"); values.push(meter); }
+      if (meter !== undefined) {
+        const list = Array.isArray(meter) ? meter : [meter];
+        if (list.length === 1) { predicates.push("meter = ?"); values.push(list[0]); }
+        else if (list.length > 1) { predicates.push(`meter IN (${list.map(() => "?").join(", ")})`); values.push(...list); }
+      }
       if (place !== undefined) { predicates.push("place_type = ?", "place_id = ?"); values.push(place.type, place.id); }
       return (sql(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE ${predicates.join(" AND ")}`).get(...values) as { micros: number }).micros;
     },

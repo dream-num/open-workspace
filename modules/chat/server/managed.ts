@@ -3,6 +3,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { DelegationPolicy } from "@open-workspace/server-core/agent-delegations";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { asksSomething } from "./answers.ts";
@@ -34,6 +35,7 @@ export interface ManagedDeps {
   schedule(task: ManagedTask, runAfter: number, key: string, cause: EventEnvelope): Promise<void>;
   events?: Pick<Events, "publish">;
   notifications?: Pick<Notifications, "notify">;
+  delegationPolicy?: () => DelegationPolicy | undefined;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -49,6 +51,7 @@ export function managedWake(deps: ManagedDeps) {
   async function decide(workspace: string, conversation: string, message: string): Promise<ManagedSkip | "question" | "gone" | undefined> {
     const record = await repository.spaceAgent(workspace, conversation);
     if (!appointed(record) || (!record.duties.includes("answering") && !record.duties.includes("housekeeping"))) return "mode";
+    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.appointedBy))?.managedMode === false) return "mode";
     const space = await repository.conversation(workspace, conversation);
     const stored = await repository.message(workspace, message);
     if (!space || space.deletedAt || space.kind !== "space" || !stored || stored.conversation !== conversation || stored.removedAt) return "gone";

@@ -621,6 +621,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         const workspace = (await memberships.of(holder.user.id)).find((entry) => entry.id === request.body.workspace);
         if (!workspace) return reply.code(403).send({ message: "You are not an active member of that organization." });
+        // An administrator of that organization signed this person out after this session began: it does not come over,
+        // and stays where it works (ADP-003).
+        const out = await repository.signedOutAt(workspace.id, holder.user.id).catch(() => Number.POSITIVE_INFINITY);
+        if (out !== undefined && (holder.signedInAt ?? 0) <= out) {
+          return reply.code(403).send({ message: `An administrator of ${workspace.name} signed you out of it. Sign in again to work there.` });
+        }
         await repository.setSessionWorkspace(sessionId(holder.token), workspace.id);
         return reply.send(workspace);
       });

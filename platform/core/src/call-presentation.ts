@@ -89,12 +89,81 @@ export interface PresentationViewState {
   updatedAt: number;
 }
 
+/** Where the spoken narration text for a slide or page came from (AGH-133, HAT-39). */
+export const presentationNarrationSources = ["notes", "script", "generated"] as const;
+export type PresentationNarrationSource = (typeof presentationNarrationSources)[number];
+
+/** Why a slide/page narration stopped or yielded (AGH-122, AGH-133, AGH-175). */
+export const presentationNarrationEnds = [
+  "completed",
+  "barge_in",
+  "held",
+  "stopped",
+  "slide_changed",
+  "presentation_stopped",
+] as const;
+export type PresentationNarrationEnd = (typeof presentationNarrationEnds)[number];
+
+/** Live spoken narration status carried on `CallPresentation.narration` (never contains private notes or speech text). */
+export interface PresentationNarrationState {
+  active: boolean;
+  pageId?: string;
+  pageNumber?: number;
+  totalPages?: number;
+  source?: PresentationNarrationSource;
+  utterance?: string;
+  ended?: PresentationNarrationEnd;
+  updatedAt: number;
+}
+
 /** The active file presentation of a call, carried on `CallView.presenting` and `meet.present.get`. */
 export interface CallPresentation {
   file: { id: string; name: string; kind: PresentableKind };
   presenter: { participant: string; user: string; name: string; kind?: "person" | "agent" };
   since: number;
   view?: PresentationViewState;
+  narration?: PresentationNarrationState;
+}
+
+/** Returns the active slide, sheet, or PDF page id tracked in `view`, when present. */
+export function activePresentationPageId(kind: PresentableKind, view: PresentationViewState | undefined): string | undefined {
+  if (!view) return undefined;
+  if (kind === "slide") {
+    const goTo = view.operations["slide.operation.presentation.go-to-slide"]?.params.slideId;
+    if (typeof goTo === "string" && goTo) return goTo;
+    const active = view.operations["slide.operation.set-active-slide"]?.params.subUnitId;
+    return typeof active === "string" && active ? active : undefined;
+  }
+  if (kind === "sheet") {
+    const active = view.operations["sheet.operation.set-worksheet-active"]?.params.subUnitId;
+    return typeof active === "string" && active ? active : undefined;
+  }
+  if (kind === "pdf") {
+    const active = view.operations["pdf.operation.set-page"]?.params.pageId;
+    return typeof active === "string" && active ? active : undefined;
+  }
+  return undefined;
+}
+
+/** Builds the whitelisted absolute Univer view operation that navigates to `pageId`, or undefined for single-body docs. */
+export function navigationOperationForPage(
+  kind: PresentableKind,
+  fileId: string,
+  pageId: string,
+): PresentationViewOperation | undefined {
+  if (kind === "slide") return { id: "slide.operation.set-active-slide", params: { unitId: fileId, subUnitId: pageId } };
+  if (kind === "sheet") return { id: "sheet.operation.set-worksheet-active", params: { unitId: fileId, subUnitId: pageId } };
+  if (kind === "pdf") return { id: "pdf.operation.set-page", params: { unitId: fileId, pageId } };
+  return undefined;
+}
+
+/** Extracts the target page/slide/sheet id from a page-switching view operation, or undefined for zoom/scroll/pointer ops. */
+export function pageSwitchTarget(operation: PresentationViewOperation): string | undefined {
+  if (operation.id === "slide.operation.set-active-slide" && typeof operation.params.subUnitId === "string") return operation.params.subUnitId;
+  if (operation.id === "slide.operation.presentation.go-to-slide" && typeof operation.params.slideId === "string") return operation.params.slideId;
+  if (operation.id === "sheet.operation.set-worksheet-active" && typeof operation.params.subUnitId === "string") return operation.params.subUnitId;
+  if (operation.id === "pdf.operation.set-page" && typeof operation.params.pageId === "string") return operation.params.pageId;
+  return undefined;
 }
 
 /** Deterministic replay order so active slide/sheet applies before scroll, zoom or pointer. */
@@ -385,6 +454,23 @@ export const presentationViewStateSchema = {
   },
 } as const satisfies JsonSchema;
 
+export const presentationNarrationStateSchema = {
+  type: "object",
+  required: ["active", "updatedAt"],
+  additionalProperties: false,
+  description: "Spoken narration status for an active call presentation (metadata only; never carries speaker notes or speech text).",
+  properties: {
+    active: { type: "boolean", description: "True while the hosting agent is actively narrating the presented slide or page." },
+    pageId: id,
+    pageNumber: { type: "integer", minimum: 1 },
+    totalPages: { type: "integer", minimum: 1 },
+    source: { enum: [...presentationNarrationSources], description: "Whether narration came from speaker notes, a host script, or generated page content." },
+    utterance: id,
+    ended: { enum: [...presentationNarrationEnds], description: "Why the last narration ended or yielded." },
+    updatedAt: time,
+  },
+} as const satisfies JsonSchema;
+
 export const callPresentationSchema = {
   type: "object",
   required: ["file", "presenter", "since"],
@@ -414,6 +500,7 @@ export const callPresentationSchema = {
     },
     since: time,
     view: presentationViewStateSchema,
+    narration: presentationNarrationStateSchema,
   },
 } as const satisfies JsonSchema;
 
@@ -514,7 +601,7 @@ export const presentationCapabilities = {
     idempotent: true,
     requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "rtc.call", target: "call" }],
-    description: "Reads the active file presentation of a call you are admitted to, including the latest absolute view state for late joiners and re-sync, plus the organization's presentation throttle interval.",
+    description: "Reads the active file presentation of a call you are admitted to, including the latest absolute view state for late joiners and re-sync, narration state, plus the organization's presentation throttle interval.",
     input: {
       type: "object",
       required: ["call"],
@@ -528,6 +615,45 @@ export const presentationCapabilities = {
       properties: {
         presentation: callPresentationSchema,
         throttleMs: { type: "integer", minimum: 50, maximum: 5000 },
+      },
+    },
+  },
+  narrate: {
+    ...allChannels,
+    openWorld: true,
+    id: "meet.present.narrate",
+    kind: "command",
+    effect: "write",
+    idempotent: false,
+    requires: { scopes: ["write"] },
+    acts: [
+      { act: "host", resource: "rtc.call", target: "call", reaches: ["people", "outside"] },
+      { act: "spend", resource: "models.use" },
+    ],
+    description: "Has the call's appointed hosting agent explain the current slide or page of the presented file aloud through the call's speech pipeline (AGH-133): reads speaker notes first when present, uses a host-supplied script when given, or drafts a concise explanation from the slide or page content. Optionally advances to the next slide/page first, or stops active narration immediately with action stop. Yields at once on human barge-in, host hold, slide change, or stopping the presentation, and never grants Drive access to participants.",
+    input: {
+      type: "object",
+      required: ["call"],
+      additionalProperties: false,
+      properties: {
+        call: callField,
+        action: { type: "string", enum: ["narrate", "stop"], description: "Whether to narrate the slide or page (default) or stop active narration immediately." },
+        pageId: { type: "string", minLength: 1, maxLength: 128, description: "Optional native slide, sheet, or PDF page id to navigate to and narrate; defaults to the active page." },
+        pageNumber: { type: "integer", minimum: 1, maximum: 500, description: "Optional 1-based slide or page number to navigate to and narrate." },
+        advance: { type: "boolean", description: "True to advance to the next slide or page before narrating it." },
+        script: { type: "string", minLength: 1, maxLength: 4000, description: "Optional host-prepared narration script for this slide or page; overrides speaker notes and generated explanation." },
+        language: { type: "string", minLength: 2, maxLength: 35, description: "Optional language tag for spoken narration; defaults to the appointment or meeting language." },
+      },
+    },
+    output: {
+      type: "object",
+      required: ["narration"],
+      additionalProperties: false,
+      properties: {
+        narration: presentationNarrationStateSchema,
+        text: { type: "string", description: "The plain text spoken aloud for this slide or page (present when narration ran)." },
+        utterance: { type: "string", minLength: 1, maxLength: 128, description: "The meet.agent.say utterance id (present when narration ran)." },
+        interrupted: { type: "string", enum: ["voice", "held", "stopped", "replaced", "slide_changed", "presentation_stopped"], description: "Present when narration yielded before finishing." },
       },
     },
   },
@@ -565,6 +691,27 @@ export const presentationEvents: EventDefinition[] = [
         presenter: { type: "string", description: "The presenter's participant id." },
         by: { type: "string", description: "Who stopped it, by user id." },
         reason: { type: "string", enum: ["stopped", "replaced", "presenter_left", "call_ended", "appointment_ended"] },
+      },
+    },
+  },
+  {
+    type: "meet.presentation.narrated",
+    version: 1,
+    description: "The call's hosting agent started, finished, or yielded spoken narration for a slide or page of the presented file (never carries speech text).",
+    resource: "rtc.call",
+    data: {
+      type: "object",
+      required: ["call", "file", "active"],
+      properties: {
+        call: { type: "string", description: "The call's id." },
+        file: { type: "string", description: "The presented file's id." },
+        active: { type: "boolean", description: "True when narration started; false when it finished or yielded." },
+        pageId: { type: "string", description: "The slide, sheet, or page id." },
+        pageNumber: { type: "integer", description: "The 1-based slide or page number." },
+        totalPages: { type: "integer", description: "Total slides or pages in the presented file." },
+        source: { type: "string", enum: [...presentationNarrationSources], description: "Whether narration used speaker notes, a host script, or generated page content." },
+        utterance: { type: "string", description: "The meet.agent.say utterance id, when spoken." },
+        ended: { type: "string", enum: [...presentationNarrationEnds], description: "Why narration stopped or yielded." },
       },
     },
   },

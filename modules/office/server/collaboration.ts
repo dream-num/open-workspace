@@ -1,6 +1,6 @@
 import { portableSnapshot } from "@open-workspace/core/files";
 import { randomUUID } from "node:crypto";
-import { DocumentFlavor, getBasesEmptySnapshot, getDocsEmptySnapshot, LocaleType, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
+import { DocumentFlavor, getBasesEmptySnapshot, getDocsEmptySnapshot, LocaleType, type IDocumentData, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
 import {
   parseChangesetToProtocol, transformSnapshotToBaseData, transformSnapshotToBoardData, transformSnapshotToDocumentData,
   transformSnapshotToPdfData, transformSnapshotToSlideData, transformSnapshotToWorkbookData,
@@ -12,8 +12,8 @@ import {
 import type { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import type { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
 import { getBoardsEmptySnapshot } from "@univerjs-pro/boards";
-import { getPdfsEmptySnapshot } from "@univerjs-pro/pdfs";
-import { getSlidesEmptySnapshot } from "@univerjs-pro/slides";
+import { getPdfsEmptySnapshot, type IPdfUnitData } from "@univerjs-pro/pdfs";
+import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type ISlideData } from "@univerjs-pro/slides";
 import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -21,13 +21,17 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
-import type { CallPresentations, PresentationCollab } from "@open-workspace/server-core/call-presentations";
+import { isPresentableKind } from "@open-workspace/core/call-presentation";
+import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { token } from "@open-workspace/server-core/module";
 import type { ToolChange, toolChanges } from "./tool-changes.ts";
 import { presentationExportSource } from "./presentation-export.ts";
+import { visibleSheets, visibleSlides } from "./knowledge-comments.ts";
+import { indexPdf } from "./knowledge-pdf.ts";
+import { slideElementText } from "./slide-text.ts";
 
 /*
  * The documents of the editors on the Univer Server SDK's collaboration (W8; DOC-01 to DOC-05). A file of an
@@ -628,6 +632,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }
       if (tracked && !tracked.size) temporaryViewers.delete(unitID);
     },
+    async readPages(caller, fileId) {
+      const file = await fileFor(caller, fileId);
+      if (file.protected) {
+        throw new WorkspaceError("forbidden", "Protected files cannot be read by an AI agent for spoken narration.");
+      }
+      if (!isPresentableKind(file.kind)) return undefined;
+      const { snapshot, kind } = await collaboration.read(caller, fileId);
+      if (!isPresentableKind(kind)) return undefined;
+      const pages = extractPresentationPages(kind, file.name, snapshot);
+      return { fileId: file.id, name: file.name, kind, pages };
+    },
   };
 
   return {
@@ -663,4 +678,108 @@ function previewOf(type: UniverType, snapshot: unknown): string {
   }
   if (type === UniverType.UNIVER_DOC) return ((snapshot as { body?: { dataStream?: string } }).body?.dataStream ?? "").slice(0, 500).replace(/\r/g, "\n").trim();
   return "";
+}
+
+const SLIDE_TITLE_ROLES: string[] = [PlaceholderTypeEnum.Title, PlaceholderTypeEnum.CenterTitle];
+
+/** Extracts ordered narratable slides, worksheets, document text, or PDF pages from a live Univer snapshot (AGH-133). */
+function extractPresentationPages(
+  kind: "slide" | "sheet" | "doc" | "smartdoc" | "pdf",
+  fileName: string,
+  snapshot: unknown,
+): PresentationPageContent[] {
+  if (!snapshot || typeof snapshot !== "object") return [];
+  if (kind === "slide") {
+    const deck = snapshot as ISlideData;
+    const pages: PresentationPageContent[] = [];
+    let number = 0;
+    for (const [slideId, slide] of visibleSlides(deck)) {
+      number++;
+      let title: string | undefined;
+      const parts: string[] = [];
+      for (const elementId of slide.elementOrder ?? []) {
+        const element = slide.elements?.[elementId];
+        if (!element || element.visible === false) continue;
+        const text = slideElementText(element)?.trim();
+        if (!text) continue;
+        if (!title && element.type === PageElementTypeEnum.Placeholder && SLIDE_TITLE_ROLES.includes(element.placeholder.type)) {
+          title = text;
+        }
+        parts.push(text);
+      }
+      const notes = typeof slide.speakerNotes === "string" && slide.speakerNotes.trim() ? slide.speakerNotes.trim() : undefined;
+      pages.push({
+        id: slideId,
+        number,
+        ...(title ? { title } : {}),
+        text: parts.join("\n").slice(0, 4000),
+        ...(notes ? { notes: notes.slice(0, 4000) } : {}),
+      });
+    }
+    return pages;
+  }
+  if (kind === "sheet") {
+    const book = snapshot as IWorkbookData;
+    const pages: PresentationPageContent[] = [];
+    let number = 0;
+    for (const [sheetId, sheet] of visibleSheets(book)) {
+      number++;
+      const rows: string[] = [];
+      const rowKeys = Object.keys(sheet.cellData ?? {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b).slice(0, 40);
+      for (const r of rowKeys) {
+        const rowObj = sheet.cellData?.[r];
+        if (!rowObj) continue;
+        const colKeys = Object.keys(rowObj).map(Number).filter(Number.isFinite).sort((a, b) => a - b).slice(0, 20);
+        const cells = colKeys.map((c) => {
+          const cell = rowObj[c];
+          const val = cell?.p?.body?.dataStream ?? cell?.v;
+          return val == null ? "" : String(val).replace(/[\r\n\t]+/g, " ").trim();
+        }).filter(Boolean);
+        if (cells.length) rows.push(cells.join(", "));
+      }
+      pages.push({
+        id: sheetId,
+        number,
+        title: sheet.name || `Sheet ${number}`,
+        text: rows.join("\n").slice(0, 4000),
+      });
+    }
+    return pages;
+  }
+  if (kind === "doc" || kind === "smartdoc") {
+    const doc = snapshot as IDocumentData;
+    const raw = (doc.body?.dataStream ?? "")
+      .replace(/\r/g, "\n")
+      .replace(/[\u0000-\u0008\u000b-\u001f]/g, "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join("\n");
+    return [{ id: "body", number: 1, title: fileName, text: raw.slice(0, 4000) }];
+  }
+  if (kind === "pdf") {
+    const pdf = snapshot as IPdfUnitData;
+    const byPage = new Map<number, string[]>();
+    indexPdf(pdf, (anchor, text) => {
+      if (anchor.kind !== "page" || !text?.trim()) return;
+      const list = byPage.get(anchor.page) ?? [];
+      list.push(text.trim());
+      byPage.set(anchor.page, list);
+    });
+    const rawPages = pdf.document?.pages ?? [];
+    const total = Math.max(rawPages.length, ...[0, ...byPage.keys()]);
+    const pages: PresentationPageContent[] = [];
+    for (let i = 0; i < total; i++) {
+      const pageNum = i + 1;
+      const pageId = rawPages[i]?.id ?? `page-${pageNum}`;
+      pages.push({
+        id: pageId,
+        number: pageNum,
+        title: `Page ${pageNum}`,
+        text: (byPage.get(pageNum) ?? []).join("\n").slice(0, 4000),
+      });
+    }
+    return pages;
+  }
+  return [];
 }

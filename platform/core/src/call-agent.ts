@@ -51,6 +51,10 @@ export const CALL_ROLE_ACTS = {
     { capability: "meet.agenda.decide", starts: "free", most: "free" },
     { capability: "meet.hand.next", starts: "free", most: "free" },
     { capability: "meet.openquestion.add", starts: "free", most: "free" },
+    { capability: "meet.present.start", starts: "ask", most: "free", guarded: "A file every participant present may read is presented at once; otherwise the host is asked first (AGH-131)." },
+    { capability: "meet.present.view", starts: "free", most: "free" },
+    { capability: "meet.present.stop", starts: "free", most: "free" },
+    { capability: "meet.present.narrate", starts: "free", most: "free" },
     { capability: "rtc.participant.admit", starts: "ask", most: "free", guarded: "The host's admission rule names the person; anyone else stays waiting and the host is told (AGH-172)." },
     { capability: "rtc.participant.remove", starts: "ask", most: "free" },
     { capability: "rtc.call.end", starts: "ask", most: "free" },
@@ -880,7 +884,15 @@ export const callAgentCapabilities = {
         },
       },
     },
-    output: { type: "object", required: ["utterance"], properties: { utterance: { ...id, description: "The utterance's id, as the agent's state names it." }, answerId: id } },
+    output: {
+      type: "object", required: ["utterance"],
+      properties: {
+        utterance: { ...id, description: "The utterance's id, as the agent's state names it." },
+        answerId: id,
+        playedMs: { type: "integer", minimum: 0, description: "Milliseconds of synthesized audio played into the call." },
+        interrupted: { enum: ["voice", "held", "stopped", "replaced"], description: "Present when speech was cut short by barge-in, hold, stop or replacement." },
+      },
+    },
   },
   ask: {
     ...all, openWorld: true, id: "meet.agent.ask", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },

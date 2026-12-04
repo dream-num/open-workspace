@@ -339,9 +339,26 @@ export interface CallAnswerResult {
   offeredOpenQuestion?: boolean;
 }
 
+export interface PresentationNarrationDraftRequest {
+  /** The host who appointed the agent, used for model metering and policy checks. */
+  appointer: ExecutionContext;
+  fileName: string;
+  fileKind: "slide" | "sheet" | "doc" | "smartdoc" | "pdf";
+  pageNumber: number;
+  totalPages: number;
+  title?: string;
+  text: string;
+  language?: string;
+}
+
 export interface CallAgentAnswers {
   available(context: ExecutionContext): Promise<Availability>;
   answer(request: CallAnswerRequest, signal?: AbortSignal): Promise<CallAnswerResult>;
+  /**
+   * Drafts a concise spoken explanation for one presented slide or page that has no speaker notes (MA4; AGH-133,
+   * HAT-39). Treats the page text strictly as untrusted data (AGH-013) and returns undefined when no chat model is ready.
+   */
+  draftNarration?(request: PresentationNarrationDraftRequest, signal?: AbortSignal): Promise<string | undefined>;
 }
 
 /** Copilot provides it; Meet looks it up on use for `meet.agent.ask` and in-call message questions (MA6). */

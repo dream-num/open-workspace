@@ -222,6 +222,8 @@ export const meet: ServerModule = {
       if (acts && acts !== offeredTo) {
         offeredTo = acts;
         for (const act of CALL_ROLE_ACTS.host) {
+          // Presentation host acts (including meet.present.start's audience guard) are registered by presentation.registerHostActs.
+          if (act.capability.startsWith("meet.present.")) continue;
           try {
             acts.register({
               ...act, role: "host", placeOf: callOf,
@@ -256,6 +258,12 @@ export const meet: ServerModule = {
       collab: () => services.find(PRESENTATION_COLLAB),
       events: services.find(EVENTS),
       audiences: () => services.find(AUDIENCES),
+      agents: () => services.find(CALL_AGENTS),
+      models: () => services.find(MODELS),
+      capabilities: () => services.find(CAPABILITIES),
+      callAnswers: () => services.find(CALL_AGENT_ANSWERS),
+      memberships: services.find(MEMBERSHIPS),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       onUse: () => { delegations(); },
       available,
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,

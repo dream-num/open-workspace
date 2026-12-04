@@ -392,12 +392,14 @@ audio.mr-player { background: transparent; }
 /* Presenting a workspace file in a call (MA4; docs/ui/meet.md, Presenting a workspace file). */
 .mc-file-stage { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; background: #202124; }
 .mc-file-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 12px; background: #282a2c; color: #e3e3e3; flex-wrap: wrap; }
-.mc-file-bar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mc-file-bar-title { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .mc-file-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mc-file-who { color: #bdc1c6; font-size: 13px; white-space: nowrap; }
-.mc-file-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mc-file-pill { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: #3c4043; color: #e8eaed; font-size: 12px; font-weight: 500; }
-.mc-file-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid #5f6368; border-radius: 16px; background: transparent; color: #e8eaed; font-size: 13px; font-weight: 500 !important; cursor: pointer; }
+.mc-file-who { color: #bdc1c6; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-file-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.mc-file-pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; background: #3c4043; color: #e8eaed; font-size: 12px; font-weight: 500; max-width: 100%; }
+.mc-file-pill.narrating { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.mc-file-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid #5f6368; border-radius: 16px; background: transparent; color: #e8eaed; font-size: 13px; font-weight: 500 !important; cursor: pointer; max-width: 100%; }
+.mc-file-btn:disabled { opacity: .48; cursor: default; }
 .mc-file-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
 .mc-file-btn.primary { border: 0; background: #a8c7fa; color: #062e6f; }
 .mc-file-btn.primary:hover:not(:disabled) { background: #c2d7fb; }

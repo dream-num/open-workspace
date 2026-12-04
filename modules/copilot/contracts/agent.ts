@@ -123,10 +123,34 @@ export const APPOINTMENT_RULES = { host: "copilot.agentHosts", attendee: "copilo
 /** The capabilities that appoint a person's agent in a role, so that explaining one names the role's rule. */
 export const appointingCapabilities: Record<string, keyof typeof APPOINTMENT_RULES> = { "meet.agent.appoint": "host", "chat.agent.appoint": "spaceAgent" };
 
+/**
+ * Per-act organization ceilings for an agent appointed to host a meeting (AGH-030, AGH-171, HAT-16, HAT-58):
+ * allowed (up to free), ask (at most ask), or forbidden (never). Narrowing at decision 0042's levels.
+ */
+export const HOST_ACT_RULES = {
+  admit: "copilot.agentHostAdmit",
+  mute: "copilot.agentHostMute",
+  remove: "copilot.agentHostRemove",
+  endCall: "copilot.agentHostEndCall",
+  record: "copilot.agentHostRecord",
+  lock: "copilot.agentHostLock",
+} as const;
+
+export const hostActRuleCapabilities: Readonly<Record<string, string>> = {
+  "rtc.participant.admit": HOST_ACT_RULES.admit,
+  "rtc.participant.restrict": HOST_ACT_RULES.mute,
+  "rtc.participant.remove": HOST_ACT_RULES.remove,
+  "rtc.call.end": HOST_ACT_RULES.endCall,
+  "recording.recording.start": HOST_ACT_RULES.record,
+  "recording.recording.stop": HOST_ACT_RULES.record,
+  "rtc.call.update": HOST_ACT_RULES.lock,
+};
+
 /** Every rule's setting, in the order the settings show them. */
 export const agentRuleKeys = [
   AUTONOMY_RULE, PROACTIVE_RULE, MEMORY_RULE, ...Object.values(actRuleKeys), OUTSIDE_MAIL_RULE,
   ...agentChannels.map(speakRuleKey), ...agentApps.map(appRuleKey), ...Object.values(APPOINTMENT_RULES),
+  ...Object.values(HOST_ACT_RULES),
 ];
 
 /** Who set a rule: the deployment, the organization, the person's groups or the person; `default` when nobody did. */

@@ -2,10 +2,11 @@ import type { ConfigLayer, ConfigValue, EffectiveSetting } from "@open-workspace
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, knownEffects, MEMORY_RULE,
+  actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, HOST_ACT_RULES, hostActRuleCapabilities, knownEffects, MEMORY_RULE,
   NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, speakingCapabilities, speakRuleKey, agentRuleKeys,
   type ActDecision, type AgentRule, type Autonomy, type PolicyExplanation, type RuleLevel,
 } from "@open-workspace/copilot-contracts";
+import type { DelegationRole, ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { AgentLimit, AgentPolicy } from "@open-workspace/server-core/agents";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -61,6 +62,12 @@ export const policySettings: ServerConfigDefinition[] = [
     ["attendee", "Agents attend meetings for their person", "Whether a person's agent may attend a meeting for them while they are away. On unless a level above turns it off."],
     ["spaceAgent", "Agents manage spaces", "Whether a person's agent may be appointed to manage a Chat space. On unless a level above turns it off."],
   ] as const).map(([role, label, description]): ServerConfigDefinition => ({ key: APPOINTMENT_RULES[role], version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live", label, description })),
+  act(HOST_ACT_RULES.admit, "Hosting agent admits participants", "The most a hosting agent may do for waiting-room admission: allowed (by host rule), ask first, or forbidden.", "allowed"),
+  act(HOST_ACT_RULES.mute, "Hosting agent mutes participants", "The most a hosting agent may do for muting noisy participants: allowed, ask first, or forbidden.", "allowed"),
+  act(HOST_ACT_RULES.remove, "Hosting agent removes participants", "The most a hosting agent may do for removing participants from a call: allowed (host may allow), ask first, or forbidden.", "allowed"),
+  act(HOST_ACT_RULES.endCall, "Hosting agent ends calls for everyone", "The most a hosting agent may do for ending a call for everyone: allowed (host may allow), ask first, or forbidden.", "allowed"),
+  act(HOST_ACT_RULES.record, "Hosting agent records meetings", "The most a hosting agent may do for starting or stopping a meeting recording: allowed (host may allow), ask first, or forbidden.", "allowed"),
+  act(HOST_ACT_RULES.lock, "Hosting agent locks meetings", "The most a hosting agent may do for locking a meeting or changing publish rules: allowed (host may allow), ask first, or forbidden.", "allowed"),
   {
     key: NAMES_SETTING, version: 1, type: "list", scopes: ["organization"], effect: "live",
     label: "Names offered to agents", description: "The names a new agent is offered, in place of the workspace's lists by language. A member's name is never offered.",
@@ -88,6 +95,8 @@ export interface Policy extends AgentPolicy {
   memory(context: ExecutionContext): Promise<boolean>;
   /** The rule that forbids this person's agent to be appointed in the role now, with its level, or `undefined` (AGH-030, HAT-04). */
   appointing(workspace: string, person: string, role: keyof typeof APPOINTMENT_RULES): Promise<{ rule: { key: string; level: RuleLevel }; because: string } | undefined>;
+  /** The laxest ruling the organization's policy lets an appointed agent's act have now (AGH-030, AGH-171, HAT-16, HAT-58). */
+  hostActMost(workspace: string, person: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: RuleLevel } } | undefined>;
 }
 
 export function createPolicy(configuration: ConfigurationService, effectOf: (capability: string) => Effect | undefined): Policy {
@@ -215,6 +224,16 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
       const level = levelOf(effective.source);
       const groups = effective.source === "group" ? effective.sourceGroups : undefined;
       return { rule: { key, level }, because: `Agents may not be appointed to this role here: ${key} is off, set by ${levelWords(level, groups)}.` };
+    },
+    async hostActMost(workspace, person, role, capability) {
+      if (role !== "host") return undefined;
+      const key = hostActRuleCapabilities[capability];
+      if (!key) return undefined;
+      const effective = await configuration.resolve(key, placesOf(workspace, person));
+      const decision = effective.value as ActDecision;
+      if (decision === "allowed") return undefined;
+      const level = levelOf(effective.source);
+      return { ruling: decision === "forbidden" ? "never" : "ask", rule: { key, level } };
     },
   };
   return policy;

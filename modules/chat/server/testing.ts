@@ -560,4 +560,82 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.spaceMeetings("default", "c1", "other-thread"), []);
     assert.equal(await store.spaceMeeting("other", "mtg-1"), undefined);
   });
+
+  test(`${name}: polls, anonymous surveys, and daily stand-ups preserve unlinkable anonymity and atomic updates (CA7)`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+
+    // Named poll + vote replacement
+    const namedPoll = {
+      workspace: "default", id: "poll-1", conversation: "c1", messageId: "m-poll-1", question: "Lunch?",
+      options: ["Pizza", "Sushi"], multiple: false, anonymous: false, state: "open" as const,
+      createdBy: "ada", createdAt: 100, version: 1,
+    };
+    await store.putPoll(namedPoll);
+    assert.deepEqual(await store.poll("default", "poll-1"), namedPoll);
+    assert.deepEqual(await store.pollsByMessages("default", ["m-poll-1"]), [namedPoll]);
+    await store.replacePollVotes("default", "poll-1", "ada", [0], 110);
+    await store.replacePollVotes("default", "poll-1", "ada", [1], 120);
+    assert.deepEqual((await store.pollVotes("default", "poll-1")).map((v) => [v.user, v.optionIndex]), [["ada", 1]]);
+    assert.equal(await store.swapPoll({ ...namedPoll, state: "closed", closedAt: 200, version: 2 }, 99), false);
+    assert.equal(await store.swapPoll({ ...namedPoll, state: "closed", closedAt: 200, version: 2 }, 1), true);
+
+    // Anonymous poll: receipts and votes are completely separate
+    const anonPoll = { ...namedPoll, id: "poll-2", messageId: "m-poll-2", anonymous: true, createdAt: 150 };
+    await store.putPoll(anonPoll);
+    assert.equal(await store.putPollReceipt("default", "poll-2", "ada"), true);
+    assert.equal(await store.putPollReceipt("default", "poll-2", "ada"), false);
+    assert.equal(await store.hasPollReceipt("default", "poll-2", "ada"), true);
+    assert.equal(await store.pollReceiptCount("default", "poll-2"), 1);
+    assert.deepEqual(await store.pollReceiptsForUser("default", ["poll-1", "poll-2"], "ada"), ["poll-2"]);
+    await store.addPollAnonVotes("default", [{ workspace: "default", poll: "poll-2", id: "anon-vote-1", optionIndex: 0 }]);
+    assert.deepEqual((await store.pollAnonVotes("default", "poll-2")).map((v) => v.optionIndex), [0]);
+
+    // Anonymous survey: receipts have no response link, responses have no respondent or timestamp
+    const survey = {
+      workspace: "default", id: "srv-1", conversation: "c1", messageId: "m-srv-1", title: "Retro",
+      anonymous: true, state: "open" as const,
+      questions: [{ id: "q1", prompt: "Feedback", kind: "text" as const }],
+      createdBy: "ada", createdAt: 300, version: 1,
+    };
+    await store.putSurvey(survey);
+    assert.deepEqual(await store.surveysByMessages("default", ["m-srv-1"]), [survey]);
+    assert.equal(await store.putSurveyReceipt("default", "srv-1", "ada"), true);
+    assert.equal(await store.putSurveyReceipt("default", "srv-1", "ada"), false);
+    assert.equal(await store.surveyReceiptCount("default", "srv-1"), 1);
+    await store.addSurveyResponse({
+      workspace: "default", survey: "srv-1", id: "resp-uuid-b", answers: [{ questionId: "q1", text: "Great sprint" }],
+    });
+    const responses = await store.surveyResponses("default", "srv-1");
+    assert.equal(responses.length, 1);
+    assert.equal(responses[0].respondent, undefined);
+    assert.equal(responses[0].submittedAt, undefined);
+    assert.equal((await store.surveyResponseCounts("default", ["srv-1"])).get("srv-1"), 1);
+    assert.equal(await store.swapSurvey({ ...survey, state: "closed", closedAt: 400, version: 2 }, 1), true);
+
+    // Daily stand-up config, round, and prompts with once-only reminder
+    const cfg = {
+      workspace: "default", conversation: "c1", enabled: true, time: "09:30", cutoffMinutes: 60, remindAfterMinutes: 30,
+      questions: ["Yesterday?", "Today?", "Blockers?"], participants: [], updatedBy: "ada", updatedAt: 500, version: 1,
+    };
+    await store.putStandupConfig(cfg);
+    assert.deepEqual(await store.standupConfig("default", "c1"), cfg);
+    const round = {
+      workspace: "default", id: "rnd-1", conversation: "c1", date: "2026-12-07", state: "collecting" as const,
+      questions: cfg.questions, expected: ["ada", "bob"], off: ["carol"],
+      askedAt: 600, remindAt: 630, cutoffAt: 660, createdAt: 600, version: 1,
+    };
+    assert.equal(await store.putStandupRound(round), true);
+    assert.equal(await store.putStandupRound({ ...round, id: "rnd-dup" }), false);
+    assert.deepEqual(await store.standupRoundByDate("default", "c1", "2026-12-07"), round);
+    await store.putStandupPrompt({ workspace: "default", round: "rnd-1", conversation: "c1", user: "ada", promptedAt: 600 });
+    assert.equal(await store.markStandupReminded("default", "rnd-1", "ada", 630), true);
+    assert.equal(await store.markStandupReminded("default", "rnd-1", "ada", 640), false);
+    await store.putStandupPrompt({
+      workspace: "default", round: "rnd-1", conversation: "c1", user: "ada", promptedAt: 600, remindedAt: 630, submittedAt: 645,
+      answers: [{ question: "Today?", answer: "Ship CA7" }],
+    });
+    assert.equal((await store.standupPrompt("default", "rnd-1", "ada"))?.submittedAt, 645);
+    assert.equal(await store.swapStandupRound({ ...round, state: "compiled", compiledAt: 660, version: 2 }, 1), true);
+  });
 }

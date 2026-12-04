@@ -232,3 +232,7 @@ A call that is heard is one session at the call voice service and one exit per p
 ## MA5: Participant queue snapshot and serialized speech handoff
 
 `CALLS.participants` exposes admitted participant views (including `handRaisedAt` timestamps) to Meet's agenda service without crossing module boundaries. In `server/voice.ts`, concurrent calls to `play()` (for instance a direct `meet.agent.decide` announcement overlapping a call-loop turn) serialize `ensureVoiceOpen` via a shared promise and reserve `activeSpeech` synchronously before awaiting `voice.clear`, bounding the previous turn's settle wait so rapid handoffs never deadlock.
+
+## MA7: Port hooks for Meet interaction
+
+`Calls` (`platform/server-core/src/calls.ts`, implemented in `server/call-service.ts` and `server/signaling.ts`) provides three internal hooks used by Meet's interaction service: `participants(workspaceOrContext, call)` to list active admitted people for breakout room assignment, `closeCall(workspace, call, reason)` to end breakout room RTC calls cleanly when rooms close or expire, and `broadcastLive(workspace, call, message)` to push ephemeral `CallLiveMessage` payloads (`reaction`, `reactions.state`) to connected signaling sessions locally and across processes over `BUS` channel `"rtc.live"` without database persistence or business events.

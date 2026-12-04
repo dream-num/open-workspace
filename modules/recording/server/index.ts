@@ -1,4 +1,5 @@
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { HOST_ACTS, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
@@ -43,7 +44,7 @@ const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unaut
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
     requires: [CAPABILITIES, RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY, { ...HOST_ACTS, lookup: "on-use" }], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
@@ -60,14 +61,32 @@ export const recording: ServerModule = {
     const region = services.find(REGION_POLICY);
     const residency = recordingResidency(configuration, region);
     region?.declareProviders("recording", async () => residency.placements(Boolean(await configuration.value<string>("recording.recorderUrl"))));
+    const recordingRepo = services.get(RECORDING_REPOSITORY);
     const recordings = createRecordings({
-      repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
+      repository: recordingRepo, configuration, permissions, calls: services.find(CALLS), exits, authorization,
       events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording"), historicalWindows: stores.area("recording-speech") } : {}),
       ...(documents ? { documents } : {}), ...(notifications ? { notifications } : {}), memberships, schedule: schedules.of,
       // With the calendar installed, a recording filed in Drive is attached to its meeting's event (R5).
       ...(calendar ? { calendar } : {}), residency,
       log: (error, message) => app.log.error(error, message),
     });
+    // AGH-171 (MA8): an appointed agent stops a recording it started without asking, and asks before stopping one a person started.
+    // `identity` (providing HOST_ACTS) may start after `recording`, so bind lazily and idempotently.
+    let guardedActs: HostActs | undefined;
+    const bindStopGuard = () => {
+      const acts = services.find(HOST_ACTS);
+      if (!acts || acts === guardedActs) return;
+      guardedActs = acts;
+      acts.setGuard?.("host", "recording.recording.stop", async (input, _context, delegation) => {
+        const call = typeof input.call === "string" ? input.call : undefined;
+        if (!call) return "ask";
+        const current = await recordingRepo.current(delegation.workspace, call);
+        if (!current) return "ask";
+        return current.startedByAgent?.delegation === delegation.id ? "free" : "ask";
+      });
+    };
+    bindStopGuard();
+    const unlistenGuard = services.get(EVENTS).listen(() => bindStopGuard());
     const registry = services.get(CAPABILITIES);
     services.provide(MEETING_CAPTURE, { async hostJoined(context, call) {
       if (!await configuration.value<boolean>("recording.autoStart", placesOf(context.workspace))) return;
@@ -156,6 +175,7 @@ export const recording: ServerModule = {
       async close() {
         clearInterval(timer); clearInterval(retention); maintenance.abort();
         unwatch?.();
+        unlistenGuard?.();
         await Promise.all([sweeping, retaining, recordings.idle()]);
       },
     };

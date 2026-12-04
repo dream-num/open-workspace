@@ -56,6 +56,15 @@ export const SPACE_ROLE_ACTS = [
   { capability: "chat.agent.mode.set", starts: "never", most: "never" },
   // Confirming a space meeting sends calendar invitations to guests: the asker confirms in person, never the agent (AGH-251, AGP-031).
   { capability: "chat.meeting.confirm", starts: "never", most: "never" },
+  // Asynchronous work (CA7, AGH-260 to AGH-262, AGH-227): polls, surveys and stand-up runs are free; changing the stand-up configuration is a manager setting (never).
+  { capability: "chat.poll.create", starts: "free", most: "free" },
+  { capability: "chat.poll.close", starts: "free", most: "free" },
+  { capability: "chat.poll.remind", starts: "free", most: "free" },
+  { capability: "chat.survey.create", starts: "free", most: "free" },
+  { capability: "chat.survey.close", starts: "free", most: "free" },
+  { capability: "chat.standup.run", starts: "free", most: "free" },
+  { capability: "chat.standup.compile", starts: "free", most: "free" },
+  { capability: "chat.standup.set", starts: "never", most: "never" },
 ] as const satisfies readonly DelegatedAct[];
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, changes its duties or turns managed mode on. */
 export const SPACE_REFUSES_AGENTS = ["chat.agent.appoint", "chat.agent.update", "chat.agent.mode.set"] as const;

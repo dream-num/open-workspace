@@ -6,6 +6,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
+import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -76,6 +77,10 @@ export interface ChatDeps {
   };
   /** Live reminder cards attached to space agent to-do reminder messages (CA4, AGH-234). */
   todoReminders?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, TodoReminderCard>>;
+  /** Live poll cards attached to poll messages (CA7, AGH-260). */
+  pollCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatPollView>>;
+  /** Live survey cards attached to short survey messages (CA7, AGH-261). */
+  surveyCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>>;
   now?: () => number;
 }
 
@@ -394,11 +399,14 @@ export function createChat(deps: ChatDeps) {
     // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
     const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-todo-rem-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
-    const [feedback, resolutions, reminderCards, proposals] = await Promise.all([
+    const messageIds = stored.map((message) => message.id);
+    const [feedback, resolutions, reminderCards, proposals, pollCards, surveyCards] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],
       Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
       reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
-      conversation.kind === "space" ? repository.spaceMeetingsByMessages(context.workspace, stored.map((message) => message.id)) : [],
+      conversation.kind === "space" ? repository.spaceMeetingsByMessages(context.workspace, messageIds) : [],
+      deps.pollCards ? deps.pollCards(context, messageIds).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
+      deps.surveyCards ? deps.surveyCards(context, messageIds).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
@@ -469,6 +477,8 @@ export function createChat(deps: ChatDeps) {
         ...(agentAnswer ? { agentAnswer } : {}),
         ...(reminderCards.has(message.id) ? { todoReminder: reminderCards.get(message.id) } : {}),
         ...(!removed && proposalByMessage.has(message.id) ? { meetingProposal: proposalByMessage.get(message.id) } : {}),
+        ...(!removed && pollCards.has(message.id) ? { poll: pollCards.get(message.id) } : {}),
+        ...(!removed && surveyCards.has(message.id) ? { survey: surveyCards.get(message.id) } : {}),
       };
     });
   }

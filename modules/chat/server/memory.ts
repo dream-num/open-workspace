@@ -4,6 +4,8 @@ import type {
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
+  StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
+  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt,
 } from "./repository.ts";
 
 /*
@@ -43,6 +45,16 @@ interface Tables {
   welcomes: Map<string, PendingWelcome>;
   flags: Map<string, StoredFlag>;
   inactive: Map<string, StoredInactiveProposal>;
+  polls: Map<string, StoredPoll>;
+  pollVotes: Map<string, StoredPollVote>;
+  pollReceipts: Set<string>;
+  pollAnonVotes: Map<string, StoredPollAnonVote>;
+  surveys: Map<string, StoredSurvey>;
+  surveyReceipts: Set<string>;
+  surveyResponses: Map<string, StoredSurveyResponse>;
+  standupConfigs: Map<string, StoredStandupConfig>;
+  standupRounds: Map<string, StoredStandupRound>;
+  standupPrompts: Map<string, StoredStandupPrompt>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -65,6 +77,9 @@ export function memoryChat(): ChatRepository {
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
     pins: new Map(), welcomes: new Map(), flags: new Map(), inactive: new Map(),
+    polls: new Map(), pollVotes: new Map(), pollReceipts: new Set(), pollAnonVotes: new Map(),
+    surveys: new Map(), surveyReceipts: new Set(), surveyResponses: new Map(),
+    standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -215,6 +230,146 @@ export function memoryChat(): ChatRepository {
         const existing = t().spaceMeetings.get(id);
         if (!existing || existing.version !== expectedVersion) return false;
         t().spaceMeetings.set(id, copy(entry));
+        return true;
+      },
+      // Polls (CA7).
+      poll: async (workspace, id) => copy(t().polls.get(key(workspace, id))),
+      pollsByMessages: async (workspace, messages) => messages.length
+        ? copy([...t().polls.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.messageId)))
+        : [],
+      polls: async (workspace, conversation, limit = 50) => copy([...t().polls.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit)),
+      async putPoll(entry) { t().polls.set(key(entry.workspace, entry.id), copy(entry)); },
+      async swapPoll(entry, expectedVersion) {
+        const id = key(entry.workspace, entry.id);
+        const existing = t().polls.get(id);
+        if (!existing || existing.version !== expectedVersion) return false;
+        t().polls.set(id, copy(entry));
+        return true;
+      },
+      pollVotes: async (workspace, poll) => copy([...t().pollVotes.values()]
+        .filter((entry) => entry.workspace === workspace && entry.poll === poll)
+        .sort((left, right) => left.optionIndex - right.optionIndex || left.user.localeCompare(right.user))),
+      pollVotesByPolls: async (workspace, polls) => polls.length
+        ? copy([...t().pollVotes.values()]
+          .filter((entry) => entry.workspace === workspace && polls.includes(entry.poll))
+          .sort((left, right) => left.optionIndex - right.optionIndex || left.user.localeCompare(right.user)))
+        : [],
+      async replacePollVotes(workspace, poll, user, optionIndices, votedAt) {
+        for (const [k, entry] of t().pollVotes) {
+          if (entry.workspace === workspace && entry.poll === poll && entry.user === user) t().pollVotes.delete(k);
+        }
+        for (const optionIndex of optionIndices) {
+          t().pollVotes.set(key(workspace, poll, user, String(optionIndex)), { workspace, poll, user, optionIndex, votedAt });
+        }
+      },
+      async putPollReceipt(workspace, poll, user) {
+        const k = key(workspace, poll, user);
+        if (t().pollReceipts.has(k)) return false;
+        t().pollReceipts.add(k);
+        return true;
+      },
+      hasPollReceipt: async (workspace, poll, user) => t().pollReceipts.has(key(workspace, poll, user)),
+      pollReceiptUsers: async (workspace, poll) => {
+        const prefix = key(workspace, poll, "");
+        return [...t().pollReceipts].filter((entry) => entry.startsWith(prefix)).map((entry) => entry.slice(prefix.length)).sort();
+      },
+      pollReceiptCount: async (workspace, poll) => {
+        const prefix = key(workspace, poll, "");
+        let count = 0;
+        for (const entry of t().pollReceipts) if (entry.startsWith(prefix)) count++;
+        return count;
+      },
+      pollReceiptsForUser: async (workspace, polls, user) => polls.filter((poll) => t().pollReceipts.has(key(workspace, poll, user))),
+      async addPollAnonVotes(_workspace, entries) {
+        for (const entry of entries) t().pollAnonVotes.set(key(entry.workspace, entry.poll, entry.id), copy(entry));
+      },
+      pollAnonVotes: async (workspace, poll) => copy([...t().pollAnonVotes.values()]
+        .filter((entry) => entry.workspace === workspace && entry.poll === poll)
+        .sort((left, right) => left.id.localeCompare(right.id))),
+      pollAnonVotesByPolls: async (workspace, polls) => polls.length
+        ? copy([...t().pollAnonVotes.values()]
+          .filter((entry) => entry.workspace === workspace && polls.includes(entry.poll))
+          .sort((left, right) => left.id.localeCompare(right.id)))
+        : [],
+      // Surveys (CA7).
+      survey: async (workspace, id) => copy(t().surveys.get(key(workspace, id))),
+      surveysByMessages: async (workspace, messages) => messages.length
+        ? copy([...t().surveys.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.messageId)))
+        : [],
+      surveys: async (workspace, conversation, limit = 50) => copy([...t().surveys.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit)),
+      async putSurvey(entry) { t().surveys.set(key(entry.workspace, entry.id), copy(entry)); },
+      async swapSurvey(entry, expectedVersion) {
+        const id = key(entry.workspace, entry.id);
+        const existing = t().surveys.get(id);
+        if (!existing || existing.version !== expectedVersion) return false;
+        t().surveys.set(id, copy(entry));
+        return true;
+      },
+      async putSurveyReceipt(workspace, survey, user) {
+        const k = key(workspace, survey, user);
+        if (t().surveyReceipts.has(k)) return false;
+        t().surveyReceipts.add(k);
+        return true;
+      },
+      hasSurveyReceipt: async (workspace, survey, user) => t().surveyReceipts.has(key(workspace, survey, user)),
+      surveyReceiptCount: async (workspace, survey) => {
+        const prefix = key(workspace, survey, "");
+        let count = 0;
+        for (const entry of t().surveyReceipts) if (entry.startsWith(prefix)) count++;
+        return count;
+      },
+      surveyReceiptsForUser: async (workspace, surveys, user) => surveys.filter((survey) => t().surveyReceipts.has(key(workspace, survey, user))),
+      async addSurveyResponse(entry) {
+        t().surveyResponses.set(key(entry.workspace, entry.survey, entry.id), copy(entry));
+      },
+      surveyResponses: async (workspace, survey) => copy([...t().surveyResponses.values()]
+        .filter((entry) => entry.workspace === workspace && entry.survey === survey)
+        .sort((left, right) => left.id.localeCompare(right.id))),
+      surveyResponseCounts: async (workspace, surveys) => {
+        const counts = new Map<string, number>();
+        if (!surveys.length) return counts;
+        const wanted = new Set(surveys);
+        for (const entry of t().surveyResponses.values()) {
+          if (entry.workspace === workspace && wanted.has(entry.survey)) counts.set(entry.survey, (counts.get(entry.survey) ?? 0) + 1);
+        }
+        return counts;
+      },
+      // Daily stand-ups (CA7).
+      standupConfig: async (workspace, conversation) => copy(t().standupConfigs.get(key(workspace, conversation))),
+      async putStandupConfig(entry) { t().standupConfigs.set(key(entry.workspace, entry.conversation), copy(entry)); },
+      standupRound: async (workspace, id) => copy(t().standupRounds.get(key(workspace, id))),
+      standupRoundByDate: async (workspace, conversation, date) => copy([...t().standupRounds.values()]
+        .find((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.date === date)),
+      standupRounds: async (workspace, conversation, limit = 20) => copy([...t().standupRounds.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.date.localeCompare(left.date) || right.createdAt - left.createdAt).slice(0, limit)),
+      async putStandupRound(entry) {
+        const dup = [...t().standupRounds.values()].some((existing) => existing.workspace === entry.workspace && existing.conversation === entry.conversation && existing.date === entry.date);
+        if (dup || t().standupRounds.has(key(entry.workspace, entry.id))) return false;
+        t().standupRounds.set(key(entry.workspace, entry.id), copy(entry));
+        return true;
+      },
+      async swapStandupRound(entry, expectedVersion) {
+        const id = key(entry.workspace, entry.id);
+        const existing = t().standupRounds.get(id);
+        if (!existing || existing.version !== expectedVersion) return false;
+        t().standupRounds.set(id, copy(entry));
+        return true;
+      },
+      standupPrompts: async (workspace, round) => copy([...t().standupPrompts.values()]
+        .filter((entry) => entry.workspace === workspace && entry.round === round)
+        .sort((left, right) => left.user.localeCompare(right.user))),
+      standupPrompt: async (workspace, round, user) => copy(t().standupPrompts.get(key(workspace, round, user))),
+      async putStandupPrompt(entry) { t().standupPrompts.set(key(entry.workspace, entry.round, entry.user), copy(entry)); },
+      async markStandupReminded(workspace, round, user, at) {
+        const k = key(workspace, round, user);
+        const existing = t().standupPrompts.get(k);
+        if (!existing || existing.remindedAt !== undefined || existing.submittedAt !== undefined) return false;
+        t().standupPrompts.set(k, { ...existing, remindedAt: at });
         return true;
       },
       digests: async (workspace, conversation, reader, limit) => copy([...t().digests.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.reader === reader)

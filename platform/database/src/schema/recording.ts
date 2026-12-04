@@ -60,7 +60,7 @@ export interface RecordingRow {
   started_by: string; started_by_name: string; operation_id: string; requested_at: number | string; started_at: number | string | null;
   stopped_at: number | string | null; ended_at: number | string | null; duration_ms: number | string | null; reason: string | null; revision: number | string;
   updated_at: number | string; recorder_boot: string | null; tracks: string; marks: string; objects: string; gaps: string; task_id: string | null;
-  speech_windows: string; transcription: string | null; deleted_at: number | string | null; drive: string | null; origin_time_zone: string | null;
+  speech_windows: string; transcription: string | null; deleted_at: number | string | null; drive: string | null; origin_time_zone: string | null; started_by_agent: string | null;
 }
 const optional = <T>(value: T | null, as: (value: T) => unknown) => value === null || value === undefined ? undefined : as(value);
 export function recordingOf(row: RecordingRow): RecordingRecord {
@@ -72,14 +72,15 @@ export function recordingOf(row: RecordingRow): RecordingRecord {
     recorderBoot: optional(row.recorder_boot, String), tracks: JSON.parse(row.tracks), marks: JSON.parse(row.marks), objects: [...JSON.parse(row.objects), ...JSON.parse(row.speech_windows)], gaps: JSON.parse(row.gaps),
     task: optional(row.task_id, String), transcription: optional(row.transcription, String), deletedAt: optional(row.deleted_at, Number),
     originTimeZone: optional(row.origin_time_zone, String), drive: optional(row.drive, (text) => JSON.parse(text)),
+    startedByAgent: optional(row.started_by_agent, (text) => JSON.parse(text)),
   } as Record<string, unknown>;
   for (const key of Object.keys(record)) if (record[key] === undefined) delete record[key];
   return record as unknown as RecordingRecord;
 }
-export const recordingColumns = "workspace_id, id, call_id, origin_type, origin_id, title, mode, state, started_by, started_by_name, operation_id, requested_at, started_at, stopped_at, ended_at, duration_ms, reason, revision, updated_at, recorder_boot, tracks, marks, objects, gaps, task_id, transcription, deleted_at, drive, origin_time_zone";
+export const recordingColumns = "workspace_id, id, call_id, origin_type, origin_id, title, mode, state, started_by, started_by_name, operation_id, requested_at, started_at, stopped_at, ended_at, duration_ms, reason, revision, updated_at, recorder_boot, tracks, marks, objects, gaps, task_id, transcription, deleted_at, drive, origin_time_zone, started_by_agent";
 export const recordingValues = (r: RecordingRecord) => [r.workspace, r.id, r.call, r.origin.type, r.origin.id, r.title ?? null, r.mode, r.state, r.startedBy.id, r.startedBy.name,
   r.operationId, r.requestedAt, r.startedAt ?? null, r.stoppedAt ?? null, r.endedAt ?? null, r.durationMs ?? null, r.reason ?? null, r.revision, r.updatedAt,
-  r.recorderBoot ?? null, JSON.stringify(r.tracks), JSON.stringify(r.marks), JSON.stringify(r.objects.filter(o => !o.speech?.historical)), JSON.stringify(r.gaps), r.task ?? null, r.transcription ?? null, r.deletedAt ?? null, r.drive ? JSON.stringify(r.drive) : null, r.originTimeZone ?? null];
+  r.recorderBoot ?? null, JSON.stringify(r.tracks), JSON.stringify(r.marks), JSON.stringify(r.objects.filter(o => !o.speech?.historical)), JSON.stringify(r.gaps), r.task ?? null, r.transcription ?? null, r.deletedAt ?? null, r.drive ? JSON.stringify(r.drive) : null, r.originTimeZone ?? null, r.startedByAgent ? JSON.stringify(r.startedByAgent) : null];
 /** The columns a change replaces: every one but the keys. */
 export const recordingUpdated = recordingColumns.split(", ").slice(2);
 export const inProgressSql = "state IN ('requested', 'starting', 'recording')";

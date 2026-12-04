@@ -1,17 +1,29 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type {
+  AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
+  CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, PollRecord, PollVoteRecord, QuestionRecord,
+} from "./repository.ts";
 
-/* Meetings and their messages in memory: the repository's second implementation, for tests. */
+/* Meetings and their messages/interactions in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
   let state = {
     meetings: new Map<string, MeetingRecord>(),
     messages: [] as MessageRecord[],
     appointments: new Map<string, AgentAppointmentRecord>(),
+    acts: [] as AgentActRecord[],
     agendas: new Map<string, { scopeKey: string; agenda: MeetingAgenda }>(),
     answers: [] as CallAnswerRecord[],
     openQuestions: [] as CallOpenQuestionRecord[],
+    polls: new Map<string, PollRecord>(),
+    pollVoters: new Map<string, Set<string>>(),
+    pollVotes: [] as PollVoteRecord[],
+    questions: new Map<string, QuestionRecord>(),
+    questionVotes: new Set<string>(),
+    breakouts: new Map<string, BreakoutSessionRecord>(),
+    interactionSettings: new Map<string, CallInteractionSettingsRecord>(),
   };
-  const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
+  const key = (workspace: string, id: string) => JSON.stringify([workspace, id]);
+  const voteKey = (workspace: string, question: string, userId: string) => JSON.stringify([workspace, question, userId]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
     async meeting(workspace, id) { const found = state.meetings.get(id); return found && found.workspace === workspace ? copy(found) : undefined; },
@@ -85,6 +97,85 @@ export function memoryMeet(): MeetRepository {
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))
         .slice(-limit)
         .map(copy);
+    },
+    async polls(workspace, call) {
+      return [...state.polls.values()]
+        .filter((p) => p.workspace === workspace && p.call === call)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .map(copy);
+    },
+    async poll(workspace, id) {
+      const found = state.polls.get(id);
+      return found && found.workspace === workspace ? copy(found) : undefined;
+    },
+    async putPoll(poll) { state.polls.set(poll.id, copy(poll)); },
+    async recordPollVoter(workspace, poll, userId) {
+      const k = key(workspace, poll);
+      let voters = state.pollVoters.get(k);
+      if (!voters) { voters = new Set(); state.pollVoters.set(k, voters); }
+      if (voters.has(userId)) return false;
+      voters.add(userId);
+      return true;
+    },
+    async pollVoters(workspace, poll) {
+      return [...(state.pollVoters.get(key(workspace, poll)) ?? [])];
+    },
+    async putPollVote(vote) { state.pollVotes.push(copy(vote)); },
+    async pollVotes(workspace, poll) {
+      return state.pollVotes.filter((v) => v.workspace === workspace && v.poll === poll).map(copy);
+    },
+    async questions(workspace, call) {
+      return [...state.questions.values()]
+        .filter((q) => q.workspace === workspace && q.call === call)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .map(copy);
+    },
+    async question(workspace, id) {
+      const found = state.questions.get(id);
+      return found && found.workspace === workspace ? copy(found) : undefined;
+    },
+    async putQuestion(question) { state.questions.set(question.id, copy(question)); },
+    async questionVotes(workspace, call) {
+      const ids = new Set([...state.questions.values()].filter((q) => q.workspace === workspace && q.call === call).map((q) => q.id));
+      const result: { question: string; userId: string }[] = [];
+      for (const entry of state.questionVotes) {
+        const [ws, q, userId] = JSON.parse(entry) as [string, string, string];
+        if (ws === workspace && ids.has(q)) result.push({ question: q, userId });
+      }
+      return result;
+    },
+    async setQuestionVote(workspace, question, userId, upvote) {
+      const k = voteKey(workspace, question, userId);
+      if (upvote) state.questionVotes.add(k);
+      else state.questionVotes.delete(k);
+    },
+    async breakout(workspace, call) {
+      const found = state.breakouts.get(key(workspace, call));
+      return found && copy(found);
+    },
+    async breakoutByRoom(workspace, roomId) {
+      const found = [...state.breakouts.values()].find((b) => b.workspace === workspace && b.rooms.some((r) => r.id === roomId));
+      return found && copy(found);
+    },
+    async putBreakout(session) { state.breakouts.set(key(session.workspace, session.call), copy(session)); },
+    async expiredBreakouts(at) {
+      return [...state.breakouts.values()]
+        .filter((b) => (b.state === "open" || b.state === "closing") && b.endsAt !== undefined && b.endsAt <= at)
+        .map(copy);
+    },
+    async callInteractionSettings(workspace, call) {
+      const found = state.interactionSettings.get(key(workspace, call));
+      return found && copy(found);
+    },
+    async putCallInteractionSettings(settings) {
+      state.interactionSettings.set(key(settings.workspace, settings.call), copy(settings));
+    },
+    async putAgentAct(entry) {
+      if (!state.acts.some((each) => each.id === entry.id)) state.acts.push(copy(entry));
+    },
+    async agentActs(workspace, call, limit) {
+      return state.acts.filter((each) => each.workspace === workspace && each.call === call)
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

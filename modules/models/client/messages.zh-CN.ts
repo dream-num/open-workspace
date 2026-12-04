@@ -193,6 +193,8 @@ export default {
   "models.feature.chat.dictation.description": "使用语音模型把用户说的话转成其消息的文字；用户说话时音频会发送给模型。",
   "models.feature.chat.voiceTranscripts.name": "语音消息转写",
   "models.feature.chat.voiceTranscripts.description": "每条语音消息发送后，使用语音模型将其转写成文字，供读者阅读和搜索。",
+  "models.feature.chat.catchUp.name": "Chat 未读摘要",
+  "models.feature.chat.catchUp.description": "在智能体负责摘要的聊天室中，应读者要求仅为其总结未读消息，会把这些消息发送给对话模型。",
   "models.feature.translation.documents.name": "文档翻译",
   "models.feature.translation.documents.description": "把用户要求翻译的文档、表格或演示文稿翻译成新文件，会发送其中的文字。",
   "models.feature.translation.chat.name": "Chat 中的翻译",

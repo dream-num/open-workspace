@@ -391,13 +391,16 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     await apps.putCode({ id: "c-1", kind: "device", clientId: app.id, scopes: ["read"], userCode: "ABCD-EFGH", state: "pending", createdAt: 1, expiresAt: 50 });
     assert.equal((await apps.codeByUserCode("ABCD-EFGH"))?.id, "c-1");
     await apps.putGrant({ id: "g-2", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 2 });
-    assert.equal(await apps.moveCode("c-1", "pending", "approved", "g-2"), true);
+    assert.equal(await apps.moveCode("c-1", "pending", "approved", "g-2", 7), true);
+    // The approval's time is kept with it (BP18), and a later move does not take it away.
+    assert.equal((await apps.code("c-1"))?.approvedAt, 7);
     assert.equal(await apps.moveCode("c-1", "pending", "denied"), false);
     await apps.pollCode("c-1", 3);
     assert.deepEqual(plain(await apps.code("c-1")), {
-      id: "c-1", kind: "device", clientId: app.id, scopes: ["read"], userCode: "ABCD-EFGH", state: "approved", grantId: "g-2", createdAt: 1, expiresAt: 50, polledAt: 3,
+      id: "c-1", kind: "device", clientId: app.id, scopes: ["read"], userCode: "ABCD-EFGH", state: "approved", grantId: "g-2", createdAt: 1, expiresAt: 50, polledAt: 3, approvedAt: 7,
     });
     assert.equal(await apps.moveCode("c-1", "approved", "used"), true);
+    assert.equal((await apps.code("c-1"))?.approvedAt, 7);
     assert.equal(await apps.moveCode("c-1", "approved", "used"), false);
     await apps.sweep(60);
     assert.equal(await apps.code("c-1"), undefined);

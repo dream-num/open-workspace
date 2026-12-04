@@ -273,8 +273,8 @@ accountsMigrations.push({ id: 340, name: "session devices and the sign-in an app
  * session that worked elsewhere cannot come over. It says nothing of the member's other organizations.
  *
  * A grant remembers the latest sign-in of its app, which outlasts the tokens made from it: work the app queued and a
- * session it opened for a WebView hold no token, and stand on that sign-in. A grant nobody signs in through, such as
- * a person's delegation to a chat platform's installation, has none and is not asked.
+ * session it opened for a WebView hold no token, and stand on that sign-in. A grant without one is taken for ended, so
+ * the step gives each grant its earliest token's sign-in, or when it was made where it has no token.
  */
 const signOuts = (big: string) => `
   CREATE TABLE member_sign_outs (
@@ -284,9 +284,21 @@ const signOuts = (big: string) => `
     PRIMARY KEY (workspace_id, user_id)
   );
   ALTER TABLE oauth_grants ADD COLUMN signed_in_at ${big};
-  UPDATE oauth_grants SET signed_in_at = (SELECT MAX(oauth_tokens.signed_in_at) FROM oauth_tokens WHERE oauth_tokens.grant_id = oauth_grants.id);
+  UPDATE oauth_grants SET signed_in_at = COALESCE((SELECT MIN(oauth_tokens.signed_in_at) FROM oauth_tokens WHERE oauth_tokens.grant_id = oauth_grants.id), oauth_grants.created_at);
 `;
 accountsMigrations.push({ id: 341, name: "when an administrator signed a member out of an organization", sqlite: signOuts("INTEGER"), postgres: signOuts("BIGINT") });
+
+/*
+ * When a sign-in began, for what carries none of a token's (BP18, ADP-003): a device code's person approves it later
+ * than the code was asked for, so its sign-in counts from the approval; a WebView session counts from when it was
+ * issued. Either, made at or before an administrator's sign-out, ends with it. Rows made before this step have none:
+ * a code lives ten minutes and counts from when it was made, a WebView session lives minutes and is taken for ended.
+ */
+const signInTimes = (big: string) => `
+  ALTER TABLE oauth_codes ADD COLUMN approved_at ${big};
+  ALTER TABLE embed_sessions ADD COLUMN created_at ${big};
+`;
+accountsMigrations.push({ id: 343, name: "when a device code was approved and a WebView session issued", sqlite: signInTimes("INTEGER"), postgres: signInTimes("BIGINT") });
 
 /*
  * Sign-in requirements (BP18, ADP-010 and ADP-011). A session remembers how its person signed in, so that an

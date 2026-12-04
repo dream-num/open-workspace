@@ -82,6 +82,8 @@ export interface AppCode {
   nonce?: string;
   /** For a sign-in app's code (K8): when the person signed in, the ID token's `auth_time`. */
   authTime?: number;
+  /** For a device code: when its person approved it, from when its sign-in counts (BP18). */
+  approvedAt?: number;
 }
 
 /** A mention task's access token, stored by hash. Ending the task revokes it even before expiresAt. */
@@ -265,7 +267,7 @@ export interface AppsRepository {
   code(id: string): Promise<AppCode | undefined>;
   codeByUserCode(userCode: string): Promise<AppCode | undefined>;
   /** Changes a code's state, only from the state it is expected in, and answers whether it did. */
-  moveCode(id: string, from: AppCode["state"], to: AppCode["state"], grantId?: string): Promise<boolean>;
+  moveCode(id: string, from: AppCode["state"], to: AppCode["state"], grantId?: string, approvedAt?: number): Promise<boolean>;
   pollCode(id: string, now: number): Promise<void>;
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */

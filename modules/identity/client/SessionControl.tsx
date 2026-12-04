@@ -100,14 +100,18 @@ export default function SessionControl() {
     const setting = settings?.[key];
     const value = typeof setting?.effective.value === "number" ? setting.effective.value : undefined;
     const offered = value === undefined || choices.includes(value) ? choices : [...choices, value].sort((left, right) => left - right);
-    return <select id={`${id}-${key}`} className="ad-input" aria-label={label} disabled={!setting || Boolean(setting.effective.locked)} value={value ?? ""}
+    return <select id={`${id}-${key}`} className="ad-input" aria-label={label} disabled={!setting || Boolean(lockedAbove(key))} value={value ?? ""}
       onChange={(event) => void change(key, Number(event.target.value))}>
       {offered.map((hours) => <option key={hours} value={hours}>{lengthText(hours, t)}</option>)}
     </select>;
   };
   const exempt = settings?.[keys.trustedExempt];
   const scope = settings?.[keys.appScope];
-  /** Why a setting cannot be changed here, where a higher place locked it. */
+  /** Why a setting cannot be changed here, where a higher place locked it. The organization's own lock binds the places below it, not itself. */
+  const lockedAbove = (key: string) => {
+    const lock = settings?.[key]?.effective.locked;
+    return lock && lock.by !== "organization" ? lock : undefined;
+  };
   const locked = (key: string) => {
     const lock = settings?.[key]?.effective.locked;
     return lock && <p className="id-note">{t("admin.lockedBy", { layer: t(`admin.layer.${lock.by}`), reason: lock.reason })}</p>;
@@ -132,7 +136,7 @@ export default function SessionControl() {
       <p className="ad-lead">{t("identity.sessions.apps.lead")}</p>
       <div className="id-form">
         <label htmlFor={`${id}-${keys.appScope}`}>{t("identity.sessions.apps.scope")}</label>
-        <select id={`${id}-${keys.appScope}`} className="ad-input" disabled={!scope || Boolean(scope.effective.locked)}
+        <select id={`${id}-${keys.appScope}`} className="ad-input" disabled={!scope || Boolean(lockedAbove(keys.appScope))}
           value={typeof scope?.effective.value === "string" ? scope.effective.value : "administration"} onChange={(event) => void change(keys.appScope, event.target.value)}>
           {appSessionScopes.map((option) => <option key={option} value={option}>{t(`identity.sessions.apps.scope.${option}`)}</option>)}
         </select>
@@ -142,7 +146,7 @@ export default function SessionControl() {
         {lengthField(keys.apps, appSessionChoices, t("identity.sessions.apps.label"))}
         {locked(keys.apps)}
         <label className="id-check">
-          <input type="checkbox" disabled={!exempt || Boolean(exempt.effective.locked)} checked={exempt?.effective.value === true}
+          <input type="checkbox" disabled={!exempt || Boolean(lockedAbove(keys.trustedExempt))} checked={exempt?.effective.value === true}
             onChange={(event) => void change(keys.trustedExempt, event.target.checked)}/>
           <span>{t("identity.sessions.apps.exempt")}<small>{t("identity.sessions.apps.exemptNote")}</small></span>
         </label>

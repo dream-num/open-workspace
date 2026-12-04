@@ -91,8 +91,8 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     },
     async code(on, id) { const [row] = (await on.query("SELECT * FROM oauth_codes WHERE id = $1", [id])).rows; return row && codeOf(row); },
     async codeByUserCode(on, userCode) { const [row] = (await on.query("SELECT * FROM oauth_codes WHERE user_code = $1", [userCode])).rows; return row && codeOf(row); },
-    moveCode: async (on, id, from, to, grantId) => (await on.query("UPDATE oauth_codes SET state = $1, grant_id = COALESCE($2, grant_id) WHERE id = $3 AND state = $4",
-      [to, grantId ?? null, id, from])).rowCount! > 0,
+    moveCode: async (on, id, from, to, grantId, approvedAt) => (await on.query("UPDATE oauth_codes SET state = $1, grant_id = COALESCE($2, grant_id), approved_at = COALESCE($5, approved_at) WHERE id = $3 AND state = $4",
+      [to, grantId ?? null, id, from, approvedAt ?? null])).rowCount! > 0,
     async pollCode(on, id, now) { await on.query("UPDATE oauth_codes SET polled_at = $1 WHERE id = $2", [now, id]); },
     async putToken(on, id, grantId, kind, now, expiresAt, credentialId, trust, signedInAt) {
       await on.query("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id, signed_in_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -229,5 +229,5 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust", "lastSignInOf"] });
+  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

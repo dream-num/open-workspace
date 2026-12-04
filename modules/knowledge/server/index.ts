@@ -17,6 +17,7 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -25,6 +26,7 @@ import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
 import { knowledgeAnswers, sharedRead } from "./answer.ts";
+import { passageReader } from "./audience.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
@@ -43,7 +45,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
@@ -147,6 +149,10 @@ export const knowledge: ServerModule = {
         for (const hit of passages) if (allowed.has(hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
         return result;
       });
+    // Audience safety (AX2): for one person present in a shared place, which indexed passages they may read now, as
+    // each source's own module answers it.
+    services.find(AUDIENCES)?.registerReader(passageReader(
+      async (workspace, ids) => (await store.searchPassages(workspace, ids, {})).map(row => row.passage), index.visible, workspace => host.isOn(workspace, { fresh: true })));
     const answers = knowledgeAnswers(searchSources, services.find(MODELS));
     const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
       async (candidates?: readonly string[]) => {

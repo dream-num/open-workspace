@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { CALL_RESOURCE, callOver } from "@open-workspace/core/call";
 import { CALL_AGENT_BOUNDS } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
-import type { CallAgentLoop, CallHearing, CallPromptSource, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import type { CallAgentLoop, CallHearing, CallPromptSource, CallVoiceNeed, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
 import { keptConnectionAborts, type KeptConnectionEnd, type KeptConnections, type KeptConnectionSource } from "@open-workspace/server-core/kept-connections";
 import { putTimedEndpoint } from "./attendance.ts";
@@ -27,6 +28,10 @@ import type { CallAgentRecord, RtcRepository } from "./repository.ts";
  * - The holder renews the media lease of the agents' endpoints every second, for three seconds, beside the call's own
  *   renewal: with the holder dead and nobody else acting, the media service ends the endpoint within its three
  *   seconds and the check after them.
+ * - A session is kept while anything needs it (`CallVoiceNeed`): the agents in the call are one need, RTC's own, and
+ *   captions a person turned on are another (MA2). It ends when none says yes, asked outside any transaction: at each
+ *   renewal, when an agent leaves and on the sweep. A need that became true asks for the session with `wake`; a
+ *   session that ends at the same moment sees that it was asked for, by its row's time, and does not end.
  * - The session carries no audio yet. Its stream to the call voice service, what is heard and the agent's loop are
  *   MA2's and MA3's, which register their parts here and are handed the session by the holding.
  */
@@ -60,10 +65,18 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   const mediaRenewMs = CALL_AGENT_BOUNDS.agentMediaRenewSeconds * 1000;
   let hearing: CallHearing | undefined, loop: CallAgentLoop | undefined;
   const prompts: CallPromptSource[] = [];
+  const open = async (store: RtcRepository, workspace: string, call: string) => (await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined);
+  // The agents in the call are RTC's own need of the session.
+  const needs: CallVoiceNeed[] = [{ name: "rtc.agents", wanted: async (workspace, call) => (await open(repository, workspace, call)).length > 0 }];
+  /** Whether any need wants the call's session now. One that fails is taken as yes: a failing reader ends nothing. */
+  async function wanted(workspace: string, call: string) {
+    for (const need of needs) {
+      try { if (await need.wanted(workspace, call)) return true; } catch (error) { log(error, `Asking whether ${need.name} needs a call's voice session failed`); return true; }
+    }
+    return false;
+  }
   const emit = (workspace: string, call: string, agent: CallAgentRecord, state: "connected" | "reconnecting", reason: string) =>
     events.publish(system(workspace), "rtc.endpoint.changed", { call, participant: agent.participant, endpoint: agent.endpoint, state, reason }, { subject: call });
-  const open = async (store: RtcRepository, workspace: string, call: string) => (await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined);
-
   /** A holding takes the session under its fence: the agents' endpoints are connected from then on. */
   async function take(workspace: string, call: string, fence: number): Promise<"held" | "stale" | "ended"> {
     const taken = await repository.atomically(async (store) => {
@@ -116,6 +129,36 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   }
 
   /**
+   * Ends the call's session if nothing needs it, and answers whether it has ended. The needs are asked outside any
+   * transaction; the session ends only if its row is as it was read then, so a `wake` in between keeps it.
+   */
+  async function settle(workspace: string, call: string): Promise<boolean> {
+    const session = await repository.voiceSession(workspace, call);
+    if (!session || session.state === "ended") return true;
+    const c = await repository.call(workspace, call);
+    if (!c || callOver(c.state)) { await over(workspace, call); return true; }
+    if (await wanted(workspace, call)) return false;
+    return repository.atomically(async (store) => {
+      const current = await store.voiceSession(workspace, call);
+      if (!current || current.state === "ended") return true;
+      if (current.updatedAt !== session.updatedAt || current.fence !== session.fence || (await open(store, workspace, call)).length) return false;
+      await store.putVoiceSession({ ...current, state: "ended", updatedAt: now() });
+      return true;
+    });
+  }
+
+  /** A need became true: the session is wanted again, or its row is touched so that an ending in flight keeps it. */
+  async function wake(workspace: string, call: string) {
+    await repository.atomically(async (store) => {
+      const c = await store.call(workspace, call);
+      if (!c || callOver(c.state)) throw new WorkspaceError("conflict", "This call has ended.");
+      const session = await store.voiceSession(workspace, call), at = Math.max(now(), (session?.updatedAt ?? 0) + 1);
+      await store.putVoiceSession(!session || session.state === "ended"
+        ? { workspace, call, state: "waiting", fence: session?.fence ?? 0, updatedAt: at } : { ...session, updatedAt: at });
+    });
+  }
+
+  /**
    * What a holder reads again at each renewal: whether the session is still its own and still needed, and which
    * agents are still appointed. An agent whose appointment is no longer in force leaves here, lost notice or not.
    */
@@ -133,7 +176,8 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
       for (const agent of present) if (!inForce.has(agent.delegation)) await agents.left(workspace, call, agent.delegation);
       present = await open(repository, workspace, call);
     }
-    if (!present.length) { await over(workspace, call); return { state: "ended" }; }
+    // Without an agent the session is held for as long as another need wants it, renewing no endpoint.
+    if (!present.length && await settle(workspace, call)) return { state: "ended" };
     return { state: "held", endpoints: present.map((agent) => agent.endpoint) };
   }
 
@@ -174,6 +218,11 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   };
 
   const registry: CallVoiceSessions = {
+    need(part) {
+      if (needs.some((other) => other.name === part.name)) throw new Error(`The need ${part.name} of a call's voice session is already registered.`);
+      needs.push(part);
+    },
+    wake,
     hearing(part) { if (hearing) throw new Error("A call's hearing is already registered."); hearing = part; },
     loop(part) { if (loop) throw new Error("The loop agents are run by is already registered."); loop = part; },
     prompt(part) {
@@ -184,7 +233,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
   };
 
   return {
-    source, registry, take, lost,
+    source, registry, take, lost, settle,
     /** The parts registered, for the holding that hands them a session once it carries audio (MA2, MA3). */
     parts: () => ({ hearing, loop }),
     /**
@@ -196,7 +245,9 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
         try {
           const c = await repository.call(session.workspace, session.call);
           if (!c || callOver(c.state)) { await over(session.workspace, session.call); continue; }
-          if (session.state !== "held" || !keeper) continue;
+          // One that nobody holds and nothing needs ends here; a held one is its holder's to end at its renewal.
+          if (session.state !== "held") { await settle(session.workspace, session.call); continue; }
+          if (!keeper) continue;
           const lease = await keeper.leaseOf(VOICE_SESSIONS, voiceSessionKey(session.workspace, session.call));
           // A lease that stands is its holder's to speak for: the one that took this fence, or a later one about to write.
           if (!lease) await lost(session.workspace, session.call, session.fence);

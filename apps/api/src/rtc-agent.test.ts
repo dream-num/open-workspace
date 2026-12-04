@@ -11,7 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
-import { CALL_AGENTS, type CallAgents } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENTS, CALL_VOICE_SESSIONS, type CallAgents, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { CALL_ATTENDANCE, CALLS, type CallAttendance, type Calls } from "@open-workspace/server-core/calls";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { KEPT_CONNECTIONS, type KeptConnections } from "@open-workspace/server-core/kept-connections";
@@ -37,6 +37,9 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44001 }, webRtcServer: true });
+  let voices!: CallVoiceSessions;
+  // The calls whose session a need of the test's wants, as captions turned on will (MA2); `failing` makes it throw.
+  const captions = new Set<string>(), failing = new Set<string>();
   let calls!: Calls, agents!: CallAgents, accounts!: AgentAccounts, keeper!: KeptConnections, registry!: CapabilityRegistry, attendance!: CallAttendance;
   const roster = new Map<string, Set<string>>();
   // The appointments, kept as a place's module would have the delegations keep them: in force until ended.
@@ -51,10 +54,14 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
     },
   };
   const fixture: ServerModule = {
-    manifest: { id: "agentfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, CALL_AGENTS, AGENT_ACCOUNTS, KEPT_CONNECTIONS, CAPABILITIES, CALL_ATTENDANCE], provides: [AGENT_DELEGATIONS] },
+    manifest: { id: "agentfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, CALL_AGENTS, CALL_VOICE_SESSIONS, AGENT_ACCOUNTS, KEPT_CONNECTIONS, CAPABILITIES, CALL_ATTENDANCE], provides: [AGENT_DELEGATIONS] },
     start(_ctx, services) {
       calls = services.get(CALLS); agents = services.get(CALL_AGENTS); accounts = services.get(AGENT_ACCOUNTS); keeper = services.get(KEPT_CONNECTIONS);
-      registry = services.get(CAPABILITIES); attendance = services.get(CALL_ATTENDANCE);
+      registry = services.get(CAPABILITIES); attendance = services.get(CALL_ATTENDANCE); voices = services.get(CALL_VOICE_SESSIONS);
+      voices.need({ name: "agentfixture.captions", async wanted(_workspace, call) {
+        if (failing.has(call)) throw new Error("The captions cannot be read now.");
+        return captions.has(call);
+      } });
       services.provide(AGENT_DELEGATIONS, delegations as AgentDelegations);
       calls.origin({ type: "meet.meeting", async admit(ctx, origin) {
         const members = roster.get(origin.id);
@@ -109,7 +116,8 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
   }
   const snapshot = (call: string, headers: Headers) => http<CallSnapshot>("rtc.call.get", { call }, headers);
   const agentOf = (view: Pick<CallSnapshot, "participants">) => view.participants.filter((participant) => participant.kind === "agent");
-  const events = async (type: string) => (await app.database.work.outbox.list({ workspace: "default", type, limit: 200 })) as unknown as { data: Record<string, unknown> }[];
+  /** The events of a type, in the order they were published: the outbox lists the newest first. */
+  const events = async (type: string) => ((await app.database.work.outbox.list({ workspace: "default", type, limit: 200 })) as unknown as { data: Record<string, unknown> }[]).reverse();
   /** A device's signaling connection, with the live messages it was sent. */
   async function connect(headers: Headers, joined: JoinAnswer) {
     assert.equal(joined.media.state, "ready", JSON.stringify(joined.media));
@@ -134,7 +142,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
     await eventually(() => keeper.held("rtc.voice"), (held) => !held.includes(`${call}:default`), "the process let go of a lease that is another's");
     return Date.now();
   }
-  return { app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, roster, appointments, ended, delegations,
+  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, roster, appointments, ended, delegations,
     calls: () => calls, agents: () => agents, keeper: () => keeper, registry: () => registry, attendance: () => attendance, rtc: app.database.rtc };
 }
 
@@ -373,6 +381,47 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(report.state, "ready");
     assert.deepEqual(report.attendees.map((row) => row.user).sort(), ["ada", "bob"]);
     assert.deepEqual(report.agents?.map((row) => row.user), [first.account.id]);
+  });
+
+  test(`${engine}: the call's voice session is kept while any registered need wants it, an agent or another, and ends when none does`, async (t) => {
+    // A lease of 3 seconds, renewed every second: the holder asks the needs again each second.
+    const ws = await workspace(t, engine, { WORKSPACE_RTC_VOICE_LEASE_SECONDS: "3" });
+    const { call } = await ws.start(["ada", "bob"]);
+    await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.ada);
+    const session = () => ws.rtc.voiceSession("default", call.id);
+    // A need's name is its own: a second registration of it is refused.
+    assert.throws(() => ws.voices().need({ name: "agentfixture.captions", wanted: async () => false }), /already registered/);
+    // Captions are turned on: their module asks for the session, and a worker holds it with no agent in the call.
+    ws.captions.add(call.id);
+    await ws.voices().wake("default", call.id);
+    await ws.eventually(session, (row) => row?.state === "held", "a worker holds the session for the captions");
+    // An agent comes and goes: the session is the same one, held under the same fence, and stays.
+    const held = (await session())!;
+    const { delegation } = await ws.appoint("ada", call.id);
+    await ws.eventually(() => ws.snapshot(call.id, ws.who.ada), (view) => ws.agentOf(view)[0]?.endpoints[0]?.state === "connected", "the holder holds the agent at once");
+    assert.equal((await session())!.fence, held.fence, "the agent joined the session already held");
+    await ws.agents().leave("default", call.id, delegation.id);
+    await wait(2500);
+    assert.deepEqual({ state: (await session())!.state, fence: (await session())!.fence }, { state: "held", fence: held.fence }, "kept for the captions after the agent left");
+    // A need that cannot answer is taken as yes: a failing reader ends nothing.
+    ws.failing.add(call.id);
+    ws.captions.delete(call.id);
+    await wait(2500);
+    assert.equal((await session())!.state, "held");
+    // Nothing wants it: the holder ends it at its next renewal and lets go of it.
+    ws.failing.delete(call.id);
+    await ws.eventually(session, (row) => row?.state === "ended", "the session ended once nothing needed it", 5000);
+    await ws.eventually(() => ws.keeper().held("rtc.voice"), (keys) => !keys.includes(`${call.id}:default`), "the worker let it go");
+    // Woken again, it is wanted again, under a later fence.
+    ws.captions.add(call.id);
+    await ws.voices().wake("default", call.id);
+    await ws.eventually(session, (row) => row?.state === "held", "held again once woken");
+    assert.ok((await session())!.fence > held.fence);
+    // A session nobody holds and nothing needs ends on the sweep, and a call that is over is woken for nobody.
+    ws.captions.delete(call.id);
+    await ws.eventually(session, (row) => row?.state === "ended", "ended again", 5000);
+    await ws.http("rtc.call.end", { call: call.id }, ws.who.ada);
+    await assert.rejects(ws.voices().wake("default", call.id), code("conflict"));
   });
 
   test(`${engine}: HAT-28: without a media service no agent joins, and the reason is said (AGH-105)`, async (t) => {

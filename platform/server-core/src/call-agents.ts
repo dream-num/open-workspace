@@ -161,7 +161,30 @@ export interface CallPromptSource {
   prompts(session: Pick<CallAgentSession, "workspace" | "call" | "delegation">, signal: AbortSignal): AsyncIterable<{ id: string; prompt: string }>;
 }
 
+/**
+ * Something that needs a call's voice session besides the agents in the call, as captions turned on by a person do
+ * (MA2, AGH-113): the design keeps one session per call, whoever needs it. RTC's own agents are one such need.
+ */
+export interface CallVoiceNeed {
+  /** Unique among needs, starting with its module's id. */
+  name: string;
+  /**
+   * Whether the call needs its session now. Asked outside any transaction, when the session might end: at each
+   * renewal of its holder's lease, when an agent leaves and on the sweep. The session ends once no need says yes,
+   * and a need that throws is taken as saying yes, so that a failing reader ends nothing.
+   */
+  wanted(workspace: string, call: string): Promise<boolean>;
+}
+
 export interface CallVoiceSessions {
+  /** Registers a need. A second of the same name is refused. */
+  need(need: CallVoiceNeed): void;
+  /**
+   * Asks for a call's session because a need of it just became true: one that ended is wanted again, and a worker
+   * holds it within a renewal. Asking for one that is wanted already changes nothing. Refused for a call that is over.
+   * Call it after the need's own change is committed, so that a session ending at the same moment sees it.
+   */
+  wake(workspace: string, call: string): Promise<void>;
   /** The one part that recognizes what is heard. A second registration is refused. */
   hearing(part: CallHearing): void;
   /** The one loop agents are run by. A second registration is refused. */

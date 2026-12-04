@@ -226,8 +226,8 @@ export const rtcMigrations: Migration[] = [
   { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 122, name: "recover and index empty call deadlines", sqlite: emptyCalls, postgres: emptyCalls },
   { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
-  { id: 330, name: "a participant's kind, and an agent's place and endpoint in a call", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
-  { id: 331, name: "a call's voice session: its holder, fence and state", sqlite: sessions("INTEGER"), postgres: sessions("BIGINT") },
+  { id: 330, name: "a participant's kind, an agent's place in a call, and the call's voice session with its holder and state",
+    sqlite: agents("INTEGER") + sessions("INTEGER"), postgres: agents("BIGINT") + sessions("BIGINT") },
 ];
 export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals", "rtc_call_agents", "rtc_voice_sessions"] as const;
 

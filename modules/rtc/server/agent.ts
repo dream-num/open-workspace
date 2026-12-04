@@ -57,13 +57,25 @@ export function createCallAgents(options: {
   /** How many distinct participants a meeting's call holds: the agent takes one of the places (AGH-100, RTC-032). */
   meetingLimit(): Promise<number>;
   log(error: unknown, message: string): void;
+  /** Ends the call's voice session where nothing wants it any more, once an agent left (voice-session.ts). */
+  settle?(workspace: string, call: string): Promise<unknown>;
   now?: () => number;
 }): RtcCallAgents {
   const { repository, events, media, log, now = Date.now } = options;
   const emit = (workspace: string, type: string, call: string, data: Record<string, unknown>) =>
     events.publish(system(workspace), type, { call, ...data }, { subject: call });
 
-  async function left(workspace: string, call: string, delegation: string) {
+  // Leaving twice leaves once, and whoever asks second waits for the first: a stop has answered only once the endpoint
+  // was closed at the media service, also when a notice of the same end made this process begin a moment earlier.
+  const leaving = new Map<string, Promise<CallAgentRecord | undefined>>();
+  function left(workspace: string, call: string, delegation: string) {
+    const key = JSON.stringify([workspace, call, delegation]), running = leaving.get(key);
+    if (running) return running.then(() => undefined);
+    const work = leave(workspace, call, delegation).finally(() => leaving.delete(key));
+    leaving.set(key, work);
+    return work;
+  }
+  async function leave(workspace: string, call: string, delegation: string) {
     const ended = await repository.atomically(async (store) => {
       const agent = await store.callAgent(workspace, call, delegation);
       if (!agent || agent.leftAt !== undefined) return undefined;
@@ -84,15 +96,14 @@ export function createCallAgents(options: {
         await store.putParticipant({ ...participant, admission: "left", leftAt: at, revision: participant.revision + 1 });
         await emit(workspace, "rtc.participant.left", call, { participant: participant.id, user: participant.user });
       }
-      // The call's voice session ends with its last agent: no worker holds what nobody needs.
-      const others = (await store.callAgents(workspace, call)).filter((other) => other.leftAt === undefined && other.delegation !== delegation);
-      const session = await store.voiceSession(workspace, call);
-      if (session && session.state !== "ended" && !others.length) await store.putVoiceSession({ ...session, state: "ended", updatedAt: at });
       if (c && !callOver(c.state)) await store.putCall({ ...c, revision: c.revision + 1 });
       return done;
     });
     if (!ended) return undefined;
     media.poke(workspace, call);
+    // The call's voice session ends with what needed it, its last agent or anything else that registered a need: no
+    // worker holds what nobody needs. Asked after the commit, outside it, as the needs are.
+    await options.settle?.(workspace, call).catch((error) => log(error, "Ending a call's voice session nobody needs failed"));
     // Closed at the media service by this process, now (AGH-302). Out of reach, the endpoint's own three seconds end it.
     await media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed"));
     return ended;

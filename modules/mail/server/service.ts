@@ -27,6 +27,7 @@ import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { FlowTaskReviewers, OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { confirmedActOf, holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -150,6 +151,7 @@ export function createMail(deps: {
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
   memberships?: Pick<Memberships, "of" | "withTransactionReads">;
+  trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
   events?: Events;
@@ -411,6 +413,7 @@ export function createMail(deps: {
     const id = input.send?.trim() || randomUUID();
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
     if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");
+    await deps.trustedDomains?.checkAddresses(context.workspace, [...message.to, ...message.cc ?? [], ...message.bcc ?? []], "message");
     checkSize(message.attachments);
     const from = target.mailbox.address;
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",

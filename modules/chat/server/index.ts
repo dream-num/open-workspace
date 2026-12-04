@@ -29,6 +29,7 @@ import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { spaceAgentHome, spaceQuestions } from "./space-questions.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -61,7 +62,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -101,7 +102,7 @@ export const chat: ServerModule = {
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
       get connectors() { return services.find(MENTION_TASKS) ? services.find(MENTIONABLE) : undefined; },
-      repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
+      repository, provider, settings, memberships: services.find(MEMBERSHIPS), trustedDomains: services.find(TRUSTED_DOMAINS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
       // Turned off for the organization, a conversation offers its call disabled with the reason (R8, RAT-01).
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.

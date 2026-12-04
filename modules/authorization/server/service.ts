@@ -61,6 +61,8 @@ export interface AuthorizationOptions {
    * accounts module (decision 0032). Absent where there are no accounts: the agents' limits then vouch for the agent.
    */
   agentAccount?(workspace: string, id: string): Promise<{ person: string; active: boolean } | undefined>;
+  /** Checks whether granting to a guest user is allowed under the organization's trusted partner domains policy (BP18, ADP-040). */
+  checkTrustedDomain?(workspace: string, userId: string): Promise<void>;
   /** Told after a grant or a setting changed, inside its transaction. */
   changed?(context: ExecutionContext, resource: ResourceRef, change: Record<string, unknown>): Promise<void>;
   now?(): number;
@@ -421,6 +423,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id) && !await options.isServiceAccount?.(context.workspace, subject.id)) {
       throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
     }
+    if (subject.kind === "user") await options.checkTrustedDomain?.(context.workspace, subject.id);
     if (isModuleSubject(subject)) {
       const provider = subjectProviders.get(subject.kind);
       if (!provider || !await provider.exists(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "There is no such group of people to share with.");

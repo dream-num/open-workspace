@@ -11,6 +11,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { Announce } from "./documents.ts";
 import type { FilesRepository, StoredTeamDrive } from "./repository.ts";
 
@@ -20,6 +21,7 @@ interface TeamDriveOptions {
   memberships?: Memberships;
   /** Which ids are service accounts of the organization (decision 0056), which a shared drive takes as members too. */
   serviceAccounts?: ServiceAccounts;
+  trustedDomains?: TrustedDomains;
   create(caller: Caller, name: string): Promise<WorkspaceFile>;
 }
 
@@ -82,7 +84,7 @@ function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRol
 }
 
 /** Root membership and policy changes use the catalog transaction and never pass through a file-content operation. */
-export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, create }: TeamDriveOptions): Capability[] {
+export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, trustedDomains, create }: TeamDriveOptions): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
     definition, run,
     availability: () => definition.kind === "command" && repository.readOnly
@@ -235,6 +237,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     if (fromAdmin) requireAdmin(context);
     if (fromAdmin && userId === context.actor.id) throw new WorkspaceError("forbidden", "An administrator cannot grant themselves access from Admin.");
     const standing = await standingOf(context.workspace, userId);
+    if (standing?.role === "guest" && !standing.service) await trustedDomains?.checkUser(context.workspace, userId, "share");
     const drive = await repository.atomically(async (store) => {
       const current = await findDrive(store, context, id, { fromAdmin });
       if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();

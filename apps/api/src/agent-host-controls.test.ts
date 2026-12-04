@@ -432,7 +432,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
           { capability: "chat.message.unpin", ruling: "free" },
         ],
       });
-      await http("chat.agent.mode.set", { conversation: space.id, mode: "managed" });
+      // Keep mentioned mode (default) so background managed-mode commitment extraction does not race on the model stub
+      // while HAT-19 explicitly exercises prompted chat.agent.todos.propose + Undo.
 
       // 1) Hedy pins a message, then the space agent unpins it under its appointment.
       const msg = await http<{ id: string }>("chat.message.send", { conversation: space.id, text: "Release checklist for Friday." }, hedy);

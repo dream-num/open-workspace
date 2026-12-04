@@ -192,6 +192,20 @@ ADP-010 and ADP-011 of [requirements-business-plus.md](../../docs/requirements-b
 
 **Recovery.** A recovery code is a second step, once. `identity.secondstep.reset` lets the administrators who may issue a member's recovery link take the member's second step off: the key and codes are forgotten, every session of the member ends, and the event `identity.account.secondstep.reset` is published; the member sets it up again at their next sign-in where it is required.
 
+## Password policy (BP18)
+
+ADP-020 and ADP-021 of [requirements-business-plus.md](../../docs/requirements-business-plus.md#account-and-data-protection-policies). The code is `server/password-policy.ts` and the routes in `server/own-accounts.ts`; the page's step is `platform/client-core/src/SignInOwed.tsx`, and Admin › Security › Password management is `client/Passwords.tsx`.
+
+**The policy** is five settings of the organization, after Google's Password management: `identity.passwordMinLength` (12 to 100, 12 unless changed), `identity.passwordMaxLength` (12 to 128, 128), `identity.passwordReuse` (off), `identity.passwordExpiryDays` (0 to 365, 0 meaning never, as Google's default) and `identity.passwordEnforceNextSignIn` (off). Google lets the least length go down to 8; here the workspace's own floor of 12 ([decision 0059](../../docs/decisions/0059-accounts-of-the-workspaces-own.md), NIST SP 800-63B) holds under any policy, and the workspace's checks against common and personal passwords hold at any length.
+
+**Whose policy.** A password is an account's and an account may be in several organizations, so the strictest of its organizations' policies holds when it is chosen and at sign-in: the longest least length, the shortest greatest, reuse only where all allow it, the soonest expiry, enforcement where any enforces. Lengths that leave no password between them keep the least. Creating an account from an invitation uses the inviting organization's policy. A policy that cannot be read refuses the password (503) and makes a password session count for nothing that call.
+
+**What is kept.** `account_passwords.length` (migration 344), the number of characters, written when a password is chosen and learned at the next sign-in for one chosen before; and `account_password_history`, the hashes a password replaced, the last 24 (`PASSWORD_HISTORY`, Windows' "Enforce password history" default, as Google publishes none). Reuse is refused against the current hash and those 24. No password, and nothing that would tell one, is in the report.
+
+**At sign-in.** A session that gave the password (`password`, `code` or `link`) owes `password-change` (`SignInOwed.because` `expired` or `policy`) when the password is older than the expiry, or, where enforcement is on, when its kept length is outside the policy. It is asked after the sign-in requirements and like them it reaches nothing until it is paid: the page's step asks the current password and a new one (`PUT /account/password`), or the new one alone with a recovery link's ticket. A session that signed in with a passkey is not asked.
+
+**The report** (`identity.password.report`) answers the organization's policy and, for each member with an account of the workspace's own, whether they have a password, its length against the organization's policy (`unknown` until a password chosen before migration 344 is used), when it was chosen and whether it has expired, and whether the second step and a security key are on. Guests and the company's provider's people are not listed. It is administrative and audited.
+
 ## Sessions for an app's WebView (K5)
 
 A native app opens documents on the page's mobile editors in a WebView (decision 0013, MOD-02). It holds an OAuth token for its person (K1) and calls `identity.embed.session.create { fileId, access? }` with it. Only an app acting for a person may: a browser session, a service account or an agent is refused. The session is W10's embedded session, kept as the hash of an opaque `owe_` credential in `embed_sessions` (no new table, no migration), with these differences:

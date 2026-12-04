@@ -402,6 +402,17 @@ Security › Authentication ([Authentication.tsx](../../modules/identity/client/
 
 Not measured: Google's 2-step verification page was not captured, and its help page could not be opened from where this was built. What differs, from memory of Google's help rather than a measure: Google sets the policy by organizational unit and group, offers "Allow users to turn on 2-Step Verification", the methods (any, any except text and phone, security key only), trusted devices, a suspension grace period for security keys and backup codes an administrator can show; here enforcement is on or off, methods are an authenticator app or a passkey, a security key is its own requirement, and an administrator turns the second step off rather than showing codes.
 
+## Password management (BP18)
+
+Security › Password management ([Passwords.tsx](../../modules/identity/client/Passwords.tsx)) holds what Google's console keeps under Security › Authentication › Password management, and under it the password columns of Google's user reports. It uses the console's own sections, table, buttons and status lines ([admin.css](../../modules/admin/client/admin.css)) and the identity pages' form ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.
+
+| Part | Here |
+| --- | --- |
+| Password policy | "Minimum length" and "Maximum length" as numbers with "Save lengths"; "Allow password reuse"; "Expiration" (Never expires, 30, 60, 90, 180 and 365 days, Google's choices); "Enforce password policy at next sign-in". The checkboxes and the select save when changed |
+| Password report | One row per member with a workspace password: name and address, "Length" against the policy (Meets the policy, Too short, Too long, or not known until the next sign-in), "Last changed", "Expired", "2-Step Verification" and "Security keys" |
+
+Not measured: Google's Password management page was not captured. What differs, from Google's help page: Google's least length goes down to 8 and here to 12, Google offers "Strength: enforce strong password" as a choice and here a strong password is always asked for, and Google sets the policy by organizational unit while here it is the organization's.
+
 ## Session control (BP18)
 
 Security › Session control ([SessionControl.tsx](../../modules/identity/client/SessionControl.tsx)) holds what the console keeps on two pages under Security › Access and data control, "Google session control" and "Google Cloud session control", and adds what the console keeps on a user's and a device's page: where a member is signed in, with "Sign out" for one browser and "Sign out of this organization". It uses the console's own sections, table, buttons and status lines ([admin.css](../../modules/admin/client/admin.css)) and the form of the identity pages' dialogs ([apps.css](../../modules/identity/client/apps.css)); it adds no measure of its own.

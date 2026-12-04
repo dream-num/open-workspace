@@ -84,6 +84,8 @@ export function managedWake(deps: ManagedDeps) {
 
   /** A message was posted: a task is queued for it where the rules may let it wake the agent. */
   async function created(event: EventEnvelope) {
+    // Hard invariant (AGH-027, HAT-15, CHAT-105): a message posted by any agent or app never wakes a space agent.
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { conversation, message } = event.data as { conversation: string; message: string };
     if (await decide(event.workspace, conversation, message)) return;
     const { waitSeconds } = await deps.settings.agents(event.workspace);

@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { SkillScope } from "@open-workspace/core/skills";
+import type { AgentSkillRole, RoleSkillSummary, SkillScope } from "@open-workspace/core/skills";
 import { token } from "./module.ts";
 
 /*
@@ -15,12 +15,31 @@ export interface AppliedSkill { id: string; name: string; description: string; i
 /** A skill that cannot be applied, with why: gone, not the caller's, off, or switched off by the organization. */
 export interface RefusedSkill { id: string; name?: string; reason: string }
 
+/** A resolved built-in or organization-published skill for hosting a meeting or managing a space (AX4; AGH-020, AGH-021). */
+export interface ResolvedRoleSkill {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  source: "workspace" | "organization";
+  role: AgentSkillRole;
+}
+
 export interface Skills {
   /**
    * The skills among `ids` that the context's person has turned on and the organization lets them use, read now, in
    * the order given; each other one is refused with why. Nothing is applied that the person could not turn on.
    */
   applicable(context: ExecutionContext, ids: readonly string[]): Promise<{ applied: AppliedSkill[]; refused: RefusedSkill[] }>;
+  /**
+   * Resolves the skill an appointed agent uses for `role` (`host` or `spaceAgent`) in `workspace` (AGH-020, AGH-021).
+   * - When `skillId` is named, resolves only a selectable skill for that role in `workspace` (never another organization's).
+   * - When `skillId` is omitted, returns the organization's default published version if one exists, otherwise the shipped skill.
+   */
+  forRole?(workspace: string, role: AgentSkillRole, skillId?: string): Promise<ResolvedRoleSkill | undefined>;
+  /** Lists the selectable skills for `role` in `workspace` (organization-published versions when any exist, otherwise the shipped skill). */
+  roleOptions?(workspace: string, role: AgentSkillRole): Promise<RoleSkillSummary[]>;
 }
 
 export const SKILLS = token<Skills>("copilot.skills", "the skills a person turned on, for work done as them");

@@ -2,6 +2,7 @@ import type { AgentRuleView } from "@open-workspace/core/agent-activity";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ActivitySkillRef } from "@open-workspace/core/skills";
 import { token } from "./module.ts";
 
 /*
@@ -42,6 +43,8 @@ export interface AgentWorkNote {
   resource?: ResourceRef;
   /** What the agent read to decide, when it decided without a call. */
   sources?: ResourceRef[];
+  /** The hosting or managing skill the appointed agent used (AX4; AGH-020). */
+  skill?: ActivitySkillRef;
 }
 
 export interface InsideAgentFeed {

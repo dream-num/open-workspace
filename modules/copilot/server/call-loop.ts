@@ -13,10 +13,14 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
+import type { ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { citationFromPassage } from "./call-answers.ts";
 import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
+import { roleSkillBlock } from "./prompt.ts";
 import type { createRuns } from "./runs.ts";
 import type { Heard } from "./shared-place.ts";
+import type { Work } from "./work.ts";
 
 /*
  * The hosting agent's conversational loop inside a call (MA3; requirements-agent-host, AGH-010 to AGH-013,
@@ -66,8 +70,11 @@ export interface CallLoopOptions {
   models: Pick<ModelService, "available" | "generate">;
   configuration: ConfigurationService;
   documents?: Pick<Documents, "entry">;
+  skills?: Pick<SkillsPort, "forRole">;
+  work?: Pick<Work, "record">;
   voiceSessions?(): CallVoiceSessions | undefined;
   hostActs?(): HostActs | undefined;
+  placeMemory?: PlaceMemoryService;
   log(error: unknown, message: string): void;
 }
 
@@ -91,10 +98,13 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       // Seed recent captions if this worker took over an existing call.
       const initialRoster = await session.roster().catch(() => [] as ParticipantView[]);
       const nameByParticipant = new Map(initialRoster.map((p) => [p.id, { id: p.user.id, name: p.user.name }]));
+      const agentParticipants = new Set(initialRoster.filter((p) => p.kind === "agent").map((p) => p.id));
+      agentParticipants.add(session.participant.id);
       for (const past of await session.captionsAfter(0, HISTORY_LIMIT).catch(() => [] as Caption[])) {
         const who = nameByParticipant.get(past.participant) ?? { id: past.participant, name: "Participant" };
-        history.push({ by: who, text: past.text, ...(past.byAgent ? { agent: true } : {}) });
-        if (past.byAgent && past.participant === session.participant.id) introduced = true;
+        const fromAgent = Boolean(past.byAgent || agentParticipants.has(past.participant));
+        history.push({ by: who, text: past.text, ...(fromAgent ? { agent: true } : {}) });
+        if (fromAgent && past.participant === session.participant.id) introduced = true;
       }
 
       // Measure exact `turn` latency when the first audio frame of our spoken answer hits the stream (AGH-300).
@@ -119,6 +129,12 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       async function appointmentSettings(acting: ExecutionContext): Promise<CallAgentSettings | undefined> {
         const answer = await registry.execute("meet.agent.get", { call: session.call.id }, acting, session.signal).catch(() => undefined) as { settings?: CallAgentSettings } | undefined;
         return answer?.settings;
+      }
+
+      async function resolveHostingSkill(chosenId?: string): Promise<ResolvedRoleSkill | undefined> {
+        if (!options.skills?.forRole) return undefined;
+        return (await options.skills.forRole(session.workspace, "host", chosenId).catch(() => undefined))
+          ?? (await options.skills.forRole(session.workspace, "host").catch(() => undefined));
       }
 
       async function currentAgendaView(acting: ExecutionContext): Promise<MeetingAgendaView | undefined> {
@@ -167,6 +183,15 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
 
       async function executeTurn(caption: Caption, receivedAt: number) {
         if (session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
+        // Hard invariant (AGH-027, HAT-14): an agent's caption NEVER triggers any agent turn or model call.
+        if (caption.byAgent || agentParticipants.has(caption.participant)) return;
+        const roster = await session.roster().catch(() => [] as ParticipantView[]);
+        for (const p of roster) {
+          nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
+          if (p.kind === "agent") agentParticipants.add(p.id);
+        }
+        const speaker = roster.find((p) => p.id === caption.participant);
+        if (speaker?.kind === "agent") return;
         const acting = await session.acting();
         const { maxShare } = await settingsOf();
         const appt = await appointmentSettings(acting);
@@ -193,9 +218,6 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           if (!yes || turnSignal.aborted || session.held() || activeSpeakers.size > 0) return;
         }
 
-        const roster = await session.roster().catch(() => [] as ParticipantView[]);
-        for (const p of roster) nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
-        const speaker = roster.find((p) => p.id === caption.participant);
         // Only the appointer's microphone instructs the agent to use its host powers (AGH-013, HAT-08).
         const instructs = speaker?.user.id === session.delegation.appointedBy;
         const turnStart = lastVoiceEndAt.get(caption.participant) ?? receivedAt;
@@ -204,6 +226,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         session.state("thinking");
 
         const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
+        const seriesId = session.call.origin?.type === "meet.meeting" ? session.call.origin.id : undefined;
         const hostActIds = new Set(
           (options.hostActs?.()?.of("host") ?? [])
             .map((entry) => entry.capability)
@@ -218,6 +241,9 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
         const agendaView = await currentAgendaView(acting);
         const agendaNote = agendaSystemContext(agendaView);
+        const hostingSkill = await resolveHostingSkill(appt?.skill);
+        const skillNote = hostingSkill ? roleSkillBlock(hostingSkill, appt?.instructions) : "";
+        const roleSkillRef = hostingSkill ? { id: hostingSkill.id, name: hostingSkill.name, source: hostingSkill.source } : undefined;
 
         // `runs.background` resolves the person's Workspace Agent itself and attaches `actor.agent` to every tool call,
         // while `carryAppointment` preserves the AX1 appointment mark on the run's context.
@@ -235,16 +261,19 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           beside: true,
           maxTurns: 4,
           started: (runId) => session.started(runId),
+          ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
           systemExtra: [
             "You are speaking aloud in a live meeting. Keep replies concise and conversational.",
             "When answering from a source returned by the sources tool, briefly name its title in a few words.",
             "Never fabricate any organization figure, date or decision from general knowledge; when no source answers, say you do not know and offer to note the question as open for the minutes.",
             ...(agendaNote ? [agendaNote.trim()] : []),
             ...(languageNote ? [languageNote.trim()] : []),
-          ].join(" "),
+            ...(skillNote ? [skillNote] : []),
+          ].join("\n\n"),
           shared: {
             turn: { place: callRef, before, said, instructs },
-            acts: (entry) => hostActIds.has(entry.id),
+            acts: (entry) => hostActIds.has(entry.id) || entry.id === "copilot.place.memory.add",
+            ...(seriesId ? { placeMemory: { kind: "meeting_series" as const, id: seriesId } } : {}),
           },
         }, runContext, turnSignal);
         session.timed(turnId, "think", Math.max(0, performance.now() - thinkStart));
@@ -295,7 +324,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           citations,
           ...(offeredOpenQuestion ? { offeredOpenQuestion: true } : {}),
         };
-        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: outcome.id });
+        const taskId = `copilot.run:${outcome.id}`;
+        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: taskId });
         try {
           await registry.execute("meet.agent.say", {
             call: session.call.id,
@@ -305,16 +335,25 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             ...(chosenLanguage ? { language: chosenLanguage } : {}),
             answer: answerPayload,
           }, sayContext, turnSignal);
+          if (roleSkillRef && options.work) {
+            await options.work.record(runContext, {
+              capability: "meet.agent.say", effect: "write", outcome: "done",
+              source: { kind: instructs ? "person" : "conversation", resource: callRef },
+              run: outcome.id, chain: taskId, request: sayContext.requestId,
+              skill: roleSkillRef,
+            }).catch(() => undefined);
+          }
         } catch (error) {
           // If an unauthorized participant joined right before speaking, withhold cleanly without leaking sources (AGH-011, HAT-05).
           if (!turnSignal.aborted && sources.length > 0 && isWorkspaceError(error) && error.code === "forbidden") {
             const withheldReply = isZh ? WITHHELD_ZH : WITHHELD_EN;
+            const fallbackContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: taskId });
             await registry.execute("meet.agent.say", {
               call: session.call.id,
               text: withheldReply,
               ...(chosenLanguage ? { language: chosenLanguage } : {}),
               answer: { question: caption.text, askedBy: said.by, status: "withheld", citations: [] },
-            }, carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: outcome.id }), turnSignal).catch((fallbackError) => {
+            }, fallbackContext, turnSignal).catch((fallbackError) => {
               log(fallbackError, "Hosting agent failed to speak withheld notice");
               session.state("listening");
             });
@@ -352,6 +391,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       const watchVoices = (async () => {
         for await (const event of session.voices()) {
           if (session.signal.aborted) break;
+          // Ignore any voice event attributed to an agent participant (AGH-026, AGH-027).
+          if (agentParticipants.has(event.participant)) continue;
           if (event.speaking) {
             activeSpeakers.add(event.participant);
             voiceStartedAt.set(event.participant, performance.now());
@@ -407,6 +448,9 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         );
         const agendaView = await currentAgendaView(acting);
         const agendaNote = agendaSystemContext(agendaView);
+        const hostingSkill = await resolveHostingSkill(appt?.skill);
+        const skillNote = hostingSkill ? roleSkillBlock(hostingSkill, appt?.instructions) : "";
+        const roleSkillRef = hostingSkill ? { id: hostingSkill.id, name: hostingSkill.name, source: hostingSkill.source } : undefined;
         const chosenLanguage = appt?.language;
         const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
         const runContext = carryAppointment(acting, {
@@ -422,7 +466,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           beside: true,
           maxTurns: 4,
           started: (runId) => session.started(runId),
-          systemExtra: `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
+          ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
+          systemExtra: [
+            `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
+            ...(skillNote ? [skillNote] : []),
+          ].join("\n\n"),
           shared: {
             turn: {
               place: callRef,
@@ -457,7 +505,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
         expectingReply = reply.endsWith("?") || reply.endsWith("\uff1f");
 
-        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: outcome.id });
+        const taskId = `copilot.run:${outcome.id}`;
+        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: taskId });
         try {
           await registry.execute("meet.agent.say", {
             call: session.call.id,
@@ -466,6 +515,14 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             ...(audience ? { audience } : {}),
             ...(chosenLanguage ? { language: chosenLanguage } : {}),
           }, sayContext, turnSignal);
+          if (roleSkillRef && options.work) {
+            await options.work.record(runContext, {
+              capability: "meet.agent.say", effect: "write", outcome: "done",
+              source: { kind: "person", resource: callRef },
+              run: outcome.id, chain: taskId, request: sayContext.requestId,
+              skill: roleSkillRef,
+            }).catch(() => undefined);
+          }
         } catch (error) {
           if (!turnSignal.aborted) {
             log(error, "Hosting agent failed to speak agenda prompt reply");
@@ -581,9 +638,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           if (session.signal.aborted) break;
           if (!caption.final) continue;
           const who = nameByParticipant.get(caption.participant) ?? { id: caption.participant, name: "Participant" };
-          history.push({ by: who, text: caption.text, ...(caption.byAgent ? { agent: true } : {}) });
+          const fromAgent = Boolean(caption.byAgent || agentParticipants.has(caption.participant));
+          history.push({ by: who, text: caption.text, ...(fromAgent ? { agent: true } : {}) });
           if (history.length > HISTORY_LIMIT) history.shift();
-          if (caption.byAgent) {
+          // Hard invariant (AGH-027, HAT-14): ignore any caption from this or any other agent.
+          if (fromAgent) {
             if (caption.participant === session.participant.id) introduced = true;
             continue;
           }
@@ -595,8 +654,80 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
       })();
 
+      // Recurring meeting opening recall (AX3; AGH-016, HAT-09): when a meeting series already has remembered
+      // decisions or open items and the hosting agent has not yet opened this call, recall them aloud once.
+      const openingRecall = (async () => {
+        const seriesId = session.call.origin?.type === "meet.meeting" ? session.call.origin.id : undefined;
+        if (!seriesId || !options.placeMemory || introduced || session.held() || session.signal.aborted) return;
+        const recalled = await options.placeMemory.recall(session.workspace, "meeting_series", seriesId).catch(() => []);
+        if (!recalled.length || introduced || session.held() || session.signal.aborted || activeSpeakers.size > 0) return;
+        const acting = await session.acting().catch(() => undefined);
+        if (!acting || session.signal.aborted || session.held()) return;
+        const appt = await appointmentSettings(acting);
+        if (appt?.quiet || session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
+
+        const turnAbort = new AbortController();
+        currentTurnAbort = turnAbort;
+        const turnSignal = AbortSignal.any([session.signal, turnAbort.signal]);
+        const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
+        const chosenLanguage = appt?.language;
+        const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
+        const runContext = carryAppointment(acting, {
+          ...acting,
+          actor: { id: acting.actor.id, name: acting.actor.name, kind: "person" },
+          requestId: randomUUID(),
+        });
+
+        session.state("thinking");
+        let reply = "";
+        const hostAvailable = await models.available(CALL_HOST_USE, acting).catch(() => ({ state: "unavailable" as const }));
+        if (hostAvailable.state === "ready") {
+          const outcome = await runs.background({
+            prompt: "",
+            source: { kind: "conversation", resource: callRef },
+            use: CALL_HOST_USE,
+            beside: true,
+            maxTurns: 2,
+            started: (runId) => session.started(runId),
+            systemExtra: `You are opening a recurring meeting aloud. Briefly welcome everyone and recall the last decisions, open action items and parked items from <place-memory> for this meeting series. Use only <place-memory> and never personal memory.${languageNote}`,
+            shared: {
+              turn: {
+                place: callRef,
+                said: { by: { id: session.delegation.appointedBy, name: acting.actor.name }, text: "Open this meeting occurrence and recall last time's decisions and open action items." },
+                instructs: false,
+              },
+              placeMemory: { kind: "meeting_series", id: seriesId },
+            },
+          }, runContext, turnSignal).catch(() => undefined);
+          reply = (outcome?.said ?? "").trim();
+        }
+        if (!reply) {
+          reply = options.placeMemory.openingRecap(recalled, chosenLanguage) ?? "";
+        }
+        if (!reply || turnSignal.aborted || session.held() || activeSpeakers.size > 0 || introduced) return;
+        reply = introduceFirstSpeech(reply, {
+          agentName: session.delegation.agent.name,
+          ownerName: acting.actor.name,
+          ...(chosenLanguage ? { language: chosenLanguage } : {}),
+        });
+        introduced = true;
+        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+        try {
+          await registry.execute("meet.agent.say", {
+            call: session.call.id,
+            text: reply,
+            ...(chosenLanguage ? { language: chosenLanguage } : {}),
+          }, sayContext, turnSignal);
+        } catch (error) {
+          if (!turnSignal.aborted) {
+            log(error, "Hosting agent failed to speak its opening recall");
+            session.state("listening");
+          }
+        }
+      })();
+
       try {
-        await Promise.all([watchVoices, watchSpoken, watchCaptions, watchPrompts]);
+        await Promise.all([openingRecall, watchVoices, watchSpoken, watchCaptions, watchPrompts]);
       } finally {
         clearPause();
         currentTurnAbort?.abort("ended");

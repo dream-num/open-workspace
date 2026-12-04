@@ -21,6 +21,7 @@ export interface Todo {
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: boolean };
   sourceChanged?: boolean;
+  acceptedInMeeting?: boolean;
   ruleChanges?: { rule: TaskRule; agent: { id: string; name: string }; at: Instant; canUndo: boolean }[];
   canDelegate?: boolean;
   agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; acceptedDigest?: string; acceptedLink?: string; error?: string; request?: string };

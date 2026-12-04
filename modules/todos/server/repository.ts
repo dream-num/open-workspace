@@ -110,7 +110,7 @@ export interface TodoRecord {
   assignedBy?: string;
   source?: TodoSource;
   /** The last proposal seen at this meeting action; a person's later edits stay theirs. */
-  meetingProposal?: { title: string; owner: string; organizer?: string; due?: string; changed?: boolean; confirmed?: boolean };
+  meetingProposal?: { title: string; owner: string; organizer?: string; due?: string; changed?: boolean; confirmed?: boolean; acceptedInMeeting?: boolean };
   /** A commitment proposed from a Chat space message (CA4, AGH-230): deduplicated per message and owner, never re-proposed once dismissed. */
   spaceProposal?: { conversation: string; message: string; owner: string };
   agentWork?: TodoAgentWork;

@@ -1457,4 +1457,10 @@ export default {
   "admin.setting.copilot.agentHostRecord.description": "主持智能体在开始或停止会议录制方面的最高权限：允许（主持人可设为直接允许）、先询问或禁止。",
   "admin.setting.copilot.agentHostLock.label": "主持智能体锁定会议",
   "admin.setting.copilot.agentHostLock.description": "主持智能体在锁定会议或更改发言权限方面的最高权限：允许（主持人可设为直接允许）、先询问或禁止。",
+  "admin.setting.meet.actionFollowUpDays.label": "会议待办事项跟进期限（天）",
+  "admin.setting.meet.actionFollowUpDays.description": "会议待办事项到期后（无截止日期时为会议结束后）主持智能体继续跟进的天数，超过后自动停止。默认为 30 天。",
+  "admin.setting.meet.actionReminderLeadHours.label": "会议待办事项到期前提醒提前量（小时）",
+  "admin.setting.meet.actionReminderLeadHours.description": "会议待办事项到期前多少小时，主持智能体向负责人发送私密提醒。默认为 24 小时。",
+  "admin.setting.copilot.meetingRecaps.label": "缺席会议要点回顾",
+  "admin.setting.copilot.meetingRecaps.description": "当你受邀但缺席的会议纪要就绪且你有权阅读时，由你的工作区智能体为你发送私密要点回顾。",
 } satisfies Record<string, string>;

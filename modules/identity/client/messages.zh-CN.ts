@@ -626,6 +626,7 @@ export default {
   "identity.agents.from.page": "工作区页面",
   "identity.agents.fromNamed": "{from}：{name}",
   "identity.agents.taskId": "任务",
+  "identity.agents.skill": "技能",
   "identity.agents.operationId": "操作",
   "identity.agents.grantId": "授权",
   "identity.agents.grantItems": "{count, plural, other {# 项}}",

@@ -350,6 +350,7 @@ export function todoService(options: {
         related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
         ...(record.assignedTo ? { assignedTo: personView(record.assignedTo, known) } : {}), ...(record.assignedBy ? { assignedBy: personView(record.assignedBy, known) } : {}),
         ...(source ? { source } : {}), ...(record.state === "pending" && record.meetingProposal?.changed && { sourceChanged: true }),
+        ...(record.meetingProposal?.acceptedInMeeting && { acceptedInMeeting: true }),
         ...(latestRules.size > 0 && record.owner === context.actor.id && { ruleChanges: [...latestRules.values()].map(change => ({ rule: change.rule, agent: change.agent, at: instant(change.at),
           canUndo: record.state === "open" && !(change.rule === "organizedMeeting" && record.agentWork) })) }),
         ...await options.agentWork?.view(context, record),
@@ -1081,7 +1082,7 @@ export function todoService(options: {
   return {
     capabilities,
     spaceTodos: spaceTodosPort,
-    meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, creatorOf, keptList, positionIn,
+    meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, dueAt, creatorOf, keptList, positionIn,
       canRead: async (context, id) => {
         const row = await repository.todo(context.workspace, id);
         return !!row && row.state !== "dismissed" && !!await levelOf(context, row) &&

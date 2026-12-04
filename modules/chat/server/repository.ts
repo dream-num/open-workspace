@@ -156,6 +156,10 @@ export interface StoredSpaceAgent {
   /** The sources the managers named, by type and id: a name is read for each reader, never kept. */
   sources: Pick<SpaceAgentSource, "type" | "id">[];
   tone?: string;
+  /** Explicitly chosen organization managing skill id, when pinned instead of inheriting the organization default (AGH-021). */
+  skill?: string;
+  /** Extra space-specific instructions added by the space's managers (instructions only; never widens permissions; AGH-021). */
+  instructions?: string;
   /** Who answers what, the managers' list the agent hands a question over to (AGH-213). */
   contacts?: SpaceAgentContact[];
   /** Written rules of the space, shared in welcomes and checked when flagging violations to managers (AGH-220, AGH-225). */

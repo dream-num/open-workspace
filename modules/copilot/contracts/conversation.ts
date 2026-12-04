@@ -24,6 +24,17 @@ export interface AgentNotice {
   highlightRevision?: string;
   highlightOutputs?: { id: string; format: HighlightFormat }[];
   minutes?: { recording: string; points: string[]; todos?: { id: string; title: string }[] };
+  meetingRecap?: {
+    summary: string;
+    call: string;
+    meeting?: string;
+    title?: string;
+    decisions: string[];
+    actions: { title: string; todo?: string; dueDate?: string; acceptedInMeeting?: boolean }[];
+    openQuestions?: string[];
+    link: string;
+    file?: string;
+  };
   preparation?: { event: string; recurrenceId: string; start: string; points: { text: string; route: string }[]; file?: string };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };

@@ -261,3 +261,17 @@ The panel shows the meeting goal, progress bar, item list with allocated budgets
 | Phone 390×844 | Sources full-screen sheet (`.mc-panel`) | 390×844 CSS px | Full-screen sheet over the call with zero horizontal overflow; ask form 342×106 CSS px, cited answer card 342×188 CSS px; `.mc-bar` wraps panel buttons cleanly inside the viewport |
 
 Verified in production Chrome on both viewports by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) (HAT-47 to HAT-50), which attaches desktop and phone captures. No new Google Meet measurement was taken because Google Meet has no room-wide shared Sources panel.
+
+## Live caption translation and spoken interpretation
+
+[Google Meet's translated captions and speech translation guides](https://support.google.com/meet/answer/16221730) let each participant select a target caption language and optional speech translation without affecting other participants, keeping the speaker's audio low underneath spoken interpretation.
+
+OWS places a **Caption translation** control beside **Turn on captions** in `.mc-controls`. Opening it shows a popover with a target language selector (**Original language** or a target language), a **Spoken interpretation** switch, and a reminder that the meeting transcript always keeps the original spoken language. When no translator or speech model is configured, the corresponding control is disabled and displays the exact reason inline (HAT-70). When a participant chooses a target language, the 616 px caption band above the control bar shows a language chip, translated lines with a one-click **Show original** disclosure, and — when spoken interpretation is enabled — a **Machine interpretation** badge while remote participant audio is ducked to 20% volume.
+
+Measured in production Chrome ([`tests/meet-live-translation.spec.ts`](../../tests/meet-live-translation.spec.ts)):
+
+| Part | Desktop (1440×900) | Phone (390×844) |
+| --- | --- | --- |
+| Caption translation popover | 320 × 279 px, centered above the control | 358 × 279 px, 16 px side margins, pinned at top so `.mc-bar` stays unobstructed |
+| Translated caption band (expanded with Show original) | 616 × 182 px | Scales to `100% - 32px` |
+| Control bar `.mc-bar` overflow | 0 px horizontal overflow | 0 px horizontal overflow |

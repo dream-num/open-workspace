@@ -781,6 +781,10 @@ export function createCallMedia({ repository, configuration, permissions, events
       });
       await permissions.check(session.context, session.call, action);
       const { object } = await make(session, epoch, operationId, "producer", true, async (store, standing) => {
+        // An agent participant never publishes audio over device signaling; only the server-managed voice entry speaks for an authorized agent (AGH-025).
+        if (standing.participant.kind === "agent" || standing.endpoint.clientKind === "agent") {
+          throw new SignalingFailure("forbidden", "An agent participant cannot publish media directly.");
+        }
         if (standing.endpoint.mode !== "publish") throw new SignalingFailure("forbidden", "This device listens. Hand the call over to it to publish from it.");
         if (standing.participant.stopped[stoppedKind(input.source)]) throw new SignalingFailure("forbidden", "A host stopped this.", "stopped");
         const transport = await owned(store, session, standing, input.transport, "transport");
@@ -958,6 +962,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       trackSource: Extract<TrackSource, "microphone">;
       rtpParameters: MediaRtpParameters;
       srtp?: MediaSrtpParameters;
+      allowAttendeeTurn?: boolean;
     }): Promise<{ mediaEpoch: number; entryHandle: string; producerId: string; target: MediaExitTarget; recvSrtp?: MediaSrtpParameters }> {
       const client = await service();
       if (!client) throw new WorkspaceError("not_configured", "This workspace has no media service, so an agent cannot speak into a call.");
@@ -972,14 +977,21 @@ export function createCallMedia({ repository, configuration, permissions, events
         const currentBinding = await store.binding(workspace, callId);
         if (!currentBinding || currentBinding.state !== "ready" || currentBinding.mediaEpoch !== epoch) throw new WorkspaceError("unavailable", "The call's media room is not ready.");
         const endpoint = await store.endpoint(workspace, agent.endpoint);
-        if (!live(endpoint) || endpoint.call !== callId || endpoint.participant !== agent.participant) throw new WorkspaceError("not_found", "This agent is not in the call.");
+        if (!live(endpoint) || endpoint.call !== callId || endpoint.participant !== agent.participant || endpoint.clientKind !== "agent") throw new WorkspaceError("not_found", "This agent is not in the call.");
         const participant = await store.participant(workspace, agent.participant);
-        if (!participant || participant.admission !== "admitted") throw new WorkspaceError("not_found", "This agent is not in the call.");
+        if (!participant || participant.admission !== "admitted" || participant.kind !== "agent" || !participant.agent) throw new WorkspaceError("not_found", "This agent is not in the call.");
+        const callAgent = await store.callAgent(workspace, callId, participant.agent.delegation);
+        if (!callAgent || callAgent.leftAt !== undefined) throw new WorkspaceError("not_found", "This agent is not in the call.");
+        if (callAgent.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
+        // Only the hosting agent speaks on its own; an attending agent requires an explicit granted turn (AGH-025, AGH-192).
+        if (callAgent.role !== "host" && !input.allowAttendeeTurn) {
+          throw new WorkspaceError("forbidden", "Only the hosting agent speaks on its own; an attending agent may speak only when given the floor (AGH-025).");
+        }
         if (participant.stopped[stoppedKind(input.trackSource)]) throw new WorkspaceError("forbidden", "A host stopped this agent's audio.");
         const endpoints = new Map((await store.endpoints(workspace, callId)).map((e) => [e.id, e]));
         const open = await store.openMediaObjects(workspace, callId);
-        // Only one agent speaks in a call at a time (AGH-025).
-        if (open.some((other) => other.kind === "producer" && visible(other) && other.source === input.trackSource && other.endpoint !== agent.endpoint && endpoints.get(other.endpoint)?.clientKind === "agent")) {
+        // Only one agent speaks in a call at a time (AGH-025), including in-flight pending entries.
+        if (open.some((other) => other.kind === "producer" && (visible(other) || other.state === "pending") && other.source === input.trackSource && other.endpoint !== agent.endpoint && endpoints.get(other.endpoint)?.clientKind === "agent")) {
           throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
         }
         const known = await store.mediaObjectByOperation(workspace, callId, agent.endpoint, input.operationId);

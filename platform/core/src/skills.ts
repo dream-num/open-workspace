@@ -39,6 +39,37 @@ export interface SkillText {
 export const skillScopes = ["personal", "organization"] as const;
 export type SkillScope = (typeof skillScopes)[number];
 
+/** The appointed-agent roles with shipped skills and organization-published versions (AX4; AGH-020, AGH-021). */
+export const agentSkillRoles = ["host", "spaceAgent"] as const;
+export type AgentSkillRole = (typeof agentSkillRoles)[number];
+
+/** The built-in shipped skill for each appointed-agent role (AGH-020). */
+export const BUILTIN_ROLE_SKILLS: Record<AgentSkillRole, { id: string; slug: string; name: string }> = {
+  host: { id: "builtin:host-a-meeting", slug: "host-a-meeting", name: "Host a meeting" },
+  spaceAgent: { id: "builtin:manage-a-space", slug: "manage-a-space", name: "Manage a space" },
+};
+
+/** Maximum length of extra per-meeting or per-space instructions added by a host or manager (AGH-021). */
+export const ROLE_INSTRUCTIONS_LIMIT = 4000;
+
+/** Summary of an active or selectable skill for hosting a meeting or managing a space (AGH-020, AGH-021). */
+export interface RoleSkillSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  source: "workspace" | "organization";
+  role: AgentSkillRole;
+  isDefault: boolean;
+}
+
+/** A skill reference recorded on an appointment or activity item (AGH-020). */
+export interface ActivitySkillRef {
+  id: string;
+  name: string;
+  source: "workspace" | "organization";
+}
+
 /** On or off for the person who reads it. A skill is off until its person turns it on (WSA-006). */
 export const skillStates = ["on", "off"] as const;
 export type SkillState = (typeof skillStates)[number];
@@ -67,6 +98,10 @@ export interface SkillView extends SkillText {
   copiedFrom?: string;
   /** For an organization's skill: the skill it was published from, when the caller may see that. */
   publishedFrom?: string;
+  /** When set, this skill is for hosting meetings (`host`) or managing Chat spaces (`spaceAgent`) (AGH-021). */
+  role?: AgentSkillRole;
+  /** For an organization skill with a role: true when it is the organization's default replacing the shipped skill. */
+  roleDefault?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -100,6 +135,7 @@ export const skillCapabilities = {
   templates: "copilot.skill.template.list",
   publish: "copilot.skill.publish",
   unpublish: "copilot.skill.unpublish",
+  roles: "copilot.skill.roles",
 } as const;
 
 /** The events of skills. Their data names skills and people, never a skill's text. */
@@ -217,7 +253,31 @@ export const skillViewSchema: JsonSchema = {
     template: { type: "string", description: "The template it was made from." },
     copiedFrom: { type: "string", description: "The skill it was copied from." },
     publishedFrom: { type: "string", description: "For an organization's skill, the skill it was published from." },
+    role: { type: "string", enum: [...agentSkillRoles], description: "When set, this skill is for hosting meetings (host) or managing Chat spaces (spaceAgent)." },
+    roleDefault: { type: "boolean", description: "For an organization skill with a role: true when it is the organization's default version taking the place of the shipped skill." },
     createdAt: { type: "number" }, updatedAt: { type: "number" },
+  },
+};
+
+export const activitySkillRefSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "source"], additionalProperties: false,
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 100 },
+    name: { type: "string", minLength: 1, maxLength: SKILL_LIMITS.name },
+    source: { type: "string", enum: ["workspace", "organization"] },
+  },
+};
+
+export const roleSkillSummarySchema: JsonSchema = {
+  type: "object", required: ["id", "name", "slug", "description", "source", "role", "isDefault"], additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    slug: { type: "string" },
+    description: { type: "string" },
+    source: { type: "string", enum: ["workspace", "organization"] },
+    role: { type: "string", enum: [...agentSkillRoles] },
+    isDefault: { type: "boolean" },
   },
 };
 

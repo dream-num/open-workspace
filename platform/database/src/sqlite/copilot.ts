@@ -2,8 +2,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
 import type { StoredNotice, StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
-  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type PlaceMemoryRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -37,6 +37,25 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     ON CONFLICT (workspace_id, id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at WHERE copilot_agent_notes.person_id = excluded.person_id`);
   const removeNote = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ? AND id = ?");
   const removeNotes = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ?");
+  const listPlaceMemories = sql(`SELECT * FROM copilot_place_memories
+    WHERE workspace_id = ? AND place_kind = ? AND place_id = ?
+      AND (? IS NULL OR category = ?)
+      AND (? = 1 OR archived_at IS NULL)
+      AND (? IS NULL OR expires_at IS NULL OR expires_at > ?)
+    ORDER BY updated_at DESC, id DESC`);
+  const getPlaceMemory = sql("SELECT * FROM copilot_place_memories WHERE workspace_id = ? AND place_kind = ? AND place_id = ? AND id = ?");
+  const addPlaceMemory = sql(`INSERT INTO copilot_place_memories (${placeMemoryColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const changePlaceMemory = sql(`UPDATE copilot_place_memories
+    SET category = ?, text = ?, provenance = ?, version = ?, updated_at = ?, expires_at = ?, archived_at = ?
+    WHERE workspace_id = ? AND place_kind = ? AND place_id = ? AND id = ? AND version = ?`);
+  const removePlaceMemory = sql("DELETE FROM copilot_place_memories WHERE workspace_id = ? AND place_kind = ? AND place_id = ? AND id = ?");
+  const clearPlaceMemoriesAll = sql("DELETE FROM copilot_place_memories WHERE workspace_id = ? AND place_kind = ? AND place_id = ?");
+  const clearPlaceMemoriesByCat = sql("DELETE FROM copilot_place_memories WHERE workspace_id = ? AND place_kind = ? AND place_id = ? AND category = ?");
+  const purgePlaceMemoriesAll = sql("DELETE FROM copilot_place_memories WHERE workspace_id = ? AND place_kind = ? AND place_id = ?");
+  const purgePlaceMemoriesFiltered = sql(`DELETE FROM copilot_place_memories
+    WHERE workspace_id = ? AND place_kind = ?
+      AND (? IS NULL OR place_id = ?)
+      AND ((? IS NOT NULL AND updated_at < ?) OR (? IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= ?))`);
   const work = sql("SELECT body FROM copilot_agent_work WHERE workspace_id = ? AND person_id = ?");
   const addWork = sql("INSERT INTO copilot_agent_work (workspace_id, person_id, next_wake, version, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const changeWork = sql("UPDATE copilot_agent_work SET next_wake = ?, version = ?, body = ? WHERE workspace_id = ? AND person_id = ? AND version = ?");
@@ -91,6 +110,38 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     notes: (workspace, person) => (notes.all(workspace, person) as NoteRow[]).map(noteRow),
     putNote: (entry) => putNote.run(entry.workspace, entry.id, entry.person, entry.text, entry.createdAt, entry.updatedAt).changes > 0,
     removeNotes: (workspace, person, id) => Number((id === undefined ? removeNotes.run(workspace, person) : removeNote.run(workspace, person, id)).changes),
+    placeMemories: (workspace, placeKind, placeId, options = {}) => (listPlaceMemories.all(
+      workspace, placeKind, placeId,
+      options.category ?? null, options.category ?? null,
+      options.includeArchived ? 1 : 0,
+      options.now ?? null, options.now ?? null,
+    ) as PlaceMemoryRow[]).map(placeMemoryRow),
+    placeMemory: (workspace, placeKind, placeId, id) => {
+      const row = getPlaceMemory.get(workspace, placeKind, placeId, id) as PlaceMemoryRow | undefined;
+      return row && placeMemoryRow(row);
+    },
+    putPlaceMemory: (entry, expectedVersion) => (expectedVersion === undefined || expectedVersion === 0)
+      ? addPlaceMemory.run(...placeMemoryValues(entry)).changes > 0
+      : changePlaceMemory.run(
+        entry.category, entry.text, JSON.stringify(entry.provenance), entry.version, entry.updatedAt, entry.expiresAt ?? null, entry.archivedAt ?? null,
+        entry.workspace, entry.placeKind, entry.placeId, entry.id, expectedVersion,
+      ).changes > 0,
+    removePlaceMemory: (workspace, placeKind, placeId, id) => removePlaceMemory.run(workspace, placeKind, placeId, id).changes > 0,
+    clearPlaceMemories: (workspace, placeKind, placeId, category) => Number((category === undefined
+      ? clearPlaceMemoriesAll.run(workspace, placeKind, placeId)
+      : clearPlaceMemoriesByCat.run(workspace, placeKind, placeId, category)).changes),
+    purgePlaceMemories: (workspace, placeKind, options = {}) => {
+      if (options.before === undefined && options.now === undefined) {
+        if (options.placeId === undefined) return 0;
+        return Number(purgePlaceMemoriesAll.run(workspace, placeKind, options.placeId).changes);
+      }
+      return Number(purgePlaceMemoriesFiltered.run(
+        workspace, placeKind,
+        options.placeId ?? null, options.placeId ?? null,
+        options.before ?? null, options.before ?? null,
+        options.now ?? null, options.now ?? null,
+      ).changes);
+    },
     work: (workspace, person) => one<StoredWork>(work.get(workspace, person)),
     putWork: (entry, expectedVersion) => expectedVersion === 0
       ? addWork.run(...workValues(entry)).changes > 0

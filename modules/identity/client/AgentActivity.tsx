@@ -123,6 +123,7 @@ function Task({ task, undo, busy, onUndo }: { task: ActivityTask; undo: boolean;
         <dt>{t("identity.agents.doneBy")}</dt><dd><UserText>{task.agent.name}</UserText></dd>
         <dt>{t("identity.agents.for")}</dt><dd>{t(`identity.agents.for.${task.for}`)}</dd>
         <dt>{t("identity.agents.from")}</dt><dd>{from}</dd>
+        {task.skill && <><dt>{t("identity.agents.skill")}</dt><dd><UserText>{task.skill.name}</UserText></dd></>}
         <dt>{t("identity.agents.taskId")}</dt><dd><code>{task.id}</code></dd>
       </dl>
       <ol className="ma-steps" aria-label={t("identity.agents.steps")}>

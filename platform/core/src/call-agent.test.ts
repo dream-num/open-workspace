@@ -40,7 +40,9 @@ test("admitting and stopping a recording are asked about until a guard has seen 
 test("the agent never changes the host, its own appointment or its own hearing, and an attending agent has no host act (AGH-013, AGH-103, AGH-192)", () => {
   for (const id of ["meet.meeting.update", ...CALL_REFUSES_AGENTS]) assert.ok(host.never.includes(id), id);
   for (const act of CALL_ROLE_ACTS.host.filter((each) => each.starts === "never")) assert.equal(act.most, "never", act.capability);
-  assert.deepEqual([...CALL_ROLE_ACTS.attendee], []);
+  assert.deepEqual(offerProblems(CALL_ROLE_ACTS.attendee), []);
+  assert.deepEqual(CALL_ROLE_ACTS.attendee.map((act) => act.capability), ["meet.agent.say"]);
+  assert.deepEqual(startingLists(CALL_ROLE_ACTS.attendee), { free: ["meet.agent.say"], ask: [], never: [] });
 });
 
 test("who may call: an agent is told apart from its person, and a person in person from an app (AGH-013, AGH-026)", () => {
@@ -156,9 +158,13 @@ test("every capability and event is named by the rules, its schemas compile, and
   assert.equal(ajv.validate(say.input, { call: "c", text: "" }), false);
   assert.ok(ajv.validate(say.input, { call: "c", text: "It is 12 percent.", sources: [{ workspace: "acme", type: "drive.file", id: "plan" }], audience: "r7" }));
   assert.deepEqual(Object.values(callAgentCapabilities).map((definition) => definition.id).sort(), [
-    "meet.agent.appoint", "meet.agent.ask", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
+    "meet.agent.appoint", "meet.agent.ask", "meet.agent.floor", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
     "meet.captions.list", "meet.captions.set", "meet.listening.set", "meet.openquestion.add", "meet.sources.list",
   ]);
+  assert.ok(ajv.validate(appoint.input, { call: "c", role: "attending" }), "attending agents may join alongside the host");
+  assert.ok(ajv.validate(stop.input, { call: "c", role: "attending" }));
+  assert.ok(ajv.validate(callAgentCapabilities.floor.input, { call: "c", delegation: "dlg-1" }));
+  assert.ok(ajv.validate(callAgentCapabilities.floor.input, { call: "c", release: true }));
   for (const definition of callAgentEvents) {
     assert.match(definition.type, EVENT_TYPE);
     assert.doesNotThrow(() => ajv.compile(definition.data), definition.type);
@@ -168,8 +174,8 @@ test("every capability and event is named by the rules, its schemas compile, and
 });
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
-  const { appoint, ask, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
-  for (const definition of [get, ask, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
+  const { appoint, ask, floor, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
+  for (const definition of [get, ask, floor, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
   for (const definition of [appoint, update, hold, resume, stop, listen]) {
     assert.deepEqual([...definition.channels], ["http", "mcp", "automation"], `${definition.id}: the command line signs in as an app, which is refused`);
     assert.ok(definition.leftOut.cli.length >= 30, definition.id);

@@ -196,6 +196,8 @@ export default {
   "models.feature.copilot.callHosting.description": "在实时通话中运行受委任的工作区智能体，使其轮流发言、基于所有参会者均可阅读的资料回答问题并通过通话语音发声。",
   "models.feature.meet.agentSpeech.name": "会议主持智能体语音",
   "models.feature.meet.agentSpeech.description": "使用所选语音模型为会议主持智能体合成语音，让通话中的所有人听到。",
+  "models.feature.meet.interpretation.name": "会议同声传译语音",
+  "models.feature.meet.interpretation.description": "为开启同声传译的参会者私密合成翻译后字幕的语音。",
   "models.feature.chat.dictation.name": "Chat 语音输入",
   "models.feature.chat.dictation.description": "使用语音模型把用户说的话转成其消息的文字；用户说话时音频会发送给模型。",
   "models.feature.chat.voiceTranscripts.name": "语音消息转写",

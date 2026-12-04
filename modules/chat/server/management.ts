@@ -703,6 +703,8 @@ export function spaceManagement(deps: ManagementDeps) {
   }
 
   async function onMessageCreated(event: EventEnvelope) {
+    // Hard invariant (AGH-027, CHAT-105): agent/app messages never trigger housekeeping or flagging.
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const data = event.data as { conversation: string; message: string };
     const { workspace } = event;
     const space = await repository.conversation(workspace, data.conversation);

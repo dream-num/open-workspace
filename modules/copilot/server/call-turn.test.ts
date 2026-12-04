@@ -18,6 +18,11 @@ describe("call turn-taking rules", () => {
     const base = { agentName: "Mochi", held: false, quiet: false, expectingReply: false, presenting: false, speakingShare: 0, maxSpeakingShare: 25 };
     assert.deepEqual(decideTurn({ ...base, held: true, caption: caption() }), { action: "ignore", reason: "held" });
     assert.deepEqual(decideTurn({ ...base, caption: caption({ byAgent: true }) }), { action: "ignore", reason: "agent" });
+    // Even when expecting a reply or directly named by another agent, an agent caption never starts a turn (AGH-027, HAT-14).
+    assert.deepEqual(
+      decideTurn({ ...base, expectingReply: true, caption: caption({ participant: "p-pico", byAgent: true, text: "Mochi, can you answer my question?" }) }),
+      { action: "ignore", reason: "agent" },
+    );
     assert.deepEqual(decideTurn({ ...base, caption: caption({ final: false }) }), { action: "ignore", reason: "partial" });
     assert.deepEqual(decideTurn({ ...base, caption: caption({ text: "   " }) }), { action: "ignore", reason: "empty" });
   });

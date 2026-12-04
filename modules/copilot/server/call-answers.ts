@@ -12,7 +12,9 @@ import type { CallAgentAnswers, CallAnswerRequest, CallAnswerResult } from "@ope
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { CALL_HOST_USE } from "./call-loop.ts";
+import { roleSkillBlock } from "./prompt.ts";
 
 /*
  * Grounded, audience-safe meeting Q&A (MA6; requirements-agent-host, AGH-150 to AGH-154, AGH-010 to AGH-013;
@@ -116,6 +118,7 @@ export interface CallAnswersOptions {
   audiences(): Audiences | undefined;
   audienceAnswers(): AudienceAnswers | undefined;
   documents?: Pick<Documents, "allowed" | "entry" | "find">;
+  skills?: Pick<SkillsPort, "forRole">;
 }
 
 export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers {
@@ -320,6 +323,9 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
         `<source number="${idx + 1}" kind="${item.citation.kind}" title=${JSON.stringify(unmark(item.citation.title))}>${unmark(item.citation.excerpt)}</source>`,
       ).join("\n");
 
+      const hostingSkill = options.skills?.forRole
+        ? await options.skills.forRole(workspace, "host", request.skill).catch(() => undefined)
+        : undefined;
       const systemLines = [
         request.private
           ? `You are ${request.delegation.agent.name}, ${request.appointer.actor.name}'s hosting agent answering a PRIVATE question from ${request.requester.actor.name} alone.`
@@ -331,6 +337,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
           ? "Note: some other matching sources were omitted because not everyone allowed here may read them. If the provided sources do not answer the question, set status to \"withheld\", answer to \"\", and used to []."
           : "If the provided sources do not answer the question, set status to \"unknown\", answer to \"\", and used to [].",
         ...(request.language ? [`Write the answer in language ${request.language}.`] : []),
+        ...(hostingSkill ? [roleSkillBlock(hostingSkill, request.instructions)] : []),
       ];
 
       let audienceBlocked = false;

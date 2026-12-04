@@ -3,7 +3,9 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
+import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
+import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
@@ -76,6 +78,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [choice, setChoice] = useState<string>();
   const [duties, setDuties] = useState<SpaceAgentDuty[]>([]);
   const [tone, setTone] = useState("");
+  const [skillId, setSkillId] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
   const [picking, setPicking] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -85,17 +89,24 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [welcomeStart, setWelcomeStart] = useState("");
   const [actChanges, setActChanges] = useState<Record<string, SpaceAgentActRule["ruling"]>>({});
   const [faqs, setFaqs] = useState<FaqEntry[]>([]);
+  const [memories, setMemories] = useState<PlaceMemoryEntry[]>([]);
+  const [memoryCategory, setMemoryCategory] = useState<PlaceMemoryCategory>("rule");
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [editingMemory, setEditingMemory] = useState<{ id: string; text: string; category: PlaceMemoryCategory; version: number }>();
   // The frequent question a manager is editing, with its words as they type them (AGH-214).
   const [editing, setEditing] = useState<{ id: string; question: string; answer: string }>();
   const [busy, setBusy] = useState(false);
   // The switch shows what was asked at once, and goes back if the server refuses it.
   const [mode, setMode] = useState<SpaceAgentView["mode"]>();
   const may = conversation.may.appointAgent;
+  const spaceMemoryCategories: readonly PlaceMemoryCategory[] = ["rule", "open_item", "decision", "faq", "contact", "note"];
   const load = () => void chatApi.spaceAgent(conversation.id).then((found) => {
     setRead(found);
     const agent = found.agent;
     setDuties(agent?.duties ?? []);
     setTone(agent?.tone ?? "");
+    setSkillId(agent?.skillId ?? "");
+    setInstructions(agent?.instructions ?? "");
     setSources(agent?.sources ?? []);
     setContacts(agent?.contacts ?? []);
     setRules(agent?.rules ?? []);
@@ -103,6 +114,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     setWelcomeStart(agent?.welcome?.startHere ?? "");
     setActChanges({});
     if (agent) void chatApi.faqs(conversation.id).then((found) => setFaqs(found.entries), () => setFaqs([]));
+    void chatApi.spaceMemories(conversation.id).then((found) => setMemories(found.entries), () => setMemories([]));
     setMode(undefined);
     setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
   }, (failure) => setError(errorText(failure)));
@@ -118,7 +130,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const manages = may.allowed;
   const actRulesList: SpaceAgentActRule[] = Object.entries(actChanges).map(([capability, ruling]) => ({ capability, ruling }));
   const settings = {
-    duties, tone, sources: sources.map(({ type, id }) => ({ type, id })),
+    duties, tone, skill: skillId, instructions, sources: sources.map(({ type, id }) => ({ type, id })),
     contacts: contacts.filter((entry) => entry.topic.trim() && entry.person),
     rules: rules.map((r) => r.trim()).filter(Boolean),
     welcome: { ...(welcomeIntro.trim() ? { intro: welcomeIntro.trim() } : {}), ...(welcomeStart.trim() ? { startHere: welcomeStart.trim() } : {}) },
@@ -207,6 +219,41 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         onClick={() => void act(() => chatApi.changeFaq(conversation.id, entry.id, entry.version, "remove"))}>{t("chat.faq.remove")}</button>}
     </li>)}</ul> : <p className="ch-note">{t("chat.faq.none")}</p>}
   </section>;
+  const memoryList = <section className="ch-agent-memory" aria-label={t("chat.spaceMemory.title")}>
+    <h3>{t("chat.spaceMemory.title")}</h3>
+    <p className="ch-note">{t("chat.spaceMemory.intro")}</p>
+    {memories.length ? <ul>{memories.map((entry) => editingMemory?.id === entry.id ? <li key={entry.id} className="ch-agent-memory-edit">
+      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={editingMemory.category} disabled={busy}
+        onChange={(event) => setEditingMemory({ ...editingMemory, category: event.target.value as PlaceMemoryCategory })}>
+        {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("chat.spaceMemory.editText")} value={editingMemory.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        onChange={(event) => setEditingMemory({ ...editingMemory, text: event.target.value })}/>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" disabled={busy} onClick={() => setEditingMemory(undefined)}>{t("chat.spaceMemory.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy || !editingMemory.text.trim()}
+          onClick={() => void act(() => chatApi.updateSpaceMemory(conversation.id, entry.id, editingMemory.version, { text: editingMemory.text.trim(), category: editingMemory.category })).then((done) => { if (done) setEditingMemory(undefined); })}>{t("chat.spaceMemory.save")}</button>
+      </div>
+    </li> : <li key={entry.id}>
+      <span><small className="ch-chip">{t(`chat.spaceMemory.category.${entry.category}`)}</small>{entry.text}</span>
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => setEditingMemory({ id: entry.id, text: entry.text, category: entry.category, version: entry.version })}>{t("chat.spaceMemory.edit")}</button>}
+      {manages && <button type="button" className="text-button" disabled={busy}
+        onClick={() => void act(() => chatApi.forgetSpaceMemory(conversation.id, entry.id))}>{t("chat.spaceMemory.forget")}</button>}
+    </li>)}</ul> : <p className="ch-note">{t("chat.spaceMemory.empty")}</p>}
+    {manages && <div className="ch-agent-memory-add">
+      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={memoryCategory} disabled={busy}
+        onChange={(event) => setMemoryCategory(event.target.value as PlaceMemoryCategory)}>
+        {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("chat.spaceMemory.add")} value={memoryDraft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        placeholder={t("chat.spaceMemory.placeholder")} onChange={(event) => setMemoryDraft(event.target.value)}/>
+      <button type="button" className="text-button" disabled={busy || !memoryDraft.trim()}
+        onClick={() => void act(() => chatApi.addSpaceMemory(conversation.id, memoryDraft.trim(), memoryCategory)).then((done) => { if (done) setMemoryDraft(""); })}>{t("chat.spaceMemory.add")}</button>
+    </div>}
+    {manages && memories.length > 0 && <button type="button" className="text-button destructive" disabled={busy}
+      onClick={() => void act(() => chatApi.clearSpaceMemory(conversation.id))}>{t("chat.spaceMemory.clear")}</button>}
+  </section>;
   const offers = read?.offers;
   const appointable = [...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
     ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
@@ -235,6 +282,25 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   </section>;
   const toneField = <label className="ch-label">{t("chat.spaceAgent.tone")}
     <input value={tone} maxLength={500} disabled={!manages || busy} placeholder={t("chat.spaceAgent.tonePlaceholder")} onChange={(event) => setTone(event.target.value)}/></label>;
+  const availableSkills = read?.availableSkills ?? [];
+  const skillSection = <section className="ch-agent-skill" aria-label={t("chat.spaceAgent.skill")}>
+    <h3>{t("chat.spaceAgent.skill")}</h3>
+    {agent?.skill && <p className="ch-note">
+      <strong>{agent.skill.name}</strong> · {agent.skill.source === "organization" ? t("chat.spaceAgent.skillOrg") : t("chat.spaceAgent.skillShipped")}
+    </p>}
+    {manages && availableSkills.length > 0 && <label className="ch-label">{t("chat.spaceAgent.skillChoose")}
+      <select aria-label={t("chat.spaceAgent.skillChoose")} value={skillId} disabled={busy} onChange={(event) => setSkillId(event.target.value)}>
+        <option value="">{t("chat.spaceAgent.skillDefault")}</option>
+        {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("chat.spaceAgent.skillDefaultTag")})` : ""}</option>)}
+      </select>
+    </label>}
+    {(manages || instructions) && <label className="ch-label">{t("chat.spaceAgent.instructions")}
+      <textarea rows={2} maxLength={ROLE_INSTRUCTIONS_LIMIT} value={instructions} disabled={!manages || busy}
+        aria-label={t("chat.spaceAgent.instructions")} placeholder={t("chat.spaceAgent.instructionsPlaceholder")}
+        onChange={(event) => setInstructions(event.target.value)}/>
+    </label>}
+    <p className="ch-note">{t("chat.spaceAgent.skillSecurityNote")}</p>
+  </section>;
 
   return <Dialog title={agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")} onClose={onClose} wide className="ch-agent-dialog">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
@@ -253,6 +319,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         <span><strong>{t("chat.spaceAgent.managed")}</strong><small>{t(`chat.spaceAgent.mode.${mode ?? agent.mode}Means`)}</small></span></label>
         : <p className="ch-agent-mode"><strong>{t(`chat.spaceAgent.mode.${agent.mode}`)}</strong> · {t(`chat.spaceAgent.mode.${agent.mode}Means`)}</p>}
       {dutyList}
+      {skillSection}
       {(manages || agent.tone) && toneField}
       {(manages || rules.length > 0 || welcomeIntro || welcomeStart) && rulesSection}
       {actRulesSection}
@@ -260,6 +327,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {(manages || contacts.length > 0) && contactList}
       {faqList}
       {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
+      {memoryList}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
       {/* Daily stand-up on working days (CA7): shown once the stand-ups duty is on. */}
@@ -278,10 +346,12 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
             onChange={() => setChoice(entry.id)}/><span>{entry.label}</span></label>)}
         </fieldset> : <p className="ch-note" role="note">{t("chat.spaceAgent.noOwn")}</p>}
         {dutyList}
+        {skillSection}
         {toneField}
         {rulesSection}
         {sourceList}
       </>}
+      {memoryList}
       {!manages && <p className="ch-note" role="note">{t(`chat.why.${(may as { why: string }).why}`)}</p>}
     </>}
     {error && <p className="ch-error" role="alert">{error}</p>}

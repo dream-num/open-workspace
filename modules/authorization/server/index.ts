@@ -3,6 +3,8 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
+import { join } from "node:path";
+import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -19,7 +21,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { withinAudience } from "./audience.ts";
-import { createAudiences } from "./audiences.ts";
+import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
@@ -56,8 +58,8 @@ const settings: ConfigDefinition[] = [
   },
   {
     key: "authorization.audienceSeconds", version: 1, type: "integer", label: "Seconds a shared answer's check is reused",
-    description: "How long what was found for the people present in a call or a space is used again while nobody joins or leaves. After it, every source is checked again before an agent speaks or posts.",
-    default: AUDIENCE_DEFAULTS.seconds, minimum: 0, maximum: 60, scopes: ["organization"], effect: "live",
+    description: "How long what was found for the people present in a call or a space is used again while nobody joins or leaves, at most 5 seconds. Who is present is read again for every answer; access taken away is seen at the latest after this time.",
+    default: AUDIENCE_DEFAULTS.seconds, minimum: 0, maximum: AUDIENCE_REUSE_SECONDS, scopes: ["organization"], narrows: true, effect: "live",
   },
   {
     key: "authorization.audiencePeople", version: 1, type: "integer", label: "Largest audience checked person by person",
@@ -111,7 +113,7 @@ export const authorization: ServerModule = {
       } },
     }],
   },
-  start(_context, services) {
+  start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("authorization", new URL("../skills/", import.meta.url));
     const configuration = services.get(CONFIGURATION);
@@ -156,15 +158,19 @@ export const authorization: ServerModule = {
     // Audience safety (AX2): who is present in a shared place and what all of them may read. The modules that own
     // places and sources register with it; it checks as each person present, through this service or their reader.
     const setting = async (workspace: string, key: string, fallback: number) => await configuration.value<number>(key, placesOf(workspace)) ?? fallback;
-    services.provide(AUDIENCES, createAudiences({
-      authorization: { resolves: base.resolves, readableAmong: base.readableAmong, protectedAmong: service.protectedAmong },
+    const audiences = createAudiences({
+      authorization: { resolves: base.resolves, placementsOf: base.placementsOf, readableAmong: base.readableAmong, protectedAmong: service.protectedAmong },
+      // The revision is keyed with the deployment's secret, so it is the same on every machine and confirms no guess of who is present.
+      key: () => secretKey(context.config.secretKey, join(context.config.data, "secret.key")),
+      ...(events ? { listen: (listener: Parameters<typeof events.listen>[0]) => events.listen(listener) } : {}),
       ...(memberships?.roles ? { roles: (workspace: string, users: string[]) => memberships.roles!(workspace, users) } : {}),
       limits: async (workspace) => ({
         candidates: await setting(workspace, "authorization.audienceCandidates", AUDIENCE_DEFAULTS.candidates),
         seconds: await setting(workspace, "authorization.audienceSeconds", AUDIENCE_DEFAULTS.seconds),
         principals: Math.min(AUDIENCE_DEFAULTS.principals, await setting(workspace, "authorization.audiencePeople", AUDIENCE_DEFAULTS.principals)),
       }),
-    }));
+    });
+    services.provide(AUDIENCES, audiences);
     const registry = services.find(CAPABILITIES);
     const tasks = services.find(TASKS);
     if (tasks) {
@@ -182,6 +188,6 @@ export const authorization: ServerModule = {
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
     }, ...protection.capabilities];
-    return { capabilities };
+    return { capabilities, close: () => audiences.close() };
   },
 };

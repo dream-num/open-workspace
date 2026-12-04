@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { audienceStill, audienceVerdictSchema, readableByAll, type Audience, type AudiencePrincipal } from "@open-workspace/core/audience";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventEnvelope } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -35,14 +36,16 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
   let clock = 1_000_000;
   /** How often one person was asked about one kind, to count what a check costs. */
   const asked: string[] = [];
+  const listeners: ((event: EventEnvelope) => void)[] = [];
   const audiences = createAudiences({
     authorization: {
-      resolves: authorization.resolves,
+      resolves: authorization.resolves, placementsOf: authorization.placementsOf,
       async readableAmong(context, type, ids) { asked.push(`${context.actor.id}:${type}:${ids.length}`); return authorization.readableAmong(context, type, ids); },
       protectedAmong: async (_workspace, _type, placements) => new Set([...placements].filter(([, placement]) => placement.parents.includes("safe")).map(([id]) => id)),
     },
     roles: async (_workspace, users) => new Map(users.filter((user) => roles.has(user)).map((user) => [user, roles.get(user)!])),
     limits: async () => ({ candidates: 40, seconds: 5, principals: 500, ...limits }), now: () => clock,
+    listen: (listener) => { listeners.push(listener); return () => undefined; },
   });
 
   // The stand-in call: whoever a test admitted, people only. Its own revision counts joins and leaves.
@@ -70,6 +73,8 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
     join(person: string, role: WorkspaceRole = roles.get(person) ?? "member") { admitted.get("standup")!.push({ id: person, role }); joins++; },
     leave(person: string) { admitted.set("standup", admitted.get("standup")!.filter((entry) => entry.id !== person)); joins++; },
     pass(ms: number) { clock += ms; },
+    /** An event published in this process, as the events port tells its listeners. */
+    heard(type: string, workspace = WORKSPACE) { for (const listener of listeners) listener({ type, workspace } as EventEnvelope); },
     async now(place: ResourceRef) { const audience = await audiences.of(place); assert.ok(audience); return audience; },
   };
 }
@@ -133,7 +138,7 @@ test("someone who joins between the first check and the answer changes the audie
   assert.deepEqual(await world.audiences.readable(speaking, [file("figures")]), [{ resource: file("figures"), readable: false, reason: "unreadable" }]);
 
   // A place's module that forgot to change its own revision changes nothing: the revision is made from the people.
-  const lazy = createAudiences({ authorization: { resolves: () => false, readableAmong: async () => undefined } });
+  const lazy = createAudiences({ authorization: { resolves: () => false, placementsOf: async () => undefined, readableAmong: async () => undefined } });
   const people: AudiencePrincipal[] = [{ id: "ada", role: "owner" }];
   lazy.register({ place: "rtc.call", present: async (workspace, place) => ({ workspace, place: { type: "rtc.call", id: place }, revision: "same", principals: [...people] }) });
   const one = await lazy.of(call());
@@ -227,7 +232,7 @@ test("someone present who is no member now, a reader that refuses and more peopl
   assert.equal(world.asked.length, asked);
 
   // A reader that refuses answers no for that person; one that fails is a fault, and nothing is answered as readable.
-  const failing = createAudiences({ authorization: { resolves: () => false, readableAmong: async () => undefined } });
+  const failing = createAudiences({ authorization: { resolves: () => false, placementsOf: async () => undefined, readableAmong: async () => undefined } });
   failing.register({ place: "rtc.call", present: async (workspace, place) => ({ workspace, place: { type: "rtc.call", id: place }, revision: "1", principals: [{ id: "ada", role: "owner" }] }) });
   let fault: Error = new WorkspaceError("forbidden", "Chat is turned off.");
   failing.registerReader({ type: "chat.message", reads: async () => { throw fault; } });
@@ -240,30 +245,48 @@ test("someone present who is no member now, a reader that refuses and more peopl
   assert.throws(() => failing.register({ place: "rtc.call", present: async () => undefined }), /Two modules/);
 });
 
-test("only an audience read here is checked for, and one read too long ago is read again (AGH-011)", async () => {
+test("a held audience is answered only for the people present now, read again for every check (AGH-011)", async () => {
   const world = await setup();
   await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "user", id: "bob" }, "viewer");
   world.join("ada"); world.join("bob");
+  const audience = await world.now(call());
+  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, true);
+  // A guest is admitted after the audience was read and before it is checked for, within the reuse time: nothing is
+  // readable for the audience held, whatever was found for it a moment ago.
+  world.pass(100);
+  world.join("gus");
+  assert.deepEqual(await world.audiences.readable(audience, [file("figures"), file("agenda")]),
+    [{ resource: file("figures"), readable: false, reason: "unreadable" }, { resource: file("agenda"), readable: false, reason: "unreadable" }]);
+  // Read again, the audience is the one with the guest, and the file is not readable for it either.
+  assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, false);
+  // Once the guest has left, the audience is read again and the file is readable for it. The one held stays refused:
+  // this place counts every join and leave in its own revision, so the people of then are not taken for those of now.
+  world.leave("gus");
+  world.pass(60_000);
+  assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, true);
+  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, false);
+  // And when the place is gone, nothing is readable for it.
+  world.leave("ada"); world.leave("bob");
+  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, false);
+});
+
+test("only an audience read here is checked for, and it cannot be changed in the caller's hands (AGH-011)", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("gus");
   const audience = await world.now(call());
   // A list made elsewhere, or a copy of a real one, is no audience: a caller cannot leave the guest out by hand.
   const made: Audience = { workspace: WORKSPACE, place: { type: "rtc.call", id: "standup" }, revision: audience.revision, principals: [{ id: "ada", role: "owner" }] };
   await assert.rejects(world.audiences.readable(made, [file("figures")]), /read with `of`/);
   await assert.rejects(world.audiences.readable(structuredClone(audience), [file("figures")]), /read with `of`/);
+  // Neither the list, nor a person in it, nor the place can be changed: making the guest a member, removing them, or
+  // pointing the audience at another place all fail, and the file shared with members stays unreadable to the room.
+  const gus = audience.principals.find((principal) => principal.id === "gus")!;
+  assert.throws(() => { (gus as { role: string }).role = "member"; }, TypeError);
   assert.throws(() => { (audience.principals as AudiencePrincipal[]).pop(); }, TypeError);
-
-  // Used after its time with the same people present: read again, and answered.
-  world.pass(6_000);
-  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, true);
-  // Used after its time when someone has joined meanwhile: nothing is readable for it, whoever joined.
-  world.pass(6_000);
-  world.join("mei");
-  assert.deepEqual(await world.audiences.readable(audience, [file("figures"), file("agenda")]),
-    [{ resource: file("figures"), readable: false, reason: "unreadable" }, { resource: file("agenda"), readable: false, reason: "unreadable" }]);
-  // And when the place is gone.
-  const ended = await world.now(call());
-  world.pass(6_000);
-  world.leave("ada"); world.leave("bob"); world.leave("mei");
-  assert.equal((await world.audiences.readable(ended, [file("figures")]))[0].readable, false);
+  assert.throws(() => { (audience.place as { id: string }).id = "other"; }, TypeError);
+  assert.throws(() => { (audience as { revision: string }).revision = "x"; }, TypeError);
+  assert.deepEqual(await world.audiences.readable(audience, [file("figures")]), [{ resource: file("figures"), readable: false, reason: "unreadable" }]);
 });
 
 test("a check costs one question per person and kind, stops at the first refusal, is cut to the bound and reused for five seconds", async () => {
@@ -301,7 +324,38 @@ test("a check costs one question per person and kind, stops at the first refusal
   world.pass(5_001);
   world.asked.length = 0;
   for (const id of ["c1", "c2", "c3", "c4"]) { world.files.set(id, { owner: "ada", parents: [] }); await world.authorization.grant(as("ada", "owner"), file(id), { kind: "members" }, "viewer"); }
+  world.pass(5_001);
   assert.deepEqual((await world.audiences.readable(await world.now(call()), ["c1", "c2", "c3", "c4"].map(file))).map((verdict) => [verdict.readable, verdict.reason]),
     [[true, undefined], [true, undefined], [true, undefined], [false, "unreadable"]]);
   assert.deepEqual(world.asked, ["ada:drive.file:3", "bob:drive.file:3", "mei:drive.file:3"]);
+  // What was kept counts towards the bound too: of four asked again, the fourth is not answered, though kept.
+  world.asked.length = 0;
+  assert.deepEqual((await world.audiences.readable(await world.now(call()), ["c4", "c1", "c2", "c3"].map(file))).map((verdict) => verdict.readable), [true, true, true, false]);
+  assert.deepEqual(world.asked, ["ada:drive.file:1", "bob:drive.file:1", "mei:drive.file:1"]);
+});
+
+test("what was found is forgotten when access changes, is never used for longer than five seconds, and not after the clock went back", async () => {
+  const world = await setup({ seconds: 60 });
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("bob");
+  await world.audiences.readable(await world.now(call()), [file("figures")]);
+  assert.equal(world.asked.length, 2);
+  // An organization's setting above five seconds is held to five.
+  world.pass(5_001);
+  await world.audiences.readable(await world.now(call()), [file("figures")]);
+  assert.equal(world.asked.length, 4);
+  // Access taken away is obeyed at once in this process: the change's event forgets what was kept.
+  await world.authorization.revoke(as("ada", "owner"), file("figures"), { kind: "members" });
+  world.heard("authorization.access.changed");
+  assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, false);
+  assert.equal(world.asked.length, 6);
+  // Another organization's change forgets nothing here, and an event that changes nobody's reading forgets nothing.
+  world.heard("authorization.access.changed", "other");
+  world.heard("chat.message.created");
+  await world.audiences.readable(await world.now(call()), [file("figures")]);
+  assert.equal(world.asked.length, 6);
+  // A clock that went back does not make an old verdict young.
+  world.pass(-10_000);
+  await world.audiences.readable(await world.now(call()), [file("figures")]);
+  assert.equal(world.asked.length, 8);
 });

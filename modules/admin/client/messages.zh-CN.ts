@@ -464,7 +464,7 @@ export default {
   "admin.setting.authorization.audienceCandidates.label": "一次公开回答核对的来源数",
   "admin.setting.authorization.audiencePeople.description": "通话或聊天室中的人数超过此值时，智能体在那里不使用任何来源：无法确认所有人都可以阅读。",
   "admin.setting.authorization.audiencePeople.label": "逐人核对的最大在场人数",
-  "admin.setting.authorization.audienceSeconds.description": "在无人加入或离开期间，对在场人员的核对结果可重复使用多久。超过后，智能体发言或发帖前会重新核对每个来源。",
+  "admin.setting.authorization.audienceSeconds.description": "在无人加入或离开期间，对在场人员的核对结果可重复使用多久，最长 5 秒。每次回答都会重新读取在场人员；被收回的访问权限最迟在此时间后生效。",
   "admin.setting.authorization.audienceSeconds.label": "公开回答的核对结果可重复使用的秒数",
   "admin.setting.authorization.minimum.collaborators_invite.description": "文件管理者允许添加用户的最低角色。设置得更低的文件以此为准。",
   "admin.setting.authorization.minimum.collaborators_invite.label": "添加用户：至少",

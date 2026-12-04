@@ -44,7 +44,7 @@ Beside protection, an organization sets the lowest role a file's managers may al
 An agent that speaks in a call or posts in a space uses a source only when every person present may read it, guests included; each source is asked about for each of them when the answer is given. A protected file is never such a source: a room is no approved browser. Three settings bound that check, each the organization's:
 
 - `setting:authorization.audienceCandidates`: the most sources one answer is checked for, 40 unless changed. Sources beyond it are not used.
-- `setting:authorization.audienceSeconds`: how long what was found for the people present is used again while nobody joins or leaves, 5 seconds unless changed. Set it to 0 to ask again every time; raising it lets access that was just taken away be used for that much longer.
+- `setting:authorization.audienceSeconds`: how long what was found for the people present is used again while nobody joins or leaves, 5 seconds at most. Set it to 0 to ask again every time. Who is present is read again for every answer whatever it is set to.
 - `setting:authorization.audiencePeople`: the largest call or space checked person by person, 500 at most. With more people present the agent uses no source there. It can only be lowered.
 
 Change one with `capability:admin.setting.change`. None of them shows who could not read a source: nothing does.

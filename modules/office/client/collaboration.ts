@@ -11,6 +11,7 @@ import { flushCollaborationCache } from "./collaboration-cache";
 import type { CollaborationState } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/core/api";
+import { isPresentableKind, type PresentableKind } from "@open-workspace/core/call-presentation";
 import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
@@ -134,34 +135,41 @@ type Entry = [PluginCtor<Plugin>, object | undefined];
  * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
  * not have it yet. Answers them and the command that opens the version history.
  */
-export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string, view?: OfficeMountOptions["view"]) {
+export async function collaborationPlugins(
+  kind: OfficeKind,
+  container: HTMLElement,
+  withCore: boolean,
+  protectedFile = false,
+  unit?: string,
+  view?: OfficeMountOptions["view"],
+  presentation?: OfficeMountOptions["presentation"],
+) {
   // The session's ticket and WebSocket name the unit, as its other requests do in their paths, so that the way in of
   // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
   // sessions of one document meet on one process, which is also what a Univer license for one node needs.
   const forUnit = unit ? `?unitID=${encodeURIComponent(unit)}` : "";
+  const presenting = Boolean(presentation);
   // A worktree of the document (AP5), opened at `#/file/<id>/worktree/<worktree id>`: the SDK's Worktree client gives
   // the worktree's own snapshot, changeset and session addresses, so a person with edit access works in an agent's
   // worktree as in the document, beside the agent. On a browser agent's page, the worktree is the agent's own, which
   // the workspace answers its app. Loaded only then, so that no other document carries it.
-  const worktree = view ? undefined : unit && onAgentPage(unit, window.location.hash) ? await agentWorktree(unit) : unit ? worktreeIn(unit) : undefined;
+  const worktree = view || presenting ? undefined : unit && onAgentPage(unit, window.location.hash) ? await agentWorktree(unit) : unit ? worktreeIn(unit) : undefined;
   const branch = worktree ? (await import("@univerjs-pro/collaboration-worktree-client")).createWorktreeCollaborationConfig({ origin: window.location.origin, worktreeID: worktree }) : undefined;
   // The history viewer mounts inside the editor's container, which it finds by id. A document only shown has none.
   container.id ||= `univer-${crypto.randomUUID()}`;
-  const history = view ? undefined : await historyOf(kind)?.();
+  const history = view || presenting ? undefined : await historyOf(kind)?.();
   if (history) await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
   const plugins: Entry[] = [
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
       socketService: BrowserCollaborationSocketService,
-      // A protected file keeps nothing in the browser (EN2, ENT-025): no offline editing, and its own Univer, so that
-      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK. Nor does a
-      // document that is only shown, which has the same unit as the document open beside it.
-      enableOfflineEditing: !protectedFile && !view,
+      // A protected file or a call presentation (AGH-131) keeps nothing in the browser: no offline editing or cache.
+      enableOfflineEditing: !protectedFile && !view && !presenting,
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
-      // A document only shown is held as a viewer's by the workspace's answer, whatever else the person may do in it.
-      authzUrl: view ? `${base()}/authz/view` : `${base()}/authz`,
+      // A document only shown, or a follower in a call presentation, is held as view-only by the workspace's answer.
+      authzUrl: view || presentation?.role === "follower" ? `${base()}/authz/view` : `${base()}/authz`,
       // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
       ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
       snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
@@ -220,13 +228,21 @@ export function register(univer: Univer, plugins: Entry[]) {
   for (const [plugin, config] of plugins) univer.registerPlugin(plugin, config as never);
 }
 
+/** Stashes the Univer instance for a call presentation mount so `registry.ts` can attach `PresentationBridge`. */
+const presentationTargets = new WeakMap<HTMLElement, { univer: Univer; kind: PresentableKind; fileId: string }>();
+
+export function takePresentationTarget(container: HTMLElement) {
+  const found = presentationTargets.get(container);
+  presentationTargets.delete(container);
+  return found;
+}
+
 /** The person the client works as, and its texts in the editor's language. */
 export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
-  // A protected file: the local cache is off before anything loads, and whatever an earlier session left is cleared.
-  // A document only shown keeps nothing either, and clears nothing: its unit is the one of the editor beside it.
-  if (file?.protected || options.view) {
+  // A protected file or a call presentation (AGH-131): the local cache is off before anything loads so nothing persists.
+  if (file?.protected || options.view || options.presentation) {
     const cache = injector.get(ILocalCacheService);
     cache.disableLocalCache();
     // Turned off, the SDK's cache still saves a tab's waiting changes, and copies them aside, when a change meets a
@@ -237,9 +253,12 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
     cache.loadOfflineData = async () => null;
     if (file?.protected) await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
   }
+  if (options.presentation && container && file && isPresentableKind(kind)) {
+    presentationTargets.set(container, { univer, kind, fileId: file.id });
+  }
   // A browser agent's page: every request of the collaboration client, its session's ticket first, carries the app's
   // token, so that the server sees the app the agent is and not the person whose browser it drives (AGP-053).
-  const token = file && !options.view ? appTokens.get(file.id) : undefined;
+  const token = file && !options.view && !options.presentation ? appTokens.get(file.id) : undefined;
   if (file && token) {
     appTokens.delete(file.id);
     await asTheApp(univer, token);

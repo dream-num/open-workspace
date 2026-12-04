@@ -120,6 +120,7 @@
     "./audiences": "./src/audiences.ts",
     "./space-agents": "./src/space-agents.ts",
     "./call-agents": "./src/call-agents.ts",
+    "./call-presentations": "./src/call-presentations.ts",
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts"
   },

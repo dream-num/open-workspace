@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { PresentationViewOperation } from "@open-workspace/core/call-presentation";
 import type { EmbedMutation } from "@open-workspace/core/embedding";
 import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
@@ -80,6 +81,50 @@ export interface EditorSession {
    * Absent: a reader knows which file is open and says it does not see inside it.
    */
   surface?: (saved: boolean) => EditorSurface;
+  /**
+   * Present when mounted for an in-call file presentation (MA4; AGH-130 to AGH-135): captures and replays whitelisted
+   * view operations over the file's collaboration room and exposes in-call deck controls for slide presentations.
+   */
+  presentation?: PresentationBridge;
+}
+
+/** One slide's summary for the presenter's in-call controls (AGH-134). Speaker notes are shown to the presenter alone. */
+export interface PresentationSlideInfo {
+  id: string;
+  index: number;
+  title: string;
+  speakerNotes: string;
+}
+
+/** Current state of a presented slide deck (AGH-134). */
+export interface PresentationDeckState {
+  slides: PresentationSlideInfo[];
+  activeId: string | undefined;
+  activeIndex: number;
+}
+
+/** Bridge between a mounted editor and a Meet call presentation (MA4). */
+export interface PresentationBridge {
+  /** Collaboration memberID of this tab, once joined, so broadcasts skip echoing to the sender's own tab. */
+  memberId(): string | undefined;
+  /** Captures local whitelisted absolute view operations, throttled leading+trailing at `throttleMs`. */
+  capture(throttleMs: number, onOperation: (op: PresentationViewOperation) => void): () => void;
+  /** Subscribes to trusted `liveshare.operation` events arriving over the file's collaboration room. */
+  listen(onOperations: (ops: PresentationViewOperation[]) => void): () => void;
+  /** Applies validated absolute view operations locally with `{ fromCollab: true }` (never mutations). */
+  apply(operations: PresentationViewOperation[]): Promise<void>;
+  /** Fires when the local user manually navigates away (scroll, slide, sheet, zoom or page, not `fromCollab`). */
+  onLocalNavigation(listener: () => void): () => void;
+  /** Returns the editor's current absolute view operation(s) for initial sync when starting a presentation. */
+  currentView(): PresentationViewOperation[];
+  /** Present for slide decks: slide list, active slide, speaker notes and slide navigation (AGH-134). */
+  deck?: {
+    state(): PresentationDeckState;
+    subscribe(listener: (state: PresentationDeckState) => void): () => void;
+    goTo(slideId: string): Promise<void>;
+    next(): Promise<void>;
+    previous(): Promise<void>;
+  };
 }
 
 /** Where a collaborated document stands with the server. */
@@ -145,6 +190,11 @@ export interface MountOptions {
    * it to register its mobile interface, as the Office editors register Univer's mobile plugins.
    */
   formFactor: FormFactor;
+  /**
+   * Set when mounted inside a Meet call presentation (MA4; AGH-130, AGH-131): keeps collaboration connected for live
+   * `liveshare.operation` delivery while disabling offline local caching, and holds followers strictly view-only.
+   */
+  presentation?: { role: "presenter" | "follower" };
 }
 
 export type MountEditor<S = EditorSession> =

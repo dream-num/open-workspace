@@ -395,6 +395,8 @@ export default {
   "admin.setting.meet.defaultAccess.option.restricted": "受限",
   "admin.setting.meet.guests.label": "会议中的访客",
   "admin.setting.meet.guests.description": "允许组织访客请求加入会议。关闭后，访客无法加入任何会议。",
+  "admin.setting.meet.presentationThrottleMs.label": "演示视图节流间隔（毫秒）",
+  "admin.setting.meet.presentationThrottleMs.description": "演示者向跟随者发送同类视图操作的最小间隔（毫秒），默认 200 毫秒。",
   "admin.setting.meet.agentHosting.label": "由智能体主持会议",
   "admin.setting.meet.agentHosting.description": "会议主持人是否可以指派自己的工作区智能体来主持会议。关闭后，任何人都无法指派，指派入口会显示为不可用并说明原因。",
   "admin.setting.meet.agentHostingMinutes.label": "主持指派的最长时长",

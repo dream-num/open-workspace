@@ -364,6 +364,65 @@ audio.mr-player { background: transparent; }
 .mc-agent-answer { max-height: min(35vh, 280px); overflow: auto; margin-block: 4px 8px; padding: 8px 12px; border-radius: 8px; background: #202124; font-size: 14px; line-height: 24px; overflow-wrap: anywhere; }
 .mc-agent-answer p { margin: 0; white-space: pre-wrap; }
 
+/* Presenting a workspace file in a call (MA4; docs/ui/meet.md, Presenting a workspace file). */
+.mc-file-stage { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; background: #202124; }
+.mc-file-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 12px; background: #282a2c; color: #e3e3e3; flex-wrap: wrap; }
+.mc-file-bar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mc-file-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-file-who { color: #bdc1c6; font-size: 13px; white-space: nowrap; }
+.mc-file-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mc-file-pill { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: #3c4043; color: #e8eaed; font-size: 12px; font-weight: 500; }
+.mc-file-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid #5f6368; border-radius: 16px; background: transparent; color: #e8eaed; font-size: 13px; font-weight: 500 !important; cursor: pointer; }
+.mc-file-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
+.mc-file-btn.primary { border: 0; background: #a8c7fa; color: #062e6f; }
+.mc-file-btn.primary:hover:not(:disabled) { background: #c2d7fb; }
+.mc-file-workspace { position: relative; display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.mc-file-canvas-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; background: #fff; }
+.mc-file-canvas { position: absolute; inset: 0; }
+.mc-file-loading, .mc-file-error { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(32, 33, 36, .88); color: #e8eaed; text-align: center; }
+.mc-file-error { background: rgba(95, 33, 32, .94); }
+.mc-file-side { display: flex; flex-direction: column; width: 280px; max-width: 40%; overflow-y: auto; border-inline-start: 1px solid #3c4043; background: #202124; color: #e8eaed; }
+.mc-file-slides, .mc-file-notes { padding: 12px; }
+.mc-file-slides + .mc-file-notes { border-top: 1px solid #3c4043; }
+.mc-file-side h3 { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #bdc1c6; text-transform: uppercase; letter-spacing: .04em; }
+.mc-file-slides ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.mc-file-slides button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: #e8eaed; text-align: start; cursor: pointer; }
+.mc-file-slides button:hover { background: #333537; }
+.mc-file-slides button.active { background: #0842a0; color: #fff; }
+.mc-slide-num { flex: none; width: 22px; font-variant-numeric: tabular-nums; color: #bdc1c6; }
+.mc-file-slides button.active .mc-slide-num { color: #d3e3fd; }
+.mc-slide-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-file-notes-hint { margin: 0 0 8px; color: #9aa0a6; font-size: 12px; }
+.mc-file-notes-body { font-size: 14px; line-height: 1.5; white-space: pre-wrap; color: #e8eaed; }
+.mc-deck-controls { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 12px; border-top: 1px solid #3c4043; background: #282a2c; color: #e8eaed; }
+.mc-deck-btn { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 16px; background: #333537; color: #e8eaed; cursor: pointer; }
+.mc-deck-btn:disabled { opacity: .4; cursor: default; }
+.mc-deck-btn:hover:not(:disabled) { background: #4a4e51; }
+.mc-deck-count { min-width: 72px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mc-deck-sep { width: 1px; height: 20px; margin: 0 4px; background: #5f6368; }
+.mc-deck-toggle { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: #333537; color: #e8eaed; font-size: 13px; cursor: pointer; }
+.mc-deck-toggle.on { background: #a8c7fa; color: #062e6f; font-weight: 500; }
+.mc-present-dialog { width: min(480px, 94vw); max-height: min(560px, 84vh); display: flex; flex-direction: column; color: #1f1f1f; }
+.mc-present-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.mc-present-dialog-head h2 { margin: 0 !important; }
+.mc-present-dialog-head button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #444746; cursor: pointer; }
+.mc-present-dialog-note { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: #edf4ff; color: #0842a0; font-size: 13px; }
+.mc-present-dialog-error { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: #fce8e6; color: #b3261e; font-size: 13px; }
+.mc-present-dialog-empty { margin: 16px 0; color: #444746; text-align: center; }
+.mc-present-file-list { margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.mc-present-file-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; color: #1f1f1f; text-align: start; cursor: pointer; }
+.mc-present-file-item:hover:not(:disabled) { background: #f1f3f4; }
+.mc-present-file-icon { flex: none; color: #0b57d0; display: grid; place-items: center; }
+.mc-present-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mc-present-file-kind { flex: none; color: #444746; font-size: 12px; }
+@media (max-width: 720px) {
+  .mc-presenting { flex-direction: column; }
+  .mc-strip { width: 100%; max-height: 112px; flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .mc-strip > .mc-tile { width: 140px; }
+  .mc-file-side { width: 100%; max-width: none; max-height: 38%; border-inline-start: 0; border-top: 1px solid #3c4043; }
+  .mc-file-workspace { flex-direction: column; }
+}
+
 /*
  * The hosting agent (MA1; docs/ui/meet.md, "The hosting agent"). Google Meet has no agent participant: the tile is
  * Meet's own tile with the face drawn where a camera-off tile draws the letter picture, the pill takes the status

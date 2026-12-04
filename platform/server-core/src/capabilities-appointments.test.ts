@@ -343,3 +343,12 @@ test("a mark nobody reads is refused, and an input that is not the capability's 
   assert.equal((await refused(registry.execute("place.member.mute", { room: 7 }, hosting(appoint())))).code, "invalid_input");
   assert.equal(done.length, 0);
 });
+
+test("a trusted terminal never skips an asking made under an appointment, even a forced ask on a free act", async () => {
+  const { registry, appoint, hosting, refused, now, done } = stand();
+  const delegation = appoint();
+  const trusted: ExecutionContext = { ...hosting(delegation), delegation: { client: "cli", name: "CLI", grant: "g1", trustedUntil: now() + 60_000 } };
+  const asked = await refused(registry.execute("place.member.mute", { room: CALL }, askFirst(trusted, "Confirm this call act.")));
+  assert.deepEqual([asked.code, asked.detail.request?.state], ["forbidden", "waiting"]);
+  assert.equal(done.length, 0);
+});

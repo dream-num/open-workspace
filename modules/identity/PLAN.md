@@ -2,6 +2,21 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+## BP18: Account and data protection policies
+
+Needs: K7, K8, EN1. Requirements and scenarios: [requirements-business-plus.md](../../docs/requirements-business-plus.md#account-and-data-protection-policies).
+
+1. Step A, session control: the two lifetimes, the sign-in time on an app's tokens, an administrator's sign-out, Admin › Security › Session control (migration 340). Done
+2. Step B, the second step required by organization and group with an enrollment period, and security keys for chosen people
+3. Step C, the password policy and the report of accounts that do not comply
+4. Step D, encrypted connections and trusted partner domains
+5. Step E, the export of an organization's data on the worker
+6. Step F, SAML as a service provider if it fits without a heavy dependency
+
+Proves: ADT-01 to ADT-09.
+
+Can run beside: nothing else in `modules/identity/server/index.ts` and `apps.ts`, which every step touches.
+
 ## W4: Accounts without membership
 
 Needs: W3.

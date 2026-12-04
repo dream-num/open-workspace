@@ -171,6 +171,11 @@ export interface AgentDelegations {
    * `appoint` refuses the same, whatever the place showed. The place's own check of who may appoint there is its own.
    */
   mayAppoint(context: ExecutionContext, role: DelegationRole): Promise<Appointing>;
+  /**
+   * One delegation of the organization by its id, as it is now, ended or not; `undefined` where it has none. A place's
+   * module reads it to tell an appointment that ended, and how, from one that has not begun.
+   */
+  get(workspace: string, delegation: string): Promise<AgentDelegation | undefined>;
 }
 
 export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");

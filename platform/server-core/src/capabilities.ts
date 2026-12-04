@@ -825,8 +825,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // ran so once the call goes on (`trusted` in run). A rule that forbids still forbids, above; nothing else is
       // skipped. A task's credential (a mention's) and a service account are never trusted.
       const trustedUntil = context.delegation?.trustedUntil;
-      // A terminal's trust is its person's word on their own app's calls, never on what an appointment asks of others.
-      if (ruling.decision === "ask" && !confirmedInput && !own && appointment?.ruling !== "ask" && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
+      // A terminal's trust is its person's word on their own app's calls, never on what an appointment asks.
+      if (ruling.decision === "ask" && !confirmedInput && !own && !appointment && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
         trusting?.({ rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil });
       } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);

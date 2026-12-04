@@ -10,6 +10,9 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import type { Documents } from "@open-workspace/server-core/documents";
 import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, type SharedOutcome, type SharedRun } from "./shared-place.ts";
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -183,7 +186,7 @@ interface Live {
   /** The answer a run asked for one gave (WA4). */
   answer?: { given: boolean; value?: unknown };
   /** A run whose answer others hear or read (AX2): the tools it was offered, and the sources it was given. */
-  shared?: { run: SharedRun; offered: Set<string>; checked: Map<string, ResourceRef>; withheld: boolean };
+  shared?: { run: SharedRun; offered: Set<string>; checked: Map<string, ResourceRef>; passages: Map<string, KnowledgePassage>; withheld: boolean };
   /** The audience its sources were last checked for. */
   sharedRevision?: string;
   /** Whether the run is its person's conversation with their agent, there and then: `talksWithItsPerson` when it started. */
@@ -232,6 +235,8 @@ export interface RunsOptions {
   /** The audience service and Knowledge's answers for a place (AX2): what a run that answers in public reads through. */
   audiences?: () => Audiences | undefined;
   audienceAnswers?: () => Pick<AudienceAnswers, "search"> | undefined;
+  /** Optional Drive lookup for naming already audience-approved files in spoken citations (MA6; AGH-151). */
+  documents?: Pick<Documents, "entry">;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
   work?: Pick<Work, "halted" | "propose" | "record"> & Partial<Pick<Work, "conversation">>;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
@@ -315,7 +320,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   taskOutcome(request: AgentRunRequest, context: ExecutionContext): Promise<AgentRunUpdate | undefined>;
   lapse(workspace: string, person: string): number;
   /** Runs the agent on its own, as its person, and answers once the run has ended (WA2). */
-  background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string; answer?: unknown; answered?: boolean; called: string[]; said?: string; shared?: SharedOutcome }>;
+  background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string; answer?: unknown; answered?: boolean; called: string[]; said?: string; shared?: SharedOutcome; sharedPassages?: KnowledgePassage[] }>;
   /** What a text says of time under the caller's frame and what they name (G8). */
   readTime(text: string, ask: Pick<StartRun, "timeZone" | "firstDayOfWeek" | "businessCalendar" | "language"> & { minimalDaysInFirstWeek?: number }, context: ExecutionContext): Promise<RunTime>;
   /** Stops every run of a person's agent at once (WSA-032). */
@@ -693,10 +698,19 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (!query) return { text: "Give the words to look for.", isError: true };
         try {
           const found = await answers.search({ query, limit: 8 }, acting(live), shared.run.turn.place);
-          for (const [position, ref] of found.checked.entries()) shared.checked.set(found.passages[position].id, ref);
+          const titles = options.documents ? new Map<string, string>() : undefined;
+          for (const [position, ref] of found.checked.entries()) {
+            const passage = found.passages[position];
+            shared.checked.set(passage.id, ref);
+            shared.passages.set(passage.id, passage);
+            if (titles && passage.resource.type === FILE_RESOURCE_TYPE) {
+              const file = await options.documents?.entry(passage.resource.workspace, passage.resource.id).catch(() => undefined);
+              if (file?.name) titles.set(passage.id, file.name);
+            }
+          }
           if (found.withheld) shared.withheld = true;
           if (found.revision) live.sharedRevision = found.revision;
-          return { text: sharedSources(found.passages, found.withheld), isError: false };
+          return { text: sharedSources(found.passages, found.withheld, titles), isError: false };
         } catch (error) {
           if (!isWorkspaceError(error)) throw error;
           return { text: "Sources cannot be read here now.", isError: true };
@@ -1668,7 +1682,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
         stopping: false, ended: false, background: { source }, ...(input.answer ? { answer: { given: false } } : {}),
-        ...(shared ? { shared: { run: shared, offered: new Set<string>(), checked: new Map<string, ResourceRef>(), withheld: false } } : {}),
+        ...(shared ? { shared: { run: shared, offered: new Set<string>(), checked: new Map<string, ResourceRef>(), passages: new Map<string, KnowledgePassage>(), withheld: false } } : {}),
       };
       if (self) live.self = self;
       lives.set(runKey(record.workspace, record.id), live);
@@ -1713,6 +1727,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.shared && !await stillForEveryone(live)) {
             live.shared.withheld = true;
             live.shared.checked.clear();
+            live.shared.passages.clear();
             live.texts.clear();
             live.record.answer = "";
             live.sharedRevision = undefined;
@@ -1731,7 +1746,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return {
         id: record.id, state: record.state, ...(record.error ? { error: record.error } : {}), called,
         ...(live.answer ? { answered: live.answer.given, ...(live.answer.given ? { answer: live.answer.value } : {}) } : {}),
-        ...(live.shared ? { said: record.answer, shared: { checked: [...live.shared.checked.values()], withheld: live.shared.withheld, ...(live.sharedRevision ? { revision: live.sharedRevision } : {}) } } : {}),
+        ...(live.shared ? { said: record.answer, shared: { checked: [...live.shared.checked.values()], withheld: live.shared.withheld, ...(live.sharedRevision ? { revision: live.sharedRevision } : {}) }, ...(live.shared.passages.size ? { sharedPassages: [...live.shared.passages.values()] } : {}) } : {}),
       };
     },
 

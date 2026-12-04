@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { Audiences } from "@open-workspace/server-core/audiences";
+import type { CallAnswerRequest } from "@open-workspace/server-core/call-agents";
+import type { Documents } from "@open-workspace/server-core/documents";
+import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
+import type { ModelService } from "@open-workspace/server-core/models";
+import { createCallAnswers, WITHHELD_EN } from "./call-answers.ts";
+
+const ada: ExecutionContext = { workspace: "default", role: "owner", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-ada" };
+const bob: ExecutionContext = { workspace: "default", role: "member", actor: { id: "bob", name: "Bob", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-bob" };
+const delegation: AgentDelegation = {
+  id: "del-1", workspace: "default", place: { type: "rtc.call", id: "call-1" }, role: "host",
+  agent: { kind: "personal", id: "agent-ada", name: "Mochi", person: "ada" },
+  appointedBy: "ada", free: ["meet.agent.say"], ask: [], never: [], source: "consent", startsAt: 1, revision: 1,
+};
+
+const planPassage: KnowledgePassage = {
+  id: "p-plan", revision: "rev-1", resource: { workspace: "default", type: "drive.file", id: "f-plan" },
+  anchor: { kind: "paragraph", start: 0 }, text: "Starter plan pricing is $29 per seat.", language: "en", updatedAt: 100,
+};
+
+function baseRequest(overrides: Partial<CallAnswerRequest> = {}): CallAnswerRequest {
+  return {
+    call: "call-1", delegation, appointer: ada, requester: bob,
+    question: "What does the plan say about pricing?", private: false,
+    spoken: [], files: [], verify: async () => {},
+    ...overrides,
+  };
+}
+
+test("createCallAnswers grounds public answers with citations and rejects ungrounded model output (AGH-151, AGH-153)", async () => {
+  let modelReply: unknown = { status: "answered", answer: "According to Pricing Plan, starter pricing is $29 per seat.", used: [1] };
+  let modelCalls = 0;
+  const audiences = {
+    register() {}, registerReader() {},
+    async of(place: ResourceRef) { return { workspace: place.workspace, place: { type: "rtc.call" as const, id: place.id }, revision: "rev-room-1", principals: [{ id: "ada", role: "owner" as const }, { id: "bob", role: "member" as const }] }; },
+    async readable(_audience: unknown, resources: readonly ResourceRef[]) { return resources.map((resource) => ({ resource, readable: true })); },
+  } as Audiences;
+  const audienceAnswers: AudienceAnswers = {
+    async search() { return { passages: [planPassage], checked: [{ workspace: "default", type: "knowledge.passage", id: "p-plan" }], revision: "rev-room-1", withheld: false }; },
+    async answer() { throw new Error("not used"); },
+  };
+  const documents: Pick<Documents, "allowed" | "entry" | "find"> = {
+    async allowed() { return true; },
+    async entry(_ws, id) { return id === "f-plan" ? { id, name: "Pricing Plan", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 100 } : undefined; },
+    async find() { return undefined; },
+  };
+  const models = {
+    async available() { return { state: "ready" as const }; },
+    async generate(req: { authorize?: () => Promise<void> }) {
+      modelCalls++;
+      await req.authorize?.();
+      return { output: modelReply };
+    },
+  } as unknown as ModelService;
+
+  const service = createCallAnswers({ models, audiences: () => audiences, audienceAnswers: () => audienceAnswers, documents });
+  const answered = await service.answer(baseRequest());
+  assert.equal(answered.status, "answered");
+  assert.match(answered.answer, /Pricing Plan/);
+  assert.equal(answered.citations.length, 1);
+  assert.equal(answered.citations[0].title, "Pricing Plan");
+  assert.match(answered.citations[0].href ?? "", /#\/file\/f-plan\?passage=p-plan/);
+
+  // If the model returns status=answered with used=[], downgrade to unknown + offer open question (AGH-153, HAT-49).
+  modelReply = { status: "answered", answer: "I guess it is $99.", used: [] };
+  const ungrounded = await service.answer(baseRequest());
+  assert.equal(ungrounded.status, "unknown");
+  assert.equal(ungrounded.offeredOpenQuestion, true);
+  assert.deepEqual(ungrounded.citations, []);
+  assert.equal(modelCalls, 2);
+});
+
+test("createCallAnswers withholds without calling the model when only unreadable sources matched, and catches mid-answer joins (AGH-152, HAT-05)", async () => {
+  let modelCalls = 0;
+  let everyoneReads = false;
+  const audiences = {
+    register() {}, registerReader() {},
+    async of(place: ResourceRef) { return { workspace: place.workspace, place: { type: "rtc.call" as const, id: place.id }, revision: everyoneReads ? "r1" : "r2", principals: [{ id: "ada", role: "owner" as const }, { id: "bob", role: "member" as const }] }; },
+    async readable(_audience: unknown, resources: readonly ResourceRef[]) { return resources.map((resource) => ({ resource, readable: everyoneReads })); },
+  } as Audiences;
+  const audienceAnswers: AudienceAnswers = {
+    async search() {
+      return everyoneReads
+        ? { passages: [planPassage], checked: [{ workspace: "default", type: "knowledge.passage", id: "p-plan" }], revision: "r1", withheld: false }
+        : { passages: [], checked: [], revision: "r2", withheld: true };
+    },
+    async answer() { throw new Error("not used"); },
+  };
+  const models = {
+    async available() { return { state: "ready" as const }; },
+    async generate(req: { authorize?: () => Promise<void> }) {
+      modelCalls++;
+      await req.authorize?.();
+      // Guest joins mid-generation!
+      everyoneReads = false;
+      return { output: { status: "answered", answer: "Secret $29.", used: [1] } };
+    },
+  } as unknown as ModelService;
+
+  const service = createCallAnswers({ models, audiences: () => audiences, audienceAnswers: () => audienceAnswers });
+
+  // 1. Unreadable at search time -> 0 model calls, withheld cleanly.
+  const denied = await service.answer(baseRequest());
+  assert.equal(denied.status, "withheld");
+  assert.equal(denied.answer, WITHHELD_EN);
+  assert.deepEqual(denied.citations, []);
+  assert.equal(modelCalls, 0);
+
+  // 2. Readable at search time, guest joins during model generation -> post-model recheck withholds!
+  everyoneReads = true;
+  const midJoin = await service.answer(baseRequest());
+  assert.equal(midJoin.status, "withheld");
+  assert.equal(midJoin.answer, WITHHELD_EN);
+  assert.deepEqual(midJoin.citations, []);
+  assert.equal(modelCalls, 1);
+});
+
+test("createCallAnswers private mode uses only what both host and requester can read and never offers open questions (AGH-154, HAT-50)", async () => {
+  const audienceAnswers: AudienceAnswers = {
+    async search() { throw new Error("public search must not be used for private questions"); },
+    async answer() { throw new Error("not used"); },
+    async searchBetween() { return { passages: [planPassage], withheld: true }; },
+  };
+  const documents: Pick<Documents, "allowed" | "entry" | "find"> = {
+    async allowed(caller, id) { return id === "f-plan" && (caller.user === "ada" || caller.user === "bob"); },
+    async entry(_ws, id) { return { id, name: "Pricing Plan", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 100 }; },
+    async find() { return undefined; },
+  };
+  const models = {
+    async available() { return { state: "ready" as const }; },
+    async generate(req: { authorize?: () => Promise<void> }) {
+      await req.authorize?.();
+      return { output: { status: "answered", answer: "From Pricing Plan, starter is $29.", used: [1] } };
+    },
+  } as unknown as ModelService;
+  const service = createCallAnswers({ models, audiences: () => undefined, audienceAnswers: () => audienceAnswers, documents });
+  const result = await service.answer(baseRequest({ private: true }));
+  assert.equal(result.status, "answered");
+  assert.equal(result.offeredOpenQuestion, undefined);
+  assert.equal(result.citations.length, 1);
+});

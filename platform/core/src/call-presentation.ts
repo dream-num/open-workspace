@@ -248,7 +248,9 @@ export function validatePresentationOperation(
       }
       if (!requireUnitId(params.unitId)) return { ok: false, reason: "unitId must match the presented file." };
       if (!validIdString(params.sheetId)) return { ok: false, reason: "sheetId must be a non-empty string." };
-      if (!finiteNumber(params.offsetX, -maxCoordinate, maxCoordinate) || !finiteNumber(params.offsetY, -maxCoordinate, maxCoordinate)) {
+      const offsetX = params.offsetX ?? 0;
+      const offsetY = params.offsetY ?? 0;
+      if (!finiteNumber(offsetX, -maxCoordinate, maxCoordinate) || !finiteNumber(offsetY, -maxCoordinate, maxCoordinate)) {
         return { ok: false, reason: "offsetX and offsetY must be finite numbers within bounds." };
       }
       if (!boundedInteger(params.sheetViewStartRow, 0, maxSheetRow) || !boundedInteger(params.sheetViewStartColumn, 0, maxSheetColumn)) {
@@ -257,8 +259,8 @@ export function validatePresentationOperation(
       const normalized: Record<string, unknown> = {
         unitId: params.unitId,
         sheetId: params.sheetId,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX,
+        offsetY,
         sheetViewStartRow: params.sheetViewStartRow,
         sheetViewStartColumn: params.sheetViewStartColumn,
       };
@@ -277,11 +279,25 @@ export function validatePresentationOperation(
       return { ok: true, operation: { id, params: normalized } };
     }
     case "sheet.operation.set-zoom-ratio": {
-      if (!hasOnlyKeys(params, ["unitId", "subUnitId", "zoomRatio"])) return { ok: false, reason: "Unexpected parameter in sheet set-zoom-ratio." };
+      if (!hasOnlyKeys(params, ["unitId", "subUnitId", "zoomRatio", "zoomToFit"])) return { ok: false, reason: "Unexpected parameter in sheet set-zoom-ratio." };
       if (!requireUnitId(params.unitId)) return { ok: false, reason: "unitId must match the presented file." };
       if (!validIdString(params.subUnitId)) return { ok: false, reason: "subUnitId must be a non-empty sheet id." };
       if (!finiteNumber(params.zoomRatio, minZoomRatio, maxZoomRatio)) return { ok: false, reason: "zoomRatio is out of range." };
-      return { ok: true, operation: { id, params: { unitId: params.unitId, subUnitId: params.subUnitId, zoomRatio: params.zoomRatio } } };
+      if (params.zoomToFit !== undefined && params.zoomToFit !== 0 && params.zoomToFit !== 1) {
+        return { ok: false, reason: "zoomToFit must be 0 or 1." };
+      }
+      return {
+        ok: true,
+        operation: {
+          id,
+          params: {
+            unitId: params.unitId,
+            subUnitId: params.subUnitId,
+            zoomRatio: params.zoomRatio,
+            ...(params.zoomToFit !== undefined ? { zoomToFit: params.zoomToFit } : {}),
+          },
+        },
+      };
     }
     case "sheet.operation.scroll-to-range": {
       if (!hasOnlyKeys(params, ["unitId", "range", "forceTop", "forceLeft"])) return { ok: false, reason: "Unexpected parameter in scroll-to-range." };
@@ -417,7 +433,7 @@ export const presentationCapabilities = {
     requires: { scopes: ["write"] },
     acts: [
       { act: "host", resource: "rtc.call", target: "call", reaches: ["people"], undo: "meet.present.stop" },
-      { act: "read", resource: "files.file", target: "file" },
+      { act: "read", resource: "drive.file", target: "file" },
     ],
     description: "Starts presenting a workspace file (presentation, spreadsheet, document or PDF) in a running call so every participant follows via Univer view operations. One presenter is active per call; a host may pass takeover to replace an existing presentation. Participants who lack Drive access receive a view-only grant for the duration of the presentation alone and no lasting Drive access.",
     input: {

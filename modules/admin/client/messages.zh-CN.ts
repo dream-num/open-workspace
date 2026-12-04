@@ -393,6 +393,8 @@ export default {
   "admin.setting.meet.defaultAccess.option.restricted": "受限",
   "admin.setting.meet.guests.label": "会议中的访客",
   "admin.setting.meet.guests.description": "允许组织访客请求加入会议。关闭后，访客无法加入任何会议。",
+  "admin.setting.meet.presentationThrottleMs.label": "演示视图节流间隔（毫秒）",
+  "admin.setting.meet.presentationThrottleMs.description": "演示者向跟随者发送同类视图操作的最小间隔（毫秒），默认 200 毫秒。",
   "admin.module.rtc": "通话",
   "admin.setting.sites.origin.label": "网站内容来源",
   "admin.setting.sites.origin.description": "为预览与已发布网页单独配置主机名，并指向此服务器。",

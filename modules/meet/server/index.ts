@@ -1,11 +1,16 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
+import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { APPOINTMENT_MEETINGS, CALL_ATTENDANCE, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -14,6 +19,7 @@ import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
 import { MODELS } from "@open-workspace/server-core/models";
+import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
 
@@ -30,6 +36,8 @@ const settings: ServerConfigDefinition[] = [
     description: "Who joins a new meeting without a host letting them in. Trusted, Google Meet's default for an organization: its members, and people invited; others ask." },
   { ...organization, key: "meet.guests", type: "boolean", default: true, narrows: true, label: "Guests in meetings",
     description: "Whether the organization's guests may ask to join its meetings. Turned off, no meeting lets them in." },
+  { ...organization, key: "meet.presentationThrottleMs", type: "integer", default: PRESENTATION_DEFAULTS.throttleMs, minimum: 50, maximum: 5000, label: "Presentation view throttle (ms)",
+    description: "Minimum interval in milliseconds between presenter view operations of the same type sent to followers (default 200 ms, matching Univer's SAME_OPERATION_SHARE_INTERVAL)." },
 ];
 
 const events: EventDefinition[] = [
@@ -39,12 +47,18 @@ const events: EventDefinition[] = [
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
+  ...presentationEvents,
 ];
 
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, CALL_AGENTS, MODELS],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS],
+    optional: [
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, CALL_AGENTS, MODELS, DOCUMENTS,
+      { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" },
+    ],
     configuration: settings, events,
   },
   async start(context, services) {
@@ -84,7 +98,23 @@ export const meet: ServerModule = {
     services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
+    const presentation = createPresentationService({
+      calls,
+      documents: () => services.find(DOCUMENTS),
+      collab: () => services.find(PRESENTATION_COLLAB),
+      events: services.find(EVENTS),
+      audiences: () => services.find(AUDIENCES),
+      delegations: () => services.find(AGENT_DELEGATIONS),
+      available,
+      throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
+    });
+    services.provide(CALL_PRESENTATIONS, presentation.port);
+    const hostActs = services.find(HOST_ACTS);
+    if (hostActs) presentation.registerHostActs(hostActs);
     // Captions a person reads for themselves (MA2), where calls can be heard.
-    return { capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS))] };
+    return {
+      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...presentation.capabilities],
+      async close() { presentation.close(); },
+    };
   },
 };

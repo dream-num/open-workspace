@@ -3,6 +3,7 @@ import {
   CALL_DEFAULTS, actionsOf, callAllows, callOver, clientKinds, defaultCallPolicy, hosts,
   type AdmissionDecision, type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
 } from "@open-workspace/core/call";
+import type { CallPresentation } from "@open-workspace/core/call-presentation";
 import type { JoinCall, RaisedHand } from "@open-workspace/core/call-invitations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -82,10 +83,16 @@ export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
-  options: { membership?: boolean; meetingLimit?(): Promise<number> } = {}): RtcCallService {
+  options: { membership?: boolean; meetingLimit?(): Promise<number>; presenting?(workspace: string, call: string): CallPresentation | undefined } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
+  const viewOf = (c: CallRecord): CallView => {
+    const base = callView(c);
+    if (callOver(c.state)) return base;
+    const presenting = options.presenting?.(c.workspace, c.id);
+    return presenting ? { ...base, presenting } : base;
+  };
 
   async function decide(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, admission?: ParticipantView["admission"]) {
     const source = rules.get(c.originType);
@@ -288,7 +295,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (endpoint) delete changed.emptySince;
     await store.putCall(changed);
     if (active && c.state !== "active") await emit(ctx, "rtc.call.active", c.id, { startedAt: changed.startedAt });
-    return { call: callView(changed), admission: { ...decision, role, outcome: waiting ? "wait" : "admit" }, participant: p.id, ...(endpoint && { endpoint: endpoint.id }), media };
+    return { call: viewOf(changed), admission: { ...decision, role, outcome: waiting ? "wait" : "admit" }, participant: p.id, ...(endpoint && { endpoint: endpoint.id }), media };
   }
 
   async function readCall(store: RtcRepository, ctx: ExecutionContext, id: string) {
@@ -459,16 +466,16 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     }),
     running: async (workspace, origin) => {
       const [c] = await repository.callsOf(workspace, origin.type, origin.id, 1);
-      return c && !callOver(c.state) ? callView(c) : undefined;
+      return c && !callOver(c.state) ? viewOf(c) : undefined;
     },
-    history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(callView),
+    history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(viewOf),
     get: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
-      return c && await visibleParticipant(store, ctx, c, true) ? callView(c) : undefined;
+      return c && await visibleParticipant(store, ctx, c, true) ? viewOf(c) : undefined;
     }),
     list: (ctx, limit) => repository.atomically(ctx.workspace, async store => {
       const result: CallView[] = [];
-      for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await visibleParticipant(store, ctx, c)) result.push(callView(c));
+      for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await visibleParticipant(store, ctx, c)) result.push(viewOf(c));
       return result;
     }),
     ringing: (ctx) => repository.atomically(ctx.workspace, async store => {
@@ -495,7 +502,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const endpoints = await store.endpoints(ctx.workspace, id);
       const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
       const invitations = await store.invitations(ctx.workspace, id);
-      return { call: callView(c), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
+      return { call: viewOf(c), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
         invitations: invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView),
         you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
     }),

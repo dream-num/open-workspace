@@ -2,6 +2,7 @@ import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE 
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { CALL_PRESENTATIONS } from "@open-workspace/server-core/call-presentations";
 import { KEPT_CONNECTIONS } from "@open-workspace/server-core/kept-connections";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { JOIN_GRANT_USES, MEETING_CAPTURE, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
@@ -45,7 +46,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -73,7 +74,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
             .catch(error => app.log.warn(error, "Automatic meeting recording did not start"));
         }
         return joined;
-      }, { membership: Boolean(members), meetingLimit });
+      }, { membership: Boolean(members), meetingLimit, presenting: (workspace, call) => services.find(CALL_PRESENTATIONS)?.get(workspace, call) });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,

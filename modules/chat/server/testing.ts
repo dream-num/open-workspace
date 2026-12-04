@@ -127,6 +127,59 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.decisions("other", "c1"), []);
   });
 
+  test(`${name}: pins, batched welcomes, violation flags, inactive proposals and member activity hold the contract`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putConversation(conversation("c2"));
+    // Pins: newest first, idempotent upsert, remove returns boolean, forgotten on message removal.
+    await store.putPin({ workspace: "default", conversation: "c1", message: "m1", pinnedBy: "ada", pinnedAt: 100, note: "Key decision" });
+    await store.putPin({ workspace: "default", conversation: "c1", message: "m2", pinnedBy: "ada", pinnedAt: 200, byAgent: "agent-1" });
+    await store.putPin({ workspace: "other", conversation: "c1", message: "m1", pinnedBy: "ada", pinnedAt: 150 });
+    assert.deepEqual((await store.pins("default", "c1")).map((entry) => entry.message), ["m2", "m1"]);
+    assert.equal((await store.pin("default", "c1", "m2"))?.byAgent, "agent-1");
+    assert.equal(await store.removePin("default", "c1", "m2"), true);
+    assert.equal(await store.removePin("default", "c1", "m2"), false);
+    assert.deepEqual((await store.pins("default", "c1")).map((entry) => entry.message), ["m1"]);
+    // Pending welcomes: batched and cleared atomically per batch.
+    await store.putPendingWelcome({ workspace: "default", conversation: "c1", user: "bob", joinedAt: 10, batchId: "b1" });
+    await store.putPendingWelcome({ workspace: "default", conversation: "c1", user: "carol", joinedAt: 20, batchId: "b1" });
+    await store.putPendingWelcome({ workspace: "default", conversation: "c1", user: "dana", joinedAt: 30, batchId: "b2" });
+    assert.deepEqual((await store.pendingWelcomes("default", "c1", "b1")).map((entry) => entry.user), ["bob", "carol"]);
+    assert.deepEqual((await store.clearPendingWelcomes("default", "c1", "b1")).map((entry) => entry.user), ["bob", "carol"]);
+    assert.deepEqual((await store.pendingWelcomes("default", "c1")).map((entry) => entry.user), ["dana"]);
+    // Violation flags: deduplicated per (conversation, message, rule), resolvable.
+    const flag = { workspace: "default", id: "f1", conversation: "c1", message: "m1", rule: "No external links", reason: "Contains URL", state: "open" as const, flaggedBy: "agent-1", flaggedAt: 50 };
+    assert.equal(await store.putFlag(flag), true);
+    assert.equal(await store.putFlag({ ...flag, id: "f2", flaggedAt: 60 }), false);
+    await store.updateFlag({ ...flag, state: "dismissed", resolvedBy: "ada", resolvedAt: 70 });
+    assert.equal((await store.flag("default", "f1"))?.state, "dismissed");
+    assert.equal((await store.flags("default", "c1")).length, 1);
+    // Inactive member proposals: one open per user, allows a new one after dismissal.
+    const prop = { workspace: "default", id: "p1", conversation: "c1", user: "bob", lastActiveAt: 1, inactiveDays: 95, state: "proposed" as const, proposedBy: "agent-1", proposedAt: 100 };
+    assert.equal(await store.putInactiveProposal(prop), true);
+    assert.equal(await store.putInactiveProposal({ ...prop, id: "p2", proposedAt: 110 }), false);
+    await store.updateInactiveProposal({ ...prop, state: "dismissed", decidedBy: "ada", decidedAt: 120 });
+    assert.equal((await store.inactiveProposal("default", "p1"))?.state, "dismissed");
+    assert.equal(await store.putInactiveProposal({ ...prop, id: "p3", proposedAt: 130 }), true);
+    assert.equal((await store.inactiveProposals("default", "c1")).length, 2);
+    // Member activity aggregates human non-removed posts and read positions.
+    await store.putMessage(message("m1", 1, { conversation: "c1", sender: "ada", sentAt: 500 }));
+    await store.putMessage(message("m2", 2, { conversation: "c1", sender: "agent-1", sentAt: 900, app: { name: "Mochi", requester: "ada" } }));
+    await store.putRead({ workspace: "default", conversation: "c1", user: "bob", thread: "", position: 1, at: 600 });
+    assert.deepEqual(await store.memberActivity("default", "c1"), [
+      { user: "ada", lastMessageAt: 500, lastReadAt: 0 },
+      { user: "bob", lastMessageAt: 0, lastReadAt: 600 },
+    ]);
+    // Forgetting records clears per message or whole conversation.
+    await store.forgetManagementRecords("default", "c1", ["m1"]);
+    assert.deepEqual(await store.pins("default", "c1"), []);
+    assert.deepEqual(await store.flags("default", "c1"), []);
+    assert.equal((await store.pendingWelcomes("default", "c1")).length, 1);
+    await store.forgetManagementRecords("default", "c1");
+    assert.deepEqual(await store.pendingWelcomes("default", "c1"), []);
+    assert.deepEqual(await store.inactiveProposals("default", "c1"), []);
+  });
+
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {
     const store = await make();
     for (const [message, at] of [["m1", 100], ["m2", 200], ["m3", 300]] as const) await store.putUnprompted({ workspace: "default", conversation: "c1", message, thread: message === "m3" ? "t1" : "", at });

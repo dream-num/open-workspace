@@ -249,3 +249,17 @@ CA5. Google Chat has no scheduled digest of a space to measure, so its parts are
 
 CA5, the owner's answer of 2026-12-04 (item 10): a document posted into a conversation with `share` is a card like a Drive file's in Google Chat's message, which shows a file's preview above its name. Its cover sits above the card's row, at most 256px wide, 4:3, cropped from the top like Drive's grid covers ([Drive cards](#a-space-and-its-threads-measured-on-2026-11-23)), on the card's radius at the top; without one the kind's icon at 32px on `surface-container`. Beside the name a chip, the External chip's shape on the tonal surface, says "Can view" or "Can edit". The cover is fetched each time the conversation is entered and never cached. `tests/chat-space-decisions.spec.ts` keeps screenshots of the decision log's card and of the log opened from it at 1440 × 900 and 390 × 844.
 
+### Managing the group
+
+CA3 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-220 to AGH-227). Google Chat has a pinned board in the space header ("Pinned messages") and join approval in Space settings, but no space-agent governance panel, rule flags or inactive-member proposals; those parts follow Chat's measured dialog, side-panel and header controls.
+
+Measured in Chrome on the production build (`tests/chat-space-management.spec.ts`):
+
+| Part | Desktop (1440 × 900) | Phone (390 × 844) | Notes |
+| --- | --- | --- | --- |
+| Pinned messages button (header) | 40 × 40 px | 40 × 40 px | Matches the other 40px header tool buttons (`Bookmark` icon), hidden in the conversation with oneself |
+| Pinned messages side panel (`.ch-side`) | 360 × 755 px | 390 × 687 px | Opens when pinning a message or pressing Pinned messages; shows each pin with sender, excerpt, date, optional "Pinned by agent" mark and Unpin for managers |
+| Space governance actions (`.ch-governance-actions`) | 78 × 40 px (Approve button) | 78 × 48 px (Approve button) | Rendered only for space managers inside "About this agent"; uses 48px minimum touch targets below 600px |
+
+Space rules & welcome sits inside "Agent for this space" and "About this agent" as numbered rule inputs with an "Add a rule" text button, a Welcome greeting input and a Where to start textarea. Managed-mode rules lists each governed act beside a select ("Do", "Propose", "Off"); permanent `never` acts (`chat.member.remove`, `chat.conversation.update`) render disabled with "Never by agent". In Browse spaces, a discoverable space with **Require manager approval to join** shows **Request to join**, which becomes a **Request sent** chip once requested.
+

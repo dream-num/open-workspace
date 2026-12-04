@@ -125,12 +125,12 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
     },
     async mayAppoint() { return { allowed: true as const }; },
     onEnd(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async rule(context, definition, input) {
+    async rule(context, definition, input, resumes) {
       if (!namesAgent(context)) return undefined;
       const offered = hostActs.act(definition.id);
       if (!offered.length) return undefined;
       const agent = context.actor.agent?.id ?? context.actor.id;
-      const under = appointmentOf({ mark: appointmentMark(context), run: context.correlationId }, (key) => {
+      const under = appointmentOf({ mark: appointmentMark(context), run: context.correlationId, ...(resumes ? { request: resumes.request } : {}) }, (key) => {
         const bound = kept.get(bindings.get(key) ?? "");
         // A binding is taken only for the delegation's own agent, read again as in force.
         return bound && live(bound) && bound.agent.id === agent ? bound.id : undefined;

@@ -17,6 +17,10 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("gemini-2.5-flash"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("deepseek-reasoner"), ["chat", "reasoning"]);
   assert.deepEqual(of("qwen2.5-vl-72b-instruct"), ["chat", "images-in"]);
+  assert.deepEqual(of("qwen2.5-0.5b-instruct"), ["chat", "tools", "structured-output"]);
+  assert.deepEqual(of("qwen2.5:7b"), ["chat", "tools", "structured-output"]);
+  assert.deepEqual(of("nomic-embed-text-v1.5"), ["embedding"]);
+  assert.deepEqual(of("bge-m3"), ["embedding"]);
   assert.deepEqual(of("my-own-model"), ["chat"]);
   assert.deepEqual(of("gemini-embedding-001", { embeds: true }), ["embedding"]);
 });

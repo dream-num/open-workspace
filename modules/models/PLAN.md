@@ -59,10 +59,12 @@ Needs: A1. [Decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.m
 
 Needs: A1, N0.
 
-1. The preset for a model server of the company's own: an address, a model list, marked private
-2. `services/llm`: node-llama-cpp behind `/v1/chat/completions`, `/v1/embeddings` and `/v1/models`, its own package.json, lockfile and image; `open-workspace add llm`; a catalog of models whose license allows commercial use, fetched with their source, version and license recorded
+1. The preset for a model server of the company's own (`self-hosted`): an address, an optional initial model list (`models` on `models.connection.create`, plus discovery from `/v1/models`), marked private by default. Done
+2. `services/llm`: `node-llama-cpp` behind `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/catalog`, its own `package.json`, lockfile and container image; `open-workspace add llm`; a commercial-use-only catalog (`Apache-2.0` / `MIT`) with `--catalog` and `--fetch` verifying byte size and SHA-256 and recording source, version and license in `catalog-provenance.json`. Done
 
-The optional [CPU service](../../services/llm/README.md) verifies separately supplied weights, lists installed models, and serves chat and embeddings. The packaged installer and offline fast-use qualification complete AI-08.
+| Id | Held by |
+| --- | --- |
+| AI-08 | `apps/api/src/private-models.test.ts` on SQLite and PostgreSQL over HTTP and MCP (against `services/llm/server.ts` via `tests/support/llm-stub.mjs` and a keyless self-hosted server), `services/llm/service.test.ts`, `modules/models/server/catalog.test.ts`, `tests/private-models.spec.ts` in Chrome; `apps/server/verify-install.mjs` qualifies the packaged offline installer with real GGUF weights |
 
 ## V1 server recognition
 

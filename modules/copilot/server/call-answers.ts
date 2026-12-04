@@ -254,7 +254,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
       }
 
       const withheldResult = (): CallAnswerResult => ({
-        status: "withheld",
+        status: request.private ? "unknown" : "withheld",
         answer: request.private ? (zh ? PRIVATE_UNKNOWN_ZH : PRIVATE_UNKNOWN_EN) : (zh ? WITHHELD_ZH : WITHHELD_EN),
         citations: [],
         checked: [],

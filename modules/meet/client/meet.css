@@ -266,8 +266,9 @@
 .meet-phone .mc-presenting > .mc-tile { aspect-ratio: 16 / 9; flex: none; }
 .meet-phone .mc-strip { flex-direction: row; width: auto; overflow-x: auto; }
 .meet-phone .mc-strip > .mc-tile { width: 40%; }
-.meet-phone .mc-bar { grid-template-columns: 1fr; height: 88px; padding-bottom: env(safe-area-inset-bottom); }
+.meet-phone .mc-bar { grid-template-columns: 1fr; height: auto; min-height: 88px; row-gap: 6px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
 .meet-phone .mc-controls { justify-content: center; }
+.meet-phone .mc-bar-end { justify-content: center; flex-wrap: wrap; }
 .meet-phone .mc-button, .meet-phone .mc-round, .meet-phone .mc-leave { height: 48px; }
 .meet-phone .mc-button { width: 64px; border-radius: 24px; }
 .meet-phone .mc-round { width: 48px; }

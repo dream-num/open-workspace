@@ -465,7 +465,7 @@ const appointment = {
   type: "object",
   properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
 } as const;
-const either = { type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }], properties: { call, meeting } } as const;
+const either = { type: "object", additionalProperties: false, minProperties: 1, properties: { call, meeting } } as const;
 const hosts: CapabilityAct[] = [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }];
 const only = { type: "object", required: ["call"], additionalProperties: false, properties: { call } } as const;
 const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
@@ -479,7 +479,7 @@ export const callAgentCapabilities = {
     acts: [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"], when: "call" }, { act: "host", resource: "meet.meeting", target: "meeting", reaches: ["people"], when: "meeting" }, { act: "enable", resource: "copilot.agent" }],
     description: "Appoints your own Workspace Agent to host a meeting you host: name a running call, or a meeting, whose next call then gets the appointment in your name when it starts, whoever starts it. The agent joins as a co-host marked as an agent and stays when you close the page. It calls the capabilities on its free list without asking, asks you about those on its ask list and never calls those on its never list. Refused for a caller that names an agent, and while another person's agent hosts the call. Answers the appointment; appointing again answers the one in force." + inPersonSentence,
     input: {
-      type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }],
+      type: "object", additionalProperties: false, minProperties: 1,
       properties: {
         call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },

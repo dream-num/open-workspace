@@ -162,8 +162,7 @@ export const transcription: ServerModule = {
       definition: { ...read, id: "transcription.transcript.find",
         acts: [{ act: "read", resource: "recording.recording", target: "recording", when: "recording" }, { act: "read", resource: "rtc.call", target: "call", when: "call" }],
         description: "Find the id of your transcript for one revision of a recording you can still read, or for a call whose live transcript was kept while the hosting agent took notes. An empty object means none exists for you.",
-        input: { type: "object", additionalProperties: false, properties: { recording: id, sourceRevision: revision, call: id },
-          anyOf: [{ required: ["recording", "sourceRevision"] }, { required: ["call"] }] },
+        input: { type: "object", additionalProperties: false, minProperties: 1, properties: { recording: id, sourceRevision: revision, call: id } },
         output: object({ transcript: id }, []) },
       run: (input, context) => service.find(context, input),
     };

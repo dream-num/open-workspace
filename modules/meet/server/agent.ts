@@ -97,6 +97,7 @@ export function meetAgent(options: MeetAgentOptions) {
 
   /** The meeting a request is about and its running call, as the caller may see them. */
   async function place(context: ExecutionContext, which: Which): Promise<{ meeting?: MeetingRecord; call?: CallView }> {
+    if (!which.call && !which.meeting) throw new WorkspaceError("invalid_input", "Name either a call or a meeting.");
     if (which.call) {
       let call = await calls.get(context, which.call);
       if (!call && (context.role === "owner" || context.role === "admin")) {

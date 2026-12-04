@@ -302,9 +302,10 @@ export const callAgentSettingsSchema = {
 /**
  * Why the caller cannot appoint an agent to a call now, as a code a client has a message for (AGH-105): they do not
  * host the meeting, the call is no meeting's, the organization does not let agents host, the deployment has no media
- * service, they have no agent or paused it, another agent hosts the call, or the caller is itself an agent.
+ * service or does not keep appointments, they have no agent or paused it, another agent hosts the call, or the caller
+ * is itself an agent.
  */
-export const appointRefusals = ["not_host", "not_meeting", "organization", "no_media", "no_agent", "agent_paused", "another_agent", "agent"] as const;
+export const appointRefusals = ["not_host", "not_meeting", "organization", "no_media", "not_installed", "no_agent", "agent_paused", "another_agent", "agent"] as const;
 export type AppointRefusal = (typeof appointRefusals)[number];
 export interface MayAppoint { allowed: boolean; reason?: AppointRefusal; message?: string }
 const mayAppointSchema = {

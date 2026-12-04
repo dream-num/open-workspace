@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ProcessingState, TranscriptSegment } from "@open-workspace/core/call-artifacts";
-import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import type { LiveTranscriptSource } from "@open-workspace/core/call-agent";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions, RecordedMeeting, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService, TranscriptResult } from "@open-workspace/server-core/models";
@@ -79,22 +80,25 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     onReady(listener: NonNullable<typeof ready>) { ready = listener; },
     async eligible(context: ExecutionContext, transcript: string, revision: number) {
       const row = await repository.get(context.workspace, transcript);
-      return !!row && row.owner === context.actor.id && row.state === "ready" && row.revision === revision &&
+      return !!row && !!row.recordingRef && row.owner === context.actor.id && row.state === "ready" && row.revision === revision &&
         await source.automatic?.revision(context, row.recordingRef.id) === row.sourceRevision;
     },
   };
+  const systemContext = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
   const publish = (context: ExecutionContext, row: TranscriptRecord) => events.publish(context,
     row.state === "ready" ? "transcription.transcript.ready" : "transcription.transcript.changed",
     { transcript: row.id, state: row.state, revision: row.revision }, { subject: row.id });
 
   permissions.register("transcription.transcript", { async get(workspace, id) {
     const row = await repository.get(workspace, id);
-    if (row) return { resource: transcriptResource(workspace, id), owner: row.owner, callId: row.call, revision: row.revision, source: row.recordingRef };
+    if (!row) return;
+    const origin = row.recordingRef ?? { workspace, type: row.liveSource?.origin.type ?? "rtc.call", id: row.liveSource?.origin.id ?? row.call };
+    return { resource: transcriptResource(workspace, id), owner: row.owner, callId: row.call, revision: row.revision, source: origin };
   } });
   permissions.registerJobs("speech", {
     async grant(workspace, taskId) {
       const row = await repository.get(workspace, taskId);
-      if (row?.task !== taskId || row.state === "ready") return;
+      if (!row?.recordingRef || row.task !== taskId || row.state === "ready") return;
       return { taskId, service: "speech", action: "transcript.create", resource: row.recordingRef, revision: row.sourceRevision, onBehalfOf: row.owner, model: speechUse };
     },
     async regionAllows(context, grant) {
@@ -105,7 +109,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
   });
 
   async function stateOf(row: TranscriptRecord): Promise<ProcessingState> {
-    if (row.state === "ready") return "ready";
+    if (row.state === "ready" || row.source === "live" || row.liveSource) return row.state;
     const task = await tasks.get(row.task);
     if (task?.state === "cancelled") return "cancelled";
     if (!task || task.state === "failed") return row.completedTracks.length ? "partial" : "failed";
@@ -115,15 +119,74 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     await permissions.artifact(context, transcriptResource(context.workspace, id), "transcript.read");
     const row = await repository.get(context.workspace, id);
     if (!row) throw unavailable();
-    await permissions.artifact(context, row.recordingRef, "recording.read");
-    const transcript = await revisionOf({ id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments,
-      recordingRef: row.recordingRef, sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace);
+    if (row.recordingRef) await permissions.artifact(context, row.recordingRef, "recording.read");
+    const transcript = await revisionOf({ id, source: row.source ?? (row.liveSource ? "live" : "recording"),
+      ...(row.recordingRef ? { recordingRef: row.recordingRef } : {}), ...(row.liveSource ? { liveSource: row.liveSource } : {}),
+      state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments,
+      sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace);
     return { transcript, call: row.call, ...(row.clock && { clock: row.clock }) };
   }
-  async function find(context: ExecutionContext, recording: string, sourceRevision: number) {
-    await permissions.artifact(context, recordingResource(context.workspace, recording), "recording.read");
-    const row = await repository.forSource(context.workspace, context.actor.id, recording, sourceRevision);
+  async function find(context: ExecutionContext, input: { recording?: string; sourceRevision?: number; call?: string }) {
+    if (input.call) {
+      const rows = await repository.forCall(context.workspace, input.call);
+      for (const row of rows) {
+        try {
+          await permissions.artifact(context, transcriptResource(context.workspace, row.id), "transcript.read");
+          return { transcript: row.id };
+        } catch (error) {
+          if (isWorkspaceError(error) && (error.code === "forbidden" || error.code === "not_found")) continue;
+          throw error;
+        }
+      }
+      return {};
+    }
+    if (!input.recording || input.sourceRevision === undefined) throw new WorkspaceError("invalid_input", "Name a recording with its source revision, or a call.");
+    await permissions.artifact(context, recordingResource(context.workspace, input.recording), "recording.read");
+    const row = await repository.forSource(context.workspace, context.actor.id, input.recording, input.sourceRevision);
     return row ? { transcript: row.id } : {};
+  }
+  /** Appends one recognized passage to the host's kept live transcript for a call (MA2; AGH-114). */
+  async function appendLive(workspace: string, liveSource: LiveTranscriptSource, segment: TranscriptSegment) {
+    await repository.atomically(async (store) => {
+      let existing = await store.forLive(workspace, liveSource.call, liveSource.delegation);
+      if (!existing) {
+        const created: TranscriptRecord = {
+          workspace, id: randomUUID(), call: liveSource.call, owner: liveSource.owner, task: "",
+          source: "live", liveSource: { ...liveSource }, sourceRevision: 1, revision: 1,
+          language: segment.language, state: "running", segments: [segment], completedTracks: [],
+        };
+        if (await store.add(created)) {
+          await publish(systemContext(workspace), created);
+          return;
+        }
+        existing = await store.forLive(workspace, liveSource.call, liveSource.delegation);
+        if (!existing) return;
+      }
+      if (existing.segments.some((each) => each.segmentId === segment.segmentId)) return;
+      const segments = [...existing.segments, segment].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
+      const languages = new Set(segments.map((each) => each.language));
+      const language = languages.size === 1 ? segments[0].language : languages.size ? "mul" : "und";
+      const nextSource: LiveTranscriptSource = { ...existing.liveSource!, ...liveSource };
+      delete nextSource.endedAt;
+      const next: TranscriptRecord = { ...existing, source: "live", liveSource: nextSource, revision: existing.revision + 1, state: "running", language, segments };
+      if (await store.put(next, existing.revision)) await publish(systemContext(workspace), next);
+    });
+  }
+  /** Marks running live transcripts of a call ready once note-taking stops or the call ends (AGH-114). */
+  async function finalizeLive(workspace: string, call: string, endedAt = Date.now(), delegation?: string) {
+    const rows = await repository.forCall(workspace, call);
+    for (const row of rows) {
+      if (row.state === "ready" || (delegation && row.liveSource?.delegation !== delegation)) continue;
+      await repository.atomically(async (store) => {
+        const current = await store.get(workspace, row.id);
+        if (!current || current.state === "ready" || !current.liveSource) return;
+        const next: TranscriptRecord = {
+          ...current, state: "ready", revision: current.revision + 1,
+          liveSource: { ...current.liveSource, endedAt: Math.max(current.liveSource.startedAt, endedAt) },
+        };
+        if (await store.put(next, current.revision)) await publish(systemContext(workspace), next);
+      });
+    }
   }
   async function create(context: ExecutionContext, recording: string) {
     const automatic = context.taskId === followId(context.workspace, recording);
@@ -134,7 +197,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     const meeting = await source.describe(context, recording);
     if (automatic && await source.automatic?.revision(context, recording) !== meeting.revision) throw changed();
     const owner = context.actor.id, workspace = context.workspace, id = randomUUID();
-    const row: TranscriptRecord = { workspace, id, call: meeting.call, owner, task: id, recordingRef: recordingResource(workspace, recording),
+    const row: TranscriptRecord = { workspace, id, call: meeting.call, owner, task: id, source: "recording", recordingRef: recordingResource(workspace, recording),
       ...(meeting.clock && { clock: meeting.clock }), sourceRevision: meeting.revision, revision: 1, language: "und", state: "queued", segments: [], completedTracks: [] };
     return repository.atomically(async (store) => {
       if (!await store.add(row)) {
@@ -150,7 +213,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
   async function process(id: string, run: TaskRun, automatic = false) {
     const { context, signal, task } = run;
     let row = await repository.get(context.workspace, id);
-    if (!row || task.kind !== processKind || row.task !== task.id || row.owner !== context.actor.id) throw unavailable();
+    if (!row || !row.recordingRef || task.kind !== processKind || row.task !== task.id || row.owner !== context.actor.id) throw unavailable();
     if (row.state === "ready") return { transcript: id };
     const { recordingRef, sourceRevision } = row;
     const serviceContext: ExecutionContext = { ...context, actor: { kind: "system", id: "service:speech", name: "Speech" } };
@@ -204,5 +267,5 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     const row = await repository.get(context.workspace, transcript);
     if (row && await automaticSource.eligible(context, transcript, row.revision)) await ready(context, transcript, row.revision);
   }
-  return { create, find, read, notifyOrganizer, automatic: automaticSource, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
+  return { create, find, read, appendLive, finalizeLive, notifyOrganizer, automatic: automaticSource, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
 }

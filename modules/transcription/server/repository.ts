@@ -22,6 +22,10 @@ export interface TranscriptStore {
   ownedIds(workspace: string, owner: string): Promise<string[]>;
   get(workspace: string, id: string): Promise<TranscriptRecord | undefined>;
   forSource(workspace: string, owner: string, recording: string, sourceRevision: number): Promise<TranscriptRecord | undefined>;
+  /** The kept live transcript of a call for one appointment, or nothing (MA2; AGH-114). */
+  forLive(workspace: string, call: string, delegation: string): Promise<TranscriptRecord | undefined>;
+  /** All kept live transcripts of a call, newest revision first, for lookup and finalization when the call ends. */
+  forCall(workspace: string, call: string): Promise<TranscriptRecord[]>;
   add(record: TranscriptRecord): Promise<boolean>;
   put(record: TranscriptRecord, expectedRevision: number): Promise<boolean>;
   remember(workspace: string, id: string, revision: number, previous: PreviousPassage): Promise<void>;

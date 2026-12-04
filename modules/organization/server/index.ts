@@ -27,6 +27,9 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
+import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
+import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
+import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
 /*
@@ -156,7 +159,8 @@ async function memberArrival(repository: OrganizationRepository, context: Execut
 export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined,
   /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
   addresses: () => AccountAddresses | undefined = () => undefined,
-  mayOpen?: ReturnType<typeof invitationDestinations>, stillReads?: ReturnType<typeof partnerAccess>): Memberships {
+  mayOpen?: ReturnType<typeof invitationDestinations>, stillReads?: ReturnType<typeof partnerAccess>,
+  trustedDomains?: () => TrustedDomains | undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -196,49 +200,75 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       return found;
     },
-    admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
-      const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
-        if (await store.member(workspace, user.id)) return false;
-        await store.putMember(workspace, user.id, as, "active", source, now, destination);
-        await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
-        return true;
-      };
-      // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
-      if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
-        const there = await store.member(DEFAULT_WORKSPACE, user.id);
-        await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
-      }
+    admit: async ({ user, emailVerified, administrator }, now) => {
+      // Pre-check guest invitations against each organization's trusted-domains policy outside the write transaction.
+      // Fail closed on refusal or error: skip disallowed guest invitations without blocking sign-in to other orgs.
+      const allowedInvitations = new Set<string>();
       if (emailVerified && user.email) {
-        for (const invitation of await store.invitationsFor(user.email, now)) {
-          await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
-          await store.removeInvitation(invitation.id);
+        for (const invitation of await repository.invitationsFor(user.email, now)) {
+          if (invitation.role !== "guest") {
+            allowedInvitations.add(invitation.id);
+            continue;
+          }
+          try {
+            await trustedDomains?.()?.checkAddress(invitation.workspace, invitation.email, "invite");
+            allowedInvitations.add(invitation.id);
+          } catch {
+            // Leave disallowed or unverifiable guest invitations unredeemed.
+          }
         }
-        const held = await store.domain(domainOf(user.email) ?? "");
-        const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
-        if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
       }
-      for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
-    }),
+      return repository.atomically(async (store) => {
+        const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
+          if (await store.member(workspace, user.id)) return false;
+          await store.putMember(workspace, user.id, as, "active", source, now, destination);
+          await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
+          return true;
+        };
+        // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
+        if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
+          const there = await store.member(DEFAULT_WORKSPACE, user.id);
+          await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
+        }
+        if (emailVerified && user.email) {
+          for (const invitation of await store.invitationsFor(user.email, now)) {
+            if (!allowedInvitations.has(invitation.id)) continue;
+            await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
+            await store.removeInvitation(invitation.id);
+          }
+          const held = await store.domain(domainOf(user.email) ?? "");
+          const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
+          if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
+        }
+        for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
+      });
+    },
     async invitations({ user, emailVerified }, now) {
       const mine = new Set((await repository.membershipsOf(user.id)).map((entry) => entry.workspace));
       return (await pending(repository, user, emailVerified, now)).filter((entry) => !mine.has(entry.workspace))
         .map(({ id, workspace, workspaceName, role, invitedByName }): PendingInvitation => ({ id, workspace, workspaceName, role, invitedByName }));
     },
-    answer: ({ user, emailVerified }, id, accept, now) => repository.atomically(async (store) => {
-      const invitation = (await pending(store, user, emailVerified, now)).find((entry) => entry.id === id);
-      if (!invitation) throw new WorkspaceError("not_found", "That invitation is not for your verified address, or it has expired.");
-      await store.removeInvitation(id);
-      if (!accept) return undefined;
-      const existing = await store.member(invitation.workspace, user.id);
-      if (!existing) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
-        await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+    async answer({ user, emailVerified }, id, accept, now) {
+      if (accept) {
+        const current = (await pending(repository, user, emailVerified, now)).find((entry) => entry.id === id);
+        if (current?.role === "guest") await trustedDomains?.()?.checkAddress(current.workspace, current.email, "invite");
       }
-      const joined = await store.member(invitation.workspace, user.id);
-      if (joined?.state !== "active") return undefined;
-      return { id: invitation.workspace, name: invitation.workspaceName, role: joined.role,
-        ...(!existing && invitation.destination ? { invitationDestination: invitation.destination } : {}) };
-    }),
+      return repository.atomically(async (store) => {
+        const invitation = (await pending(store, user, emailVerified, now)).find((entry) => entry.id === id);
+        if (!invitation) throw new WorkspaceError("not_found", "That invitation is not for your verified address, or it has expired.");
+        await store.removeInvitation(id);
+        if (!accept) return undefined;
+        const existing = await store.member(invitation.workspace, user.id);
+        if (!existing) {
+          await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
+          await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+        }
+        const joined = await store.member(invitation.workspace, user.id);
+        if (joined?.state !== "active") return undefined;
+        return { id: invitation.workspace, name: invitation.workspaceName, role: joined.role,
+          ...(!existing && invitation.destination ? { invitationDestination: invitation.destination } : {}) };
+      });
+    },
     arrival: context => memberArrival(repository, context, mayOpen),
     async partnerForWork(workspace, invitee, arrivalEvent) {
       const accepted = await repository.acceptedDestination(workspace, invitee);
@@ -267,16 +297,20 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return found && { workspace: found.workspace, workspaceName: found.workspaceName, invitedByName: found.invitedByName, email: found.email, role: found.role };
     },
     // The link is taken in the transaction that makes the membership: a second opening finds nothing.
-    redeemLink: (tokenHash, user, now) => repository.atomically(async (store) => {
-      const invitation = await store.takeInvitationByLink(tokenHash, now);
-      if (!invitation) return undefined;
-      if (!await store.member(invitation.workspace, user.id)) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
-        await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
-      }
-      const joined = await store.member(invitation.workspace, user.id);
-      return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
-    }),
+    async redeemLink(tokenHash, user, now) {
+      const preview = await repository.invitationByLink(tokenHash, now);
+      if (preview?.role === "guest") await trustedDomains?.()?.checkAddress(preview.workspace, preview.email, "invite");
+      return repository.atomically(async (store) => {
+        const invitation = await store.takeInvitationByLink(tokenHash, now);
+        if (!invitation) return undefined;
+        if (!await store.member(invitation.workspace, user.id)) {
+          await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
+          await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+        }
+        const joined = await store.member(invitation.workspace, user.id);
+        return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
+      });
+    },
     async local(): Promise<WorkspaceSummary> {
       const organization = await repository.organization(DEFAULT_WORKSPACE);
       return { id: DEFAULT_WORKSPACE, name: organization?.name ?? "My organization", role: "owner" };
@@ -296,6 +330,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   mayOpen?: ReturnType<typeof invitationDestinations>;
   entered?: (context: ExecutionContext, receipt: string) => Promise<void>;
   welcome?: ReturnType<typeof memberIntroduction>;
+  trustedDomains?: TrustedDomains;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
@@ -470,6 +505,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       if (as === "owner" && context.role !== "owner" && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
+      if (as === "guest") await options.trustedDomains?.checkAddress(context.workspace, address, "invite");
       const now = Date.now();
       const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
       if (destination && !await options.mayOpen?.(context, destination)) {
@@ -673,11 +709,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    configuration: welcomeSettings,
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
+    configuration: [...welcomeSettings, ...trustedDomainSettings],
     optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
-      ...Object.values(groupAdminEvents), invitationEntered,
+      ...Object.values(groupAdminEvents), ...Object.values(trustedDomainEvents), invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -717,7 +753,11 @@ export const organization: ServerModule = {
     const mayOpen = invitationDestinations(services.find(CAPABILITIES), () => services.find(DOCUMENTS));
     const stillReads = partnerAccess(() => services.find(DOCUMENTS), () => services.find(AUTHORIZATION), async workspace =>
       await services.find(CONFIGURATION)?.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []);
-    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads));
+    let trusted: ReturnType<typeof createTrustedDomains> | undefined;
+    const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
+    trusted = createTrustedDomains({ repository, configuration: services.find(CONFIGURATION), memberships, events });
+    services.provide(MEMBERSHIPS, memberships);
+    services.provide(TRUSTED_DOMAINS, trusted.port);
     // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);
@@ -769,6 +809,6 @@ export const organization: ServerModule = {
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
     const welcome = memberIntroduction(services.find(CONFIGURATION), services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, entered, welcome }), ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...directory] };
   },
 };

@@ -23,6 +23,7 @@ import { CAPABILITIES, callOf, ConfirmedActChanged, confirmedActOf, contextFor, 
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -950,7 +951,7 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, SERVER_SKILLS],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS],
     events: Object.values(teamDriveEvents),
   },
   start(_context, services) {
@@ -963,6 +964,7 @@ export const teamDrives: ServerModule = {
         create: services.get(CREATE_TEAM_DRIVE),
         memberships: services.find(MEMBERSHIPS),
         serviceAccounts: services.find(SERVICE_ACCOUNTS),
+        trustedDomains: services.find(TRUSTED_DOMAINS),
         announce: async (caller, type, data, subject) => {
           if (events && caller.context) await events.publish(caller.context, type, data, { subject });
         },

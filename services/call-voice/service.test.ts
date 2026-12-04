@@ -48,7 +48,7 @@ test("only the workspace is answered: a request is signed, fresh and sent once, 
   assert.deepEqual(await (await fetch(`${url}/${callVoiceRoutes.ready}`)).json(), { ready: true });
   const node = await workspace.call("node.describe", {});
   assert.deepEqual({ ...node, bootId: "" }, {
-    protocol: 1, nodeId: "voice-a", bootId: "", codec: { name: "stand-in", version: "0" }, hears: ["opus", "pcm16"], speaks: [], sessions: 0, tracks: 0, capacity: { sessions: 4, tracks: 8 },
+    protocol: 1, nodeId: "voice-a", bootId: "", codec: { name: "stand-in", version: "0" }, hears: ["opus", "pcm16"], speaks: ["opus"], sessions: 0, tracks: 0, capacity: { sessions: 4, tracks: 8 },
   });
 
   const post = (method: string, body: string, headers: Record<string, string>) => fetch(`${url}/rpc/${method}`, { method: "POST", body, headers });
@@ -208,7 +208,7 @@ test("PCM is decoded only around a voice where the sender wrote the level, and a
 test("a service without a codec passes Opus through and offers nothing else", async (context) => {
   const { workspace, open } = await running(context);
   const node = await workspace.call("node.describe", {});
-  assert.deepEqual([node.codec, node.hears, node.speaks], [{ name: "none", version: "0" }, ["opus"], []]);
+  assert.deepEqual([node.codec, node.hears, node.speaks], [{ name: "none", version: "0" }, ["opus"], ["opus"]]);
   await open("s1");
   const add = (format: string, trackId = "t1") => workspace.call("track.add", { operationId: randomUUID(), sessionId: "s1", trackId, participant: "ada", format: format as "opus" });
   await assert.rejects(add("pcm16"), refused("unsupported", 422));
@@ -224,9 +224,14 @@ test("a service without a codec passes Opus through and offers nothing else", as
   await assert.rejects(start({ codecs: [{ mimeType: "audio/opus" }] }), refused("invalid_request"));
   await assert.rejects(start({ codecs: [{ mimeType: "audio/opus", payloadType: 111, clockRate: 16000 }] }), refused("unsupported"));
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t9", rtpParameters: {} }), refused("not_found"));
-  await assert.rejects(workspace.call("voice.open", { operationId: randomUUID(), sessionId: "s1" }), refused("unsupported"));
-  await assert.rejects(workspace.call("voice.start", { sessionId: "s1", target: { ip: "127.0.0.1", port: 9 } }), refused("unsupported"));
-  // A hold made before there is a voice is kept for it.
+  // Voice output (MA3): voice.open allocates a sending port, voice.start binds the entry target, and voice.clear drops queued audio and holds.
+  await assert.rejects(workspace.call("voice.start", { sessionId: "s1", target: { ip: "127.0.0.1", port: 9 } }), refused("not_found"));
+  const openedVoice = await workspace.call("voice.open", { operationId: randomUUID(), sessionId: "s1" });
+  assert.equal(openedVoice.source.ip, "127.0.0.1");
+  assert.ok(openedVoice.source.port > 0);
+  assert.deepEqual(await workspace.call("voice.start", { sessionId: "s1", target: { ip: "127.0.0.1", port: 9 } }), { ready: true });
+  assert.equal((await workspace.call("session.get", { sessionId: "s1" })).voice, "ready");
+  // A hold is kept across clears.
   assert.deepEqual(await workspace.call("voice.clear", { sessionId: "s1", hold: true }), { cleared: false, playedMs: 0, held: true });
   assert.deepEqual(await workspace.call("voice.clear", { sessionId: "s1" }), { cleared: false, playedMs: 0, held: true });
   assert.deepEqual(await workspace.call("voice.clear", { sessionId: "s1", hold: false }), { cleared: false, playedMs: 0, held: false });
@@ -508,4 +513,86 @@ test("a service that binds an address others reach is not reached at a loopback 
   await open("s1");
   await workspace.call("track.add", { operationId: randomUUID(), sessionId: "s1", trackId: "t1", participant: "ada", format: "opus" });
   await assert.rejects(workspace.call("track.start", { sessionId: "s1", trackId: "t1", rtpParameters: exitParameters() }), refused("invalid_request"));
+});
+
+test("voice output paces Opus RTP packets to the media entry and stops at once on clear or voice.clear with hold (MA3, AGH-120, AGH-122, AGH-175)", async (context) => {
+  const { createSocket } = await import("node:dgram");
+  const { encodeVoiceFrame, OPUS_SILENCE } = await import("@open-workspace/core/call-voice-service");
+  const { readRtp } = await import("./rtp.ts");
+  const { workspace, open } = await running(context);
+  await open("s1");
+
+  // Bind a local UDP receiver acting as the media service's entry.
+  const receiver = createSocket("udp4");
+  const received: { sequence: number; timestamp: number; ssrc: number; payload: Uint8Array }[] = [];
+  receiver.on("message", (msg) => {
+    const packet = readRtp(msg);
+    if (packet) received.push({ sequence: packet.sequence, timestamp: packet.timestamp, ssrc: packet.ssrc, payload: packet.payload });
+  });
+  await new Promise<void>((resolve) => receiver.bind(0, "127.0.0.1", resolve));
+  context.after(() => receiver.close());
+  const targetPort = receiver.address().port;
+
+  const opened = await workspace.call("voice.open", { operationId: randomUUID(), sessionId: "s1" });
+  assert.deepEqual(await workspace.call("voice.start", { sessionId: "s1", target: { ip: "127.0.0.1", port: targetPort } }), { ready: true });
+
+  const stream = await workspace.stream("s1", 1);
+  // Send an utterance of 3 x 20 ms Opus packets and wait for `played` done=true.
+  stream.sendText({ type: "utterance", utterance: 1, format: "opus" });
+  for (let i = 0; i < 3; i++) {
+    stream.sendFrame({ direction: "say", format: "opus", stream: 1, sequence: i, timestamp: i * 960, voice: true, payload: Uint8Array.from(OPUS_SILENCE) });
+  }
+  stream.sendText({ type: "end", utterance: 1 });
+  await stream.until((s) => s.messages.some((m) => m.type === "played" && m.utterance === 1));
+  const played = stream.messages.find((m) => m.type === "played" && m.utterance === 1);
+  assert.deepEqual(played, { type: "played", utterance: 1, playedMs: 60, done: true });
+  for (let tries = 0; tries < 20 && received.length < 3; tries++) await delay(10);
+  assert.equal(received.length, 3, "all three RTP packets reached the media entry");
+  assert.equal(received[0].ssrc, (opened.rtpParameters.encodings as { ssrc: number }[])[0].ssrc);
+
+  // Send a long utterance (50 x 20 ms = 1000 ms) and clear it immediately via voice.clear(hold=true).
+  stream.sendText({ type: "utterance", utterance: 2, format: "opus" });
+  for (let i = 0; i < 50; i++) {
+    stream.sendFrame({ direction: "say", format: "opus", stream: 2, sequence: i, timestamp: i * 960, voice: true, payload: Uint8Array.from(OPUS_SILENCE) });
+  }
+  stream.sendText({ type: "end", utterance: 2 });
+  await delay(30);
+  const cleared = await workspace.call("voice.clear", { sessionId: "s1", hold: true });
+  assert.equal(cleared.cleared, true);
+  assert.equal(cleared.utterance, 2);
+  assert.equal(cleared.held, true);
+  assert.ok(cleared.playedMs < 500, `stopped early at ${cleared.playedMs} ms`);
+  await stream.until((s) => s.messages.some((m) => m.type === "played" && m.utterance === 2));
+  const cutMessage = stream.messages.find((m) => m.type === "played" && m.utterance === 2);
+  assert.equal(cutMessage?.type === "played" && cutMessage.done, false);
+
+  // While held, another utterance is dropped silently.
+  const countBefore = received.length;
+  stream.sendText({ type: "utterance", utterance: 3, format: "opus" });
+  stream.sendFrame({ direction: "say", format: "opus", stream: 3, sequence: 0, timestamp: 0, voice: true, payload: Uint8Array.from(OPUS_SILENCE) });
+  stream.sendText({ type: "end", utterance: 3 });
+  await delay(80);
+  assert.equal(received.length, countBefore, "no RTP sent while held");
+  stream.end();
+});
+
+test("voice output enforces utterance count and queue byte bounds (MA3)", async (context) => {
+  const { workspace, open } = await running(context);
+  await open("s1");
+  await workspace.call("voice.open", { operationId: randomUUID(), sessionId: "s1" });
+  // Keep voice unstarted so packets stay queued while bounds are tested.
+  const first = await workspace.stream("s1", 1);
+  for (let u = 1; u <= 33; u++) first.sendText({ type: "utterance", utterance: u, format: "opus" });
+  const closed1 = await first.closed;
+  assert.equal(closed1.code, 1002, "excess queued utterances close the stream with protocol error");
+
+  // Reopen stream with higher fence and overflow the queue byte cap (1 MiB).
+  const second = await workspace.stream("s1", 2);
+  second.sendText({ type: "utterance", utterance: 1, format: "opus" });
+  const bigOpus = new Uint8Array(1000).fill(0xf8);
+  for (let i = 0; i < 1100; i++) {
+    second.sendFrame({ direction: "say", format: "opus", stream: 1, sequence: i, timestamp: i * 960, voice: true, payload: bigOpus });
+  }
+  const closed2 = await second.closed;
+  assert.equal(closed2.code, 1002, "overflowing voice queue bytes closes the stream with protocol error");
 });

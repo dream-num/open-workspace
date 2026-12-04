@@ -5,6 +5,8 @@ import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { SpaceAgentDuty, SpaceAgentMode } from "@open-workspace/core/space-agent";
+import { CHAT_SPACE_TODOS_USE, type SpaceTodoReminderKind } from "@open-workspace/core/space-todos";
+import type { SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import { snippet, type Mention } from "./text.ts";
@@ -111,8 +113,8 @@ export interface FileCard {
 export const sharedRoles = ["viewer", "editor"] as const;
 export type SharedRole = (typeof sharedRoles)[number];
 
-/** A meeting in a message (CHAT-073): it starts or joins a meeting where Meet provides one. */
-export interface MeetingCard { title?: string; link?: string; code?: string }
+/** A meeting in a message (CHAT-073, AGH-252): it starts or joins a meeting where Meet provides one. */
+export interface MeetingCard { title?: string; link?: string; code?: string; start?: string; end?: string; agenda?: string }
 
 export interface Reaction { emoji: string; count: number; mine: boolean; people: string[] }
 
@@ -279,6 +281,10 @@ export interface ChatMessage {
   unavailable?: boolean;
   /** For a message the space's agent posted: whether it is disputed and what this reader said of it (AGH-215). */
   agentAnswer?: AgentAnswerState;
+  /** For a reminder message the space's agent posted for a space to-do: live state and owner-only completion (AGH-234). */
+  todoReminder?: TodoReminderCard;
+  /** For a meeting poll posted by the space's agent: the proposal, its candidate slots, votes, and confirmed event (AGH-250, AGH-251). */
+  meetingProposal?: SpaceMeetingView;
 }
 
 /**
@@ -316,9 +322,49 @@ export interface ConversationPermissions {
 
 /**
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
- * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
+ * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA4 todos, CA5 summaries, CA6 meetings.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "summaries"];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "todos", "summaries", "meetings"];
+
+export { CHAT_SPACE_TODOS_USE };
+
+/** Live card attached to a space agent's reminder message for a space to-do (CA4; AGH-232, AGH-234). */
+export interface TodoReminderCard {
+  todo: string;
+  title: string;
+  owner: { id: string; name?: string };
+  kind: SpaceTodoReminderKind;
+  state: "open" | "done";
+  due?: string;
+  /** Only the to-do's owner may mark it done (AGH-234). */
+  canComplete: boolean;
+}
+
+/** One to-do on a space's shared task board (AGH-231). */
+export interface SpaceTodoBoardItem {
+  id: string;
+  list: string;
+  owner: { id: string; name?: string };
+  title: string;
+  notes?: string;
+  state: "pending" | "open" | "done" | "dismissed";
+  due?: { date: string; time?: string; timeZone?: string; at?: string };
+  overdue: boolean;
+  source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: boolean };
+  version: number;
+  access: "manage" | "edit" | "read";
+}
+
+/** A space's shared task board as `chat.todos.board` answers it (AGH-230, AGH-231, AGH-232). */
+export interface SpaceTodoBoardView {
+  conversation: string;
+  list: string;
+  items: SpaceTodoBoardItem[];
+  /** Unconfirmed proposals waiting for the signed-in caller alone (never visible to other members). */
+  pending: SpaceTodoBoardItem[];
+  canCreate: boolean;
+  remindInPrivate: boolean;
+}
 
 /** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
 export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
@@ -341,6 +387,10 @@ export interface ConversationAgent {
   mode: SpaceAgentMode;
   /** Its duty of summaries is on (AGH-240): the unread line offers each reader a private catch-up. */
   summaries?: true;
+  /** Its duty of to-dos is on (AGH-230): commitments are proposed and reminders/weekly lists run. */
+  todos?: true;
+  /** Its duty of arranging meetings is on (AGH-250): members can ask it to find a time and arrange a meeting. */
+  meetings?: true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

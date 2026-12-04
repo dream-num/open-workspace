@@ -2,7 +2,7 @@ import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -125,6 +125,18 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       `, [entry.domain.toLowerCase(), entry.workspace, entry.verification, entry.verifiedAt ?? null, entry.addedAt]);
     },
     async removeDomain(on, name) { await on.query("DELETE FROM workspace_domains WHERE domain = $1", [name.toLowerCase()]); },
+    trustedDomains: async (on, workspace) => (await on.query<TrustedDomainRow>("SELECT * FROM workspace_trusted_domains WHERE workspace_id = $1 ORDER BY domain", [workspace])).rows.map(trustedDomainRow),
+    trustedDomain: async (on, workspace, name) => {
+      const [row] = (await on.query<TrustedDomainRow>("SELECT * FROM workspace_trusted_domains WHERE workspace_id = $1 AND domain = $2", [workspace, name.toLowerCase()])).rows;
+      return row && trustedDomainRow(row);
+    },
+    async putTrustedDomain(on, workspace, entry) {
+      await on.query(`
+        INSERT INTO workspace_trusted_domains (workspace_id, domain, note, added_by, added_at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (workspace_id, domain) DO UPDATE SET note = excluded.note, added_by = excluded.added_by, added_at = excluded.added_at
+      `, [workspace, entry.domain.toLowerCase(), entry.note ?? null, entry.addedBy, entry.addedAt]);
+    },
+    removeTrustedDomain: async (on, workspace, name) => ((await on.query("DELETE FROM workspace_trusted_domains WHERE workspace_id = $1 AND domain = $2", [workspace, name.toLowerCase()])).rowCount ?? 0) > 0,
     groups: async (on, workspace) => (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_id = $1 ORDER BY lower(name), id`, [workspace])).rows.map(groupRow),
     group: async (on, workspace, id) => {
       const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_id = $1 AND id = $2`, [workspace, id])).rows;

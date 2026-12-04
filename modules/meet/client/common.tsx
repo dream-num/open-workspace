@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { ListeningState } from "@open-workspace/core/call";
 
 /*
  * Names that look like messages and are not: the module's events and the origin of its calls. Written in parts so that
@@ -15,7 +16,7 @@ export const CALLS_SERVICE = "rtc";
 export interface MeetingView {
   id: string; code: string; link: string; title?: string; host: { id: string; name: string }; cohosts: string[]; invitees: string[];
   start?: number; end?: number; timeZone: string; recurrence?: string; access: "open" | "trusted" | "restricted"; guests: boolean;
-  createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number };
+  createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
   /** G7: the schedule as instants, on the meeting's own wall clock, and the occurrence it is held at now or next. */
   startAt?: string; endAt?: string; local?: { start: string; end?: string }; occurrence?: { start: string; end?: string; local: string };
   /** G7: the languages of its captions and transcript, each its own. */

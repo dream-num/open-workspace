@@ -7,9 +7,9 @@ import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
-import type {
-  AgentMeter, DrawInput, DrawnImage, ImageShape, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio,
-  TranscribeInput, TranscriptResult, TranscriptStream,
+import {
+  spokenFormats, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
+  type ModelNeed, type ModelService, type ModelUseDeclaration, type SpeakInput, type SpeakStreamInput, type SpokenAudio, type SpokenStream, type TranscribeInput, type TranscriptResult, type TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { budgetRefused, createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
@@ -732,6 +732,153 @@ export function createCalls(options: CallsOptions): Calls {
     return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize }) as SpokenAudio;
   }
 
+  /**
+   * Streams speech synthesis for a call's agent (MA3; docs/design/agent-host.md, section 3): requests `opus` or `pcm`
+   * directly from the synthesis engine on a held slot of the connection's queue and yields chunks as they arrive.
+   */
+  async function speakStream(input: SpeakStreamInput, context: ExecutionContext): Promise<SpokenStream> {
+    const declared = uses.get(input.use);
+    if (!declared) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+    if (declared.declaration.kind !== "speech") throw new WorkspaceError("invalid_input", `${input.use} is not a use that reads text aloud.`);
+    if (!input.formats.length || !input.formats.every((format) => (spokenFormats as readonly string[]).includes(format))) {
+      throw new WorkspaceError("invalid_input", `Formats must be one or more of ${spokenFormats.join(", ")}.`);
+    }
+    const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
+    const excerpt = speechExcerpt(input.text, reading.maxCharacters);
+    if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
+    const priority = input.priority ?? declared.declaration.priority ?? "interactive";
+    const { use, list } = await admitted(input.use, context, [], { priority, check: true });
+    const started = now();
+    const asCall = { context, use, operation: "speak" as const };
+    const callerSignal = input.signal ?? new AbortController().signal;
+    let last = "";
+    let budgetRefusal: WorkspaceError | undefined;
+    for (const [index, candidate] of list.entries()) {
+      const { connection, model } = candidate;
+      const until = await repository.resting(model);
+      if (until && until > now()) {
+        last = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}.`;
+        await record(asCall, candidate, index, started, "rate_limited", last);
+        continue;
+      }
+      const preset = presetOf(connection.preset);
+      const address = connection.address ?? preset?.address;
+      if (!preset || !address) {
+        last = `The connection ${connection.name} has no address.`;
+        await record(asCall, candidate, index, started, "failed", last);
+        continue;
+      }
+      callerSignal.throwIfAborted();
+      const wait = started + waitMs[priority] - now();
+      if (wait <= 0) break;
+      const held = await place(candidate, use, context, callerSignal, wait);
+      if ("refused" in held) {
+        last = held.refused;
+        await record(asCall, candidate, index, started, "waited", held.refused);
+        continue;
+      }
+      const stop = new AbortController();
+      const signal = AbortSignal.any([held.signal, callerSignal, stop.signal]);
+      const dispatched = now();
+      let budget: AttemptBudget | undefined;
+      try {
+        if (options.policy) {
+          const reason = await options.policy.refuses(candidate, use.declaration, context, { check: true });
+          if (reason) {
+            held.release();
+            await record(asCall, candidate, index, dispatched, "cancelled", `Not asked: ${reason}`);
+            last = `Not asked: ${reason}`;
+            continue;
+          }
+        }
+        if (input.authorize) {
+          try { await input.authorize(); }
+          catch (error) {
+            held.release();
+            throw error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
+          }
+        }
+        const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
+        const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
+        const engine = synthesisFor(endpoint);
+        if (!engine.speakStream) {
+          held.release();
+          last = "This speech synthesis engine does not support streaming.";
+          await record(asCall, candidate, index, dispatched, "failed", last);
+          continue;
+        }
+        budget = await budgetFor({ context, use, priority }, model, dispatched);
+        await budget?.reserveUnmetered();
+        const stream = await engine.speakStream({
+          model: model.model, text: excerpt.text, voice: input.voice ?? reading.voice, language: input.language, formats: input.formats, signal,
+        });
+        let settled = false;
+        let resolveDone!: (value: Pick<SpokenAudio, "characters" | "complete">) => void;
+        let rejectDone!: (error: unknown) => void;
+        const done = new Promise<Pick<SpokenAudio, "characters" | "complete">>((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
+        void done.catch(() => undefined);
+        const close = async (outcome: UsageOutcome, detail?: string, failure?: string) => {
+          if (settled) return;
+          settled = true;
+          held.release(failure);
+          await record(asCall, candidate, index, dispatched, outcome, detail, {}, budget);
+        };
+        const MAX_SPEAK_STREAM_BYTES = 20 * 1024 * 1024;
+        async function* audio(): AsyncIterable<Uint8Array> {
+          let bytes = 0;
+          try {
+            for await (const chunk of stream.audio) {
+              if (!chunk.byteLength) continue;
+              bytes += chunk.byteLength;
+              if (bytes > MAX_SPEAK_STREAM_BYTES) {
+                stop.abort();
+                throw new ProviderFailure("failed", `The speech stream exceeded the ${MAX_SPEAK_STREAM_BYTES}-byte limit.`);
+              }
+              yield chunk;
+            }
+            if (!bytes) throw new ProviderFailure("failed", "The provider answered without audio.");
+            await close("done");
+            resolveDone({ characters: excerpt.text.length, complete: excerpt.complete });
+          } catch (error) {
+            const failure = failureOf(error, signal);
+            const outcome: UsageOutcome = failure.kind === "aborted" ? (callerSignal.aborted || stop.signal.aborted ? "cancelled" : "timeout") : "failed";
+            await close(outcome, failure.message, outcome === "failed" || outcome === "timeout" ? failure.message : undefined);
+            rejectDone(error);
+            throw error;
+          } finally {
+            if (!settled) {
+              stop.abort();
+              await close("cancelled", "The caller stopped reading the audio stream.");
+              resolveDone({ characters: excerpt.text.length, complete: false });
+            }
+          }
+        }
+        return { format: stream.format, ...(stream.sampleRate !== undefined ? { sampleRate: stream.sampleRate } : {}), audio: audio(), done };
+      } catch (error) {
+        if (error instanceof WorkspaceError) { held.release(); throw error; }
+        if (budgetDenied(error)) { held.release(); budgetRefusal = error; continue; }
+        const failure = failureOf(error, signal);
+        held.release(failure.kind === "aborted" ? undefined : failure.message);
+        if (failure.kind === "rate_limited") {
+          const at = now();
+          const untilAt = Math.min(8_640_000_000_000_000, at + Math.max(0, Math.ceil(failure.retryAfterMs ?? restMs)));
+          await repository.rest(model, untilAt);
+          last = `${failure.message} It asked to wait ${Math.ceil((untilAt - at) / 1000)} s.`;
+          await record(asCall, candidate, index, dispatched, "rate_limited", last, {}, budget, true);
+          continue;
+        }
+        last = failure.message;
+        await record(asCall, candidate, index, dispatched, failure.kind === "aborted" ? (callerSignal.aborted ? "cancelled" : "timeout") : "failed", last, {}, budget, failure.kind === "refused");
+        if (callerSignal.aborted) throw new WorkspaceError("unavailable", `${nameOf(use)}: the caller stopped the call.`);
+      }
+    }
+    if (budgetRefusal) {
+      await refusal(context, use, "rate_limited", "budget");
+      throw budgetRefusal;
+    }
+    throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered. The last: ${last}`);
+  }
+
   /** Draws one picture through a use of the kind `image`: the description to the model, the file back in memory. */
   async function draw(input: DrawInput, context: ExecutionContext): Promise<DrawnImage> {
     const use = uses.get(input.use);
@@ -931,6 +1078,7 @@ export function createCalls(options: CallsOptions): Calls {
       return { text: text(), done, partials: session.partials };
     },
     speak,
+    speakStream,
     draw,
     async translate(input, context) {
       const use = uses.get(input.use);

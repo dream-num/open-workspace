@@ -43,12 +43,25 @@ export const transcription: ServerModule = {
     })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) }] },
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
-    // Live captions in calls (MA2): the part that recognizes what a call's voice session hears.
-    services.find(CALL_VOICE_SESSIONS)?.hearing(liveRecognition(models, (error, message) => server.app.log.error(error, message)));
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     services.find(PASSAGE_SOURCES)?.registerQuery("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), services.find(AUTHORIZATION)));
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
+    // Live captions and kept live transcripts in calls (MA2): what a call's voice session hears.
+    services.find(CALL_VOICE_SESSIONS)?.hearing(liveRecognition(models, (error, message) => server.app.log.error(error, message), Date.now, { append: service.appendLive }));
+    const finalizeFor = (event: { workspace: string; type: string; data: unknown }) => {
+      const data = event.data as { call?: string; on?: boolean; notes?: boolean; delegation?: string };
+      if (!data?.call) return;
+      if (event.type === "rtc.call.ended") return service.finalizeLive(event.workspace, data.call);
+      if (event.type === "meet.agent.stopped") return service.finalizeLive(event.workspace, data.call, Date.now(), data.delegation);
+      if (event.type === "meet.listening.changed" && (!data.on || !data.notes)) return service.finalizeLive(event.workspace, data.call);
+    };
+    const unlistenLive = events.listen((event) => {
+      if (event.type !== "rtc.call.ended" && event.type !== "meet.agent.stopped" && event.type !== "meet.listening.changed") return;
+      void finalizeFor(event)?.catch((error) => server.app.log.error(error, "Finalizing a call's live transcript failed"));
+    });
+    events.subscribe({ name: "transcription.finalizeLiveTranscript", types: ["rtc.call.ended", "meet.agent.stopped", "meet.listening.changed"],
+      async handle(event) { await finalizeFor(event); } });
     services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read, automatic: service.automatic });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
@@ -116,7 +129,7 @@ export const transcription: ServerModule = {
         const source = await service.get(context, input.transcript, input.revision);
         return matchingPassages(source, input, async () => {
           await permissions.artifact(context, { workspace: context.workspace, type: "transcription.transcript", id: source.id }, "transcript.read");
-          await permissions.artifact(context, source.recordingRef, "recording.read");
+          if (source.recordingRef) await permissions.artifact(context, source.recordingRef, "recording.read");
         }, signal);
       },
     };
@@ -145,12 +158,15 @@ export const transcription: ServerModule = {
       retainResult: false,
       run: ({ transcript, expectedRevision, segmentId, ...change }, ctx) => editPassage(services.get(TRANSCRIPTS), permissions, services.get(EVENTS), services.find(MEMBERSHIPS), ctx, transcript, expectedRevision, segmentId, change),
     };
-    const find: Capability<{ recording: string; sourceRevision: number }> = {
-      definition: { ...read, id: "transcription.transcript.find", acts: [{ act: "read", resource: "recording.recording", target: "recording" }],
-        description: "Find the id of your transcript for one revision of a recording you can still read. An empty object means you have not requested this revision.",
-        input: object({ recording: id, sourceRevision: revision }), output: object({ transcript: id }, []) },
-      run: ({ recording, sourceRevision }, context) => service.find(context, recording, sourceRevision),
+    const find: Capability<{ recording?: string; sourceRevision?: number; call?: string }> = {
+      definition: { ...read, id: "transcription.transcript.find",
+        acts: [{ act: "read", resource: "recording.recording", target: "recording", when: "recording" }, { act: "read", resource: "rtc.call", target: "call", when: "call" }],
+        description: "Find the id of your transcript for one revision of a recording you can still read, or for a call whose live transcript was kept while the hosting agent took notes. Name a recording with its source revision, or a call. An empty object means none exists for you.",
+        // Said without a top-level `anyOf`, which MCP clients do not take as a tool's input; `service.find` requires recording+sourceRevision or call.
+        input: object({ recording: id, sourceRevision: revision, call: id }, []),
+        output: object({ transcript: id }, []) },
+      run: (input, context) => service.find(context, input),
     };
-    return { capabilities: [create, get, find, exportText, edit, search], status: () => ({ timestamps: true }) };
+    return { capabilities: [create, get, find, exportText, edit, search], status: () => ({ timestamps: true }), async close() { unlistenLive(); } };
   },
 };

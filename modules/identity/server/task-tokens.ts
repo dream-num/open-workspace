@@ -53,11 +53,12 @@ export function taskTokens(repository: AppsRepository,
     end: (workspace, task) => repository.atomically(store => store.revokeTaskCredentials(workspace, task, Date.now())),
   };
 
-  async function exchange(reference: string, client?: string, scope?: string) {
+  async function exchange(reference: string, client?: string, scope?: string, beforeExchange?: (workspace: string) => Promise<void>) {
     const id = hash(reference);
     const principal = await taskHolder(id, "task-reference");
     // The connector's client must be named, and be the task's: a reference given to one agent is not another's.
     if (!principal?.workspace || client !== principal.via.client) return;
+    await beforeExchange?.(principal.workspace.id);
     const requested = scope === undefined ? principal.scopes : scope.split(" ");
     if (requested.some(value => !principal.scopes.some(granted => granted === value))) return "invalid_scope";
     const scopes = principal.scopes.filter(value => requested.includes(value));

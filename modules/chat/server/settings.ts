@@ -94,6 +94,12 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many days without a reply close a long thread, so that a space's agent in managed mode posts its conclusion (AGH-242). Reasoned: Google publishes no figure." }),
   setting({ key: "chat.agents.quietReplies", type: "integer", default: 10, minimum: 1, label: "Replies before a quiet thread is taken as closed",
     description: "How many replies a thread needs before going quiet closes it (AGH-242)." }),
+  setting({ key: "chat.agents.todoWeeklyTime", type: "string", default: "09:00", label: "When a space agent's weekly to-do list is posted",
+    description: "The local time, as HH:MM in the organization's time zone, at which a space agent posts the weekly list of open items (AGH-233)." }),
+  setting({ key: "chat.agents.todoWeeklyWeekday", type: "integer", default: 1, minimum: 1, maximum: 7, label: "The day of a space agent's weekly to-do list",
+    description: "The day of the week the weekly open-items list is posted, 1 for Monday to 7 for Sunday: the first working day by default (AGH-233)." }),
+  setting({ key: "chat.agents.todoDueDayTime", type: "string", default: "09:00", label: "When a due-date to-do reminder is sent",
+    description: "The local time, as HH:MM in the organization's time zone, at which a date-only space to-do is reminded on the day it is due (AGH-232)." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -175,6 +181,8 @@ export function chatSettingsOf(reader: SettingsReader) {
         perDay: await value<number>(workspace, "chat.agents.perDay"), perThread: await value<number>(workspace, "chat.agents.perThread"),
         digestTime: await value<string>(workspace, "chat.agents.digestTime"), digestWeekday: await value<number>(workspace, "chat.agents.digestWeekday"),
         quietDays: await value<number>(workspace, "chat.agents.quietDays"), quietReplies: await value<number>(workspace, "chat.agents.quietReplies"),
+        todoWeeklyTime: await value<string>(workspace, "chat.agents.todoWeeklyTime"), todoWeeklyWeekday: await value<number>(workspace, "chat.agents.todoWeeklyWeekday"),
+        todoDueDayTime: await value<string>(workspace, "chat.agents.todoDueDayTime"),
       };
     },
     /**

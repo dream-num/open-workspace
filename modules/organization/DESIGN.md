@@ -84,6 +84,15 @@ Who sees the members is the organization's choice, `Organization.groupMembers`, 
 
 A reader who may see them gets the active members the directory lets them find, people first, then each held group with its own members under it, at most `GROUP_CARD_MEMBERS` (50) entries in all with `membersMore` beyond, and the administrators given the group. A reader who may not sees no names at all, administrators included, as PAT-11 asks ("the count and no names"). The rule is asked for each group by itself, the held ones too, so a reader in Sales but not in East sees East's members on Sales' card, since they are Sales' members, but not on East's own card. The same rule leaves a group off a person's card for whoever may not see its members, and refuses `organization.group.members` to them, so that no other way tells who is in it.
 
+## Trusted partner domains (BP18)
+
+An organization can restrict external collaboration to an allowlist of trusted partner domains (`organization.trustedDomainsOnly`, off by default, ADP-040).
+
+- **Storage.** `workspace_trusted_domains` (migration 345, primary key `(workspace_id, domain)`) stores each normalized external domain, optional note, creator and timestamp on both SQLite and PostgreSQL, included in `workspaceTables` for organization moves (`db:move`).
+- **Capabilities and event (`server/trusted-domains.ts`).** `organization.trusteddomain.list`, `.add` and `.remove` are administrative capabilities (HTTP/CLI, MCP when `workspace.mcpAdministration` is enabled; `.remove` is destructive so apps confirm with their administrator). Adding or removing publishes `organization.trusteddomain.changed`.
+- **Port (`TRUSTED_DOMAINS`, `platform/server-core/src/trusted-domains.ts`).** Exposes `checkAddress`, `checkAddresses` and `checkUser` for `"share"`, `"invite"` and `"message"` contexts. When `organization.trustedDomainsOnly` is enabled (failing closed on policy or database read errors), internal active non-guest members and addresses at the organization's own verified domains or listed partner domains are allowed; any other external address is refused with the domain and reason.
+- **Enforcement surfaces.** Checked in guest invitation creation and redemption (`modules/organization`), external file sharing grants (`modules/authorization`), shared drive guest additions (`modules/drive`), external Chat DMs and spaces (`modules/chat`), and outgoing Mail delivery (`modules/mail`). Existing grants and memberships remain intact until revoked; removing a domain takes effect on new actions immediately.
+
 ## Open
 
 - **A dictionary for readings.** Readings are given by hand today. Whether to add a dictionary (and which, under decision 0019) is the owner's choice; it would fill readings and initials for names nobody gave one.

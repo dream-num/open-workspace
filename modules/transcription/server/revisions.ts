@@ -46,7 +46,7 @@ export async function editPassage(repository: TranscriptRepository, permissions:
     await permissions.artifact(context, { workspace, type: "transcription.transcript", id }, "transcript.edit");
     const row = await store.get(workspace, id);
     if (!row) throw new WorkspaceError("not_found", "This transcript is unavailable.");
-    await permissions.artifact(context, row.recordingRef, "recording.read");
+    if (row.recordingRef) await permissions.artifact(context, row.recordingRef, "recording.read");
     const conflict = () => new WorkspaceError("conflict", "Reopen the latest transcript before correcting a passage.");
     if (row.state !== "ready" || expectedRevision !== row.revision) throw conflict();
     const index = row.segments.findIndex(s => s.segmentId === segmentId);

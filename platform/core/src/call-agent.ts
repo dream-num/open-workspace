@@ -404,9 +404,9 @@ export const callAgentCapabilities = {
     input: either, output: appointment,
   },
   listen: {
-    ...all, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    ...all, ...inPerson, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [...hosts, { act: "transcribe", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }, { act: "spend", resource: "models.use" }],
-    description: "Turns the appointed agent's hearing of the whole room on or off, as the host of the call. While it is on, every unmuted track in the call is sent to the organization's speech recognition model as a stream, and everyone in the call is shown that the agent is listening. Refused for a caller that names an agent, and where the organization forbids it. Answers who hears the room now.",
+    description: "Turns the appointed agent's hearing of the whole room on or off, as the host of the call. While it is on, every unmuted track in the call is sent to the organization's speech recognition model as a stream, and everyone in the call is shown that the agent is listening. Refused for a caller that names an agent, and where the organization forbids it. Answers who hears the room now." + inPersonSentence,
     input: { type: "object", required: ["call", "on"], additionalProperties: false, properties: { call, on: { type: "boolean", description: "True to turn hearing on, false to turn it off." } } },
     output: { type: "object", required: ["listening"], properties: { listening: { type: "array", items: listeningStateSchema } } },
   },

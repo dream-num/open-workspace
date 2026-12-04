@@ -120,6 +120,7 @@ async function seeded() {
   const organization = sqliteOrganization(database);
   await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
   await organization.addGroupAdministrator("default", "sales", "u-ada");
+  await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -247,6 +248,12 @@ async function seeded() {
       fields: ["text", "files"], createdBy: "u-ada", createdAt: now, changedAt: now }, destinations: [{ name: "Sales", recipient: { kind: "target", id: "sales" } }],
     pending: { message: "report", position: 13, task: "outbound-task" } });
   await chat.putStream("default", "checkpoint", now);
+  await chat.putSpaceMeeting({
+    workspace: "default", id: "studio-sync", conversation: "studio", thread: "report", state: "scheduled",
+    title: "Studio sync", durationMinutes: 30, askedBy: "u-ada", invitees: ["u-ada"], agenda: "• Review studio",
+    slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }], votes: { "0": ["u-ada"] },
+    chosenSlot: 0, meetId: "meet-studio", calendarEventId: "evt-studio", pollMessageId: "report", createdAt: now, updatedAt: now, version: 1,
+  });
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
     model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
@@ -344,7 +351,7 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
@@ -376,7 +383,7 @@ function expectedTables() {
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "rtc_call_agents", rows: 0 }, { table: "rtc_voice_sessions", rows: 0 },
-    { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 },
+    { table: "rtc_caption_readers", rows: 0 }, { table: "rtc_listening", rows: 0 }, { table: "rtc_captions", rows: 0 }, { table: "rtc_voice_utterances", rows: 0 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
@@ -384,6 +391,7 @@ function expectedTables() {
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
     { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
+    { table: "chat_agent_todo_reminders", rows: 0 }, { table: "chat_space_todo_prefs", rows: 0 }, { table: "chat_agent_todo_weekly", rows: 0 }, { table: "chat_agent_meetings", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },

@@ -153,6 +153,29 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.domain("example.com"), undefined);
   });
 
+  test(`${name}: trusted partner domains are scoped per organization and normalized`, async () => {
+    const store = await make(people);
+    await store.putOrganization({ id: "w-2", name: "Second", joinPolicy: "invitation", createdAt: 5, createdBy: "u-ada" });
+    await store.putTrustedDomain("default", { domain: "Partner.Example", note: "Design studio", addedBy: "u-ada", addedAt: 10 });
+    await store.putTrustedDomain("default", { domain: "alpha.example", addedBy: "u-ada", addedAt: 11 });
+    await store.putTrustedDomain("w-2", { domain: "partner.example", note: "Other org", addedBy: "u-ada", addedAt: 12 });
+    assert.deepEqual(plain(await store.trustedDomains("default")), [
+      { domain: "alpha.example", addedBy: "u-ada", addedAt: 11 },
+      { domain: "partner.example", note: "Design studio", addedBy: "u-ada", addedAt: 10 },
+    ]);
+    assert.deepEqual(plain(await store.trustedDomain("w-2", "PARTNER.EXAMPLE")), {
+      domain: "partner.example", note: "Other org", addedBy: "u-ada", addedAt: 12,
+    });
+    await store.putTrustedDomain("default", { domain: "partner.example", note: "Updated", addedBy: "u-grace", addedAt: 20 });
+    assert.deepEqual(plain(await store.trustedDomain("default", "partner.example")), {
+      domain: "partner.example", note: "Updated", addedBy: "u-grace", addedAt: 20,
+    });
+    assert.equal(await store.removeTrustedDomain("default", "PARTNER.EXAMPLE"), true);
+    assert.equal(await store.removeTrustedDomain("default", "partner.example"), false);
+    assert.equal(await store.trustedDomain("default", "partner.example"), undefined);
+    assert.ok(await store.trustedDomain("w-2", "partner.example"), "removing from one org leaves another org untouched");
+  });
+
   test(`${name}: groups hold people and groups, and a person is in every group above theirs`, async () => {
     const store = await make(people);
     await store.putMember("default", "u-ada", "owner", "active", "first", 1);

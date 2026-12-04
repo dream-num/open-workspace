@@ -1,5 +1,4 @@
-import type { TrackSource } from "./call.ts";
-import { loopbackAddress, type MediaEndpointRef, type MediaExitTarget, type MediaRtpParameters, type MediaSrtpParameters } from "./media-service.ts";
+import { loopbackAddress, mediaEntryMethods, type MediaEntry, type MediaEntryRpc, type MediaExitTarget, type MediaRtpParameters, type MediaSrtpParameters } from "./media-service.ts";
 
 /*
  * The call voice service's protocol (MA2, MA3; docs/design/agent-host.md, sections 2 to 4): what the workspace's RTC
@@ -161,32 +160,9 @@ export const callVoiceRpcMethods = [
 ] as const satisfies readonly CallVoiceRpcMethod[];
 
 /*
- * The entry (MA3): the media RPC's way in for the agent's voice, the counterpart of an exit. A plain RTP transport
- * without comedia, connected to the one address the call voice service sends from, and a producer on it. The media
- * service accepts packets from that address alone, and only an address its deployment allows; across hosts the entry
- * carries SRTP. It belongs to the agent's endpoint, so the lease, the epoch and the cascade of closing hold for it.
- * These methods join `MediaRpc` in the change that adds their handlers to the media service and its stand-in, which
- * both list every method.
+ * The entry (MA3): re-exported from media-service.ts, where it joined MediaRpc with the handlers.
  */
-export interface MediaEntry {
-  entryHandle: string;
-  /** The producer made on the entry, which the workspace keeps as it keeps a device's: the call's devices consume it. */
-  producerHandle: string;
-  kind: "audio";
-  /** Where the entry listens: what the sender is told to send to. */
-  target: MediaExitTarget;
-  /** The media node's own SRTP parameters, for what it sends back (RTCP), when the entry carries SRTP. */
-  sendSrtp?: MediaSrtpParameters;
-}
-export interface MediaEntryRpc {
-  "entry.create": {
-    request: MediaEndpointRef & { operationId: string; source: MediaExitTarget; kind: "audio"; trackSource: Extract<TrackSource, "microphone">; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters };
-    response: MediaEntry;
-  };
-  /** Closes the entry and its producer. An entry that is already gone is answered `closed: false`. */
-  "entry.close": { request: MediaEndpointRef & { entryHandle: string }; response: { closed: boolean } };
-}
-export const mediaEntryMethods = ["entry.create", "entry.close"] as const satisfies readonly (keyof MediaEntryRpc)[];
+export { mediaEntryMethods, type MediaEntry, type MediaEntryRpc };
 
 /*
  * The stream's audio frames. One binary message is one frame: a header of `VOICE_FRAME_HEADER` bytes, big-endian,

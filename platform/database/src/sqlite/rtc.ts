@@ -1,7 +1,8 @@
 import type { AttendanceInterval, RtcHearingRepository, RtcRepository } from "@open-workspace/rtc-server/repository";
 import {
   captionColumns, captionReaderColumns, captionReaderRow, captionReaderValues, captionRow, captionValues, listeningColumns, listeningRow, listeningUpdate, listeningValues,
-  type CaptionReaderRow, type CaptionRow, type ListeningRow,
+  voiceUtteranceColumns, voiceUtteranceRow, voiceUtteranceUpdate, voiceUtteranceValues,
+  type CaptionReaderRow, type CaptionRow, type ListeningRow, type VoiceUtteranceRow,
 } from "../schema/rtc-hearing.ts";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
@@ -125,9 +126,12 @@ function sqliteHearing(database: SqliteDatabase): { [K in keyof RtcHearingReposi
   const caption = sql("SELECT * FROM rtc_captions WHERE workspace_id = ? AND call_id = ? AND id = ?");
   const last = sql("SELECT COALESCE(MAX(position), 0) AS position FROM rtc_captions WHERE workspace_id = ? AND call_id = ?");
   const putCaption = sql(`INSERT INTO rtc_captions (${captionColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const forget = ["rtc_captions", "rtc_caption_readers", "rtc_listening"].map((table) => sql(`DELETE FROM ${table} WHERE workspace_id = ? AND call_id = ?`));
+  const putUtterance = sql(`INSERT INTO rtc_voice_utterances (${voiceUtteranceColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, call_id, id) DO UPDATE SET ${voiceUtteranceUpdate}`);
+  const utterance = sql("SELECT * FROM rtc_voice_utterances WHERE workspace_id = ? AND call_id = ? AND id = ?");
+  const queuedUtterances = sql("SELECT * FROM rtc_voice_utterances WHERE workspace_id = ? AND call_id = ? AND state = 'queued' ORDER BY created_at, id");
+  const forget = ["rtc_captions", "rtc_caption_readers", "rtc_listening", "rtc_voice_utterances"].map((table) => sql(`DELETE FROM ${table} WHERE workspace_id = ? AND call_id = ?`));
   const over = sql(`SELECT DISTINCT h.workspace_id, h.call_id FROM (
-      SELECT workspace_id, call_id FROM rtc_captions UNION SELECT workspace_id, call_id FROM rtc_caption_readers UNION SELECT workspace_id, call_id FROM rtc_listening) h
+      SELECT workspace_id, call_id FROM rtc_captions UNION SELECT workspace_id, call_id FROM rtc_caption_readers UNION SELECT workspace_id, call_id FROM rtc_listening UNION SELECT workspace_id, call_id FROM rtc_voice_utterances) h
     JOIN rtc_calls c ON c.workspace_id = h.workspace_id AND c.id = h.call_id WHERE c.state IN ('ending', 'ended', 'failed') LIMIT ?`);
   return {
     captionReaders: (workspace, call) => (readers.all(workspace, call) as CaptionReaderRow[]).map(captionReaderRow),
@@ -140,6 +144,9 @@ function sqliteHearing(database: SqliteDatabase): { [K in keyof RtcHearingReposi
     caption: (workspace, call, id) => { const row = caption.get(workspace, call, id) as CaptionRow | undefined; return row && captionRow(row); },
     lastCaptionPosition: (workspace, call) => Number((last.get(workspace, call) as { position: number }).position),
     putCaption: (entry) => void putCaption.run(...captionValues(entry)),
+    putVoiceUtterance: (entry) => void putUtterance.run(...voiceUtteranceValues(entry)),
+    voiceUtterance: (workspace, call, id) => { const row = utterance.get(workspace, call, id) as VoiceUtteranceRow | undefined; return row && voiceUtteranceRow(row); },
+    queuedVoiceUtterances: (workspace, call) => (queuedUtterances.all(workspace, call) as VoiceUtteranceRow[]).map(voiceUtteranceRow),
     forgetHearing: (workspace, call) => { for (const statement of forget) statement.run(workspace, call); },
     heardCallsOver: (limit) => (over.all(limit) as { workspace_id: string; call_id: string }[]).map((row) => ({ workspace: row.workspace_id, call: row.call_id })),
   };

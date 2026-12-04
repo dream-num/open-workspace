@@ -127,6 +127,35 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.decisions("other", "c1"), []);
   });
 
+  test(`${name}: space to-do reminders, private-reminder preferences and weekly lists are kept once each`, async () => {
+    const store = await make();
+    const first = { workspace: "default", conversation: "c1", todo: "t1", kind: "before_due" as const, dueKey: "2026-12-04", owner: "bob", message: "m-rem-1", thread: "th1", sentAt: 100 };
+    const second = { workspace: "default", conversation: "c1", todo: "t1", kind: "overdue" as const, dueKey: "2026-12-04", owner: "bob", message: "m-rem-2", thread: "th1", sentAt: 200 };
+    assert.equal(await store.putTodoReminder(first), true);
+    assert.equal(await store.putTodoReminder({ ...first, message: "m-dup" }), false);
+    assert.equal(await store.putTodoReminder(second), true);
+    assert.deepEqual(await store.todoReminder("default", "t1", "before_due", "2026-12-04"), first);
+    assert.equal(await store.todoReminder("other", "t1", "before_due", "2026-12-04"), undefined);
+    assert.deepEqual(await store.todoReminderByMessage("default", "m-rem-1"), first);
+    assert.equal(await store.todoReminderByMessage("other", "m-rem-1"), undefined);
+    assert.deepEqual(await store.todoRemindersByMessages("default", ["m-rem-1", "m-rem-2"]), [first, second]);
+    assert.deepEqual(await store.todoRemindersByMessages("default", []), []);
+    assert.deepEqual(await store.todoRemindersInThread("default", "c1", "th1"), [first, second]);
+    assert.deepEqual(await store.todoRemindersInThread("other", "c1", "th1"), []);
+
+    assert.equal(await store.todoPreference("default", "c1", "bob"), undefined);
+    await store.putTodoPreference({ workspace: "default", conversation: "c1", user: "bob", remindInPrivate: true, updatedAt: 50 });
+    assert.deepEqual(await store.todoPreference("default", "c1", "bob"), { workspace: "default", conversation: "c1", user: "bob", remindInPrivate: true, updatedAt: 50 });
+    await store.putTodoPreference({ workspace: "default", conversation: "c1", user: "bob", remindInPrivate: false, updatedAt: 60 });
+    assert.equal((await store.todoPreference("default", "c1", "bob"))?.remindInPrivate, false);
+
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-07", message: "m-wk-1", sentAt: 300 }), true);
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-07", message: "m-wk-dup", sentAt: 301 }), false);
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-14", sentAt: 400 }), true);
+    assert.deepEqual((await store.todoWeeklies("default", "c1", 5)).map((entry) => [entry.period, entry.message]), [["2026-12-14", undefined], ["2026-12-07", "m-wk-1"]]);
+    assert.deepEqual(await store.todoWeeklies("other", "c1", 5), []);
+  });
+
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {
     const store = await make();
     for (const [message, at] of [["m1", 100], ["m2", 200], ["m3", 300]] as const) await store.putUnprompted({ workspace: "default", conversation: "c1", message, thread: message === "m3" ? "t1" : "", at });
@@ -455,5 +484,27 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
       await inside.putMember(member("c9", "ada"));
     });
     assert.equal((await store.member("default", "c9", "ada"))?.state, "active");
+  });
+
+  test(`${name}: space meetings keep proposals, votes, Meet links, and lookup by poll message or Meet id (CA6)`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    const first = {
+      workspace: "default", id: "mtg-1", conversation: "c1", thread: "m1", state: "proposed" as const,
+      title: "Q4 sync", durationMinutes: 30, askedBy: "ada", invitees: ["ada", "bob"], agenda: "• Review launch",
+      slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }],
+      votes: { "0": ["ada"] }, pollMessageId: "poll-1", createdAt: 100, updatedAt: 100, version: 1,
+    };
+    await store.putSpaceMeeting(first);
+    assert.deepEqual(await store.spaceMeeting("default", "mtg-1"), first);
+    assert.deepEqual(await store.spaceMeetingsByMessages("default", ["poll-1", "other"]), [first]);
+    const scheduled = { ...first, state: "scheduled" as const, chosenSlot: 0, meetId: "meet-9", calendarEventId: "evt-9", updatedAt: 200, version: 2 };
+    assert.equal(await store.swapSpaceMeeting(scheduled, 99), false);
+    assert.equal(await store.swapSpaceMeeting(scheduled, 1), true);
+    assert.equal(await store.swapSpaceMeeting({ ...scheduled, version: 3 }, 1), false);
+    assert.deepEqual(await store.spaceMeetingByMeet("default", "meet-9"), scheduled);
+    assert.deepEqual(await store.spaceMeetings("default", "c1", "m1"), [scheduled]);
+    assert.deepEqual(await store.spaceMeetings("default", "c1", "other-thread"), []);
+    assert.equal(await store.spaceMeeting("other", "mtg-1"), undefined);
   });
 }

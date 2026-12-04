@@ -44,6 +44,14 @@ export interface EngineExit {
   resume(): Promise<void>;
   close(): void;
 }
+/** An agent's voice brought into the room from the call voice service (MA3; AGH-120): a plain transport and an audio producer. */
+export interface EngineEntry {
+  readonly id: string;
+  readonly producer: EngineProducer;
+  readonly target: MediaExitTarget;
+  readonly sendSrtp?: MediaSrtpParameters;
+  close(): void;
+}
 export interface EngineRoom {
   readonly rtpCapabilities: MediaRtpCapabilities;
   /** `closed` is called when the transport ends without the service asking: the peer's DTLS closed. */
@@ -57,6 +65,11 @@ export interface EngineRoom {
    * send (RTC-038). With SRTP the exit returns its local sender key. Optional: an engine without it makes no exits.
    */
   createExit?(options: { producer: EngineProducer; target: MediaExitTarget; srtp?: MediaSrtpParameters }): Promise<EngineExit>;
+  /**
+   * Receives audio RTP from `source` on a plain transport without comedia, and publishes it as a producer on the room
+   * (MA3; AGH-120). Optional: an engine without it makes no entries.
+   */
+  createEntry?(options: { source: MediaExitTarget; kind: "audio"; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters }): Promise<EngineEntry>;
   close(): void;
 }
 export interface MediaEngine {

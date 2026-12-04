@@ -2,7 +2,7 @@ import { currentRelays } from "./relay-settings.ts";
 import { randomUUID } from "node:crypto";
 import {
   CALL_DEFAULTS, actionOfSource, actionsOf, callAllows, callOver, kindOfSource,
-  type CallAction, type JoinAnswer, type MediaObjectBinding, type ProducerView, type TrackSource,
+  type CallAction, type JoinAnswer, type ListeningState, type MediaObjectBinding, type ProducerView, type TrackSource,
 } from "@open-workspace/core/call";
 import {
   CALL_CODECS, SIGNALING_ROUTE, supportedCodecs,
@@ -11,13 +11,13 @@ import {
 import { CALL_AGENT_BOUNDS, type AgentBlock, type AgentState } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { MEDIA_RPC, type MediaConsumer, type MediaLease, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
+import { MEDIA_RPC, type MediaConsumer, type MediaExitTarget, type MediaLease, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaSrtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { CallMembership, RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { putTimedEndpoint } from "./attendance.ts";
-import { callView } from "./call-service.ts";
+import { callView, listeningViews } from "./call-service.ts";
 import { MediaServiceError, mediaServiceClient, type MediaServiceClient } from "./media-client.ts";
 import type { EndpointRecord, MediaObjectRecord, RoomBindingRecord, RtcRepository } from "./repository.ts";
 import { iceServersFor } from "./turn.ts";
@@ -76,6 +76,8 @@ export interface MediaSession {
 export interface CallMediaState {
   /** The agents in the call now, each with what its tile shows and the revision of that (AGH-101). */
   agents: { delegation: string; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock; revision: number }[];
+  /** The agents hearing the room now, sent as a live message whenever it changes (AGH-111). */
+  listening: ListeningState[];
   over: boolean;
   /** The epoch the call's media is at, and whether its room is placed there: a session negotiates once it is. */
   ready: boolean;
@@ -542,8 +544,9 @@ export function createCallMedia({ repository, configuration, permissions, events
       };
       const may = (action: CallAction) => !action.startsWith("media.publish") ||
         (endpoint.mode === "publish" && !participant.stopped[action === "media.publishAudio" ? "audio" : action === "media.publishVideo" ? "video" : "screen"]);
+      const listening = await listeningViews(store, session.workspace, session.call);
       return {
-        call: callView(call), you: { participant: session.participant, endpoint: session.endpoint, role: member.role, actions: actionsOf(member.role, call.policy).filter(may) },
+        call: callView(call, listening), you: { participant: session.participant, endpoint: session.endpoint, role: member.role, actions: actionsOf(member.role, call.policy).filter(may) },
         producers: objects.filter((object) => object.kind === "producer").map(producerView), own,
         mediaEpoch: call.mediaEpoch, mediaVersion: binding.version, routerRtpCapabilities: binding.capabilities ?? {},
         codecs: { audio: [...CALL_CODECS.audio], video: [...CALL_CODECS.video] },
@@ -691,11 +694,12 @@ export function createCallMedia({ repository, configuration, permissions, events
       }
       const call = await repository.call(context.workspace, answer.call.id);
       if (!call) return answer;
+      const listening = await listeningViews(repository, call.workspace, call.id);
       try {
         const grant = await permissions.issue(context, call.id, answer.endpoint);
-        return { ...answer, call: callView(call), grant, signaling: SIGNALING_ROUTE, iceServers: await iceServers(answer.endpoint), media: { state: "ready" } };
+        return { ...answer, call: callView(call, listening), grant, signaling: SIGNALING_ROUTE, iceServers: await iceServers(answer.endpoint), media: { state: "ready" } };
       } catch (error) {
-        if (isWorkspaceError(error) && error.code === "not_configured") return { ...answer, call: callView(call), media: { state: "not_configured", reason: error.message } };
+        if (isWorkspaceError(error) && error.code === "not_configured") return { ...answer, call: callView(call, listening), media: { state: "not_configured", reason: error.message } };
         throw error;
       }
     },
@@ -716,7 +720,8 @@ export function createCallMedia({ repository, configuration, permissions, events
         const agents = (await store.callAgents(workspace, callId)).filter((agent) => agent.leftAt === undefined).map((agent) => ({
           delegation: agent.delegation, participant: agent.participant, state: agent.held && agent.state !== "blocked" ? "held" as const : agent.state, revision: agent.revision,
           ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) }));
-        return { agents, over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
+        const listening = call && !callOver(call.state) ? await listeningViews(store, workspace, callId) : [];
+        return { agents, listening, over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
       });
     },
     changesAfter: (workspace: string, call: string, oldest: number, state: CallMediaState) =>
@@ -901,6 +906,12 @@ export function createCallMedia({ repository, configuration, permissions, events
     poke,
     /** Whether this deployment has a media service: an agent joins no call without one (AGH-105). */
     async configured() { return !!await service(); },
+    /** Ensures the call's room is placed at the media service and returns its ready media epoch, or nothing if ended. */
+    async ensureRoom(workspace: string, callId: string): Promise<number | undefined> {
+      let binding = await repository.binding(workspace, callId);
+      if (!binding || binding.state !== "ready") binding = await place(workspace, callId);
+      return binding?.state === "ready" ? binding.mediaEpoch : undefined;
+    },
     /**
      * Closes everything an endpoint the server holds has at the media service, in the calling process and at once
      * (AGH-004, AGH-302): a stop waits for no worker. A service out of reach is not waited for either: the endpoint's
@@ -934,6 +945,111 @@ export function createCallMedia({ repository, configuration, permissions, events
       } catch (error) {
         if (!(error instanceof MediaServiceError)) throw error;
         return false;
+      }
+    },
+
+    /**
+     * Opens a media entry for an agent's track (MA3; AGH-120, AGH-025): creates the entry at the media service and
+     * records its producer row in `rtc_media_objects` so every participant subscribes and recorders record it.
+     */
+    async openEntry(workspace: string, callId: string, agent: { endpoint: string; participant: string }, input: {
+      operationId: string;
+      source: MediaExitTarget;
+      trackSource: Extract<TrackSource, "microphone">;
+      rtpParameters: MediaRtpParameters;
+      srtp?: MediaSrtpParameters;
+    }): Promise<{ mediaEpoch: number; entryHandle: string; producerId: string; target: MediaExitTarget; recvSrtp?: MediaSrtpParameters }> {
+      const client = await service();
+      if (!client) throw new WorkspaceError("not_configured", "This workspace has no media service, so an agent cannot speak into a call.");
+      let binding = await repository.binding(workspace, callId);
+      if (!binding || binding.state !== "ready") binding = await place(workspace, callId);
+      if (!binding || binding.state !== "ready") throw new WorkspaceError("unavailable", "The call's media room is not ready.");
+      const epoch = binding.mediaEpoch;
+      const { object } = await repository.atomically(async (store) => {
+        const call = await store.call(workspace, callId);
+        if (!call || callOver(call.state)) throw new WorkspaceError("conflict", "This call has ended.");
+        if (call.mediaEpoch !== epoch) throw new WorkspaceError("conflict", "The call's media was placed again.");
+        const currentBinding = await store.binding(workspace, callId);
+        if (!currentBinding || currentBinding.state !== "ready" || currentBinding.mediaEpoch !== epoch) throw new WorkspaceError("unavailable", "The call's media room is not ready.");
+        const endpoint = await store.endpoint(workspace, agent.endpoint);
+        if (!live(endpoint) || endpoint.call !== callId || endpoint.participant !== agent.participant) throw new WorkspaceError("not_found", "This agent is not in the call.");
+        const participant = await store.participant(workspace, agent.participant);
+        if (!participant || participant.admission !== "admitted") throw new WorkspaceError("not_found", "This agent is not in the call.");
+        if (participant.stopped[stoppedKind(input.trackSource)]) throw new WorkspaceError("forbidden", "A host stopped this agent's audio.");
+        const endpoints = new Map((await store.endpoints(workspace, callId)).map((e) => [e.id, e]));
+        const open = await store.openMediaObjects(workspace, callId);
+        // Only one agent speaks in a call at a time (AGH-025).
+        if (open.some((other) => other.kind === "producer" && visible(other) && other.source === input.trackSource && other.endpoint !== agent.endpoint && endpoints.get(other.endpoint)?.clientKind === "agent")) {
+          throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
+        }
+        const known = await store.mediaObjectByOperation(workspace, callId, agent.endpoint, input.operationId);
+        if (known && known.kind === "producer" && known.source === input.trackSource && known.state !== "closing" && known.state !== "closed") return { object: known };
+        // End any previous entry producer of this same agent endpoint before opening a fresh one.
+        const stale = open.filter((other) => other.endpoint === agent.endpoint && other.kind === "producer" && other.source === input.trackSource && other.state !== "closing");
+        if (stale.length) await end(store, workspace, callId, stale, "replaced", false);
+        const created: MediaObjectRecord = {
+          workspace, id: randomUUID(), call: callId, endpoint: agent.endpoint, participant: agent.participant,
+          mediaEpoch: epoch, connectionEpoch: endpoint.connectionEpoch, kind: "producer", source: input.trackSource,
+          state: "pending", connected: true, operationId: input.operationId, version: currentBinding.version, createdAt: now(),
+        };
+        await store.putMediaObject(created);
+        return { object: created };
+      });
+      let made: { entryHandle: string; producerHandle: string; target: MediaExitTarget; recvSrtp?: MediaSrtpParameters };
+      try {
+        made = await client.settled("entry.create", {
+          callId, epoch, endpointId: agent.endpoint, operationId: object.id,
+          source: input.source, kind: "audio", trackSource: input.trackSource, rtpParameters: input.rtpParameters, ...(input.srtp ? { srtp: input.srtp } : {}),
+        });
+      } catch (error) {
+        if (object.state === "pending" && error instanceof MediaServiceError && error.code !== "unreachable" && error.code !== "unavailable" && error.code !== "capacity") {
+          await repository.atomically(async (store) => {
+            const current = await store.mediaObject(workspace, object.id);
+            if (current?.state === "pending") await store.putMediaObject({ ...current, state: "closed", closeReason: "refused", closedAt: now() });
+          });
+        }
+        throw exitFailure(error);
+      }
+      const confirmed = await repository.atomically(async (store) => {
+        const current = await store.mediaObject(workspace, object.id);
+        if (!current) return undefined;
+        if (current.state === "active" && current.handle === made.producerHandle) return current;
+        if (current.state !== "pending") return current;
+        const call = await store.call(workspace, callId), endpoint = await store.endpoint(workspace, agent.endpoint);
+        const stands = call && !callOver(call.state) && call.mediaEpoch === current.mediaEpoch && live(endpoint);
+        if (!stands) {
+          const closing: MediaObjectRecord = { ...current, handle: made.producerHandle, state: "closing", closeReason: "superseded", closedAt: now() };
+          await store.putMediaObject(closing);
+          return closing;
+        }
+        const active: MediaObjectRecord = { ...current, handle: made.producerHandle, state: "active", version: await touch(store, workspace, callId) };
+        await store.putMediaObject(active);
+        return active;
+      });
+      if (!confirmed || !visible(confirmed)) {
+        await client.call("entry.close", { callId, epoch, endpointId: agent.endpoint, entryHandle: made.entryHandle }).catch(() => undefined);
+        await flush(workspace, callId).catch((error) => log(error, "Closing an agent's superseded media entry failed"));
+        throw new WorkspaceError("conflict", "The call or agent moved on while opening the audio entry.");
+      }
+      poke(workspace, callId);
+      return { mediaEpoch: epoch, entryHandle: made.entryHandle, producerId: confirmed.id, target: made.target, ...(made.recvSrtp && { recvSrtp: made.recvSrtp }) };
+    },
+    /** Closes an agent's media entry and removes its producer from the call. */
+    async closeEntry(workspace: string, callId: string, endpoint: string, epoch: number, entryHandle: string, producerId?: string): Promise<void> {
+      if (producerId) {
+        await repository.atomically(async (store) => {
+          const current = await store.mediaObject(workspace, producerId);
+          if (current && visible(current)) await end(store, workspace, callId, [current], "closed", true);
+        });
+        poke(workspace, callId);
+      }
+      const client = await service();
+      if (!client) return;
+      try {
+        await client.call("entry.close", { callId, epoch, endpointId: endpoint, entryHandle }, { timeoutMs: AGENT_REQUEST_MS });
+      } catch (error) {
+        if (error instanceof MediaServiceError && (error.code === "not_found" || error.code === "stale_epoch")) return;
+        log(error, "Closing an agent's media entry failed");
       }
     },
 

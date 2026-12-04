@@ -78,6 +78,12 @@
     "./ogg-opus": "./src/ogg-opus.ts",
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
-    "./space-agent": "./src/space-agent.ts"
+    "./call-presentation": "./src/call-presentation.ts",
+    "./space-agent": "./src/space-agent.ts",
+    "./space-meeting": "./src/space-meeting.ts",
+    "./space-todos": "./src/space-todos.ts",
+    "./transport": "./src/transport.ts",
+    "./trusted-domains": "./src/trusted-domains.ts",
+    "./wake-name": "./src/wake-name.ts"
   }
 }

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
+import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
 import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "./repository.ts";
 
@@ -18,6 +19,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     destinations: new Map<string, InvitationDestination>(),
     arrivals: new Map<string, AcceptedDestination>(),
     domains: new Map<string, OrganizationDomain>(),
+    trustedDomains: new Map<string, TrustedDomain & { workspace: string }>(),
     groups: new Map<string, Omit<Group, "memberCount">>(),
     administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
@@ -153,6 +155,21 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.domains.set(name, { ...structuredClone(entry), domain: name, ...(there ? { addedAt: there.addedAt } : {}) });
     },
     removeDomain: async (name) => { state.domains.delete(name.toLowerCase()); },
+    trustedDomains: async (workspace) => [...state.trustedDomains.values()]
+      .filter((entry) => entry.workspace === workspace)
+      .map(({ workspace: _w, ...rest }) => structuredClone(rest))
+      .sort((left, right) => left.domain.localeCompare(right.domain)),
+    trustedDomain: async (workspace, name) => {
+      const found = state.trustedDomains.get(key(workspace, name.toLowerCase()));
+      if (!found) return undefined;
+      const { workspace: _w, ...rest } = found;
+      return structuredClone(rest);
+    },
+    putTrustedDomain: async (workspace, entry) => {
+      const name = entry.domain.toLowerCase();
+      state.trustedDomains.set(key(workspace, name), { workspace, ...structuredClone(entry), domain: name });
+    },
+    removeTrustedDomain: async (workspace, name) => state.trustedDomains.delete(key(workspace, name.toLowerCase())),
     groups: async (workspace) => [...state.groups.values()].filter((entry) => entry.workspace === workspace)
       .map((entry) => ({ ...structuredClone(entry), memberCount: [...state.groupMembers.values()].filter((one) => one.group === entry.id).length })).sort(byName),
     group: async (workspace, id) => (await store.groups(workspace)).find((entry) => entry.id === id),

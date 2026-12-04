@@ -14,6 +14,7 @@ import { taskResourceResolver } from "@open-workspace/server-core/tasks/capabili
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
@@ -103,7 +104,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
     provides: [AUTHORIZATION, AUDIENCES], configuration: settings,
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -136,6 +137,7 @@ export const authorization: ServerModule = {
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
       isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,
+      checkTrustedDomain: async (workspace, userId) => { await services.find(TRUSTED_DOMAINS)?.checkUser(workspace, userId, "share"); },
       policy,
       ...(agentAccounts ? { agentAccount: (workspace: string, id: string) => agentAccounts.of(workspace, id) } : {}),
       changed: async (context, resource, change) => { await events?.publish(context, "authorization.access.changed", { type: resource.type, resource: resource.id, ...change }, { subject: resource.id }); },

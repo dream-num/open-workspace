@@ -120,3 +120,45 @@ test("Matrix takes a confirmed message's audience only as the workspace signed i
   assert.equal(message("$narrowed").audience, undefined);
   assert.equal(message("$unsigned").audience, undefined);
 });
+
+test("Matrix takes file sharing roles only as the workspace signed them", async (context) => {
+  const homeserver = await startHomeserver();
+  context.after(() => homeserver.stop());
+  const { provider } = chatFor(homeserver.url);
+  context.after(() => provider.close());
+  const room = await provider.createRoom("acme", { id: "decisions", kind: "space", name: "Decisions" }, [
+    { user: "ada", name: "Ada", role: "manager" }, { user: "bob", name: "Bob", role: "member" },
+  ]);
+  const { next } = await provider.sync("acme", undefined, 0);
+  const draft: ProviderMessage = { id: "shared-post", text: "Decision log", everyone: false, files: ["file-1"], shared: { "file-1": "editor" }, mentions: [] };
+  const sent = await provider.send("acme", room, "ada", draft, draft.id);
+  assert.deepEqual(sent.message.shared, { "file-1": "editor" });
+
+  const fetch = globalThis.fetch;
+  context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await fetch(...args);
+    if (!response.url.includes("/sync?")) return response;
+    type Event = { event_id: string; content: { [RECORD]: { id: string; shared?: Record<string, string>; sharedProof?: string } } };
+    const sync = await response.json() as { rooms: { join: Record<string, { timeline: { events: Event[] } }> } };
+    const events = sync.rooms.join[room].timeline.events;
+    const source = events.find(event => event.event_id === sent.eventId)!;
+    const tampered = structuredClone(source);
+    tampered.event_id = "$tampered";
+    tampered.content[RECORD].shared = { "file-1": "viewer" };
+    const unsigned = structuredClone(source);
+    unsigned.event_id = "$unsigned-shared";
+    unsigned.content[RECORD].id = "unsigned-shared-post";
+    delete unsigned.content[RECORD].sharedProof;
+    events.push(tampered, unsigned);
+    return Response.json(sync);
+  });
+  const recovered = (await provider.sync("acme", next, 0)).events;
+  const message = (eventId: string) => {
+    const found = recovered.find(event => event.eventId === eventId);
+    assert.ok(found?.type === "message", eventId);
+    return found.message;
+  };
+  assert.deepEqual(message(sent.eventId).shared, { "file-1": "editor" });
+  assert.equal(message("$tampered").shared, undefined);
+  assert.equal(message("$unsigned-shared").shared, undefined);
+});

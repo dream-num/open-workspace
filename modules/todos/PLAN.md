@@ -23,6 +23,10 @@ Needs: L2, WA2. Doing a to-do as an agent task, managing the list within the age
 
 The owner [authorized LAT-20](https://github.com/dream-num/open-workspace/issues/81#issuecomment-7275729005). `todos.item.delegate` starts a private agent run from an open to-do. The owner receives a Smart Doc to edit and can ask for changes or accept it with `todos.item.review`. Acceptance leaves the task open for the owner to mark complete. LAT-21 and LAT-22 use employee-owned rules in Tasks. A person can preview and accept a single suggestion or enable the weekly planning or organized-meeting rule. The agent rechecks availability, the administrative ceiling and source access. Its latest change can be undone from the task. See [the two-database acceptance scenario](../../apps/api/src/personal-task-rules.test.ts).
 
+## CA4: Conversation-shared lists and space to-dos
+
+Needs: L2, CA1. Extends `todos.list.share` with `chat.conversation` subjects, provides `SPACE_TODOS` for Chat space lists (`space:<conversation>`) with membership-bound access, idempotent private pending proposals, and owner-only completion/reopen. Verified in `apps/api/src/chat-space-todos.test.ts` on both databases and `tests/chat-space-todos.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

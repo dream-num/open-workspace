@@ -69,12 +69,32 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await store.caption("default", "one", "c2"), caption("one", 2, { byAgent: true }));
     assert.equal(await store.caption("default", "one", "nothing"), undefined);
 
+    // Utterances handed to the holder (migration 334): queued, claimed (clearing audio), finished, forgotten when call ends.
+    const u1 = {
+      workspace: "default", call: "one", id: "u1", delegation: "d1", participant: "p-mochi", text: "Hello room.", language: "en",
+      format: "opus" as const, audioBase64: "AQID", interrupt: false, state: "queued" as const, playedMs: 0, createdAt: 100, updatedAt: 100,
+    };
+    const u2 = {
+      workspace: "default", call: "one", id: "u2", delegation: "d1", participant: "p-mochi",
+      format: "pcm16" as const, sampleRate: 24000, interrupt: true, state: "queued" as const, playedMs: 0, createdAt: 200, updatedAt: 200,
+    };
+    await store.putVoiceUtterance(u1);
+    await store.putVoiceUtterance(u2);
+    assert.deepEqual((await store.queuedVoiceUtterances("default", "one")).map((entry) => entry.id), ["u1", "u2"]);
+    const { audioBase64: _cleared, ...withoutAudio } = u1;
+    await store.putVoiceUtterance({ ...withoutAudio, state: "interrupted", interrupted: "voice", playedMs: 320, updatedAt: 150 });
+    const updated = await store.voiceUtterance("default", "one", "u1");
+    assert.deepEqual(updated, { ...withoutAudio, state: "interrupted", interrupted: "voice", playedMs: 320, updatedAt: 150 });
+    assert.equal("audioBase64" in updated!, false, "claimed audio bytes are cleared");
+    assert.deepEqual((await store.queuedVoiceUtterances("default", "one")).map((entry) => entry.id), ["u2"]);
+
     // The call ends: the sweep finds it, and everything of its hearing goes; the other call keeps its own.
     assert.deepEqual(await store.heardCallsOver(10), []);
     await store.putCall(call("one", "ended"));
     assert.deepEqual(await store.heardCallsOver(10), [{ workspace: "default", call: "one" }]);
     await store.forgetHearing("default", "one");
-    assert.deepEqual([await store.captions("default", "one", 0, 10), await store.captionReaders("default", "one"), await store.listening("default", "one")], [[], [], []]);
+    assert.deepEqual([await store.captions("default", "one", 0, 10), await store.captionReaders("default", "one"), await store.listening("default", "one"), await store.queuedVoiceUtterances("default", "one")], [[], [], [], []]);
+    assert.equal(await store.voiceUtterance("default", "one", "u1"), undefined);
     assert.deepEqual(await store.heardCallsOver(10), []);
     assert.equal((await store.captions("default", "two", 0, 10)).length, 1);
   });

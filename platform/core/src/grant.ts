@@ -186,6 +186,7 @@ const resourceKindFlags = {
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.
+  "identity.transport": true, // Encrypted connection policy and transport posture for sign-in and API calls.
   "identity.browser": true, // A browser registered for access from an approved device.
   "identity.app": true, // An app connected by a person or governed by an organization's trust policy.
   "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
@@ -201,6 +202,7 @@ const resourceKindFlags = {
   "organization.group": true, // A directory group, its members and its administrators.
   "organization.invitation": true, // An invitation to become an organization member.
   "organization.domain": true, // A domain registered or verified by the organization.
+  "organization.trusteddomain": true, // A partner domain trusted for external sharing, guest invitations and outside messaging.
   "organization.directory": true, // Directory entries and mention cards for people, groups and agents.
   "authorization.grant": true, // An access grant on a resource under the authorization module's rules.
   "authorization.approval": true, // An approval request for access to protected content.

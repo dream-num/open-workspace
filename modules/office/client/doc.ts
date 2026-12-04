@@ -37,11 +37,11 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
-  if (options.collaboration) markContentLanguage(container, file.id);
+  if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
-  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected, file.id, options.view);
+  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected, file.id, options.view, options.presentation);
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
@@ -96,7 +96,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         const range = selections.getActiveTextRange();
         const before = range && !range.segmentId && range.startOffset === range.endOffset
           ? model?.getBody()?.paragraphs?.find(p => p.startIndex >= range.startOffset)?.paragraphId : undefined;
-        return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before);
+        return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before, Boolean(together));
       },
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {

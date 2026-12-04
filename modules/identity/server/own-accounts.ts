@@ -108,6 +108,10 @@ export interface OwnAccountsOptions {
   /** The id a session's token is kept under. */
   sessionId(token: string): string;
   now?(): number;
+  /** Enforces the organization's encrypted connection policy for a sign-in or account creation (BP18, ADP-030). */
+  requireEncrypted?(workspace: string, request: FastifyRequest["raw"]): Promise<void>;
+  /** Enforces encrypted connections for the user's primary organization at sign-in (BP18, ADP-030). */
+  requireEncryptedForUser?(userId: string, request: FastifyRequest["raw"]): Promise<void>;
 }
 
 /** A refusal of one of these routes, with its status. */
@@ -198,6 +202,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
 
   /** Starts the session of a person who signed in, and ends the others when `alone`. */
   async function signedIn(reply: FastifyReply, userId: string, now: number, method: SignInWay, more: { alone?: boolean; reset?: boolean } = {}): Promise<AccountStep> {
+    await options.requireEncryptedForUser?.(userId, reply.request.raw);
     const session = await options.startSession(userId, now, undefined, undefined, reply.request.raw, method);
     if (more.alone) await repository.removeSessionsOf(userId, session.id);
     reply.header("Set-Cookie", session.cookie);
@@ -385,7 +390,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
               return reply.code(error.status).send(error.body);
             }
             if (error instanceof PasskeyError) return reply.code(400).send({ message: error.message, reason: "wrong" } satisfies AccountError);
-            if (error instanceof WorkspaceError) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : error.code === "conflict" ? 409 : 400).send({ message: error.message });
+            if (error instanceof WorkspaceError) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : error.code === "conflict" ? 409 : error.code === "unavailable" ? 503 : 400).send({ code: error.code, message: error.message });
             throw error;
           }
         },
@@ -395,6 +400,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const holder = await options.holderOf(request.raw);
       if (!holder) throw new Refusal(401, { message: "Sign in to use the workspace." });
       if (!(await repository.ownAccountOf(holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      await options.requireEncryptedForUser?.(holder.user.id, request.raw);
       return holder;
     };
 
@@ -407,6 +413,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const found = await options.sessionOf(request.raw);
       if (!found) throw new Refusal(401, { message: "Sign in to use the workspace." });
       if (!(await repository.ownAccountOf(found.holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      await options.requireEncryptedForUser?.(found.holder.user.id, request.raw);
       if (found.owed === "unknown") throw new Refusal(503, { message: "Your organization's sign-in requirements could not be read now. Try again." });
       if (found.owed && await nextFor(found.holder, found.owed) !== "enroll") {
         throw new Refusal(403, { message: "Your account already has a stronger way of signing in than this session used. Sign in again with it.", reason: "sign-in-again" });
@@ -421,6 +428,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const found = await options.sessionOf(request.raw);
       if (found?.owed !== "password-change") return { ...await signedInHolder(request), owing: false };
       if (!(await repository.ownAccountOf(found.holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      await options.requireEncryptedForUser?.(found.holder.user.id, request.raw);
       return { ...found.holder, owing: false };
     };
     /** The session a recovery link started, whatever it owes: to choose the password its ticket allows, and nothing else. */
@@ -428,6 +436,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const found = await options.sessionOf(request.raw);
       if (!found) throw new Refusal(401, { message: "Sign in to use the workspace." });
       if (!(await repository.ownAccountOf(found.holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      await options.requireEncryptedForUser?.(found.holder.user.id, request.raw);
       return { ...found.holder, owing: Boolean(found.owed) };
     };
 
@@ -490,6 +499,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         if (stored!.length !== length) await repository.notePasswordLength(account.userId, length);
         const blocked = await ownSignInRefused(account.userId);
         if (blocked) throw blocked;
+        await options.requireEncryptedForUser?.(account.userId, request.raw);
         await limits.clear(named);
         if ((await repository.secondStep(account.userId))?.confirmedAt) {
           const ticket = random();
@@ -510,9 +520,10 @@ export function ownAccounts(options: OwnAccountsOptions) {
         }
         const memo = JSON.parse(attempt.memo) as { user: string; tries: number; recovery?: string };
         try {
+          await options.requireEncryptedForUser?.(memo.user, request.raw);
           await admit([codeKey(memo.user), addressKey(request.ip)], now);
         } catch (error) {
-          // A blocked sign-in keeps its ticket until it runs out, so the person can try once the wait is over.
+          // A blocked sign-in or transport refusal keeps its ticket until it runs out, so the person can try once ready.
           await repository.putAttempt(attempt);
           throw error;
         }
@@ -607,6 +618,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         }
         const blocked = await ownSignInRefused(link.own.userId);
         if (blocked) throw blocked;
+        await options.requireEncryptedForUser?.(link.own.userId, request.raw);
         const taken = await repository.takeAccountLink(link.hash, now);
         if (!taken) throw USED();
         const user = await userOf(taken.userId!);
@@ -632,6 +644,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           const link = await linkOf(request.body.token, now);
           const email = link?.invitation?.email ?? (link?.own?.kind === "setup" ? link.own.email : undefined);
           if (!link || !email) throw USED();
+          if (link.invitation) await options.requireEncrypted?.(link.invitation.workspace, request.raw);
           user = { id: await newAccountId(link.own), email, name: name || email };
           memo = { purpose: "create", user: user.id, link: link.hash };
         } else {
@@ -678,6 +691,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           throw new Refusal(403, { message: "Accounts here come from an invitation. Ask an administrator of your organization to invite you.", reason: "used" });
         }
         if (await repository.ownAccount(email)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
+        if (link.invitation) await options.requireEncrypted?.(link.invitation.workspace, request.raw);
         let id = await newAccountId(link.own);
         let password: string | undefined;
         let passwordLength: number | undefined;
@@ -739,6 +753,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         if (!link?.invitation) throw USED();
         const mine = (await repository.ownAccountOf(holder.user.id)) ?? holder.user.email?.toLowerCase();
         if (mine !== link.invitation.email) throw new Refusal(403, { message: `This invitation is for ${link.invitation.email}. Sign in with that account to accept it.` });
+        await options.requireEncrypted?.(link.invitation.workspace, request.raw);
         const joined = await memberships.redeemLink?.(link.hash, holder.user, now);
         if (!joined) throw USED();
         await options.setSessionWorkspace(options.sessionId(holder.token), joined.id);
@@ -862,6 +877,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const found = await options.sessionOf(request.raw);
         if (!found) throw new Refusal(401, { message: "Sign in to use the workspace." });
         const holder = found.holder;
+        await options.requireEncryptedForUser?.(holder.user.id, request.raw);
         if (!(await repository.secondStep(holder.user.id))?.confirmedAt) throw new Refusal(409, { message: "This account has no second step to give. Set one up." });
         await admit([codeKey(holder.user.id), addressKey(request.ip)], now);
         const code = typeof request.body?.code === "string" ? request.body.code.trim().slice(0, 40) : "";

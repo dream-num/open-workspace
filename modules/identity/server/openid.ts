@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { routes, type User } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
   OPENID_SCOPE, SSO_APP_RESOURCE, SSO_SIGN_IN_AUDIT, signInServiceEvents, signInServiceRoutes, signingKeyCapabilities, ssoAppCapabilities, ssoClaims,
@@ -17,6 +17,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { TransportRequest } from "@open-workspace/server-core/transport";
 import type { AppsRepository, SsoAppEntry, StoredSigningKey, StoredSsoApp } from "./apps-repository.ts";
 import { attemptLimits, Blocked } from "./attempts.ts";
 import type { SessionHolder } from "./repository.ts";
@@ -246,6 +247,7 @@ export interface SignInServiceOptions {
   holderOf(request: IncomingMessage): Promise<SessionHolder | undefined>;
   /** Ends the session of the request's browser and answers the cookie that forgets it. */
   endSession(request: IncomingMessage): Promise<string>;
+  requireEncrypted?: (workspace: string, request?: TransportRequest) => Promise<void>;
 }
 
 /** Refused at the token endpoint: an OAuth error (RFC 6749, 5.2), with how long to wait when attempts are blocked. */
@@ -373,7 +375,7 @@ export function signInService(options: SignInServiceOptions) {
     });
 
     // The user's details, for the access token a sign-in app was given (Core 1.0, 5.3).
-    const userinfo = async (request: { headers: IncomingMessage["headers"] }, reply: FastifyReply) => {
+    const userinfo = async (request: { headers: IncomingMessage["headers"]; raw: IncomingMessage }, reply: FastifyReply) => {
       reply.header("Cache-Control", "no-store");
       const refuse = (status: number, error?: string) =>
         reply.code(status).header("WWW-Authenticate", error ? `Bearer error="${error}"` : "Bearer").send(error ? { error } : {});
@@ -385,6 +387,15 @@ export function signInService(options: SignInServiceOptions) {
       if (!held.signIn || !held.grant.scopes.includes(OPENID_SCOPE)) return refuse(403, "insufficient_scope");
       const sso = await repository.ssoApp(held.client.id);
       if (!sso || sso.state !== "active" || sso.workspace !== held.grant.workspace || !await member(sso, held.user.id)) return refuse(401, "invalid_token");
+      try {
+        await options.requireEncrypted?.(held.grant.workspace, request.raw);
+      } catch (error) {
+        if (isWorkspaceError(error)) {
+          const code = error.code === "unavailable" ? "temporarily_unavailable" : "access_denied";
+          return reply.code(error.code === "unavailable" ? 503 : 403).send({ error: code, error_description: error.message, message: error.message });
+        }
+        throw error;
+      }
       await repository.touchGrant(held.grant.id, now);
       return reply.send(await claimsOf(held.user, held.emailVerified === true, sso, held.grant.scopes));
     };

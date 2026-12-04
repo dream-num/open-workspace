@@ -21,6 +21,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
+import type { CallPresentations, PresentationCollab } from "@open-workspace/server-core/call-presentations";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -125,6 +126,8 @@ export interface CollaborationOptions {
    * for the sessions checked again while they stay. Absent, such a session is refused.
    */
   pipeline?: SessionPipeline;
+  /** Active call presentations for temporary view-only access (MA4; AGH-131). */
+  presentations?: () => CallPresentations | undefined;
   log(error: unknown): void;
 }
 
@@ -148,6 +151,14 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 }
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
+/** Strictly view-only capabilities for a participant viewing a file presented in a call (AGH-131). */
+const presentationViewCapabilities: FileCapabilities = {
+  canRead: true, canComment: false, canEdit: false, canCreateChild: false,
+  canMove: false, canTrash: false, canDelete: false,
+  canSeeAccess: false, canShare: false, canManageAccess: false,
+  canCopy: false, canDuplicate: false, canPrint: false, canDownload: false, canExport: false,
+  canReadHistory: false,
+};
 
 export function setUpCollaboration(options: CollaborationOptions) {
   const { service, endpoint, history, comments, documents, memberships, log } = options;
@@ -162,13 +173,39 @@ export function setUpCollaboration(options: CollaborationOptions) {
     return unit ? { unit, file: isFileUnit(unit.metadata) ? unit.metadata : undefined } : undefined;
   }
 
+  /** Users who accessed a unit via a temporary call presentation grant, tracked for immediate eviction (AGH-131). */
+  const temporaryViewers = new Map<string, Set<string>>();
+  const recordTemporaryViewer = (unitID: string, userID: string) => {
+    let set = temporaryViewers.get(unitID);
+    if (!set) { set = new Set(); temporaryViewers.set(unitID, set); }
+    set.add(userID);
+  };
+  const mayViewPresented = async (context: ExecutionContext | undefined, unitID: string) => {
+    if (!context || agentCall(context)) return false;
+    const provider = options.presentations?.();
+    if (!provider) return false;
+    if (!await provider.mayViewPresented(context, unitID)) return false;
+    // EN2: protected files require an approved browser with a fresh proof even during a call presentation.
+    if (documents?.protect) {
+      try {
+        await documents.protect(callerOf(context), unitID, "open");
+      } catch {
+        return false;
+      }
+    }
+    recordTemporaryViewer(unitID, context.actor.id);
+    return true;
+  };
+
   /** Whether the context may do the action to the unit: the workspace's answer for a file, its maker's for the SDK's own. */
   async function may(context: ExecutionContext | undefined, unitID: string, action: Action) {
     const found = await unitOf(unitID);
     if (!found) return true; // The service answers that the unit does not exist.
     if (!found.file) return Boolean(context) && found.unit.creatorID === context!.actor.id;
     if (!context || context.workspace !== found.file.workspace || !documents) return false;
-    return documents.allowed(callerOf(context), unitID, action);
+    if (await documents.allowed(callerOf(context), unitID, action)) return true;
+    // AGH-131: temporary view-only access during an active call presentation (never edit, comment, export or history).
+    return action === "read" && await mayViewPresented(context, unitID);
   }
   /**
    * Refuses a call the context may not make. One that came from outside, from a session or a request, of a context
@@ -239,7 +276,9 @@ export function setUpCollaboration(options: CollaborationOptions) {
     // A session that is not its person's own stays while its grant still lets it read the file, asked unrecorded.
     if (agentCall(context) && !await options.pipeline?.admits(context, standsFor("read"), { id: unitID })) return undefined;
     const capabilities = await documents.capabilities(callerOf(context), unitID);
-    return capabilities?.canRead ? JSON.stringify(capabilities) : undefined;
+    if (capabilities?.canRead) return JSON.stringify(capabilities);
+    if (await mayViewPresented(context, unitID)) return "presented:view";
+    return undefined;
   }
 
   /* ---- the realtime rooms: who is in which document, as whom ---- */
@@ -312,7 +351,21 @@ export function setUpCollaboration(options: CollaborationOptions) {
   history.use("listHistoryCreators", versions);
   history.use("getHistoryChangesets", versions);
   comments.use("listComments", async (ctx, next) => {
-    await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
+    const found = await unitOf(ctx.request.unitID);
+    if (found?.file) {
+      // AGH-131: temporary presentation view access never exposes document comment threads.
+      const context = contextIn(ctx.customData);
+      if (!context || context.workspace !== found.file.workspace || !documents
+        || !await documents.allowed(callerOf(context), ctx.request.unitID, "read")) {
+        throw denied("You do not have access to this document.");
+      }
+      if (!ctx.customData.trusted && !ctx.customData.admitted && agentCall(context)
+        && !await options.pipeline?.admits(context, standsFor("read"), { id: ctx.request.unitID })) {
+        throw denied("You do not have access to this document.");
+      }
+    } else {
+      await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
+    }
     await next();
   });
   const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
@@ -367,6 +420,14 @@ export function setUpCollaboration(options: CollaborationOptions) {
   const opening = new Map<string, Promise<{ type: UniverType; revision: number }>>();
   const collaboration: Collaboration = {
     async open(caller, id, initial) {
+      const existing = await unitOf(id);
+      if (existing?.file && existing.file.workspace === caller.workspace && caller.context && !agentCall(caller.context)
+        && await options.presentations?.()?.mayViewPresented(caller.context, id)) {
+        // EN2: enforce protected-file browser approval on presented files too, re-throwing refusal.
+        await protectedFor(caller, id, "open");
+        recordTemporaryViewer(id, caller.user);
+        return { type: existing.unit.type, revision: existing.unit.headRevision };
+      }
       const file = await fileFor(caller, id);
       if (file.protected) await protectedFor(caller, id, "open");
       const found = await unitOf(id);
@@ -498,8 +559,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
     const capabilities = async (unitID: string) => {
       if (!known.has(unitID)) {
         const found = await unitOf(unitID);
-        const answer = !found?.file || found.file.workspace !== context.workspace || !documents ? undefined
+        let answer = !found?.file || found.file.workspace !== context.workspace || !documents ? undefined
           : await documents.capabilities(callerOf(context), unitID);
+        if (!answer?.canRead && found?.file && found.file.workspace === context.workspace && await mayViewPresented(context, unitID)) {
+          answer = presentationViewCapabilities;
+        }
         known.set(unitID, answer);
       }
       return known.get(unitID);
@@ -514,8 +578,60 @@ export function setUpCollaboration(options: CollaborationOptions) {
     return { error: { code: ErrorCode.OK, message: "" }, objectActions };
   }
 
+  const presentationCollab: PresentationCollab = {
+    async ensureUnit(caller, fileId) {
+      const { revision } = await collaboration.open(caller, fileId);
+      return { revision };
+    },
+    async publishOperation({ unitID, memberID, userID, presenter, operation }) {
+      await endpoint.publishTrustedUnitEvent({
+        unitID,
+        memberID: memberID || "workspace",
+        userID,
+        eventID: "liveshare.operation",
+        data: {
+          liveShareOperation: {
+            unitID,
+            presenter,
+            operations: {
+              [operation.id]: {
+                id: operation.id,
+                params: JSON.stringify(operation.params),
+              },
+            },
+          },
+        },
+      });
+    },
+    async evictUnauthorized(workspace, unitID, userIDs) {
+      const room = present.get(unitID);
+      if (room) {
+        for (const [memberID, member] of [...room]) {
+          if (userIDs && !userIDs.includes(member.userID)) continue;
+          const rights = await rightsIn(member.context, unitID).catch(() => undefined);
+          if (!rights) {
+            room.delete(memberID);
+            await endpoint.evictSessions({ unitID, memberID }).catch(log);
+          }
+        }
+        if (!room.size) present.delete(unitID);
+      }
+      // Also evict by userID (covers multi-node rooms and sessions not in local `present`) when normal Drive read is absent.
+      const tracked = temporaryViewers.get(unitID);
+      const candidates = new Set<string>([...(userIDs ?? []), ...(userIDs ? [] : [...(tracked ?? [])])]);
+      for (const userID of candidates) {
+        const hasDriveRead = documents ? await documents.allowed({ workspace, user: userID }, unitID, "read").catch(() => false) : false;
+        if (!hasDriveRead) {
+          await endpoint.evictSessions({ unitID, userID }).catch(log);
+          tracked?.delete(userID);
+        }
+      }
+      if (tracked && !tracked.size) temporaryViewers.delete(unitID);
+    },
+  };
+
   return {
-    collaboration, allowed, dataOf, download, exportSource: presentationExportSource(service, materializer),
+    collaboration, allowed, dataOf, download, presentationCollab, exportSource: presentationExportSource(service, materializer),
     async close() {
       clearInterval(sweep);
       for (const [unitID, { timer, by }] of waiting) {

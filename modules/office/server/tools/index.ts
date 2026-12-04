@@ -21,6 +21,7 @@ import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import type { ServerModule } from "@open-workspace/server-core/module";
+import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "../generate/doc-draft.ts";
 import { generationFeatures, generationSettings, generationTools, generationUses } from "../generate/tools.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
 import { COLLABORATION } from "../collaboration.ts";
@@ -29,7 +30,7 @@ import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
-import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
@@ -66,7 +67,10 @@ import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, w
  */
 
 const nativeDocs: UnitKind<ReturnType<typeof openDocument>> = {
-  type: kinds.doc, open: (api, file, snapshot) => openDocument(api, file.id, file.name, snapshot),
+  type: kinds.doc,
+  open: (api, file, snapshot) => snapshot === undefined
+    ? (file.kind === "smartdoc" ? emptySmartDocument(api, file.id, file.name) : newDocument(api, file.id, file.name, undefined))
+    : openDocument(api, file.id, file.name, snapshot),
   save: document => document.save(), preview: document => docPreview(document.save()),
 };
 const summaryRevision = { type: "integer", minimum: 0, description: "The acknowledged native document revision for the inline summary." };
@@ -301,6 +305,32 @@ export const office: ServerModule = {
           });
           return output;
         }));
+      }),
+      capability<{ id: string; blocks: DocBlock[]; mode: "insert" | "replace"; expectedRevision: number; beforeParagraph?: string }>({
+        ...command, id: "office.doc.place", idempotent: false,
+        acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+        description: "Puts a reviewed document draft of headings and paragraphs into a doc or smart doc as one change at expectedRevision. mode \"insert\" fills an empty document or inserts before beforeParagraph (or at the end when omitted); mode \"replace\" puts the draft in place of the whole body. Refuses when the document moved on from expectedRevision or is protected. office.doc.draft writes such a draft. Answers with the document text afterwards and how many blocks were placed.",
+        input: {
+          type: "object", required: ["id", "blocks", "mode", "expectedRevision"], additionalProperties: false,
+          properties: {
+            id,
+            blocks: { type: "array", minItems: 1, maxItems: MAX_BLOCKS, items: docBlockSchema, description: "The reviewed headings and paragraphs to place, in order." },
+            mode: { type: "string", enum: ["insert", "replace"], description: "insert adds the draft into the document; replace puts it in place of the whole body." },
+            expectedRevision: { type: "integer", minimum: 0, description: "The exact saved revision of the document the person saw." },
+            beforeParagraph: { type: "string", minLength: 1, description: "For insert mode: native paragraph ID to insert before. Omit to append at the end." },
+          },
+        },
+        output: {
+          type: "object", required: ["text", "blocks"],
+          properties: {
+            text: { type: "string", description: "The whole document text afterwards, headings marked with #." },
+            blocks: { type: "integer", description: "How many headings and paragraphs were placed." },
+          },
+        },
+      }, async ({ id: given, blocks, mode, expectedRevision, beforeParagraph }, context) => {
+        const checked = checkedDocBlocks(blocks);
+        const file = await fileOf(context, given, "doc", "smartdoc");
+        return kit.change(context, "office.doc.place", file, nativeDocs, (api, doc) => placeDocBlocks(api, doc, checked, mode, beforeParagraph), expectedRevision);
       }),
     ];
 

@@ -214,3 +214,16 @@ The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a 
 ## A participant's private search
 
 The participant opens **Search privately with** their secretary from the call controls, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)
+
+## Hosting by the agenda (MA5)
+
+Google Meet does not ship a built-in live agenda sidebar with per-item time budgets, parked items and host-to-agent instructions, so Open Workspace places **Agenda** in the existing call side panel alongside People and Chat and surfaces the current item and timer as a compact stage pill.
+
+Measured in production Chrome by [the agenda browser scenario](../../tests/meet-agenda.spec.ts):
+
+| Surface | Desktop (`1440 × 900`) | Phone (`390 × 844`) | Notes |
+| --- | --- | --- | --- |
+| Stage agenda pill (`.mc-agenda-pill`) | `221.7 × 36 px` at `(1202.3, 12)` | `221.7 × 36 px` at `(152.3, 12)` | Shows current item title and elapsed/allocated minutes; turns amber at the warning threshold (`meet.agendaWarningPercent`, default `80%`) and red on overrun |
+| Agenda panel (`.mc-panel`) | `360 × 772 px` at `(1064, 40)` | `390 × 844 px` at `(0, 0)` | Full-height side panel on desktop and full-screen sheet on phone with zero horizontal overflow (`scrollWidth <= innerWidth`) |
+
+The panel shows the meeting goal, progress bar, item list with allocated budgets, status badges (`Upcoming`, `Current`, `Done`, `Parked`), recorded decisions and action items (keeping missing owners or dates explicit), the raised-hand queue in raise-time order with **Call next**, parked items with who raised them and an add form, carried-over open items from the previous call, and a host-only instruction box (`meet.agent.instruct`) for the appointed hosting agent. Non-hosts see the live agenda read-only and do not see host mutation controls.

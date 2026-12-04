@@ -364,6 +364,14 @@ test("an agent's endpoint is leased for three seconds at most, in every room and
   assert.equal(leases("call-1").mochi, undefined);
   assert.deepEqual(media.inspect().find((room) => room.callId === "call-1")!.agents, []);
   await assert.rejects(call("lease.renew", { seconds: 3, rooms: [{ callId: "call-1", epoch: 1, endpoints: [], agents: "mochi" as unknown as string[] }] }), refused("invalid_request"));
+  // An agent's first object takes the agent's bound, never the room's lease of 300 seconds (a trap for its entry, MA3).
+  await renew(3, [{ callId: "call-1", epoch: 1, endpoints: [], agents: ["pixel"] }]);
+  clock += 3000;
+  assert.equal(media.expire(), 1, "pixel's lease ran out before it had any object");
+  await call("transport.create", { callId: "call-1", epoch: 1, endpointId: "pixel", direction: "send", operationId: randomUUID() });
+  assert.equal(leases("call-1").pixel, clock + 3000);
+  await call("transport.create", { callId: "call-1", epoch: 1, endpointId: "cho", direction: "send", operationId: randomUUID() });
+  assert.equal(leases("call-1").cho, clock + 300_000, "a person's first object takes the room's lease");
 });
 
 test("an exit sends one producer to an allowed recorder address only, is paused until resumed, leased, and closes with its producer (RAT-19, RTC-038)", async (context) => {

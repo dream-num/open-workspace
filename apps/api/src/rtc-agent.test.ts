@@ -9,7 +9,7 @@ import { CALL_AGENT_BOUNDS, type SignalingLive } from "@open-workspace/core/call
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS, type CallAgents, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { CALL_ATTENDANCE, CALLS, type CallAttendance, type Calls } from "@open-workspace/server-core/calls";
@@ -132,17 +132,27 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
    * the lease is given to a holder that does not exist, which is what the others see of a dead one; the process that
    * held it finds the lease another's at its next round and lets go without a word, as one cut off from its lease does.
    */
-  async function killHolder(call: string, lastsMs: number) {
-    const name = `kept:rtc.voice:${call}:default`, cluster = app.database.cluster;
-    const lease = await cluster.lease(name);
-    assert.equal(lease?.holder, keeper.holder, "this process held the session");
-    await cluster.releaseLease(name, keeper.holder);
+  async function killHolder(call: string, lastsMs: number) { return killHolders([call], lastsMs); }
+  /**
+   * The same for several calls at once, as when the one worker that held them all dies. `countedMs`: how long the dead
+   * process still counts as one among those that share the work, by its own lease.
+   */
+  async function killHolders(list: string[], lastsMs: number, countedMs = lastsMs) {
+    const cluster = app.database.cluster, dead = "a-worker-that-died";
     const at = await cluster.now();
-    await cluster.takeLease(name, "a-worker-that-died", at, at + lastsMs);
-    await eventually(() => keeper.held("rtc.voice"), (held) => !held.includes(`${call}:default`), "the process let go of a lease that is another's");
-    return Date.now();
+    await cluster.takeLease(`kept-process:${dead}`, dead, at, at + countedMs);
+    for (const call of list) {
+      const name = `kept:rtc.voice:${call}:default`;
+      const lease = await cluster.lease(name);
+      assert.equal(lease?.holder, keeper.holder, "this process held the session");
+      await cluster.releaseLease(name, keeper.holder);
+      await cluster.takeLease(name, dead, at, at + lastsMs);
+    }
+    const died = Date.now();
+    await eventually(() => keeper.held("rtc.voice"), (held) => list.every((call) => !held.includes(`${call}:default`)), "the process let go of leases that are another's");
+    return died;
   }
-  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, roster, appointments, ended, delegations,
+  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, killHolders, roster, appointments, ended, delegations,
     calls: () => calls, agents: () => agents, keeper: () => keeper, registry: () => registry, attendance: () => attendance, rtc: app.database.rtc };
 }
 
@@ -206,6 +216,28 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.http("rtc.call.join", { call: other.call.id }, ws.who.bob);
     const cho = (await ws.http<JoinAnswer>("rtc.call.join", { call: other.call.id }, ws.who.cho)).participant;
     await assert.rejects(ws.registry().execute("rtc.participant.restrict", { call: other.call.id, participant: cho, stop: ["audio"] }, acting), code("not_found"));
+
+    // HAT-28 where Ada hosts: the run started under this call's appointment acts in this call alone, through the agent's
+    // participant. In another call Ada hosts, it is refused, though Ada could do it herself; a run of Ada's agent that is
+    // no appointment's is Ada's own there, by her ordinary rules (docs/design/agent-host.md, section 2).
+    const marked = withAppointment(acting, delegation);
+    const own = await ws.registry().execute("rtc.participant.restrict", { call: call.id, participant: bob.id, stop: ["video"] }, marked) as { participant: ParticipantView };
+    assert.equal(own.participant.stopped.video, true);
+    const hers = await ws.start(["ada", "cho"]);
+    await ws.http("rtc.call.join", { call: hers.call.id }, ws.who.ada);
+    const choThere = (await ws.http<JoinAnswer>("rtc.call.join", { call: hers.call.id }, ws.who.cho)).participant;
+    await assert.rejects(ws.registry().execute("rtc.participant.restrict", { call: hers.call.id, participant: choThere, stop: ["audio"] }, marked), code("not_found"));
+    await assert.rejects(ws.registry().execute("rtc.call.end", { call: hers.call.id }, marked), code("not_found"));
+    assert.equal((await ws.snapshot(hers.call.id, ws.who.ada)).call.state, "active");
+    const asAda = await ws.registry().execute("rtc.participant.restrict", { call: hers.call.id, participant: choThere, stop: ["audio"] }, acting) as { participant: ParticipantView };
+    assert.equal(asAda.participant.stopped.audio, true, "unmarked, it is Ada's own act in her own call");
+
+    // Nobody acts as the agent's participant in the agent account's own name: it neither leaves nor raises a hand.
+    const itself: ExecutionContext = { ...person(account.id), actor: { id: account.id, name: account.label, kind: "agent" } };
+    await assert.rejects(ws.registry().execute("rtc.call.leave", { call: call.id }, itself));
+    await assert.rejects(ws.registry().execute("rtc.participant.hand", { call: call.id, raised: true }, itself));
+    const still = ws.agentOf(await ws.snapshot(call.id, ws.who.ada))[0];
+    assert.deepEqual({ admission: still.admission, hand: still.hand }, { admission: "admitted", hand: undefined });
   });
 
   test(`${engine}: HAT-26: the host's tab closes and the host comes back: the agent stayed, the call went on, and the host is the same participant`, async (t) => {
@@ -234,6 +266,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(ws.media.agents(call.id), [endpoint]);
     assert.ok(ws.media.calls.filter((made) => made.method === "lease.renew").every((made) => (made.request.rooms as { endpoints: string[] }[]).every((room) => !room.endpoints.includes(endpoint))),
       "the call's own renewal never names the agent's endpoint");
+    // An agent's endpoint that is reconnecting is exempt from the grace too: no signaling connection of its can come
+    // back, and only its session's holder makes it connected again. Here it is made to look a minute old.
+    const row = (await ws.rtc.endpoint("default", endpoint))!;
+    await ws.rtc.putEndpoint({ ...row, state: "reconnecting", seenAt: Date.now() - 60_000 });
+    await wait(3000);
+    const kept = ws.agentOf(await ws.snapshot(call.id, ws.who.bob))[0];
+    assert.deepEqual({ admission: kept.admission, endpoints: kept.endpoints.map((each) => [each.id, each.state]) }, { admission: "admitted", endpoints: [[endpoint, "reconnecting"]] });
+    await ws.rtc.putEndpoint({ ...row, state: "connected" });
     // Ada comes back: the same participant, and the agent beside her as before.
     const back = await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.ada);
     assert.equal(back.participant, ada.participant);
@@ -274,6 +314,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.app.server.close();
     assert.equal((await ws.rtc.voiceSession("default", call.id))?.state, "lost");
     assert.equal((await ws.rtc.endpoint("default", endpoint))?.state, "reconnecting");
+  });
+
+  test(`${engine}: HAT-27 with four calls: the one worker that held them all dies, and another takes every one over within 10 seconds`, async (t) => {
+    const ws = await workspace(t, engine);
+    const calls: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const { call } = await ws.start(["ada", "bob"]);
+      await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.ada);
+      await ws.appoint("ada", call.id);
+      calls.push(call.id);
+    }
+    const states = () => Promise.all(calls.map(async (call) => ws.agentOf(await ws.snapshot(call, ws.who.ada))[0]?.endpoints[0]?.state));
+    await ws.eventually(states, (all) => all.every((state) => state === "connected"), "a worker holds every agent");
+    const fences = await Promise.all(calls.map(async (call) => (await ws.rtc.voiceSession("default", call))!.fence));
+    // It dies having just renewed, and still counts as a process for 30 seconds: more than the share of the one that is left.
+    const died = await ws.killHolders(calls, 6000, 30_000);
+    const taken = () => Promise.all(calls.map(async (call, index) => {
+      const session = await ws.rtc.voiceSession("default", call);
+      return session?.state === "held" && session.fence > fences[index];
+    }));
+    await ws.eventually(taken, (all) => all.every(Boolean), "every session was taken over", 15_000);
+    const took = Date.now() - died;
+    assert.ok(took <= CALL_AGENT_BOUNDS.takeoverSeconds * 1000, `every agent was taken over ${took} ms after its holder died`);
+    assert.deepEqual(await ws.eventually(states, (all) => all.every((state) => state === "connected"), "every endpoint is connected again"), ["connected", "connected", "connected", "connected"]);
+    assert.deepEqual(ws.keeper().held("rtc.voice").sort(), calls.map((call) => `${call}:default`).sort());
   });
 
   test(`${engine}: AGH-302: a hold and a stop land at once while the worker holding the session is dead: the calling process closes the endpoint itself`, async (t) => {

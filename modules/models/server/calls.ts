@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { readOggOpus } from "@open-workspace/core/ogg-opus";
 import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -16,7 +17,7 @@ import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { drawingEngineFor as sdkDrawing, type DrawingEngine } from "./engines/draw.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
-import { MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
+import { LIVE_MAX_SECONDS, MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
@@ -96,6 +97,8 @@ export interface CallsOptions {
   drawingFor?(endpoint: Endpoint): DrawingEngine;
   /** What an organization set for reading aloud: the voice, and the most characters read at once. */
   reading?(context: ExecutionContext): Promise<{ voice?: string; maxCharacters: number }>;
+  /** The longest live utterance of a call taken, in seconds (`models.live.maxSeconds`). */
+  liveMaxSeconds?(): Promise<number>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
   budgetLimits?(context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch"): Promise<ModelBudgetLimits | undefined>;
@@ -670,6 +673,24 @@ export function createCalls(options: CallsOptions): Calls {
   async function recording(input: TranscribeInput, context: ExecutionContext, maxSeconds = Infinity, selected?: (candidate: Candidate) => void) {
     requireTranscription(input.use);
     if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
+    /*
+     * An utterance heard in a call (MA2; docs/design/agent-host.md, section 3): Opus in Ogg pages as the call carried
+     * it, in memory and kept nowhere. Nothing here decodes it. The pages are read to see that it is one whole stream
+     * whose packets last as long as its caller says, since that duration is what is metered; the engine that takes a
+     * recorder's file takes it as it is, at once, and the caller's `authorize` runs immediately before it is sent,
+     * so that an utterance that waited for a slot is not sent after the call stopped being heard.
+     */
+    if ("live" in input.audio) {
+      const { bytes, durationMs, authorize } = input.audio;
+      // Read no further than the longest utterance taken: a stream made to be long is refused before it is all read.
+      const most = (await options.liveMaxSeconds?.() ?? LIVE_MAX_SECONDS) * 1000;
+      const read = input.audio.live === true && input.audio.mediaType === "audio/ogg" && maxSeconds === Infinity ? readOggOpus(bytes, { maxDurationMs: most }) : undefined;
+      if (!read || "problem" in read || typeof authorize !== "function" || read.durationMs !== durationMs) {
+        throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
+      }
+      return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize,
+        language: input.language, hints: input.hints, priority: "interactive", signal: input.signal }, selected) as TranscriptResult;
+    }
     // A recorder job supplies measured, stored Opus audio. Public voice uploads still require decoded PCM within their limit.
     if ((input.audio.mediaType === "audio/ogg" || input.audio.mediaType === "audio/flac") && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
       const { bytes, durationMs } = input.audio;

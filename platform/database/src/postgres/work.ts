@@ -169,7 +169,7 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
       await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(auditColumnCount)})${conflict}`, auditValues(record));
     },
-    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) {
+    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       const add = (column: string, value: unknown, operator = "=") => { values.push(value); where.push(`${column} ${operator} $${values.length}`); };
@@ -186,6 +186,13 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       if (grant) add("grant_id", grant);
       if (agent === true) where.push("agent_id IS NOT NULL");
       else if (agent) add("agent_id", agent);
+      const trimmed = query?.trim();
+      if (trimmed) {
+        const escaped = `%${trimmed.toLowerCase().replaceAll(/[\\%_]/g, "\\$&")}%`;
+        values.push(escaped);
+        const param = `$${values.length}`;
+        where.push(`(LOWER(capability) LIKE ${param} ESCAPE '\\' OR LOWER(actor_id) LIKE ${param} ESCAPE '\\' OR LOWER(actor) LIKE ${param} ESCAPE '\\' OR LOWER(COALESCE(resource_id, '')) LIKE ${param} ESCAPE '\\' OR LOWER(outcome) LIKE ${param} ESCAPE '\\' OR LOWER(channel) LIKE ${param} ESCAPE '\\' OR LOWER(request_id) LIKE ${param} ESCAPE '\\' OR LOWER(COALESCE(operation, '')) LIKE ${param} ESCAPE '\\')`);
+      }
       if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM audit_log WHERE id = $${values.length}), 0)`); }
       values.push(limit);
       return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);

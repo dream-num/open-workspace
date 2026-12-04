@@ -121,7 +121,7 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
   const addOnce = database.prepare(`${insert} ON CONFLICT(id) DO NOTHING`);
   return repositoryOf<AuditRepository>(database, {
     add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
-    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) => {
+    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (actor) { where.push("actor_id = ?"); values.push(actor); }
@@ -137,6 +137,12 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
       if (grant) { where.push("grant_id = ?"); values.push(grant); }
       if (agent === true) where.push("agent_id IS NOT NULL");
       else if (agent) { where.push("agent_id = ?"); values.push(agent); }
+      const trimmed = query?.trim();
+      if (trimmed) {
+        const escaped = `%${trimmed.toLowerCase().replaceAll(/[\\%_]/g, "\\$&")}%`;
+        where.push("(LOWER(capability) LIKE ? ESCAPE '\\' OR LOWER(actor_id) LIKE ? ESCAPE '\\' OR LOWER(actor) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(resource_id, '')) LIKE ? ESCAPE '\\' OR LOWER(outcome) LIKE ? ESCAPE '\\' OR LOWER(channel) LIKE ? ESCAPE '\\' OR LOWER(request_id) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(operation, '')) LIKE ? ESCAPE '\\')");
+        values.push(escaped, escaped, escaped, escaped, escaped, escaped, escaped, escaped);
+      }
       if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM audit_log WHERE id = ?), 0)"); values.push(before); }
       return (database.prepare(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as AuditRow[]).map(auditRow);
     },

@@ -179,6 +179,8 @@ export interface AuditFilter {
   grant?: string;
   /** Records made through this agent or app (`auditAgentOf`); `true` for any agent or app, leaving out what people did themselves. */
   agent?: string | true;
+  /** Case-insensitive free-text substring search across capability, actor, resource, outcome and operation metadata. */
+  query?: string;
   /** Only records before this one, for the next page. */
   before?: string;
   limit: number;
@@ -199,14 +201,19 @@ export function memoryAudit(): AuditRepository {
     async add(record, options) {
       if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
     },
-    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) {
+    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, before, limit }) {
+      const needle = query?.trim().toLowerCase();
       const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
         && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome)
         && (!kind || record.capability.startsWith(kind)) && (!resource || record.operation?.resource?.id === resource)
         && (from === undefined || record.at >= from) && (to === undefined || record.at < to)
         && (!task || (record.task ?? activityTaskOf(record)) === task) && (!operation || record.operationId === operation)
         && (!grant || (record.delegation?.grant ?? record.operation?.appointment) === grant)
-        && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent)));
+        && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent))
+        && (!needle || [
+          record.capability, record.actor.id, record.actor.name, record.outcome, record.channel, record.requestId,
+          record.operation?.resource?.id ?? "", record.operation ? JSON.stringify(record.operation) : "",
+        ].some((field) => field.toLowerCase().includes(needle))));
       const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((record) => structuredClone(record));
     },

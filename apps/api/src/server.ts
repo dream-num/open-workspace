@@ -37,6 +37,7 @@ import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
+import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
@@ -505,6 +506,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
+    .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
     .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)

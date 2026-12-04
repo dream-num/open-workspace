@@ -2,6 +2,7 @@ import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-wor
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
+  StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -309,6 +310,44 @@ const summaries = (big: string) => `
   );
 `;
 
+/**
+ * To-dos in a space (CA4; requirements-agent-host, AGH-232 to AGH-234): reminders sent per (todo, kind, due_key) so
+ * each fires at most once and maps posted reminder messages back to their to-do for check-mark completion; per-member
+ * private-reminder preferences; and weekly open-items records per space and period.
+ */
+const spaceTodos = (big: string) => `
+  CREATE TABLE chat_agent_todo_reminders (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    todo_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    due_key TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    message_id TEXT,
+    thread_id TEXT,
+    sent_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, todo_id, kind, due_key)
+  );
+  CREATE INDEX chat_agent_todo_reminders_message ON chat_agent_todo_reminders (workspace_id, message_id);
+  CREATE INDEX chat_agent_todo_reminders_thread ON chat_agent_todo_reminders (workspace_id, conversation_id, thread_id);
+  CREATE TABLE chat_space_todo_prefs (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    remind_in_private INTEGER NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, user_id)
+  );
+  CREATE TABLE chat_agent_todo_weekly (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    period TEXT NOT NULL,
+    message_id TEXT,
+    sent_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, period)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -325,12 +364,13 @@ export const chatMigrations: Migration[] = [
   { id: 337, name: "chat: the unprompted messages of a space's agent, for its limits", sqlite: unpromptedMessages("INTEGER"), postgres: unpromptedMessages("BIGINT") },
   { id: 338, name: "chat: resolved threads, a space's frequent questions and feedback on answers", sqlite: publicAnswers("INTEGER"), postgres: publicAnswers("BIGINT") },
   { id: 339, name: "chat: a space agent's digests, who asks for them, and its decision log", sqlite: summaries("INTEGER"), postgres: summaries("BIGINT") },
+  { id: 360, name: "chat: a space's to-do reminders, private-reminder preferences, and weekly open lists", sqlite: spaceTodos("INTEGER"), postgres: spaceTodos("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
-  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions"] as const;
+  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -397,6 +437,22 @@ const spaceAgentRow = (row: Row): StoredSpaceAgent => ({
 });
 const unpromptedRow = (row: Row): UnpromptedMessage => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), thread: String(row.thread_id), at: Number(row.at),
+});
+const todoReminderRow = (row: Row): StoredTodoReminder => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), todo: String(row.todo_id),
+  kind: row.kind as StoredTodoReminder["kind"], dueKey: String(row.due_key), owner: String(row.owner_id),
+  ...(row.message_id !== null && row.message_id !== undefined ? { message: String(row.message_id) } : {}),
+  ...(row.thread_id !== null && row.thread_id !== undefined ? { thread: String(row.thread_id) } : {}),
+  sentAt: Number(row.sent_at),
+});
+const todoPreferenceRow = (row: Row): StoredTodoPreference => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id),
+  remindInPrivate: Boolean(Number(row.remind_in_private)), updatedAt: Number(row.updated_at),
+});
+const todoWeeklyRow = (row: Row): StoredTodoWeekly => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), period: String(row.period),
+  ...(row.message_id !== null && row.message_id !== undefined ? { message: String(row.message_id) } : {}),
+  sentAt: Number(row.sent_at),
 });
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -486,6 +542,46 @@ export const chatStatements: ChatStatements = {
         workspace: String(row.workspace_id), conversation: String(row.conversation_id), id: String(row.id), reader: String(row.reader_id), period: String(row.period),
         ...(JSON.parse(String(row.record)) as Omit<StoredDigest, "workspace" | "conversation" | "id" | "reader" | "period" | "at">), at: Number(row.at),
       }));
+  },
+  *putTodoReminder(entry) {
+    const rows = yield q(`INSERT INTO chat_agent_todo_reminders (workspace_id, conversation_id, todo_id, kind, due_key, owner_id, message_id, thread_id, sent_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, todo_id, kind, due_key) DO NOTHING RETURNING todo_id`,
+      entry.workspace, entry.conversation, entry.todo, entry.kind, entry.dueKey, entry.owner, entry.message ?? null, entry.thread ?? null, entry.sentAt);
+    return rows.length > 0;
+  },
+  *todoReminder(workspace, todo, kind, dueKey) {
+    const [row] = yield q("SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND todo_id = ? AND kind = ? AND due_key = ?",
+      workspace, todo, kind, dueKey);
+    return row && todoReminderRow(row);
+  },
+  *todoReminderByMessage(workspace, message) {
+    const [row] = yield q("SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND message_id = ?", workspace, message);
+    return row && todoReminderRow(row);
+  },
+  *todoRemindersByMessages(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND message_id IN (${list(messages)}) ORDER BY sent_at, todo_id`, workspace, ...messages)).map(todoReminderRow);
+  },
+  *todoRemindersInThread(workspace, conversation, thread) {
+    return (yield q("SELECT * FROM chat_agent_todo_reminders WHERE workspace_id = ? AND conversation_id = ? AND thread_id = ? ORDER BY sent_at, todo_id", workspace, conversation, thread)).map(todoReminderRow);
+  },
+  *todoPreference(workspace, conversation, user) {
+    const [row] = yield q("SELECT * FROM chat_space_todo_prefs WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?", workspace, conversation, user);
+    return row && todoPreferenceRow(row);
+  },
+  *putTodoPreference(entry) {
+    yield q(`INSERT INTO chat_space_todo_prefs (workspace_id, conversation_id, user_id, remind_in_private, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET remind_in_private = excluded.remind_in_private, updated_at = excluded.updated_at`,
+      entry.workspace, entry.conversation, entry.user, flag(entry.remindInPrivate), entry.updatedAt);
+  },
+  *putTodoWeekly(entry) {
+    const rows = yield q(`INSERT INTO chat_agent_todo_weekly (workspace_id, conversation_id, period, message_id, sent_at)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, conversation_id, period) DO NOTHING RETURNING period`,
+      entry.workspace, entry.conversation, entry.period, entry.message ?? null, entry.sentAt);
+    return rows.length > 0;
+  },
+  *todoWeeklies(workspace, conversation, limit) {
+    return (yield q("SELECT * FROM chat_agent_todo_weekly WHERE workspace_id = ? AND conversation_id = ? ORDER BY sent_at DESC, period DESC LIMIT ?", workspace, conversation, limit)).map(todoWeeklyRow);
   },
   *spaceAgent(workspace, conversation) {
     const [row] = yield q("SELECT * FROM chat_space_agents WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);

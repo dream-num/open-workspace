@@ -217,6 +217,36 @@ export interface StoredDecision {
 /** A member who asked for the space's digest in private. */
 export interface DigestSubscriber { workspace: string; conversation: string; user: string; at: number }
 
+/** A reminder posted (or sent privately) by the space agent for a space to-do (CA4, AGH-232). */
+export interface StoredTodoReminder {
+  workspace: string;
+  conversation: string;
+  todo: string;
+  kind: "before_due" | "overdue";
+  dueKey: string;
+  owner: string;
+  /** The reminder message posted in Chat; absent when sent in private. */
+  message?: string;
+  thread?: string;
+  sentAt: number;
+}
+/** A member's preference for how the space agent reminds them about to-dos in a space (AGH-232). */
+export interface StoredTodoPreference {
+  workspace: string;
+  conversation: string;
+  user: string;
+  remindInPrivate: boolean;
+  updatedAt: number;
+}
+/** A weekly list of open items recorded for a space and week period (AGH-233). */
+export interface StoredTodoWeekly {
+  workspace: string;
+  conversation: string;
+  period: string;
+  message?: string;
+  sentAt: number;
+}
+
 export interface ChatRepository {
   /** Who asked for a space's digest in private, in the order they asked. */
   digestSubscribers(workspace: string, conversation: string): Promise<DigestSubscriber[]>;
@@ -230,6 +260,23 @@ export interface ChatRepository {
   putDecision(entry: StoredDecision): Promise<boolean>;
   /** The decisions added to a space's log, oldest first. */
   decisions(workspace: string, conversation: string): Promise<StoredDecision[]>;
+  /** Records a to-do reminder once per (todo, kind, dueKey): answers false if already sent (AGH-232). */
+  putTodoReminder(entry: StoredTodoReminder): Promise<boolean>;
+  /** Looks up whether a reminder was already recorded for (todo, kind, dueKey). */
+  todoReminder(workspace: string, todo: string, kind: StoredTodoReminder["kind"], dueKey: string): Promise<StoredTodoReminder | undefined>;
+  /** Finds the to-do reminder associated with a posted message id (for check-mark completion, AGH-234). */
+  todoReminderByMessage(workspace: string, message: string): Promise<StoredTodoReminder | undefined>;
+  /** Batch lookup of to-do reminders for a set of message ids (for rendering reminder cards). */
+  todoRemindersByMessages(workspace: string, messages: string[]): Promise<StoredTodoReminder[]>;
+  /** Finds reminders posted in a thread (for answering a reminder with "done", AGH-234). */
+  todoRemindersInThread(workspace: string, conversation: string, thread: string): Promise<StoredTodoReminder[]>;
+  /** A member's reminder preference for a space (AGH-232). */
+  todoPreference(workspace: string, conversation: string, user: string): Promise<StoredTodoPreference | undefined>;
+  putTodoPreference(entry: StoredTodoPreference): Promise<void>;
+  /** Records a weekly open-items check/post once per space and period: answers false if already recorded (AGH-233). */
+  putTodoWeekly(entry: StoredTodoWeekly): Promise<boolean>;
+  /** Weekly records of a space, newest first. */
+  todoWeeklies(workspace: string, conversation: string, limit: number): Promise<StoredTodoWeekly[]>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

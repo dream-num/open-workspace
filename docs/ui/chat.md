@@ -249,3 +249,19 @@ CA5. Google Chat has no scheduled digest of a space to measure, so its parts are
 
 CA5, the owner's answer of 2026-12-04 (item 10): a document posted into a conversation with `share` is a card like a Drive file's in Google Chat's message, which shows a file's preview above its name. Its cover sits above the card's row, at most 256px wide, 4:3, cropped from the top like Drive's grid covers ([Drive cards](#a-space-and-its-threads-measured-on-2026-11-23)), on the card's radius at the top; without one the kind's icon at 32px on `surface-container`. Beside the name a chip, the External chip's shape on the tonal surface, says "Can view" or "Can edit". The cover is fetched each time the conversation is entered and never cached. `tests/chat-space-decisions.spec.ts` keeps screenshots of the decision log's card and of the log opened from it at 1440 × 900 and 390 × 844.
 
+## A space's tasks and reminders (CA4)
+
+An unencrypted space shows a **Tasks** icon button (`ListChecks`, 20px icon in the 36 × 36px header tool button) beside **Files**, following Google Chat's space Tasks tab as a right-hand side panel (`360px` on desktop, full width at `<= 600px`, matching `.ch-side`).
+
+| Element | Measured value | Notes |
+| --- | --- | --- |
+| Header toggle | 36 × 36px icon button (`ListChecks`, 20px) | Shown only on unencrypted spaces; active state matches Threads/Files (`aria-pressed`) |
+| Tasks panel | `.ch-side.ch-tasks`, 360px desktop / full width on phone (`<= 600px`), body padding 12px 16px, gap 12px | Header shows "Tasks" with an "Open in Tasks" link (`12px`, `--ow-primary`) to `#/calendar/tasks` |
+| Private pending proposals | `.ch-tasks-pending`, radius `12px`, padding `10px 12px`, `--ow-surface-container` | Shown only to the commitment's owner with a 12px lock badge ("Only visible to you"), due chip, "Source message" link, **Dismiss** and **Confirm** actions (`min-height: 44px` on phone) |
+| Manual add form | `.ch-tasks-input` / `.ch-tasks-date` height `36px` desktop (`44px` phone), radius `8px` | Works without any appointed agent; date picker optional |
+| Task row & completion ring | `.ch-task-row` padding `8px 6px`, gap `10px`, radius `8px`; `.ch-task-ring` `20 × 20px` circle (`24 × 24px` phone), `2px` border | Ring enabled only for the to-do's owner (`opacity: 0.45`, `cursor: not-allowed` with owner-only tooltip for other members); due chip `12px`, overdue chip on `--ow-error-container` / `--ow-on-error-container`; source "Thread" link opens the original thread |
+| Thread reminder card | `.ch-todo-reminder`, `max-width: 420px`, radius `12px`, padding `8px 12px`, `1px` `--ow-outline-variant` border on `--ow-surface-container-low` | Shown beneath a reminder message; **Mark done** button (`min-height: 44px` on phone) appears only for the owner while open, switching to a **Done** state once completed |
+
+`tests/chat-space-todos.spec.ts` verifies and attaches screenshots of the private pending proposal, space task board, and thread reminder card at 1440 × 900 and 390 × 844.
+
+

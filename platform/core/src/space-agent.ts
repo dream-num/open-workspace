@@ -33,6 +33,10 @@ export const SPACE_ROLE_ACTS = [
   // Summaries (CA5, AGH-241, AGH-242): the digest, posted in managed mode or sent in private, and a thread's conclusion. The role's alone.
   { capability: "chat.agent.digest", starts: "free", most: "free", only: true },
   { capability: "chat.agent.conclude", starts: "free", most: "free", only: true },
+  // To-dos (CA4, AGH-230, AGH-232, AGH-233): proposing a commitment to its owner, reminding in the thread, and the weekly open list. The role's alone.
+  { capability: "chat.agent.todos.propose", starts: "free", most: "free", only: true },
+  { capability: "chat.agent.todos.remind", starts: "free", most: "free", only: true },
+  { capability: "chat.agent.todos.weekly", starts: "free", most: "free", only: true },
   // The decision log (CA5, AGH-243): appending a decision is a proposal to the managers until they set it to "do" (AGH-227).
   { capability: "chat.agent.decision", starts: "ask", most: "free", only: true },
   { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },

@@ -119,6 +119,7 @@
     "./agent-delegations": "./src/agent-delegations.ts",
     "./audiences": "./src/audiences.ts",
     "./space-agents": "./src/space-agents.ts",
+    "./space-todos": "./src/space-todos.ts",
     "./call-agents": "./src/call-agents.ts",
     "./call-presentations": "./src/call-presentations.ts",
     "./transport": "./src/transport.ts",

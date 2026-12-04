@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -9,7 +9,7 @@ import { appById, kindById } from "@open-workspace/client-core/apps";
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -208,6 +208,34 @@ export function VoiceMessage({ message }: { message: ChatMessage }) {
   </div>;
 }
 
+/** Live card under a space agent's to-do reminder: the owner marks it done right from the card (AGH-234). */
+function TodoReminderCardView({ card }: { card: TodoReminderCard }) {
+  const t = useT();
+  const [state, setState] = useState(card.state);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => setState(card.state), [card.state]);
+  async function markDone() {
+    setBusy(true);
+    setError("");
+    try { await chatApi.completeTodo(card.todo); setState("done"); }
+    catch (failure) { setError(errorText(failure)); }
+    finally { setBusy(false); }
+  }
+  return <div className={`ch-todo-reminder ${state}`} role="group" aria-label={t("chat.todoReminder.card")} data-todo={card.todo} data-state={state}>
+    <div className="ch-todo-reminder-info">
+      <strong>{card.title}</strong>
+      <small>{card.owner.name ?? card.owner.id}{card.due ? ` · ${card.due}` : ""}</small>
+    </div>
+    {state === "done"
+      ? <span className="ch-chip ch-todo-done" role="status"><Check size={14} aria-hidden/>{t("chat.tasks.done")}</span>
+      : card.canComplete
+        ? <button type="button" className="text-button ch-todo-complete" disabled={busy} onClick={() => void markDone()}>{t("chat.tasks.markDone")}</button>
+        : <span className="ch-chip" title={t("chat.tasks.ownerOnly")}>{t("chat.tasks.openBadge")}</span>}
+    {error && <span className="ch-error" role="alert">{error}</span>}
+  </div>;
+}
+
 /** What a member says of an answer of the space's agent: helpful or wrong; a wrong one shows disputed until a manager corrects it (AGH-215). */
 function AnswerFeedback({ message, conversation }: { message: ChatMessage; conversation: ConversationView }) {
   const t = useT();
@@ -373,6 +401,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
         {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
+        {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}

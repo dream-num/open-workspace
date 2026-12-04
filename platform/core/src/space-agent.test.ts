@@ -20,7 +20,7 @@ const hour = 3_600_000;
 test("a managing agent never removes a member or another's message, changes the space or grants a file, whatever a manager sets (AGH-227)", () => {
   assert.deepEqual(offerProblems(SPACE_ROLE_ACTS), []);
   const starts = startingLists(SPACE_ROLE_ACTS);
-  assert.deepEqual(starts.free, ["chat.message.send", "chat.agent.answer", "chat.agent.digest", "chat.agent.conclude"]);
+  assert.deepEqual(starts.free, ["chat.message.send", "chat.agent.answer", "chat.agent.digest", "chat.agent.conclude", "chat.agent.todos.propose", "chat.agent.todos.remind", "chat.agent.todos.weekly"]);
   for (const id of ["chat.member.remove", "chat.member.update", "chat.conversation.update", "chat.file.grant", ...SPACE_REFUSES_AGENTS]) {
     assert.ok(starts.never.includes(id), id);
     assert.equal(delegationListProblems({ ...starts, never: starts.never.filter((each) => each !== id), ask: [...starts.ask, id] }, SPACE_ROLE_ACTS).length, 1, `${id} cannot be made a proposal`);

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
+  StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly,
 } from "./repository.ts";
 
 /*
@@ -33,6 +34,9 @@ interface Tables {
   subscribers: Map<string, DigestSubscriber>;
   digests: Map<string, StoredDigest>;
   decisions: Map<string, StoredDecision>;
+  todoReminders: Map<string, StoredTodoReminder>;
+  todoPrefs: Map<string, StoredTodoPreference>;
+  todoWeeklies: Map<string, StoredTodoWeekly>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -53,6 +57,7 @@ export function memoryChat(): ChatRepository {
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
+    todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -92,6 +97,37 @@ export function memoryChat(): ChatRepository {
       },
       decisions: async (workspace, conversation) => copy([...t().decisions.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
         .sort((left, right) => left.at - right.at || left.thread.localeCompare(right.thread))),
+      async putTodoReminder(entry) {
+        const once = key(entry.workspace, entry.todo, entry.kind, entry.dueKey);
+        if (t().todoReminders.has(once)) return false;
+        t().todoReminders.set(once, copy(entry));
+        return true;
+      },
+      todoReminder: async (workspace, todo, kind, dueKey) => copy(t().todoReminders.get(key(workspace, todo, kind, dueKey))),
+      todoReminderByMessage: async (workspace, message) => copy([...t().todoReminders.values()]
+        .find((entry) => entry.workspace === workspace && entry.message === message)),
+      todoRemindersByMessages: async (workspace, messages) => {
+        if (!messages.length) return [];
+        const wanted = new Set(messages);
+        return copy([...t().todoReminders.values()]
+          .filter((entry) => entry.workspace === workspace && entry.message !== undefined && wanted.has(entry.message))
+          .sort((left, right) => left.sentAt - right.sentAt || left.todo.localeCompare(right.todo)));
+      },
+      todoRemindersInThread: async (workspace, conversation, thread) => copy([...t().todoReminders.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.thread === thread)
+        .sort((left, right) => left.sentAt - right.sentAt || left.todo.localeCompare(right.todo))),
+      todoPreference: async (workspace, conversation, user) => copy(t().todoPrefs.get(key(workspace, conversation, user))),
+      async putTodoPreference(entry) { t().todoPrefs.set(key(entry.workspace, entry.conversation, entry.user), copy(entry)); },
+      async putTodoWeekly(entry) {
+        const once = key(entry.workspace, entry.conversation, entry.period);
+        if (t().todoWeeklies.has(once)) return false;
+        t().todoWeeklies.set(once, copy(entry));
+        return true;
+      },
+      todoWeeklies: async (workspace, conversation, limit) => copy([...t().todoWeeklies.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.sentAt - left.sentAt || right.period.localeCompare(left.period))
+        .slice(0, limit)),
       digests: async (workspace, conversation, reader, limit) => copy([...t().digests.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.reader === reader)
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit)),
       faq: async (workspace, id) => copy(t().faqs.get(key(workspace, id))),

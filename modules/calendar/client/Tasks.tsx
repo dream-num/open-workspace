@@ -4,6 +4,7 @@ import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { addDays, createTimeService, dateOf } from "@open-workspace/intl/time";
 import { dateText, timeText } from "./format";
 import { PersonalTaskRules } from "./PersonalTaskRules";
@@ -127,7 +128,7 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
         <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row">
           <span className="cal-todo-main">
             <button type="button" className="cal-todo-open" onClick={() => onOpenItem(todo.id)}>{todo.title}</button>
-            <TodoChips todo={todo} zone={zone} today={today}/>
+            <TodoChips todo={todo} zone={zone} today={today} me={me}/>
             {todo.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
           </span>
           <button type="button" className="cal-text-button" onClick={() => void todosApi.dismiss(todo.id).then(() => changed(t("calendar.tasks.dismissed")), fail)}>{t("calendar.tasks.dismiss")}</button>
@@ -136,8 +137,8 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
       </section>}
       {view === "all"
         ? shownLists.map((list) => <ListCard key={list.id} list={list} name={listName(list)} todos={top.filter((todo) => todo.list === list.id && matches(todo))} stepsOf={stepsOf}
-          zone={zone} today={today} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>)
-        : <ListCard name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf} zone={zone} today={today} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>}
+          zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>)
+        : <ListCard name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf} zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>}
     </main>
     {panel && <TodoPanel key={panel.todo?.id ?? "new"} todo={panel.todo} draft={panel.draft} lists={lists} zone={zone} me={me}
       onClose={() => { setPanel(undefined); onOpenItem(undefined); }} onChanged={changed}/>}
@@ -146,7 +147,7 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
 }
 
 /** The chips under a to-do's title: when it is due (overdue in red), when it is planned, its repetition, its steps, its people and its source. */
-export function TodoChips({ todo, zone, today }: { todo: Todo; zone: TimeZoneId; today: PlainDate }) {
+export function TodoChips({ todo, zone, today, me }: { todo: Todo; zone: TimeZoneId; today: PlainDate; me?: string }) {
   const t = useT();
   const locale = useLocale();
   const dayWord = (date: PlainDate) => date === today ? t("calendar.tasks.today") : date === addDays(today, 1) ? t("calendar.tasks.tomorrow") : date === addDays(today, -1) ? t("calendar.tasks.yesterday")
@@ -155,6 +156,7 @@ export function TodoChips({ todo, zone, today }: { todo: Todo; zone: TimeZoneId;
     ? t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.due.at, zone))), time: timeText(todo.due.at, zone, locale) })
     : dayWord(todo.due.date));
   return <span className="cal-chips">
+    {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip">{todo.owner.name}</span>}
     {due && <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`} aria-label={t(todo.overdue ? "calendar.tasks.overdueOn" : "calendar.tasks.dueOn", { when: due })}><Clock3 size={14} aria-hidden/>{due}</span>}
     {todo.planned && <span className={`cal-date-chip planned ${todo.planned.afterDue ? "overdue" : ""}`} aria-label={t("calendar.tasks.plannedAt", { when: t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) }) })}>
       <ListChecks size={14} aria-hidden/>{t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) })}</span>}
@@ -166,8 +168,8 @@ export function TodoChips({ todo, zone, today }: { todo: Todo; zone: TimeZoneId;
   </span>;
 }
 
-function ListCard({ list, name, todos, stepsOf, zone, today, onOpen, onChanged, onFail }: {
-  list?: TodoList; name: string; todos: Todo[]; stepsOf: (todo: Todo) => Todo[]; zone: TimeZoneId; today: PlainDate;
+function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChanged, onFail }: {
+  list?: TodoList; name: string; todos: Todo[]; stepsOf: (todo: Todo) => Todo[]; zone: TimeZoneId; today: PlainDate; me: string;
   onOpen: (todo: Todo) => void; onChanged: (message: string) => void; onFail: (failure: unknown) => void;
 }) {
   const t = useT();
@@ -207,11 +209,11 @@ function ListCard({ list, name, todos, stepsOf, zone, today, onOpen, onChanged, 
     <span className="cal-todo-main">
       <button type="button" className="cal-todo-open" onClick={() => onOpen(todo)} onKeyDown={step ? undefined : keys(todo, index)}
         aria-keyshortcuts={step ? undefined : "Alt+ArrowUp Alt+ArrowDown"}>{todo.title}</button>
-      <TodoChips todo={todo} zone={zone} today={today}/>
+      <TodoChips todo={todo} zone={zone} today={today} me={me}/>
     </span>
   </li>;
   return <section className="cal-card" aria-label={name}>
-    <h2>{name}{list && !list.primary && list.access === "manage" && <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.deleteList", { name })}
+    <h2>{name}{list && !list.primary && !spaceIdOfTodoList(list.id) && list.access === "manage" && <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.deleteList", { name })}
       title={t("calendar.tasks.deleteList", { name })} onClick={() => void todosApi.deleteList(list.id).then(() => onChanged(t("calendar.tasks.listDeleted")), onFail)}><Trash2 size={16}/></button>}</h2>
     {list && writable && (adding === undefined
       ? <button type="button" className="cal-add-task" onClick={() => setAdding("")}><Plus size={20}/>{t("calendar.tasks.addTask")}</button>

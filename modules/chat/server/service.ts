@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
   quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SharedRole, type SpaceSettings, type ThreadState,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -73,6 +73,8 @@ export interface ChatDeps {
     /** The names of the agents among these ids that the space has had, its agent now and the organization's after it stopped, for mentions already written. */
     mentionNames(workspace: string, conversation: string, ids: string[]): Promise<Map<string, string>>;
   };
+  /** Live reminder cards attached to space agent to-do reminder messages (CA4, AGH-234). */
+  todoReminders?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, TodoReminderCard>>;
   now?: () => number;
 }
 
@@ -390,9 +392,11 @@ export function createChat(deps: ChatDeps) {
     // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
     // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
     const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
-    const [feedback, resolutions] = await Promise.all([
+    const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-todo-rem-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    const [feedback, resolutions, reminderCards] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],
       Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
+      reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
     ]);
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
       repository.threads(workspace, conversation.id, roots, member.firstPosition),
@@ -460,6 +464,7 @@ export function createChat(deps: ChatDeps) {
         ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
         ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
+        ...(reminderCards.has(message.id) ? { todoReminder: reminderCards.get(message.id) } : {}),
       };
     });
   }

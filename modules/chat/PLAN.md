@@ -182,3 +182,14 @@ BAT-05 covers the published HTTP/MCP, two database adapters, actual provider-bou
 - [x] Open the same forwarding rule as an editable Flow, drain any accepted W14 send, and preserve both the current source manager and the original recipient’s standing audience. A later quote sends the selected name and number. Both adapters exercise a source withdrawn during the last credential read, the stopped receipt and a successful subsequent resume.
 
 The BR3 signed mention scenario (BRG-013) verifies that a newly received private Slack post uses verified channel members’ display names as plain text. Its native and same-platform forwards have no mention recipients. The public HTTP/MCP fixture on both databases includes an out-of-roster reference, a foreign-team profile, a membership withdrawal before publication and the maximum-size post. A name too long for the remaining space uses the same neutral marker, preserving the surrounding words. [Private forwarding test](../../apps/api/src/chat-targets.test.ts)
+
+## CA4: To-dos in a space
+
+Needs: CA1, L2, L3, WA3. Proves HAT-84 to HAT-87 (AGH-230 to AGH-234).
+
+1. Shared space-todo contracts and deterministic commitment/done rules in `@open-workspace/core/space-todos`, space role acts (`chat.agent.todos.{propose,remind,weekly}`), and `SPACE_TODOS` port in `@open-workspace/server-core/space-todos`. Done
+2. `modules/todos` support for `chat.conversation` list grants, membership-bound space lists (`space:<conversation>`), owner-only completion on space lists, private pending proposals, and `SPACE_TODOS` implementation. Done
+3. Migration `360` (`chat_agent_todo_reminders`, `chat_space_todo_prefs`, `chat_agent_todo_weekly`) on SQLite and PostgreSQL, `modules/chat/server/space-todos.ts` capabilities, events, tasks, reminder cards, and mention hook. Done
+4. Chat **Tasks** side panel (`SpaceTasks.tsx`), thread reminder card (`TodoReminderCardView`), Calendar Tasks owner badge / space-list guard, EN + zh-CN messages, and administrator runbook updates. Done
+5. Acceptance tests over HTTP and MCP on both databases ([chat-space-todos.test.ts](../../apps/api/src/chat-space-todos.test.ts)) and Chrome Playwright on desktop and phone ([chat-space-todos.spec.ts](../../tests/chat-space-todos.spec.ts)). Done
+

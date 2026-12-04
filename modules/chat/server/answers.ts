@@ -14,6 +14,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { everyoneReader } from "./everyone.ts";
+import { asksToConclude } from "./summaries.ts";
 import { systemContext } from "./projection.ts";
 import type { AnswerFeedback, ChatRepository, StoredConversation, StoredFaq, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -90,6 +91,9 @@ export interface AnswerDeps {
   documents?: Documents;
   events?: Events;
   notifications?: Pick<Notifications, "notify">;
+  /** A thread's conclusion from what every member may read (CA5, AGH-242): asked for by a mention, it is the answer. */
+  conclusion?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, thread: string):
+    Promise<{ text: string; sources: ResourceRef[] } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
 }
@@ -178,6 +182,13 @@ export function spaceAnswers(deps: AnswerDeps) {
       // What the agent posts unprompted counts toward managed mode's limits (AGH-032).
       if (!prompted) await repository.putUnprompted({ workspace, conversation: id, message: posted.id, thread, at: now() });
       return { message: posted.id, kind };
+    }
+
+    // A member who asks the agent to sum up a thread, where it makes summaries, is answered with the thread's conclusion (AGH-242).
+    if (deps.conclusion && record.duties.includes("summaries") && asksToConclude(question)) {
+      const replied = asked.thread || (await repository.timeline(workspace, id, { thread, from: 0, limit: 1, order: "asc" })).length;
+      const made = replied ? await deps.conclusion(context, record, conversation, thread) : undefined;
+      if (made) return reply(made.text, [], "conclusion", made.sources);
     }
 
     // 1. A frequent question the managers accepted.
@@ -369,9 +380,9 @@ export function spaceAnswers(deps: AnswerDeps) {
         cli: "Only the run of the agent appointed to a space gives a public answer there. A member asks with chat.agent.ask or mentions the agent; a program reads the answer with chat.message.list.",
       },
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-      description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
+      description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

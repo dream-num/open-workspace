@@ -96,7 +96,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         const range = selections.getActiveTextRange();
         const before = range && !range.segmentId && range.startOffset === range.endOffset
           ? model?.getBody()?.paragraphs?.find(p => p.startIndex >= range.startOffset)?.paragraphId : undefined;
-        return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before);
+        return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before, Boolean(together));
       },
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {

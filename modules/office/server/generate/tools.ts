@@ -21,6 +21,7 @@ import {
 import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
+import { docBlockSchema, docBlocksText, docDraftMessages, docDraftSchema, draftedDocument, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
 import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 
 /*
@@ -36,11 +37,11 @@ import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 
 export const generationUses: ModelUseDeclaration[] = [{
   id: DRAFT_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Generated presentations", sends: ["typed", "documents"],
-  description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, and drafts or changes one slide at a time.",
+  description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, drafts or changes one slide at a time, and drafts a document from instructions, sources and an optional sample document's style.",
 }];
 export const generationFeatures: ModelFeatureDeclaration[] = [{
   id: "office.generation", name: "Generated presentations", uses: [DRAFT_USE], runs: "asked",
-  description: "Makes a presentation from instructions in Slides: a plan to review first, then the slides with their speaker notes; and drafts or changes one slide, shown before it is inserted. It sends the instructions, the presentation's titles and the slide being changed, and the source documents the person names.",
+  description: "Makes a presentation from instructions in Slides, drafts or changes one slide, and drafts a document in Docs from instructions, source documents and an optional sample document's style, shown before anything changes. It sends the instructions, the open document or presentation context, the sample document and the source documents the person names.",
 }];
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
@@ -259,13 +260,128 @@ export function generationTools(options: GenerationOptions): Capability[] {
     return { slide, ...(input.slideId ? { slideId: input.slideId } : {}), ...together(sources.notices, answer.notices) };
   });
 
+  const docDraft = capability<{ instructions: string; id?: string; expectedRevision?: number; style?: string; sample?: string; sources?: string[] }>({
+    ...query, id: "office.doc.draft", openWorld: true,
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
+    description: "Drafts a document of headings and paragraphs from instructions, with the model the organization chose. Name source documents to take facts from, optional style guidance, and an optional sample document whose heading structure and writing tone to follow; the sample is never modified. Each file is read as the caller, and any unreadable or protected file refuses the request before any model is called. It changes nothing: a person reviews the proposal, and office.doc.place inserts or replaces it at expectedRevision.",
+    input: {
+      type: "object", required: ["instructions"], additionalProperties: false,
+      properties: {
+        instructions: { ...instructions, description: "What the document should be about, for whom, and anything else it should follow, in the person's own words." },
+        id: { ...id, description: "The open doc or smart doc this draft is for. Optional." },
+        expectedRevision: { type: "integer", minimum: 0, description: "With id: the exact saved revision of the document the person sees." },
+        style: { type: "string", maxLength: MAX_STYLE, description: "Optional tone or writing style guidance, such as concise and formal." },
+        sample: { type: "string", minLength: 1, description: "The id of a doc or smart doc to imitate for its heading structure and writing tone. Read as the caller and never modified." },
+        sources: sourceIds,
+      },
+    },
+    output: {
+      type: "object", required: ["draft", "sources"],
+      properties: {
+        draft: {
+          type: "object", required: ["blocks", "text"],
+          properties: {
+            blocks: { type: "array", items: docBlockSchema, description: "The drafted headings and paragraphs in order." },
+            text: { type: "string", description: "The draft as plain text with headings marked by #." },
+          },
+        },
+        sources: { type: "array", description: "The sources that were read.", items: { type: "object", required: ["id", "name", "kind"], properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } } },
+        sample: {
+          type: "object", required: ["id", "name", "kind", "headings"],
+          properties: {
+            id: { type: "string" }, name: { type: "string" }, kind: { type: "string" },
+            headings: { type: "array", items: { type: "object", required: ["level", "text"], properties: { level: { type: "integer" }, text: { type: "string" } } } },
+          },
+        },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    const words = asked(input.instructions);
+    if (!words) throw new WorkspaceError("invalid_input", "Say what the document is about.");
+    const style = present(input.style)?.trim();
+    if (style && style.length > MAX_STYLE) throw new WorkspaceError("invalid_input", `Style guidance is at most ${MAX_STYLE} characters long.`);
+    if (input.expectedRevision !== undefined && input.id === undefined) {
+      throw new WorkspaceError("invalid_input", "expectedRevision belongs to a document named by id.");
+    }
+    const lim = await limits(context);
+    const owner = callerOf(context);
+    const extraNotices: string[] = [];
+
+    let target: Awaited<ReturnType<typeof kit.fileOf>> | undefined;
+    let docContext: { name: string; text: string } | undefined;
+    if (input.id !== undefined) {
+      target = await kit.fileOf(context, input.id, "doc", "smartdoc");
+      if (target.protected) {
+        throw new WorkspaceError("forbidden", `${target.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      const { snapshot, revision } = await options.snapshots.read(owner, target.id);
+      if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+        throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new draft.");
+      }
+      const whole = snapshot === undefined ? "" : options.textOf(snapshot).trim();
+      if (whole.length > lim.characters) extraNotices.push(`Only the first ${lim.characters.toLocaleString("en-US")} characters of ${target.name} were read.`);
+      docContext = { name: target.name, text: whole.slice(0, lim.characters) };
+    }
+
+    let sampleDoc: SampleDocument | undefined;
+    if (input.sample !== undefined) {
+      const sampleFile = await reader.find(context, input.sample);
+      if (!sampleFile) {
+        throw new WorkspaceError("forbidden", `The sample ${input.sample} cannot be read: there is no file with that id, or you may not read it. Nothing was sent to a model.`);
+      }
+      if (sampleFile.protected) {
+        throw new WorkspaceError("forbidden", `${sampleFile.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      if (sampleFile.kind !== "doc" && sampleFile.kind !== "smartdoc") {
+        throw new WorkspaceError("invalid_input", `${sampleFile.name} is a ${sampleFile.kind} file. A sample document is a document or a smart document.`);
+      }
+      const { snapshot } = await options.snapshots.read(owner, sampleFile.id);
+      const whole = snapshot === undefined ? "" : options.textOf(snapshot).trim();
+      const headings = extractHeadings(whole);
+      if (whole.length > lim.characters) extraNotices.push(`Only the first ${lim.characters.toLocaleString("en-US")} characters of ${sampleFile.name} were read.`);
+      sampleDoc = { id: sampleFile.id, name: sampleFile.name, kind: sampleFile.kind, text: whole.slice(0, lim.characters), headings };
+    }
+
+    const sources = await readSources(reader, context, input.sources, lim);
+    const answer = await models.generate({
+      use: DRAFT_USE, output: docDraftSchema, maxOutputTokens: 4_000,
+      // Re-check every file (sources, sample and open document) when the model call's turn arrives.
+      async authorize() {
+        await sources.authorize();
+        if (target) {
+          const now = await documents.find(owner, target.id);
+          if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        }
+        if (sampleDoc) {
+          const now = await reader.find(context, sampleDoc.id);
+          if (!now) throw new WorkspaceError("forbidden", `The sample ${sampleDoc.id} cannot be read: there is no file with that id, or you may not read it. Nothing was sent to a model.`);
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        }
+      },
+      messages: docDraftMessages({ instructions: words, style, document: docContext, sample: sampleDoc, sources: sources.list }),
+    }, context);
+    const drafted = draftedDocument(answer.output, sampleDoc?.headings);
+    if (!drafted) throw new WorkspaceError("unavailable", "The model answered with an empty document. Ask again in other words.");
+    return {
+      draft: { blocks: drafted.blocks, text: docBlocksText(drafted.blocks) },
+      sources: sources.list.map(({ id: source, name, kind }) => ({ id: source, name, kind })),
+      ...(sampleDoc ? { sample: { id: sampleDoc.id, name: sampleDoc.name, kind: sampleDoc.kind, headings: sampleDoc.headings } } : {}),
+      ...together(extraNotices, sources.notices, answer.notices),
+    };
+  });
+
   // Offered where a model serves the use for the caller's organization, beside the packages that work on documents.
-  for (const tool of [outline, generate, draft]) {
+  for (const tool of [outline, generate, draft, docDraft]) {
     const headless = tool.availability!;
     tool.availability = async (context): Promise<Availability> => {
       const ready = await headless(context);
       return ready.state === "ready" ? models.available(DRAFT_USE, context) : ready;
     };
   }
-  return [outline, generate, draft];
+  return [outline, generate, draft, docDraft];
 }

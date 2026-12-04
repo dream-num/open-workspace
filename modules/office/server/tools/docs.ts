@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { DocBlock } from "../generate/doc-draft.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -169,3 +171,67 @@ export function revisePassage(document: Document, range: DocumentRange, content:
 /** The few lines a file list shows of a document, as the editor gives them. */
 export const previewOf = (snapshot: unknown) => ((snapshot as IDocumentData | undefined)?.body?.dataStream ?? "").slice(0, 500)
   .replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n");
+
+/** Builds a scratch document of the given flavor containing the ordered heading and paragraph blocks. */
+function documentFromBlocks(api: FUniver, id: string, name: string, modern: boolean, blocks: readonly DocBlock[]): Document {
+  const flavor = modern ? DocumentFlavor.MODERN : DocumentFlavor.TRADITIONAL;
+  const document = openDocument(api, id, name, getDocsEmptySnapshot(id, LocaleType.EN_US, name, flavor));
+  const [first, ...rest] = blocks;
+  if (first) {
+    document.insertText(0, first.text);
+    const firstParagraph = document.getParagraphs()[0];
+    if (first.kind === "heading") firstParagraph?.setStyle({ namedStyleType: headingStyle(first.level ?? 2) });
+    else firstParagraph?.setStyle({ namedStyleType: NamedStyleType.NORMAL_TEXT });
+    for (const block of rest) {
+      const added = document.appendParagraph(block.text);
+      if (block.kind === "heading") added.setStyle({ namedStyleType: headingStyle(block.level ?? 2) });
+      else added.setStyle({ namedStyleType: NamedStyleType.NORMAL_TEXT });
+    }
+  }
+  return document;
+}
+
+/**
+ * Places reviewed headings and paragraphs into a doc or smartdoc (BP19; GEN-005, GEN-006, GEN-011):
+ * - `replace` puts the blocks in place of the whole body as one rich-text edit.
+ * - `insert` into an empty document fills it without leaving a blank leading paragraph; into a non-empty document it
+ *   inserts before `beforeParagraph` (or appends at the end when omitted).
+ */
+export async function placeDocBlocks(api: FUniver, document: Document, blocks: readonly DocBlock[], mode: "insert" | "replace", beforeParagraph?: string) {
+  if (mode === "replace" && beforeParagraph !== undefined) {
+    throw new DocError("beforeParagraph belongs to insert mode.");
+  }
+  let insertIndex: number | undefined;
+  if (mode === "insert" && beforeParagraph !== undefined) {
+    insertIndex = document.getParagraphs().findIndex((p) => p.getId() === beforeParagraph);
+    if (insertIndex < 0) throw new WorkspaceError("precondition_failed", "The paragraph selected for insertion no longer exists.");
+  }
+  const snapshot = document.save();
+  const empty = (snapshot.body?.dataStream ?? "\r\n") === "\r\n";
+  if (mode === "replace" || empty) {
+    const scratch = `${document.getId()}-${randomUUID()}`;
+    const built = documentFromBlocks(api, scratch, snapshot.title ?? "", isModern(snapshot), blocks);
+    await replaceContent(api, document, built.save());
+    // replaceContent keeps the document's trailing paragraph mark, so apply the final block's style explicitly.
+    const last = blocks.at(-1);
+    if (last) {
+      document.getParagraphs().at(-1)?.setStyle({
+        namedStyleType: last.kind === "heading" ? headingStyle(last.level ?? 2) : NamedStyleType.NORMAL_TEXT,
+      });
+    }
+  } else if (insertIndex !== undefined) {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      const inserted = document.insertParagraph(insertIndex + i, block.text);
+      if (block.kind === "heading") inserted.setStyle({ namedStyleType: headingStyle(block.level ?? 2) });
+      else inserted.setStyle({ namedStyleType: NamedStyleType.NORMAL_TEXT });
+    }
+  } else {
+    for (const block of blocks) {
+      const added = document.appendParagraph(block.text);
+      if (block.kind === "heading") added.setStyle({ namedStyleType: headingStyle(block.level ?? 2) });
+      else added.setStyle({ namedStyleType: NamedStyleType.NORMAL_TEXT });
+    }
+  }
+  return { text: textOf(document.save()), blocks: blocks.length };
+}

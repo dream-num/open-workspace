@@ -11,10 +11,11 @@ import { describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, su
 import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
+import { DocDraft, type OpenDoc } from "./DocDraft";
 import { PresentationPlan, type OpenDeck } from "./PresentationPlan";
 import { SlideDraft } from "./SlideDraft";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, openPresentation, presentationBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentBlocked, documentPassage, driveDocument, openDocument, openPresentation, presentationBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
@@ -287,12 +288,22 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
   // presentation it was opened on, whatever the panel resolves meanwhile, so that editing the deck loses no plan.
-  const [planning, setPlanning] = useState<{ form: "deck" | "slide"; deck: OpenDeck }>();
+  const [planning, setPlanning] = useState<{ form: "deck" | "slide"; deck: OpenDeck } | { form: "doc"; doc: OpenDoc }>();
   const inSlides = !setupStore && !privateThread && active.resolved?.moduleId === "office" && active.resolved.providerId === providerId("office", "slide");
   const deck = inSlides ? openPresentation(active.resolved) : undefined;
   const blockedDeck = inSlides ? presentationBlocked(active.resolved) : undefined;
   const generation = useOffered(capability("office.presentation.outline"));
   const generationReason = generation !== true ? generation || t("copilot.deck.unavailable") : blockedDeck ? t(`copilot.deck.blocked.${blockedDeck}`) : undefined;
+  // A document from instructions and style (BP19; GEN-005, GEN-006), in Docs and Smart Docs: disabled with the reason
+  // when the AI feature is off/unconfigured, the document is protected or read-only, or changes are not yet saved.
+  const inDocs = !setupStore && !privateThread && active.resolved?.moduleId === "office" &&
+    (active.resolved.providerId === providerId("office", "doc") || active.resolved.providerId === providerId("office", "smartdoc"));
+  const openDoc = inDocs ? openDocument(active.resolved) : undefined;
+  const blockedDoc = inDocs ? documentBlocked(active.resolved) : undefined;
+  const docGeneration = useOffered(capability("office.doc.draft"));
+  const docGenerationReason = docGeneration !== true
+    ? docGeneration || t("copilot.docDraft.unavailable")
+    : blockedDoc ? t(`copilot.docDraft.blocked.${blockedDoc}`) : undefined;
   const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
   const documents = sources?.generation === active.generation ? sources.ids : [];
   const editor = active.resolved;
@@ -457,8 +468,11 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     </article> });
     entries.sort((left, right) => left.at - right.at);
   }
-  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>{planning.form === "deck"
-    ? <PresentationPlan deck={planning.deck} onClose={() => setPlanning(undefined)}/> : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
+  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>{planning.form === "doc"
+    ? <DocDraft doc={planning.doc} onClose={() => setPlanning(undefined)}/>
+    : planning.form === "deck"
+      ? <PresentationPlan deck={planning.deck} onClose={() => setPlanning(undefined)}/>
+      : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     {!privateThread && <ContextChip {...active}/>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
@@ -472,6 +486,11 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
           <button type="button" className="cp-chip" disabled={Boolean(generationReason) || !deck}
             onClick={() => deck && setPlanning({ form: "slide", deck: { workspace: deck.workspace, id: deck.id } })}>{t("copilot.slideDraft.start")}</button>
           {generationReason && <p className="cp-plan-note">{generationReason}</p>}
+        </div>}
+        {inDocs && docGeneration !== null && <div className="cp-suggestions">
+          <button type="button" className="cp-chip" disabled={Boolean(docGenerationReason) || !openDoc}
+            onClick={() => openDoc && setPlanning({ form: "doc", doc: { workspace: openDoc.workspace, id: openDoc.id } })}>{t("copilot.docDraft.start")}</button>
+          {docGenerationReason && <p className="cp-plan-note">{docGenerationReason}</p>}
         </div>}
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
           {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>

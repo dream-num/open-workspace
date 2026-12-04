@@ -103,7 +103,13 @@ export interface FileCard {
   size?: number;
   /** Whether the reader may share it, and so grant it to the conversation. */
   canShare?: boolean;
+  /** Its posting gave the conversation's members this access: "can view" or "can edit" (CHAT-041; the owner's answer of 2026-12-04, item 10). */
+  shared?: SharedRole;
 }
+
+/** What posting a file gives the conversation's members on it, through Drive. */
+export const sharedRoles = ["viewer", "editor"] as const;
+export type SharedRole = (typeof sharedRoles)[number];
 
 /** A meeting in a message (CHAT-073): it starts or joins a meeting where Meet provides one. */
 export interface MeetingCard { title?: string; link?: string; code?: string }

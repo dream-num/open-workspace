@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
 import { token } from "@open-workspace/server-core/module";
@@ -94,6 +94,11 @@ export interface StoredMessage {
   mentions: string[];
   everyone: boolean;
   files: string[];
+  /**
+   * What its posting gave the conversation's members on each file, by file id (the owner's answer of 2026-12-04, item
+   * 10): a document posted into a conversation is a card sent as "can view" or "can edit".
+   */
+  shared?: Record<string, SharedRole>;
   meeting?: MeetingCard;
   notice?: Notice;
   /** A voice message's recording. */

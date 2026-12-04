@@ -276,8 +276,8 @@ const publicAnswers = (big: string) => `
 `;
 
 // A space agent's summaries (CA5): who asked for the space's digest in private, each digest made once per reader and
-// period (the posted one under the empty reader), and the decisions the agent added to the space's decision log, once
-// per thread.
+// period (the posted one under the empty reader), what posting a file gave the conversation on it (a card sent as "can
+// view" or "can edit"), and the decisions the agent added to the space's decision log, once per thread.
 const summaries = (big: string) => `
   CREATE TABLE chat_digest_subscribers (
     workspace_id TEXT NOT NULL,
@@ -298,6 +298,7 @@ const summaries = (big: string) => `
   );
   CREATE UNIQUE INDEX chat_agent_digests_once ON chat_agent_digests (workspace_id, conversation_id, reader_id, period);
   CREATE INDEX chat_agent_digests_reader ON chat_agent_digests (workspace_id, conversation_id, reader_id, at);
+  ALTER TABLE chat_messages ADD COLUMN shared TEXT;
   CREATE TABLE chat_agent_decisions (
     workspace_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL,
@@ -363,7 +364,7 @@ const messageRow = (row: Row): StoredMessage => ({
   ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
   ...(row.app !== null ? { app: JSON.parse(String(row.app)) as StoredMessage["app"] } : {}),
   ...(row.state_sequence != null ? { stateSequence: Number(row.state_sequence) } : {}),
-  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[],
+  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[], ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
   ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
   ...(row.voice !== null && row.voice !== undefined ? { voice: JSON.parse(String(row.voice)) as StoredVoice } : {}),
 });
@@ -638,13 +639,13 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        mentions, everyone, files, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
-        removed_at = excluded.removed_at, removed_by = excluded.removed_by, mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files,
+        removed_at = excluded.removed_at, removed_by = excluded.removed_by, mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, shared = excluded.shared,
         meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
+    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);

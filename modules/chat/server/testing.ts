@@ -228,6 +228,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.messagesAfter("other", 0, 10), []);
     assert.deepEqual(await store.threads("default", "c1", ["m2", "m3"], 0), [{ root: "m2", replies: 1, lastAt: 60, lastPosition: 6, repliers: ["grace"] }]);
     assert.deepEqual((await store.withFiles("default", "c1", { from: 0, limit: 5 })).map((entry) => entry.files), [["f1", "f2"]]);
+    // What a post gave the conversation on its files is kept with it (CA5; a card sent as "can view" or "can edit").
+    await store.putMessage(message("m2", 2, { files: ["f1", "f2"], shared: { f1: "editor", f2: "viewer" } }));
+    assert.deepEqual((await store.message("default", "m2"))?.shared, { f1: "editor", f2: "viewer" });
+    assert.equal((await store.message("default", "m1"))?.shared, undefined);
     assert.deepEqual(await store.editState("default", "m1"), { retaining: false, pending: [] });
     await store.putEditState("default", "m1", { retaining: true, pending: ["edit-1"] });
     await store.putMessage(message("m1", 1));

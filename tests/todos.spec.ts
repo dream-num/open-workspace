@@ -204,6 +204,71 @@ test("LAT-14 and LAT-16: a due time is a mark at its time that takes none; steps
   expect([done.state, done.steps]).toEqual(["done", { total: 3, done: 3 }]);
 });
 
+test("a member creates, reorders, moves tasks across, hides, and deletes personal task lists", async ({ page, request }) => {
+  await page.goto("/#/calendar/tasks");
+  const side = page.getByRole("complementary", { name: "Tasks" });
+  const listName = `Sprint Planning ${Date.now().toString(36)}`;
+
+  // 1. Create a new personal list from the Tasks sidebar.
+  await side.getByRole("button", { name: "Create new list" }).click();
+  const listInput = side.getByRole("textbox", { name: "Name of the new list" });
+  await listInput.fill(listName);
+  await listInput.press("Enter");
+  const customCard = page.getByRole("region", { name: listName });
+  await expect(customCard).toBeVisible();
+
+  // 2. Add two tasks to the new list and reorder them via keyboard (Alt+ArrowUp).
+  await customCard.getByRole("button", { name: "Add a task" }).click();
+  const addField = customCard.getByRole("textbox", { name: "Title" });
+  await addField.fill("First milestone");
+  await addField.press("Enter");
+  await expect(customCard.getByRole("button", { name: "First milestone", exact: true })).toBeVisible();
+  await addField.fill("Second milestone");
+  await addField.press("Enter");
+  await expect(customCard.getByRole("button", { name: "Second milestone", exact: true })).toBeVisible();
+
+  await expect.poll(async () => customCard.locator(".cal-todo-open").count()).toBe(2);
+  const beforeOrder = await customCard.locator(".cal-todo-open").allTextContents();
+  const secondBtn = customCard.getByRole("button", { name: beforeOrder[1], exact: true });
+  await secondBtn.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(snackbar(page, "Task moved")).toBeVisible();
+  await expect.poll(async () => customCard.locator(".cal-todo-open").allTextContents()).toEqual([beforeOrder[1], beforeOrder[0]]);
+
+  // 3. Create a task in "My Tasks" and move it into the custom list via the task panel.
+  const myCard = page.getByRole("region", { name: "My Tasks" });
+  await myCard.getByRole("button", { name: "Add a task" }).click();
+  const myField = myCard.getByRole("textbox", { name: "Title" });
+  await myField.fill("Moved to sprint");
+  await myField.press("Enter");
+  await myCard.getByRole("button", { name: "Moved to sprint", exact: true }).click();
+  const panel = dialog(page, "Task");
+  await panel.getByLabel("List").selectOption({ label: listName });
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(customCard.getByRole("button", { name: "Moved to sprint", exact: true })).toBeVisible();
+  await expect(myCard.getByRole("button", { name: "Moved to sprint", exact: true })).toHaveCount(0);
+
+  // 4. Hide and show the custom list via its sidebar checkbox.
+  const checkbox = side.getByRole("checkbox", { name: listName });
+  await checkbox.uncheck();
+  await expect(customCard).toHaveCount(0);
+  await checkbox.check();
+  await expect(customCard).toBeVisible();
+
+  // 5. Rename via todos.list.update (capability check) and delete the custom list from the card header.
+  const lists = await capability<{ id: string; title: string; version: number }[]>(request, "todos.list.list");
+  const created = lists.find((entry) => entry.title === listName)!;
+  expect(created).toBeTruthy();
+  const renamedName = `${listName} Renamed`;
+  await capability(request, "todos.list.update", { list: created.id, title: renamedName, expectedVersion: created.version });
+  await page.reload();
+  const renamedCard = page.getByRole("region", { name: renamedName });
+  await expect(renamedCard).toBeVisible();
+  await renamedCard.getByRole("button", { name: `Delete the list ${renamedName}` }).click();
+  await expect(snackbar(page, "List deleted")).toBeVisible();
+  await expect(renamedCard).toHaveCount(0);
+});
+
 test("on a phone Tasks keeps its filters and its cards, and the switch stays in the bar", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/calendar/tasks");

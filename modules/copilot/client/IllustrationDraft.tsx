@@ -64,7 +64,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
             prompt,
             shape,
             ...(style.trim() ? { style: style.trim() } : {}),
-            ...(now.slide ? { slideId: now.slide, ...(useContext ? { useSlideContext: true } : {}) } : {}),
+            ...(now.slide ? { slideId: now.slide, useSlideContext: useContext } : {}),
           },
         );
         setPreview({
@@ -84,7 +84,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
             prompt,
             shape,
             ...(style.trim() ? { style: style.trim() } : {}),
-            ...(useContext ? { useDocContext: true } : {}),
+            useDocContext: useContext,
           },
         );
         setPreview({

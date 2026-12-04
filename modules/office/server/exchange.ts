@@ -25,9 +25,11 @@ import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
@@ -126,23 +128,6 @@ export const exchange: ServerModule = {
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
       blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
     });
-    // Embedded unit assets (such as generated slide illustrations and document images) are readable only by those who
-    // may read the Drive file they belong to, or view it during an active call presentation.
-    const checkEmbeddedRead = async (ctx: { customData: Record<string, unknown>; record: { source: number; assign: string } }, next: () => Promise<void>) => {
-      if (ctx.record.source === FileSource.UnitEmbedded && documents) {
-        const context = ctx.customData.context as ExecutionContext | undefined;
-        if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to access this file.");
-        const unitId = ctx.record.assign;
-        if (unitId && await documents.entry(context.workspace, unitId)) {
-          const allowed = await documents.allowed(callerOf(context), unitId, "read")
-            || Boolean(await services.find(CALL_PRESENTATIONS)?.mayViewPresented(context, unitId));
-          if (!allowed) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
-        }
-      }
-      await next();
-    };
-    fileService.use("signUrl", checkEmbeddedRead);
-    fileService.use("download", checkEmbeddedRead);
     services.provide(EMBEDDED_FILES, {
       async save({ unitId, userId, name, contentType, bytes }) {
         const record = await fileService.createFile({
@@ -222,13 +207,78 @@ export const exchange: ServerModule = {
       admit: (context: ExecutionContext, capability: string, input: Record<string, unknown>) => registry.admitRoute(capability, input, context),
       admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
     };
+    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration));
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
-      reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)), ...(pipeline ? { pipeline } : {}),
+      reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
     });
+    // Fail-closed authorization for UniverFileService routes: UnitEmbedded assets follow the exact Drive, EN2
+    // protected-file, call-presentation, agent-delegation pipeline and AP5 review-hold rules of collaboration.ts.
+    const authorizeEmbeddedUnit = async (customData: Record<string, unknown>, unitId: string, action: "read" | "edit") => {
+      const context = customData.context as ExecutionContext | undefined;
+      if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to access this file.");
+      if (!documents || !unitId) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      const entry = await documents.entry(context.workspace, unitId);
+      if (!entry || entry.inTrash || entry.trashedAt !== undefined) {
+        throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      }
+      if (documents.protect) {
+        try {
+          await documents.protect(callerOf(context), unitId, "open");
+        } catch (error) {
+          throw new FileError("PERMISSION_DENIED", error instanceof Error ? error.message : "You do not have access to this file.");
+        }
+      }
+      const allowed = await documents.allowed(callerOf(context), unitId, action)
+        || (action === "read" && !agentCall(context) && Boolean(await services.find(CALL_PRESENTATIONS)?.mayViewPresented(context, unitId)));
+      if (!allowed) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      if (agentCall(context)) {
+        if (!pipeline) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+        await pipeline.admit(context, action === "read" ? "drive.file.read" : "drive.file.update", { id: unitId }).catch((error: unknown) => {
+          if (error instanceof WorkspaceError) throw new FileError("PERMISSION_DENIED", error.message);
+          throw error;
+        });
+        if (action === "edit" && holds) {
+          const held = await holds(context, unitId).catch((error: unknown) => {
+            if (error instanceof WorkspaceError) throw new FileError("PERMISSION_DENIED", error.message);
+            throw error;
+          });
+          if (held) throw new FileError("PERMISSION_DENIED", reviewHeld().message);
+        }
+      }
+    };
+    const isPersonalTransfer = (source: number) => source === FileSource.HttpImport || source === FileSource.HttpExport;
+    fileService.use("upload", async (ctx, next) => {
+      const context = ctx.customData.context as ExecutionContext | undefined;
+      if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to upload files.");
+      if (ctx.request.source === FileSource.UnitEmbedded) {
+        await authorizeEmbeddedUnit(ctx.customData, ctx.request.assign, "edit");
+      } else if (isPersonalTransfer(ctx.request.source)) {
+        if (ctx.request.assign && ctx.request.assign !== context.actor.id) {
+          throw new FileError("PERMISSION_DENIED", "File belongs to another user.");
+        }
+      } else {
+        throw new FileError("PERMISSION_DENIED", "Unsupported file upload source.");
+      }
+      await next();
+    });
+    const checkFileRead = async (ctx: { customData: Record<string, unknown>; record: { source: number; assign: string } }, next: () => Promise<void>) => {
+      if (isPersonalTransfer(ctx.record.source)) {
+        await next();
+        return;
+      }
+      if (ctx.record.source === FileSource.UnitEmbedded) {
+        await authorizeEmbeddedUnit(ctx.customData, ctx.record.assign, "read");
+        await next();
+        return;
+      }
+      throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+    };
+    fileService.use("signUrl", checkFileRead);
+    fileService.use("download", checkFileRead);
     const canonical = officeCanonicalPassages(service, storage.comments, collaborating.dataOf);
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"], officePassages, canonical);
     services.provide(PDF_PASSAGES, { async read(bytes) {
@@ -306,7 +356,8 @@ export const exchange: ServerModule = {
     });
     transport.register(worktreeEndpoint);
     // Exchange stores its source files and results through File: register File first.
-    transport.register(new UniverFileEndpoint(fileService));
+    // Revalidate downloads every time so revoked or protected assets are never served from browser cache.
+    transport.register(new UniverFileEndpoint(fileService, { downloadCacheMaxAgeSeconds: 0 }));
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
     const conversions = tasks ? queuedConversions(exchangeService, tasks, {
       concurrency: workers || 2,

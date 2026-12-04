@@ -367,9 +367,10 @@ export const office: ServerModule = {
         const valid = decodeImageInput(data, mediaType);
         const cleanAlt = sanitizeAlt(alt, "Document image");
         const file = await fileOf(context, given, "doc", "smartdoc");
-        let storedFileId: string | undefined;
+        const storedFileIds: string[] = [];
+        let committedFileId: string | undefined;
         try {
-          return await kit.change(context, "office.doc.image.place", file, nativeDocs, async (api, doc) => {
+          const outcome = await kit.change(context, "office.doc.image.place", file, nativeDocs, async (api, doc) => {
             if (beforeParagraph !== undefined) {
               const paragraphs = doc.getBody().paragraphs ?? [];
               if (!paragraphs.some((p) => p.paragraphId === beforeParagraph)) {
@@ -378,6 +379,7 @@ export const office: ServerModule = {
             }
             let source: string;
             let sourceType: ImageSourceType;
+            let currentFileId: string | undefined;
             if (embedded) {
               const saved = await embedded.save({
                 unitId: file.id,
@@ -386,7 +388,8 @@ export const office: ServerModule = {
                 contentType: valid.mediaType,
                 bytes: valid.bytes,
               });
-              storedFileId = saved.fileId;
+              storedFileIds.push(saved.fileId);
+              currentFileId = saved.fileId;
               source = saved.fileId;
               sourceType = ImageSourceType.UUID;
             } else {
@@ -402,10 +405,15 @@ export const office: ServerModule = {
               ...(height !== undefined ? { height } : {}),
               ...(beforeParagraph !== undefined ? { beforeParagraph } : {}),
             });
-            return { ...placed, ...(storedFileId ? { fileId: storedFileId } : {}) };
+            committedFileId = currentFileId;
+            return { ...placed, ...(currentFileId ? { fileId: currentFileId } : {}) };
           }, expectedRevision);
+          for (const stale of storedFileIds) {
+            if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+          }
+          return outcome;
         } catch (error) {
-          if (storedFileId) await embedded?.remove?.(storedFileId, context.actor.id);
+          for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
           throw error;
         }
       }),

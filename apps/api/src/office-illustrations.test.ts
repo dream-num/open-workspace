@@ -11,7 +11,8 @@ import type { ISlideData } from "@univerjs-pro/slides";
 import type { DocumentWorktree } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { FileSource } from "@univerjs-pro/collaboration-file-service";
+import { accountsServer, almostNothing, type Headers } from "./testing.ts";
 
 /*
  * Illustrations in slides and images in documents (BP19 step F; GEN-009, GEN-010, GEN-011, GEN-012, GEN-014,
@@ -323,4 +324,82 @@ scenario("GEN-011 / AP5: an agent's placed slide illustration goes to its worktr
   const worktrees = (await ok("office.worktree.list", { id: deckId })) as DocumentWorktree[];
   assert.equal(worktrees.length, 1);
   assert.equal(worktrees[0].state, "written");
+});
+
+scenario("B1 security: UnitEmbedded download, sign-url and upload fail closed across workspaces, trashed files, viewers and restricted agent grants", async (context, variables) => {
+  const { server, ada, bob, ok, revision, baseUrl, enableIllustrations } = await workspace(context, variables);
+  await enableIllustrations();
+
+  // Create a second organization ("other") with its own admin user Eve.
+  await server.organization("other", "Other Org");
+  const eve = await server.person("eve", "admin", "other", 600_000);
+  // Switch Eve's session explicitly to "other" organization.
+  const switched = await server.call("PUT", "/workspace-api/session/workspace", { workspace: "other" }, eve);
+  assert.equal(switched.status, 200, JSON.stringify(switched.body));
+
+  const deckId = (await ok("office.document.create", {
+    kind: "slide",
+    name: "Private Slide Deck",
+    slides: [{ layout: "title_and_body", title: "Confidential", body: "Internal plan" }],
+  })).id as string;
+  const deckRev = await revision(deckId);
+  const deckView = await ok("office.slide.read", { id: deckId }) as { slides: { id: string }[] };
+  const slideId = deckView.slides[0].id;
+
+  const preview = await ok("office.slide.illustrate", { prompt: "Private architecture diagram", shape: "landscape" }) as { image: { data: string; mediaType: string } };
+  const placed = await ok("office.slide.image.place", {
+    id: deckId,
+    slideId,
+    expectedRevision: deckRev,
+    data: preview.image.data,
+    mediaType: preview.image.mediaType,
+    alt: "Private diagram",
+  }) as { element: { fileId: string } };
+  const fileId = placed.element.fileId;
+  assert.ok(fileId);
+
+  // Baseline: Ada can sign-url and download her embedded image (and cache-control requires revalidation).
+  const adaSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: ada });
+  assert.equal(adaSign.status, 200);
+  const adaDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: ada });
+  assert.equal(adaDownload.status, 200);
+  assert.match(adaDownload.headers.get("cache-control") ?? "", /max-age=0/);
+
+  // 1. Cross-workspace user (Eve in "other") gets 403 on both download and sign-url (fails closed, not open!).
+  const eveDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: eve });
+  assert.equal(eveDownload.status, 403);
+  const eveSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: eve });
+  assert.equal(eveSign.status, 403);
+
+  // 2. Restricted agent token (without drive.file read grant) gets 403 on download and sign-url.
+  const restricted = await server.app("Restricted bot", ada, almostNothing);
+  const botDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: restricted.headers });
+  assert.equal(botDownload.status, 403);
+  const botSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: restricted.headers });
+  assert.equal(botSign.status, 403);
+
+  // 3. Unauthorized UnitEmbedded upload: Bob (same workspace, no edit), Eve (other workspace) and restricted bot all get 403.
+  const tryUpload = async (who: Headers, assign: string) => {
+    const form = new FormData();
+    form.set("file", new Blob([Buffer.from(preview.image.data, "base64")], { type: "image/png" }), "inject.png");
+    return fetch(`${baseUrl}/universer-api/stream/file/upload?source=${FileSource.UnitEmbedded}&assign=${encodeURIComponent(assign)}`, {
+      method: "POST", headers: { ...who, connection: "close" }, body: form,
+    });
+  };
+  assert.equal((await tryUpload(bob, deckId)).status, 403);
+  assert.equal((await tryUpload(eve, deckId)).status, 403);
+  assert.equal((await tryUpload(restricted.headers, deckId)).status, 403);
+  assert.equal((await tryUpload(ada, "nonexistent-unit-id")).status, 403);
+
+  // Share read-only with Bob: Bob can download, but STILL cannot upload UnitEmbedded blobs to Ada's deck.
+  await ok("drive.access.grant", { id: deckId, subject: { kind: "user", id: "bob" }, role: "viewer" });
+  assert.equal((await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: bob })).status, 200);
+  assert.equal((await tryUpload(bob, deckId)).status, 403);
+
+  // 4. After parent file is trashed, download and sign-url return 403 even for the owner!
+  await ok("drive.file.trash", { id: deckId });
+  const trashedDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: ada });
+  assert.equal(trashedDownload.status, 403);
+  const trashedSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: ada });
+  assert.equal(trashedSign.status, 403);
 });

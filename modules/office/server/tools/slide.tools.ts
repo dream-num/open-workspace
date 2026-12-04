@@ -160,9 +160,10 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capabil
       const valid = decodeImageInput(data, mediaType);
       const cleanAlt = sanitizeAlt(alt, "Slide illustration");
       const file = await kit.fileOf(context, given, "slide");
-      let storedFileId: string | undefined;
+      const storedFileIds: string[] = [];
+      let committedFileId: string | undefined;
       try {
-        return await kit.change(context, "office.slide.image.place", file, presentations, async (_api, deck) => {
+        const outcome = await kit.change(context, "office.slide.image.place", file, presentations, async (_api, deck) => {
           const slides = deck.getSlides();
           if (!slides.length) throw new SlideError("This presentation has no slides.");
           if (slideId !== undefined && !slides.some((s) => s.getId() === slideId)) {
@@ -170,6 +171,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capabil
           }
           let source: string;
           let sourceType: ImageSourceType;
+          let currentFileId: string | undefined;
           if (embedded) {
             const saved = await embedded.save({
               unitId: file.id,
@@ -178,7 +180,8 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capabil
               contentType: valid.mediaType,
               bytes: valid.bytes,
             });
-            storedFileId = saved.fileId;
+            storedFileIds.push(saved.fileId);
+            currentFileId = saved.fileId;
             source = saved.fileId;
             sourceType = ImageSourceType.UUID;
           } else {
@@ -198,13 +201,18 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capabil
               ...(height !== undefined ? { height } : {}),
             },
           });
+          committedFileId = currentFileId;
           return {
             slide: placed.slide,
-            element: { ...placed.element, ...(storedFileId ? { fileId: storedFileId } : {}) },
+            element: { ...placed.element, ...(currentFileId ? { fileId: currentFileId } : {}) },
           };
         }, expectedRevision);
+        for (const stale of storedFileIds) {
+          if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+        }
+        return outcome;
       } catch (error) {
-        if (storedFileId) await embedded?.remove?.(storedFileId, context.actor.id);
+        for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
         throw error;
       }
     }),

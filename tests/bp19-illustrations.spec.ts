@@ -82,6 +82,11 @@ test("GEN-AT-10: a Slides author describes an illustration, sees the preview bef
     await expect(img).toBeVisible();
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
 
+    // Checked context checkbox includes the selected slide's text in the draw prompt.
+    const slideReqs = (await (await page.request.get("http://127.0.0.1:" + model.port + "/stub/requests")).json()) as { path: string; prompt?: string }[];
+    const slideDraw = slideReqs.find((req) => req.path === "/v1/images/generations");
+    expect(slideDraw?.prompt).toContain("East Bridge Reopening");
+
     // Nothing changed on the slide before clicking Insert.
     const before = await call("office.slide.read", { id: deck.id });
     expect(before.slides[0].elements.filter((el: { type: string }) => el.type === "image")).toHaveLength(0);
@@ -133,15 +138,23 @@ test("GEN-AT-10: a Docs author describes an image, sees the preview before anyth
 
     await side.getByRole("button", { name: "Create an image" }).click();
     const form = side.getByRole("region", { name: "Create an image" });
-    await form.getByLabel("Describe the picture").fill("Architectural cross-section of a steel arch bridge");
+    // Intentionally short prompt (< 60 chars) with "Use this document as context" unchecked: document text must NOT leak!
+    await form.getByLabel("Describe the picture").fill("Steel arch bridge");
     await form.getByLabel("Style (optional)").fill("clean technical diagram");
     await form.getByLabel("Aspect ratio").selectOption("square");
+    await expect(form.getByLabel("Use this document as context")).not.toBeChecked();
 
     await form.getByRole("button", { name: "Create", exact: true }).click();
     const preview = form.getByRole("article", { name: "Preview of the image" });
     const img = preview.locator("img");
     await expect(img).toBeVisible();
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+
+    // Verify unchecked context checkbox did NOT forward document text even for a brief prompt (B2).
+    const docReqs = (await (await page.request.get("http://127.0.0.1:" + model.port + "/stub/requests")).json()) as { path: string; prompt?: string }[];
+    const docDraw = docReqs.find((req) => req.path === "/v1/images/generations");
+    expect(docDraw?.prompt).toContain("Steel arch bridge");
+    expect(docDraw?.prompt).not.toContain("East Bridge reopens this Friday");
 
     // Nothing changed in the document before clicking Insert.
     const snapBefore = await downloadSnapshot(page);

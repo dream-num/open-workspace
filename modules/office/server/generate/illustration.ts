@@ -126,19 +126,20 @@ function parseJpeg(bytes: Uint8Array): { width: number; height: number } | undef
 }
 
 function parseWebp(bytes: Uint8Array): { width: number; height: number } | undefined {
-  if (bytes.byteLength < 30) return undefined;
+  if (bytes.byteLength < 25) return undefined;
   // "RIFF" .... "WEBP"
   if (bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46) return undefined;
   if (bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50) return undefined;
   const tag = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
-  if (tag === "VP8 " && bytes.byteLength >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
-    return { width: readUint16LE(bytes, 26) & 0x3fff, height: readUint16LE(bytes, 28) & 0x3fff };
-  }
-  if (tag === "VP8L" && bytes.byteLength >= 25 && bytes[20] === 0x2f) {
+  if (tag === "VP8L" && bytes[20] === 0x2f) {
     const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
     return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
   }
-  if (tag === "VP8X" && bytes.byteLength >= 30) {
+  if (bytes.byteLength < 30) return undefined;
+  if (tag === "VP8 " && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+    return { width: readUint16LE(bytes, 26) & 0x3fff, height: readUint16LE(bytes, 28) & 0x3fff };
+  }
+  if (tag === "VP8X") {
     return { width: readUint24LE(bytes, 24) + 1, height: readUint24LE(bytes, 27) + 1 };
   }
   return undefined;

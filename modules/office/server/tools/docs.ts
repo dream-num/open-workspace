@@ -265,7 +265,7 @@ export async function placeDocImage(api: FUniver, document: Document, input: Doc
   });
   let insertOffset: number;
   if (input.beforeParagraph !== undefined) {
-    const bodyParagraphs = document.getBody().paragraphs ?? [];
+    const bodyParagraphs = [...(document.getBody().paragraphs ?? [])].sort((left, right) => left.startIndex - right.startIndex);
     const index = bodyParagraphs.findIndex((p) => p.paragraphId === input.beforeParagraph);
     if (index < 0) throw new WorkspaceError("precondition_failed", "The paragraph selected for insertion no longer exists.");
     insertOffset = index === 0 ? 0 : bodyParagraphs[index - 1].startIndex + 1;

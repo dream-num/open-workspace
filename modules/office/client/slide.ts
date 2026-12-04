@@ -262,6 +262,10 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       id: file.id,
       name: file.name,
     });
+    if (!deck.getActiveSlide()) {
+      const first = deck.getSlideByIndex(0);
+      if (first) deck.setActiveSlide(first);
+    }
     const injector = univer.__getInjector();
 
     function textBox(slide: FSlide, content: string, left: number, top: number, width: number, size: number, color = "#000000") {

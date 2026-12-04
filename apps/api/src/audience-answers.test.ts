@@ -177,20 +177,22 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   assert.notEqual(without.revision, shared.revision);
 
   // Gus joins after the sources were chosen and before the model is sent anything: nothing is sent, nothing is given.
-  // The answer reads who is present when it chooses, before the model is sent anything, and before it returns.
+  // Who is present is read in this order: to choose the candidates (1) and for each of their two checks (2, 3); before
+  // the model is sent anything (4, 5); before the answer is returned (6, 7); and by whoever speaks (8, 9).
   const sentBefore = (await stub.sent()).length;
-  await present(["ada", "bob"], { person: "gus", at: 2 });
+  await present(["ada", "bob"], { person: "gus", at: 4 });
   const early = await ask("What was Quartzline revenue?");
   assert.deepEqual([early.found, early.withheld, early.given, early.sources, early.checked], [false, true, false, [], []]);
   assert.equal((await stub.sent()).length, sentBefore);
   // Gus joins while the model answers: the model saw what everyone then present might read, and its answer is not given.
-  await present(["ada", "bob"], { person: "gus", at: 3 });
+  await present(["ada", "bob"], { person: "gus", at: 6 });
   await stub.says({ found: true, answer: "Quartzline revenue was 4.2 million.", used: [1, 2] });
   const late = await ask("What was Quartzline revenue?");
   assert.deepEqual([late.found, late.withheld, late.given, late.sources, late.checked], [false, true, false, [], []]);
+  assert.equal((await stub.sent()).length, sentBefore + 1);
   nothingOfTheFigures(JSON.stringify(late));
   // Gus joins after the answer was returned and before it is spoken: the one who speaks checks once more, and does not.
-  await present(["ada", "bob"], { person: "gus", at: 4 });
+  await present(["ada", "bob"], { person: "gus", at: 8 });
   await stub.says({ found: true, answer: "Quartzline revenue was 4.2 million.", used: [1, 2] });
   const last = await ask("What was Quartzline revenue?");
   assert.deepEqual([last.found, last.given], [true, false]);

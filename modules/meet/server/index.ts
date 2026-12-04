@@ -1,5 +1,11 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { meetAgent } from "./agent.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -27,6 +33,10 @@ const settings: ServerConfigDefinition[] = [
     description: "Who joins a new meeting without a host letting them in. Trusted, Google Meet's default for an organization: its members, and people invited; others ask." },
   { ...organization, key: "meet.guests", type: "boolean", default: true, narrows: true, label: "Guests in meetings",
     description: "Whether the organization's guests may ask to join its meetings. Turned off, no meeting lets them in." },
+  { ...organization, key: "meet.agentHosting", type: "boolean", default: true, narrows: true, label: "Agents host meetings",
+    description: "Whether a meeting's host may appoint their own Workspace Agent to host it. Turned off, nobody appoints one, and appointing is shown disabled with this reason." },
+  { ...organization, key: "meet.agentHostingMinutes", type: "integer", default: CALL_AGENT_DEFAULTS.hostingMinutes, minimum: 1, maximum: CALL_AGENT_DEFAULTS.hostingMinutes, label: "Longest hosting appointment",
+    description: "How long an agent's appointment to host a call lasts at the most, in minutes. It ends with its call; 1440, a day, is Google Meet's longest meeting." },
 ];
 
 const events: EventDefinition[] = [
@@ -36,12 +46,15 @@ const events: EventDefinition[] = [
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
+  // The hosting agent's appointment, hold and end (MA1). Hearing's own event is declared with hearing (MA2).
+  ...callAgentEvents.filter((event) => event.type.startsWith("meet.agent.")),
 ];
 
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, AGENT_ACCOUNTS,
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }],
     configuration: settings, events,
   },
   async start(context, services) {
@@ -81,6 +94,30 @@ export const meet: ServerModule = {
     services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
-    return { capabilities: meetCapabilities(service, available) };
+    // The agent that hosts a meeting (MA1). The delegations may start after Meet: they are bound when first found,
+    // and then told how a call's appointment ends by its place and that Meet wants to hear of every end.
+    let bound: AgentDelegations | undefined, unheard: (() => void) | undefined;
+    const delegations = () => {
+      const found = services.find(AGENT_DELEGATIONS);
+      if (found && found !== bound) {
+        bound = found;
+        found.register(agent.rules);
+        unheard = found.onEnd((delegation) => void agent.finished(delegation).catch((error) => context.app.log.error(error, "Making an agent leave whose appointment ended failed")));
+      }
+      return found;
+    };
+    const agent = meetAgent({
+      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
+      feed: () => services.find(INSIDE_AGENT_FEED), log: (error, message) => context.app.log.error(error, message),
+      async policy(workspace) {
+        return {
+          hosting: await configuration.value<boolean>("meet.agentHosting", placesOf(workspace)) ?? true,
+          minutes: await configuration.value<number>("meet.agentHostingMinutes", placesOf(workspace)) ?? CALL_AGENT_DEFAULTS.hostingMinutes,
+        };
+      },
+    });
+    delegations();
+    const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
+    return { capabilities: [...meetCapabilities(service, available), ...agent.capabilities], async close() { unlisten?.(); unheard?.(); } };
   },
 };

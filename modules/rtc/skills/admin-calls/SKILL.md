@@ -74,7 +74,7 @@ Leave them as they are unless a check or the administrator's measurements say ot
 
 ### The organization's own choices
 
-`setting:rtc.screenSharing`: who may share a screen in a call that starts, `everyone` or only its `hosts`. `setting:meet.defaultAccess`: who joins a new meeting without a host letting them in, `open`, `trusted` or `restricted`. `setting:meet.guests`: whether the organization's guests may ask to join its meetings.
+`setting:rtc.screenSharing`: who may share a screen in a call that starts, `everyone` or only its `hosts`. `setting:meet.defaultAccess`: who joins a new meeting without a host letting them in, `open`, `trusted` or `restricted`. `setting:meet.guests`: whether the organization's guests may ask to join its meetings. `setting:meet.agentHosting`: whether a meeting's host may appoint their own Workspace Agent to host it; turned off, nobody appoints one and the page says why. `setting:meet.agentHostingMinutes` (1440): how long such an appointment lasts at the most; it ends with its call.
 
 ## Outside the workspace
 

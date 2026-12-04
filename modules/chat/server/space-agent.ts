@@ -616,7 +616,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const own = agent.kind === "personal" ? context.actor.kind === "person" && context.actor.id === agent.person && context.actor.agent?.id === agent.id
       : context.actor.kind === "service" && context.actor.id === agent.id;
     if (!own) throw refuse();
-    return { record, delegation: answer.delegation };
+    return { record, delegation: answer.delegation, ruling: answer.ruling };
   }
 
   /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */

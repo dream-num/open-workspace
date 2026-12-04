@@ -144,7 +144,10 @@ export const meet: ServerModule = {
         bound = found;
         found.register(agent.rules);
         unheard?.();
-        unheard = found.onEnd((delegation) => void agent.finished(delegation).catch((error) => context.app.log.error(error, "Making an agent leave whose appointment ended failed")));
+        unheard = found.onEnd((delegation) => {
+          void agent.finished(delegation).catch((error) => context.app.log.error(error, "Making an agent leave whose appointment ended failed"));
+          presentation.onDelegationEnded(delegation);
+        });
       }
       return found;
     };
@@ -154,7 +157,7 @@ export const meet: ServerModule = {
       collab: () => services.find(PRESENTATION_COLLAB),
       events: services.find(EVENTS),
       audiences: () => services.find(AUDIENCES),
-      delegations,
+      onUse: () => { delegations(); },
       available,
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
     });

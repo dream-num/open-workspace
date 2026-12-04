@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UnitAction } from "@univerjs/protocol";
+import { teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -96,6 +97,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   // Listen on a real local port to test real Univer WebSocket liveshare.operation delivery & eviction!
   const baseUrl = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const wsBase = baseUrl.replace(/^http/, "ws");
+
+  // AGH-131 / B4: Gus cannot list document comment threads via temporary presentation view access (Ada can).
+  const adaComments = await fetch(`${baseUrl}/universer-api/comment/unit/${encodeURIComponent(deckId)}/list`, { headers: { ...ada } });
+  assert.equal(adaComments.status, 200, await adaComments.text());
+  const gusComments = await fetch(`${baseUrl}/universer-api/comment/unit/${encodeURIComponent(deckId)}/list`, { headers: { ...gus } });
+  assert.equal(gusComments.status, 403, await gusComments.text());
   const ticketRes = await fetch(`${baseUrl}/universer-api/user/session-ticket?unitID=${encodeURIComponent(deckId)}`, {
     method: "GET",
     headers: { ...gus },
@@ -165,4 +172,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
     requests: [{ unitID: deckId, objectID: deckId, objectType: 1, actions: [UnitAction.View] }],
   }, gus);
   assert.deepEqual(afterAuthz.body.objectActions[0].actions, [{ action: UnitAction.View, allowed: false }]);
+
+  // B3 / EN2: A protected file cannot be opened by an unapproved follower even while actively presented.
+  const admin = await app.person("admin", "admin", "default", 600_000);
+  const protectedDrive = (await ok(teamDriveOperations.create.id, { name: "Restricted" }, admin)) as TeamDrive;
+  await ok(teamDriveOperations.addMember.id, { id: protectedDrive.id, userId: "ada", role: "contentManager" }, admin);
+  const protectedDeckRes = await app.call("POST", "/workspace-api/files", { kind: "slide", name: "Board Deck", parentId: protectedDrive.id }, ada);
+  assert.equal(protectedDeckRes.status, 201, JSON.stringify(protectedDeckRes.body));
+  const protectedDeckId = protectedDeckRes.body.id as string;
+
+  // Ada starts presenting the deck, then admin marks its Team Drive protected (EN2).
+  await ok("meet.present.start", { call: callId, file: protectedDeckId }, ada);
+  await ok("authorization.protection.set", { resource: { type: "drive.file", id: protectedDrive.id }, reverifyHours: 1, approvers: "managers" }, admin);
+
+  // Unapproved follower Gus is refused opening the collaboration unit (403) and denied View authz on the protected file!
+  const gusProtectedUnit = await app.call("POST", `/workspace-api/files/${protectedDeckId}/unit`, {}, gus);
+  assert.equal(gusProtectedUnit.status, 403, JSON.stringify(gusProtectedUnit.body));
+  const gusProtectedAuthz = await app.call("POST", "/universer-api/authz/-/object/-/batch_allowed", {
+    requests: [{ unitID: protectedDeckId, objectID: protectedDeckId, objectType: 1, actions: [UnitAction.View] }],
+  }, gus);
+  assert.deepEqual(gusProtectedAuthz.body.objectActions[0].actions, [{ action: UnitAction.View, allowed: false }]);
+  await ok("meet.present.stop", { call: callId }, ada);
+  // Starting a presentation of an already-protected file without an approved browser is also refused (403).
+  assert.equal((await app.capability("meet.present.start", { call: callId, file: protectedDeckId }, ada)).status, 403);
 });

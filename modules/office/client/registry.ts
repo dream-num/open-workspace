@@ -91,7 +91,7 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
         const target = takePresentationTarget(container);
         if (target) {
           const { createPresentationBridge } = await import("./presentation");
-          session.presentation = createPresentationBridge(target.univer, target.kind, target.fileId);
+          session.presentation = createPresentationBridge(target.univer, target.kind, target.fileId, options.presentation!.role);
         }
       }
       return Object.assign(session, {

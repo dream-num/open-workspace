@@ -49,6 +49,8 @@ export interface PresentationServiceOptions {
   events?: Events;
   audiences?: () => Audiences | undefined;
   delegations?: () => AgentDelegations | undefined;
+  /** Optional lazy hook called on first/each use and event so the host module can bind late-starting services. */
+  onUse?: () => void;
   throttleMs?(workspace: string): Promise<number>;
   available?(context: ExecutionContext): Promise<Availability>;
   now?: () => number;
@@ -156,6 +158,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     context: ExecutionContext,
     input: { call: string; file: string; takeover?: boolean; view?: PresentationViewOperation },
   ): Promise<{ presentation: CallPresentation }> {
+    bindLate();
     const { call, participant } = await requireAdmitted(context, input.call);
     if (!callAllows(participant.role, "media.publishScreen", call.policy) || participant.stopped.screen) {
       throw new WorkspaceError("forbidden", "This call's rules do not let you present right now.");
@@ -234,6 +237,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     context: ExecutionContext,
     input: { call: string },
   ): Promise<{ stopped: boolean; presentation?: CallPresentation }> {
+    bindLate();
     const { participant } = await requireAdmitted(context, input.call);
     const existing = byCall.get(callKey(context.workspace, input.call));
     if (!existing) return { stopped: false };
@@ -248,6 +252,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     context: ExecutionContext,
     input: { call: string; file: string; operation: PresentationViewOperation; memberID?: string },
   ): Promise<{ view: PresentationViewState }> {
+    bindLate();
     const { participant } = await requireAdmitted(context, input.call);
     const existing = byCall.get(callKey(context.workspace, input.call));
     if (!existing || existing.file.id !== input.file) {
@@ -279,6 +284,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     context: ExecutionContext,
     input: { call: string },
   ): Promise<{ presentation?: CallPresentation; throttleMs: number }> {
+    bindLate();
     const call = await calls.get(context, input.call);
     if (!call) throw new WorkspaceError("not_found", "This call is unavailable to you.");
     const existing = callOver(call.state) ? undefined : byCall.get(callKey(context.workspace, input.call));
@@ -311,7 +317,29 @@ export function createPresentationService(options: PresentationServiceOptions) {
   };
 
   /* ---- Lifecycle cleanup: call ended, presenter/viewer left or removed, agent appointment ended ---- */
+  function onDelegationEnded(delegation: { workspace: string; place: { type: string; id: string }; agent: { id: string } }) {
+    if (delegation.place.type !== "rtc.call") return;
+    const entry = byCall.get(callKey(delegation.workspace, delegation.place.id));
+    if (!entry || entry.presenter.kind !== "agent" || entry.presenter.user !== delegation.agent.id) return;
+    void endPresentation(systemContext(delegation.workspace), delegation.workspace, delegation.place.id, "appointment_ended");
+  }
+
+  // `identity` (providing AGENT_DELEGATIONS and HOST_ACTS) may start after `meet`: bind lazily and idempotently.
+  let boundDelegations: AgentDelegations | undefined;
+  let stopDelegations: (() => void) | undefined;
+  let boundHostActs: HostActs | undefined;
+  function bindLate() {
+    options.onUse?.();
+    const found = options.delegations?.();
+    if (found && found !== boundDelegations) {
+      boundDelegations = found;
+      stopDelegations?.();
+      stopDelegations = found.onEnd(onDelegationEnded);
+    }
+  }
+
   const stopListening = events?.listen((event) => {
+    bindLate();
     const data = event.data as { call?: string; participant?: string; user?: string } | undefined;
     const callId = typeof data?.call === "string" ? data.call : typeof event.subject === "string" ? event.subject : undefined;
     if (!callId) return;
@@ -330,15 +358,10 @@ export function createPresentationService(options: PresentationServiceOptions) {
     }
   });
 
-  const stopDelegations = options.delegations?.()?.onEnd((delegation) => {
-    if (delegation.place.type !== "rtc.call") return;
-    const entry = byCall.get(callKey(delegation.workspace, delegation.place.id));
-    if (!entry || entry.presenter.kind !== "agent" || entry.presenter.user !== delegation.agent.id) return;
-    void endPresentation(systemContext(delegation.workspace), delegation.workspace, delegation.place.id, "appointment_ended");
-  });
-
   /* ---- Host acts for appointed hosting agents (AGH-130, AGH-131, AGH-132) ---- */
   function registerHostActs(hostActs: HostActs) {
+    if (hostActs === boundHostActs) return;
+    boundHostActs = hostActs;
     const callPlace = (input: Readonly<Record<string, unknown>>) =>
       typeof input.call === "string" ? { type: "rtc.call" as const, id: input.call } : undefined;
     const acts: HostAct[] = [
@@ -398,6 +421,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     port,
     capabilities,
     registerHostActs,
+    onDelegationEnded,
     start,
     stop,
     view,
@@ -405,6 +429,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
     close() {
       stopListening?.();
       stopDelegations?.();
+      stopDelegations = undefined;
+      boundDelegations = undefined;
+      boundHostActs = undefined;
       byCall.clear();
       byFile.clear();
     },

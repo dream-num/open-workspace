@@ -215,10 +215,22 @@ interface PdfRuntimeLike {
   navigateToPage(unitId: string, pageId: string): unknown;
 }
 
-export function createPresentationBridge(univer: Univer, kind: PresentableKind, unitId: string): PresentationBridge {
+export function createPresentationBridge(
+  univer: Univer,
+  kind: PresentableKind,
+  unitId: string,
+  role: "presenter" | "follower" = "follower",
+): PresentationBridge {
   const injector = univer.__getInjector();
   const commandService = injector.get(ICommandService);
   const instanceService = injector.get(IUniverInstanceService);
+
+  // AGH-134: speaker notes are visible to the presenter alone; block Univer's right-click notes dialog for followers.
+  if (role === "follower" && kind === "slide") {
+    const notesDialogId = "slide.operation.contextmenu.open-speaker-notes-dialog";
+    if (commandService.hasCommand(notesDialogId)) commandService.unregisterCommand(notesDialogId);
+    commandService.registerCommand({ id: notesDialogId, type: CommandType.OPERATION, handler: () => false });
+  }
 
   let collabSession: CollaborationSession | undefined;
   const sessionReady: Promise<CollaborationSession | undefined> = (() => {

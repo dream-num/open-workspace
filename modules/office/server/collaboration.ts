@@ -184,9 +184,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!context || agentCall(context)) return false;
     const provider = options.presentations?.();
     if (!provider) return false;
-    const ok = await provider.mayViewPresented(context, unitID);
-    if (ok) recordTemporaryViewer(unitID, context.actor.id);
-    return ok;
+    if (!await provider.mayViewPresented(context, unitID)) return false;
+    // EN2: protected files require an approved browser with a fresh proof even during a call presentation.
+    if (documents?.protect) {
+      try {
+        await documents.protect(callerOf(context), unitID, "open");
+      } catch {
+        return false;
+      }
+    }
+    recordTemporaryViewer(unitID, context.actor.id);
+    return true;
   };
 
   /** Whether the context may do the action to the unit: the workspace's answer for a file, its maker's for the SDK's own. */
@@ -343,7 +351,21 @@ export function setUpCollaboration(options: CollaborationOptions) {
   history.use("listHistoryCreators", versions);
   history.use("getHistoryChangesets", versions);
   comments.use("listComments", async (ctx, next) => {
-    await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
+    const found = await unitOf(ctx.request.unitID);
+    if (found?.file) {
+      // AGH-131: temporary presentation view access never exposes document comment threads.
+      const context = contextIn(ctx.customData);
+      if (!context || context.workspace !== found.file.workspace || !documents
+        || !await documents.allowed(callerOf(context), ctx.request.unitID, "read")) {
+        throw denied("You do not have access to this document.");
+      }
+      if (!ctx.customData.trusted && !ctx.customData.admitted && agentCall(context)
+        && !await options.pipeline?.admits(context, standsFor("read"), { id: ctx.request.unitID })) {
+        throw denied("You do not have access to this document.");
+      }
+    } else {
+      await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
+    }
     await next();
   });
   const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
@@ -399,7 +421,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
   const collaboration: Collaboration = {
     async open(caller, id, initial) {
       const existing = await unitOf(id);
-      if (existing?.file && existing.file.workspace === caller.workspace && caller.context && await mayViewPresented(caller.context, id)) {
+      if (existing?.file && existing.file.workspace === caller.workspace && caller.context && !agentCall(caller.context)
+        && await options.presentations?.()?.mayViewPresented(caller.context, id)) {
+        // EN2: enforce protected-file browser approval on presented files too, re-throwing refusal.
+        await protectedFor(caller, id, "open");
+        recordTemporaryViewer(id, caller.user);
         return { type: existing.unit.type, revision: existing.unit.headRevision };
       }
       const file = await fileFor(caller, id);
@@ -578,7 +604,6 @@ export function setUpCollaboration(options: CollaborationOptions) {
       });
     },
     async evictUnauthorized(workspace, unitID, userIDs) {
-      const evictedUsers = new Set<string>();
       const room = present.get(unitID);
       if (room) {
         for (const [memberID, member] of [...room]) {
@@ -586,7 +611,6 @@ export function setUpCollaboration(options: CollaborationOptions) {
           const rights = await rightsIn(member.context, unitID).catch(() => undefined);
           if (!rights) {
             room.delete(memberID);
-            evictedUsers.add(member.userID);
             await endpoint.evictSessions({ unitID, memberID }).catch(log);
           }
         }
@@ -598,9 +622,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       for (const userID of candidates) {
         const hasDriveRead = documents ? await documents.allowed({ workspace, user: userID }, unitID, "read").catch(() => false) : false;
         if (!hasDriveRead) {
-          if (!evictedUsers.has(userID)) {
-            await endpoint.evictSessions({ unitID, userID }).catch(log);
-          }
+          await endpoint.evictSessions({ unitID, userID }).catch(log);
           tracked?.delete(userID);
         }
       }

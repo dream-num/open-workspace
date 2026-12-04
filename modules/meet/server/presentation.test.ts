@@ -217,9 +217,52 @@ test("rate limit blocks rapid view floods and host act guard checks audience rea
   });
   assert.equal(recovered.view.operations["slide.operation.set-active-slide"].params.subUnitId, "s-ok");
 
-  // Register host acts.
+  // Register host acts idempotently.
   const registered: HostAct[] = [];
   const hostActs: HostActs = { register: (a) => registered.push(a), of: () => registered, act: () => registered };
   h.service.registerHostActs(hostActs);
+  h.service.registerHostActs(hostActs);
   assert.deepEqual(registered.map((a) => a.capability), ["meet.present.start", "meet.present.view", "meet.present.stop"]);
+});
+
+test("late-starting AGENT_DELEGATIONS binds lazily, ends agent presentation on delegation end, and unsubscribes on close (B2)", async () => {
+  let delegationPort: { onEnd(fn: (d: { workspace: string; place: { type: string; id: string }; agent: { id: string } }) => void): () => void } | undefined;
+  let onEndListener: ((d: { workspace: string; place: { type: string; id: string }; agent: { id: string } }) => void) | undefined;
+  let unsubscribed = 0;
+  const h = harness();
+  // Create a second presentation service whose delegations port is undefined at construction time (simulating identity starting after meet).
+  const calls = {
+    async get() { return h.call; },
+    async participant(c: ExecutionContext) { return h.participants.get(c.actor.agent?.id ?? c.actor.id); },
+  } as unknown as Calls;
+  const documents = {
+    async find() { return { id: "deck-1", name: "Q3 Deck", kind: "slide" as const, parentId: null, createdAt: 1, modifiedAt: 1 }; },
+  } as unknown as Documents;
+  const service = createPresentationService({
+    calls,
+    documents: () => documents,
+    delegations: () => delegationPort as never,
+  });
+
+  // Identity starts later and provides AGENT_DELEGATIONS.
+  delegationPort = {
+    onEnd(fn) {
+      onEndListener = fn;
+      return () => { unsubscribed++; onEndListener = undefined; };
+    },
+  };
+
+  const agentCtx = h.ctx("ada", { id: "agent-ada", name: "Mochi" });
+  await service.start(agentCtx, { call: "call-1", file: "deck-1" });
+  assert.ok(onEndListener, "onEnd was bound lazily once AGENT_DELEGATIONS appeared");
+  assert.ok(service.port.get("ws-1", "call-1"));
+
+  // Ending the delegation stops the agent's active presentation.
+  onEndListener!({ workspace: "ws-1", place: { type: "rtc.call", id: "call-1" }, agent: { id: "agent-ada" } });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(service.port.get("ws-1", "call-1"), undefined);
+
+  // Calling close() cleans up the delegation subscription.
+  service.close();
+  assert.equal(unsubscribed, 1);
 });

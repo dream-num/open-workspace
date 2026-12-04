@@ -202,6 +202,7 @@ export function workspaceMetrics(metrics: Metrics, about: { version: string; rol
     taskSeconds: metrics.histogram("workspace_task_run_seconds", "How long tasks this process ended ran, from their last start to their end, by queue.", ["queue"], [0.05, 0.1, 0.5, 1, 5, 15, 60, 300, 900, 3600]),
     pool: metrics.gauge("workspace_database_pool_connections", "PostgreSQL connections of this process: open, idle, the calls waiting for one, and the most it keeps.", ["state"]),
     bus: metrics.gauge("workspace_bus_up", "1 while the bus between machines answers; always 1 for the bus of one machine."),
+    callAgentStage: metrics.histogram("workspace_call_agent_stage_seconds", "How long each stage of a call agent's turn took, in seconds, by stage.", ["stage"], [0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2.5, 5]),
   };
 }
 

@@ -12,6 +12,10 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ModelService } from "@open-workspace/server-core/models";
+import type { Audiences } from "@open-workspace/server-core/audiences";
+import { LIVE_CAPTIONS_USE } from "./captions.ts";
 import type { AgentAppointmentRecord, MeetingRecord, MeetRepository } from "./repository.ts";
 
 /*
@@ -57,6 +61,9 @@ export interface MeetAgentOptions {
   delegations(): AgentDelegations | undefined;
   accounts(): AgentAccounts | undefined;
   feed?(): InsideAgentFeed | undefined;
+  models?(): ModelService | undefined;
+  audiences?(): Audiences | undefined;
+  memberships?: Pick<Memberships, "people">;
   events?: Pick<Events, "publish">;
   /** Whether the organization lets agents host meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number }>;
@@ -208,7 +215,10 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!meeting) throw refused("not_meeting");
     if (meeting.host !== context.actor.id) throw refused("not_host");
     if (!(await options.policy(context.workspace)).hosting) throw refused("organization");
-    if (input.hear) throw new WorkspaceError("not_configured", noHearing);
+    if (input.hear && call && !callOver(call.state)) {
+      const hearing = await options.agents()?.hearingAvailable?.(context);
+      if (hearing && hearing.state !== "ready") throw new WorkspaceError(hearing.state === "not_enabled" ? "not_enabled" : "not_configured", hearing.reason ?? noHearing);
+    }
     if (input.lists) {
       const problems = delegationListProblems(input.lists, offer);
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
@@ -219,6 +229,11 @@ export function meetAgent(options: MeetAgentOptions) {
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
     if (call && !callOver(call.state)) {
       const delegation = await appointTo(context, meeting, call, { series, settings }, "consent");
+      if (input.hear) {
+        const listening = await needs(options.agents()).listening(context, call.id, delegation.id, true, Boolean(settings.notes));
+        const placed = await options.agents()?.get(context.workspace, call.id, delegation.id);
+        await publish(context, "meet.listening.changed", call.id, { on: true, participant: placed?.participant.id ?? listening[0]?.participant ?? "", by: context.actor.id, notes: Boolean(settings.notes) });
+      }
       return { delegation, settings: settingsOf(await repository.agentAppointment(context.workspace, meeting.id)), waiting: false };
     }
     if (input.call) throw new WorkspaceError("conflict", "This call has ended.");
@@ -245,10 +260,34 @@ export function meetAgent(options: MeetAgentOptions) {
 
   async function update(context: ExecutionContext, input: Update): Promise<Answer> {
     inPerson(context);
-    await place(context, { call: input.call });
+    const { meeting } = await place(context, { call: input.call });
     const current = await inForce(context.workspace, input.call);
     if (!current) throw none();
     if (current.delegation.appointedBy !== context.actor.id) throw new WorkspaceError("forbidden", "Only the one who appointed the agent changes its appointment.");
+    if (input.voice !== undefined) {
+      const chosen = input.voice.trim();
+      if (!chosen) throw new WorkspaceError("invalid_input", "Choose a voice of the workspace's speech model.");
+      const normalized = chosen.toLowerCase();
+      // No member's voice is offered or imitated (AGH-124, HAT-37).
+      const ids = new Set<string>([context.actor.id, current.delegation.appointedBy]);
+      if (meeting) {
+        ids.add(meeting.host);
+        for (const id of meeting.cohosts) ids.add(id);
+        for (const id of meeting.invitees) ids.add(id);
+      }
+      const audience = await options.audiences?.()?.of({ workspace: context.workspace, type: CALL_RESOURCE, id: input.call }).catch(() => undefined);
+      if (audience) for (const principal of audience.principals) ids.add(principal.id);
+      const people = await options.memberships?.people(context.workspace, [...ids]).catch(() => []) ?? [];
+      const blocked = new Set<string>([context.actor.id.toLowerCase(), context.actor.name.trim().toLowerCase()]);
+      for (const id of ids) blocked.add(id.toLowerCase());
+      for (const person of people) {
+        blocked.add(person.id.toLowerCase());
+        if (person.name.trim()) blocked.add(person.name.trim().toLowerCase());
+      }
+      if (blocked.has(normalized)) {
+        throw new WorkspaceError("invalid_input", "A voice cannot imitate a member of the organization. Choose a voice of the workspace's speech model.");
+      }
+    }
     if (input.lists) {
       const problems = delegationListProblems(input.lists, offer);
       if (problems.length) throw new WorkspaceError("invalid_input", `The lists cannot be taken: ${problems.join("; ")}.`);
@@ -353,6 +392,33 @@ export function meetAgent(options: MeetAgentOptions) {
     else await repository.removeAgentAppointment(workspace, meetingId);
   }
 
+  async function setListening(context: ExecutionContext, call: string, on: boolean): Promise<{ listening: ListeningState[] }> {
+    if (namesAgent(context)) throw refused("agent");
+    const { meeting } = await place(context, { call });
+    const current = await inForce(context.workspace, call);
+    if (!current) throw none();
+    if (!await runs(context, meeting, call)) {
+      throw new WorkspaceError("forbidden", "A host or a co-host of the call turns the agent's hearing on or off.");
+    }
+    const agents = needs(options.agents());
+    const placed = await agents.get(context.workspace, call, current.delegation.id);
+    if (!placed) throw none();
+    const notes = Boolean(current.row.settings.notes);
+    const listening = await agents.listening(context, call, current.delegation.id, on, notes);
+    await publish(context, "meet.listening.changed", call, { on, participant: placed.participant.id, by: context.actor.id, notes });
+    return { listening };
+  }
+
+  async function listeningAvailability(context: ExecutionContext) {
+    const agents = options.agents();
+    if (!agents) return { state: "not_configured" as const, reason: "Calls are not installed, so a call has nothing to hear." };
+    const hearing = await agents.hearingAvailable?.(context);
+    if (hearing && hearing.state !== "ready") return hearing;
+    const models = options.models?.();
+    if (!models) return { state: "not_configured" as const, reason: "Hearing a call needs the models module." };
+    return models.available(LIVE_CAPTIONS_USE, context);
+  }
+
   const definitions = callAgentCapabilities;
   const capabilities: Capability[] = [
     { definition: definitions.appoint, run: (input, context) => appoint(context, input as Appoint) },
@@ -361,10 +427,17 @@ export function meetAgent(options: MeetAgentOptions) {
     { definition: definitions.hold, run: (input, context) => hold(context, (input as { call: string }).call, true) },
     { definition: definitions.resume, run: (input, context) => hold(context, (input as { call: string }).call, false) },
     { definition: definitions.stop, run: (input, context) => stop(context, input as Which) },
+    { definition: definitions.listen, availability: listeningAvailability, run: (input, context) => setListening(context, (input as { call: string; on: boolean }).call, (input as { call: string; on: boolean }).on) },
   ];
 
   return {
-    capabilities, observe, finished, appoint, get, update, hold, stop,
+    capabilities, observe, finished, appoint, get, update, hold, stop, setListening,
+    async activeAppointment(workspace: string, call: string) {
+      const current = await inForce(workspace, call);
+      if (!current) return undefined;
+      const meeting = await repository.meeting(workspace, current.row.meeting);
+      return { ...current, ...(meeting ? { meeting } : {}) };
+    },
     /** What the delegations ask of the place's module: why a call's appointment no longer holds, and who else may stop it. */
     rules: {
       place: "rtc.call" as const,

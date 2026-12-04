@@ -105,8 +105,8 @@ export function createHearing({ repository, exits, configuration, captions, part
    * is configured (`rtc.callVoiceUrl` and `rtc.callVoiceSecret`), and a media service is configured.
    */
   async function available(): Promise<Availability> {
-    if (!part()) return { state: "not_configured", reason: "Live captions need the transcription module, which this workspace does not run." };
     if (!await client()) return { state: "not_configured", reason: "This workspace has no call voice service, so nothing in a call can be heard. An administrator sets its address and secret." };
+    if (!part()) return { state: "not_configured", reason: "Live captions need the transcription module, which this workspace does not run." };
     if (mediaConfigured && !await mediaConfigured()) return { state: "not_configured", reason: "This workspace has no media service, so a call has no audio to hear." };
     return { state: "ready" };
   }
@@ -117,10 +117,10 @@ export function createHearing({ repository, exits, configuration, captions, part
    * service, room at the service for the call's microphones, and room at the speech model's connection.
    */
   async function admit(context: ExecutionContext, call: string) {
-    const recognition = part();
-    if (!recognition) throw new WorkspaceError("not_configured", "Live captions need the transcription module, which this workspace does not run.");
     const voice = await client();
     if (!voice) throw new WorkspaceError("not_configured", "This workspace has no call voice service, so nothing in a call can be heard. An administrator sets its address and secret.");
+    const recognition = part();
+    if (!recognition) throw new WorkspaceError("not_configured", "Live captions need the transcription module, which this workspace does not run.");
     const media = await exits.tracks(context.workspace, call);
     if (!media) throw new WorkspaceError("not_configured", "This workspace has no media service, so a call has no audio to hear.");
     if (media.over) throw new WorkspaceError("not_found", "This call is over.");

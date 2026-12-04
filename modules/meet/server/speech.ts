@@ -1,0 +1,138 @@
+import { randomUUID } from "node:crypto";
+import { namesAgent, type AgentDelegation } from "@open-workspace/core/agent-delegation";
+import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { callAgentCapabilities } from "@open-workspace/core/call-agent";
+import type { Availability } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
+import type { CallAgents } from "@open-workspace/server-core/call-agents";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ModelService } from "@open-workspace/server-core/models";
+import type { AgentAppointmentRecord, MeetingRecord } from "./repository.ts";
+
+/*
+ * Speech by a meeting's hosting agent (MA3; AGH-120, AGH-124, AGH-010, AGH-011; docs/design/agent-host.md,
+ * sections 4, 6, 9 and 11). `meet.agent.say` is a capability like the agent's other acts, so appointment checks,
+ * audience checks, model policies, budgets and audit apply to speech just as to muting or posting a message.
+ *
+ * - Only the appointed agent's own run or the person who appointed it may call it.
+ * - Every named source is checked against everyone currently present in the call (AX2 `readableNow`) before
+ *   synthesizing AND re-checked in `speakStream`'s `authorize` callback before bytes leave the workspace.
+ * - Voice and language follow the appointment's settings and the meeting's language (AGH-124, HAT-37).
+ */
+
+/** The model use for synthesizing a hosting agent's speech into a call. */
+export const MEET_AGENT_SPEECH_USE = "meet.agentSpeech";
+
+export interface SayCapabilityInput {
+  call: string;
+  text: string;
+  sources?: ResourceRef[];
+  audience?: string;
+  language?: string;
+  interrupt?: boolean;
+}
+
+export interface SpeechCapabilityOptions {
+  agents(): CallAgents | undefined;
+  models(): ModelService | undefined;
+  audiences(): Audiences | undefined;
+  inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
+}
+
+export function speechCapabilities(options: SpeechCapabilityOptions): Capability[] {
+  async function availability(context: ExecutionContext): Promise<Availability> {
+    const agents = options.agents();
+    if (!agents) return { state: "not_configured", reason: "Calls are not installed, so an agent cannot speak into a call." };
+    const speaking = await agents.speakingAvailable?.(context);
+    if (speaking && speaking.state !== "ready") return speaking;
+    const models = options.models();
+    if (!models) return { state: "not_configured", reason: "Speaking into a call needs the models module." };
+    return models.available(MEET_AGENT_SPEECH_USE, context);
+  }
+
+  const say: Capability<SayCapabilityInput, { utterance: string }> = {
+    definition: callAgentCapabilities.say,
+    availability,
+    async run(input, context, signal) {
+      const agents = options.agents();
+      if (!agents) throw new WorkspaceError("not_configured", "Calls are not installed, so an agent cannot speak into a call.");
+      const models = options.models();
+      if (!models) throw new WorkspaceError("not_configured", "Speaking into a call needs the models module.");
+      const current = await options.inForce(context.workspace, input.call);
+      if (!current) throw new WorkspaceError("not_found", "No agent is appointed to this call.");
+      const { row, delegation, meeting } = current;
+
+      // Only the appointed agent (acting for its appointer) or the appointer directly may speak for it.
+      const isAppointedAgent = context.actor.agent?.id === delegation.agent.id && context.actor.id === delegation.appointedBy;
+      const isAppointer = !namesAgent(context) && context.actor.id === delegation.appointedBy;
+      if (!isAppointedAgent && !isAppointer) {
+        throw new WorkspaceError("forbidden", "Only the appointed agent or the person who appointed it may speak for it.");
+      }
+
+      const place = await agents.get(context.workspace, input.call, delegation.id);
+      if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
+      if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
+
+      const callRef: ResourceRef = { workspace: context.workspace, type: CALL_RESOURCE, id: input.call };
+      const authorize = async () => {
+        const still = await options.inForce(context.workspace, input.call);
+        if (!still || still.delegation.id !== delegation.id) {
+          throw new WorkspaceError("forbidden", "The agent's appointment has ended.");
+        }
+        const livePlace = await agents.get(context.workspace, input.call, delegation.id);
+        if (!livePlace) throw new WorkspaceError("not_found", "This agent is no longer in the call.");
+        if (livePlace.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
+
+        const audiences = options.audiences();
+        if (input.sources?.length) {
+          if (!audiences) throw new WorkspaceError("forbidden", "The audience service is unavailable, so sources cannot be checked for everyone in the call.");
+          const check = await readableNow(audiences, callRef, input.sources);
+          if (!check.all) throw new WorkspaceError("forbidden", "Not everyone present in this call may read all named sources.");
+          if (input.audience !== undefined && check.revision !== input.audience) {
+            // Re-checked against current audience above and all readable; proceed.
+          }
+        } else if (input.audience !== undefined && audiences) {
+          const currentAudience = await audiences.of(callRef);
+          if (!currentAudience) throw new WorkspaceError("forbidden", "The call has no active audience.");
+        }
+      };
+
+      // Check audience and standing before spending model quota or sending bytes outside (AGH-011).
+      await authorize();
+
+      if (!models.speakStream) {
+        throw new WorkspaceError("unsupported", "This workspace's speech model service does not support streaming speech synthesis.");
+      }
+      const voice = row.settings.voice;
+      const language = input.language ?? row.settings.language ?? meeting?.languages?.caption ?? meeting?.languages?.transcription;
+      const utteranceId = randomUUID();
+      const synth = await models.speakStream({
+        use: MEET_AGENT_SPEECH_USE,
+        text: input.text,
+        ...(voice ? { voice } : {}),
+        ...(language ? { language } : {}),
+        formats: ["opus", "pcm"],
+        priority: "interactive",
+        ...(signal ? { signal } : {}),
+        authorize,
+      }, context);
+
+      const format = synth.format === "opus" ? "opus" : "pcm16";
+      await agents.say(context.workspace, input.call, delegation.id, {
+        id: utteranceId,
+        format,
+        ...(synth.sampleRate !== undefined ? { sampleRate: synth.sampleRate } : {}),
+        audio: synth.audio,
+        interrupt: input.interrupt,
+        text: input.text,
+        ...(language ? { language } : {}),
+      });
+      return { utterance: utteranceId };
+    },
+  };
+
+  return [say as unknown as Capability];
+}

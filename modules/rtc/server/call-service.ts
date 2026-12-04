@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   CALL_DEFAULTS, actionsOf, callAllows, callOver, clientKinds, defaultCallPolicy, hosts,
-  type AdmissionDecision, type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
+  type AdmissionDecision, type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ListeningState, type ParticipantRole, type ParticipantView,
 } from "@open-workspace/core/call";
 import type { JoinCall, RaisedHand } from "@open-workspace/core/call-invitations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -26,11 +26,18 @@ const currentRole = (c: CallRecord, user: string, role: ParticipantRole): Partic
   c.mode !== "meeting" && c.createdBy === user ? "host" : role;
 const stopped = () => ({ audio: false, video: false, screen: false });
 
-export function callView(c: CallRecord): CallView {
+export function callView(c: CallRecord, listening?: ListeningState[]): CallView {
   return { id: c.id, workspace: c.workspace, origin: { type: c.originType, id: c.originId }, mode: c.mode, state: c.state,
     createdBy: c.createdBy, createdAt: c.createdAt, policy: c.policy, policyRevision: c.policyRevision, revision: c.revision,
     mediaEpoch: c.mediaEpoch, ...(c.title !== undefined && { title: c.title }), ...(c.startedAt !== undefined && { startedAt: c.startedAt }),
-    ...(c.endedAt !== undefined && { endedAt: c.endedAt }) };
+    ...(c.endedAt !== undefined && { endedAt: c.endedAt }), ...(listening?.length ? { listening } : {}) };
+}
+/** Active agents hearing a call, mapped to the public ListeningState list (AGH-111). */
+export async function listeningOf(store: RtcRepository, workspace: string, call: string): Promise<ListeningState[]> {
+  const rows = await store.listening(workspace, call);
+  if (!rows.length) return [];
+  const active = new Set((await store.callAgents(workspace, call)).filter((a) => a.leftAt === undefined).map((a) => a.participant));
+  return rows.filter((row) => active.has(row.participant)).map(({ participant, by, since, notes }) => ({ participant, by, since, notes }));
 }
 function invitationView(i: InvitationRecord): InvitationView {
   return { call: i.call, invitee: { id: i.invitee, name: i.inviteeName }, invitedBy: i.invitedBy, state: i.state, offeredAt: i.offeredAt,
@@ -459,12 +466,12 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     }),
     running: async (workspace, origin) => {
       const [c] = await repository.callsOf(workspace, origin.type, origin.id, 1);
-      return c && !callOver(c.state) ? callView(c) : undefined;
+      return c && !callOver(c.state) ? callView(c, await listeningOf(repository, workspace, c.id)) : undefined;
     },
-    history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(callView),
+    history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map((c) => callView(c)),
     get: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
-      return c && await visibleParticipant(store, ctx, c, true) ? callView(c) : undefined;
+      return c && await visibleParticipant(store, ctx, c, true) ? callView(c, await listeningOf(store, ctx.workspace, id)) : undefined;
     }),
     list: (ctx, limit) => repository.atomically(ctx.workspace, async store => {
       const result: CallView[] = [];
@@ -495,7 +502,8 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const endpoints = await store.endpoints(ctx.workspace, id);
       const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
       const invitations = await store.invitations(ctx.workspace, id);
-      return { call: callView(c), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
+      const listening = await listeningOf(store, ctx.workspace, id);
+      return { call: callView(c, listening), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
         invitations: invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView),
         you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
     }),

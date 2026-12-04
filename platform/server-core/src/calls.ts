@@ -61,6 +61,8 @@ export interface Calls {
   history(workspace: string, origin: CallOrigin, limit?: number): Promise<CallView[]>;
   /** A call the context takes part in or was invited to, or `undefined`. */
   get(context: ExecutionContext, call: string): Promise<CallView | undefined>;
+  /** The origin of a call (e.g. a Meet meeting), for linking post-call artifacts such as minutes back to a Chat thread (AGH-253). */
+  originOf?(workspace: string, call: string): Promise<CallOrigin | undefined>;
   /** Who the context is in a call, or `undefined` when they are not in it. */
   participant(context: ExecutionContext, call: string): Promise<ParticipantView | undefined>;
   /** The invitations of a call, as its participants see them. */

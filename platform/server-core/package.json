@@ -119,6 +119,7 @@
     "./agent-delegations": "./src/agent-delegations.ts",
     "./audiences": "./src/audiences.ts",
     "./space-agents": "./src/space-agents.ts",
+    "./space-meetings": "./src/space-meetings.ts",
     "./call-agents": "./src/call-agents.ts"
   },
   "dependencies": {

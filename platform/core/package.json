@@ -78,6 +78,7 @@
     "./ogg-opus": "./src/ogg-opus.ts",
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
-    "./space-agent": "./src/space-agent.ts"
+    "./space-agent": "./src/space-agent.ts",
+    "./space-meeting": "./src/space-meeting.ts"
   }
 }

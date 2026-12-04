@@ -66,6 +66,7 @@ export const grantActs = [
   "join", // Enter a Chat room, meeting or call as a participant.
   "leave", // Leave a conversation or call as the caller.
   "participate", // Signal as a participant in a live call, such as raising a hand.
+  "speak", // Say something aloud in a live call as the agent appointed to it.
   "host", // Start or moderate a call, including admissions, participant restrictions and ending the call.
   "record", // Start or stop recording a call.
   "transcribe", // Turn a voice message or call recording into a transcript.

@@ -270,3 +270,11 @@ test("in managed mode a question inside a thread where people talk to each other
   const decided = await Promise.all([inTheirs, inOwn, inAlone].map((message) => world.managed!.decide("acme", world.sales.id, message.id)));
   assert.deepEqual(decided, ["answered", "answered", undefined]);
 });
+
+test("a question is a message that ends with a question mark or starts with a question word (AGH-306)", () => {
+  assert.equal(asksSomething("Is the office open on Friday"), true);
+  assert.equal(asksSomething("Can someone review this?"), true);
+  assert.equal(asksSomething("退款需要多久？"), true);
+  assert.equal(asksSomething("See https://example.com/?ref=chat for the details"), false);
+  assert.equal(asksSomething("The answer to \"why?\" is in the doc."), false);
+});

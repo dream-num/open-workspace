@@ -72,11 +72,14 @@ export function faqMatches(question: string, entry: Pick<StoredFaq, "question">)
   return own.length > 0 && own.filter((word) => asked.has(word)).length / own.length >= 0.6;
 }
 
-/** Whether a message asks something, by rules alone (WSA-014, AGH-212): a question mark, or a question word first. */
+/**
+ * Whether a message asks something, by rules alone (WSA-014, AGH-212): a question mark at its end, or a question word
+ * first. A question mark elsewhere, in a link or a quotation, makes no question.
+ */
 export function asksSomething(text: string) {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (/[?？]\s*$/u.test(trimmed) || /[?？]/u.test(trimmed)) return true;
+  if (/[?？]\s*$/u.test(trimmed)) return true;
   return /^(who|what|when|where|why|how|which|is|are|can|could|does|do|did|should|will|would)\b/iu.test(trimmed) || /^(谁|什么|何时|哪里|为什么|怎么|如何|哪|是否|能否|可以)/u.test(trimmed) || /(吗|呢)[。.!！]?$/u.test(trimmed);
 }
 

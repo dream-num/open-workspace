@@ -1,7 +1,8 @@
 import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import { SIGNALING_LIMITS } from "@open-workspace/core/call-signaling";
-import { MEDIA_LEASE_LIMIT } from "@open-workspace/core/media-service";
+import { DEFAULT_EXIT_ADDRESSES, MEDIA_LEASE_LIMIT, exitAddressEntry } from "@open-workspace/core/media-service";
+import { callVoiceAddressProblem } from "@open-workspace/core/call-voice-service";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -47,6 +48,22 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "How long a device whose connection dropped keeps its place in a call, in seconds, before it counts as gone." },
   { ...deployment, key: "rtc.voiceLeaseSeconds", type: "integer", default: CALL_AGENT_DEFAULTS.leaseSeconds, minimum: 3, maximum: 7, effect: "restart", label: "Agent session lease",
     description: "How long the worker that holds an agent in a call keeps it without renewing, in seconds; it renews three times a lease. Another worker takes the agent over once the lease ran out, within a lease and a renewal: at most 7 keeps that under the 10 seconds people wait for it." },
+  { ...deployment, key: "rtc.callVoiceUrl", type: "url", label: "Call voice service address",
+    description: "Private address of the optional call voice service, through which captions and an appointed agent hear a call: HTTPS, or HTTP on a loopback address, since its stream carries what people say.",
+    normalize(value) {
+      const problem = callVoiceAddressProblem(String(value));
+      if (problem) throw new WorkspaceError("invalid_input", problem);
+      return String(value);
+    } },
+  { ...deployment, key: "rtc.callVoiceSecret", type: "secret", label: "Call voice service secret",
+    description: "Shared secret for requests and streams between the workspace and its call voice service, at least 32 bytes." },
+  { ...deployment, key: "rtc.callVoiceAddresses", type: "list", default: [...DEFAULT_EXIT_ADDRESSES], label: "Call voice service addresses",
+    description: "Where the media service may send a call's microphones for the call voice service to hear: IP addresses and IPv4 networks. An address the call voice service asks for elsewhere is refused, and nothing is sent there.",
+    normalize(value) {
+      const entries = (Array.isArray(value) ? value : String(value).split(",")).map((entry) => String(entry).trim()).filter(Boolean);
+      if (!entries.every(exitAddressEntry)) throw new WorkspaceError("invalid_input", "rtc.callVoiceAddresses lists IP addresses and IPv4 networks such as 10.0.0.0/8.");
+      return entries;
+    } },
   { ...deployment, key: "rtc.grantKey", type: "secret", effect: "restart", label: "Join grant key",
     description: "Signing key shared by workspace instances that issue or verify join grants." },
   { ...deployment, key: "rtc.joinGrantSeconds", type: "integer", default: 60, minimum: 10, maximum: 600, label: "Join grant lifetime",

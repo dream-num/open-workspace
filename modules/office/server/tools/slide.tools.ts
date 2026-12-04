@@ -3,7 +3,7 @@ import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
 import { reviewSlideWording } from "./slide-wording.ts";
-import { addSlides, changeSlide, layouts, openPresentation, previewOf, readPresentation, reviewSlideTitle, SlideError, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
+import { addSlides, changeSlide, layouts, openPresentation, placeSlide, previewOf, readPresentation, reviewSlideTitle, SlideError, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
 
 /* The tools for presentations (T1): what a person does in Slides' filmstrip and on a slide's placeholders. */
 
@@ -59,9 +59,11 @@ const presentationView = {
   },
 };
 const revision = { type: "integer", minimum: 0, description: "The exact saved revision of the presentation." };
+const slideView = presentationView.properties.slides.items;
 const slide = { type: ["integer", "string"], description: "Use a slide ID from office.slide.read, or its position as an integer counted from 1. A string that matches an ID addresses that slide." };
 
 const paragraphs = { type: "array", items: { type: "array", items: { type: "string" } }, description: "The paragraphs and their formatted text spans, in their existing order." };
+const secondVersion = { type: "object", required: ["element", "paragraphs"], properties: { element: { type: "string", description: "The id of the text box added below the original." }, paragraphs } };
 
 export function slideTools(kit: ToolKit): Capability[] {
   return [
@@ -100,25 +102,46 @@ export function slideTools(kit: ToolKit): Capability[] {
       const file = await kit.fileOf(context, given, "slide");
       return kit.change(context, "office.slide.add", file, presentations, (api, presentation) => addSlides(api, presentation, slides, at));
     }),
-    capability<{ id: string; change: SlideChange; slide: string | number; expectedRevision?: number; element?: string; text?: string; paragraphs?: string[][]; to?: number }>({
+    capability<{ id: string; slide: NewSlide; mode: "insert" | "replace"; slideId?: string; expectedRevision: number }>({
+      ...command, id: "office.slide.place", idempotent: false,
+      acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      description: "Puts one slide a person reviewed into a presentation, as Gemini's Insert and Replace do: mode insert adds it after the slide slideId names, or at the end without one; mode replace puts it in place of the slide slideId names, which is removed. It is one change, made only while the presentation is at expectedRevision; otherwise it asks for a new draft. office.slide.draft writes such a slide. Answers the new slide as office.slide.read shows one.",
+      input: {
+        type: "object", required: ["id", "slide", "mode", "expectedRevision"], additionalProperties: false,
+        properties: {
+          id, slide: newSlides.items, mode: { type: "string", enum: ["insert", "replace"] },
+          slideId: { type: "string", minLength: 1, description: "The native ID of the slide to insert after or to replace, from office.slide.read." },
+          expectedRevision: revision,
+        },
+      },
+      output: slideView,
+    }, async ({ id: given, slide: wanted, mode, slideId, expectedRevision }, context) => {
+      const file = await kit.fileOf(context, given, "slide");
+      return kit.change(context, "office.slide.place", file, presentations, (api, deck) => placeSlide(api, deck, wanted, mode, slideId), expectedRevision);
+    }),
+    capability<{ id: string; change: SlideChange; slide: string | number; expectedRevision?: number; element?: string; text?: string; paragraphs?: string[][]; to?: number; bullets?: boolean; placement?: "replace" | "below" }>({
       ...command, id: "office.slide.change", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. With expectedRevision, set_title requires the exact native slide ID and returns the accepted title. With expectedRevision, set_text replaces the selected element with the reviewed paragraphs and returns those paragraphs. Other changes return the presentation.",
+      description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. With expectedRevision, set_title requires the exact native slide ID and returns the accepted title. With expectedRevision, set_text replaces the selected element with the reviewed paragraphs and returns those paragraphs; with placement below it keeps the element as it was and adds the reviewed paragraphs as a text box under it, and returns that box's id with them; with bullets every reviewed paragraph becomes a bullet. Other changes return the presentation.",
       input: {
         type: "object", required: ["id", "change", "slide"],
         properties: {
           expectedRevision: revision, paragraphs, id, change: { type: "string", enum: [...slideChanges] }, slide,
+          bullets: { type: "boolean", description: "With paragraphs: make every reviewed paragraph a bullet. A paragraph that is a bullet already keeps its list." },
+          placement: { type: "string", enum: ["replace", "below"], description: "With paragraphs: replace the element (the default), or keep it and add the reviewed paragraphs as a text box below it." },
           element: { type: "string", description: "For set_text and delete_element: the element's id." },
           text: { type: "string", description: "For set_title, set_body, set_notes and set_text. A body's lines are its bullets." },
           to: { type: "integer", minimum: 1, description: "For move: the number the slide takes, counted from 1." },
         },
       },
-      output: { oneOf: [presentationView, { type: "string" }, paragraphs] },
-    }, async ({ id: given, change, slide: which, element, text, paragraphs: wording, to, expectedRevision }, context) => {
+      output: { oneOf: [presentationView, { type: "string" }, paragraphs, secondVersion] },
+    }, async ({ id: given, change, slide: which, element, text, paragraphs: wording, to, expectedRevision, bullets, placement }, context) => {
       const file = await kit.fileOf(context, given, "slide");
+      if (wording === undefined && (bullets !== undefined || placement !== undefined)) throw new SlideError("bullets and placement belong to reviewed paragraphs.");
       if (wording !== undefined) {
         if (change !== "set_text" || typeof which !== "string" || !element || expectedRevision === undefined || text !== undefined) throw new SlideError("A reviewed text box needs set_text, the native slide and element IDs, paragraphs and the saved revision.");
-        return kit.change(context, "office.slide.change", file, presentations, (_api, deck) => reviewSlideWording(deck, which, element, wording), expectedRevision);
+        return kit.change(context, "office.slide.change", file, presentations,
+          (_api, deck) => reviewSlideWording(deck, which, element, wording, { bullets: bullets === true, below: placement === "below" }), expectedRevision);
       }
       if (expectedRevision !== undefined) {
         if (change !== "set_title" || typeof which !== "string" || typeof text !== "string") throw new SlideError("A reviewed change requires set_title, a native slide ID and replacement text.");

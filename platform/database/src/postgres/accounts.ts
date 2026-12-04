@@ -1,5 +1,5 @@
 import type { User } from "@open-workspace/core/api";
-import type { AccountsRepository } from "@open-workspace/identity-server/repository";
+import type { AccountsRepository, SignInWay } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
 import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
@@ -16,6 +16,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       return row && { userId: row.user_id, email: row.email };
     },
     ownAccountOf: async (on, userId) => (await on.query<{ email: string }>("SELECT email FROM account_logins WHERE user_id = $1", [userId])).rows[0]?.email,
+    async ownAccountSince(on, userId) { const [row] = (await on.query<{ created_at: string }>("SELECT created_at FROM account_logins WHERE user_id = $1", [userId])).rows; return row && Number(row.created_at); },
     createOwnAccount: async (on, email, userId, now) => (await on.query(
       "INSERT INTO account_logins (email, user_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [email.trim().toLowerCase(), userId, now])).rowCount! > 0,
     readdressOwnAccount: async (on, userId, email) => (await on.query(
@@ -43,8 +44,8 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     },
     async putPasskey(on, entry) {
       await on.query(`
-        INSERT INTO account_passkeys (id, user_id, name, public_key, algorithm, sign_count, transports, created_at, used_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      `, [entry.id, entry.userId, entry.name, entry.publicKey, entry.algorithm, entry.signCount, JSON.stringify(entry.transports), entry.createdAt, entry.usedAt ?? null]);
+        INSERT INTO account_passkeys (id, user_id, name, public_key, algorithm, sign_count, transports, created_at, used_at, backup_eligible) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `, [entry.id, entry.userId, entry.name, entry.publicKey, entry.algorithm, entry.signCount, JSON.stringify(entry.transports), entry.createdAt, entry.usedAt ?? null, entry.backupEligible === undefined ? null : Number(entry.backupEligible)]);
     },
     renamePasskey: async (on, userId, id, name) => (await on.query("UPDATE account_passkeys SET name = $1 WHERE user_id = $2 AND id = $3", [name, userId, id])).rowCount! > 0,
     removePasskey: async (on, userId, id) => (await on.query("DELETE FROM account_passkeys WHERE user_id = $1 AND id = $2", [userId, id])).rowCount! > 0,
@@ -116,9 +117,10 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async link(on, issuer, subject, userId) {
       await on.query("INSERT INTO user_identities (issuer, subject, user_id) VALUES ($1, $2, $3)", [issuer, subject, userId]);
     },
-    async putSession(on, id, userId, now, expiresAt, userAgent) {
-      await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES ($1, $2, $3, $4, $5, $3)", [id, userId, now, expiresAt, userAgent ?? null]);
+    async putSession(on, id, userId, now, expiresAt, userAgent, method) {
+      await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at, method) VALUES ($1, $2, $3, $4, $5, $3, $6)", [id, userId, now, expiresAt, userAgent ?? null, method ?? null]);
     },
+    async setSessionMethod(on, id, method) { await on.query("UPDATE sessions SET method = $1 WHERE id = $2", [method, id]); },
     async touchSession(on, id, now) { await on.query("UPDATE sessions SET seen_at = $1 WHERE id = $2", [now, id]); },
     async signOut(on, workspace, userId, at) {
       await on.query(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES ($1, $2, $3)
@@ -132,12 +134,12 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       return (await on.query<SessionDbRow>(`SELECT ${sessionColumns} FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`, [userId, now])).rows.map(sessionRow);
     },
     async session(on, id, now) {
-      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | string | null }>(`
-        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at FROM sessions
+      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | string | null; method: string | null }>(`
+        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method FROM sessions
         JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
       `, [id, now])).rows;
       return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
-        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }) };
+        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }), ...(row.method ? { method: row.method as SignInWay } : {}) };
     },
     async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
     async removeSession(on, id) { await on.query("DELETE FROM sessions WHERE id = $1", [id]); },

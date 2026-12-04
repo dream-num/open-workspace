@@ -160,6 +160,10 @@
 .cp-plan-approve:disabled { opacity: 0.38; }
 .cp-plan-note { margin: 0; font: 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .cp-plan-error { margin: 0; color: var(--ow-color-error); }
+.cp-plan-check { display: flex; align-items: center; gap: 8px; }
+.cp-slide-preview { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); }
+.cp-slide-preview h3 { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.cp-slide-preview ul { margin: 0 0 8px; padding-left: 20px; }
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .cp-doc-sources > div { max-height: 160px; overflow: auto; }

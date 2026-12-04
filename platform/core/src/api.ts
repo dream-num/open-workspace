@@ -1,3 +1,4 @@
+import type { SignInOwed } from "./accounts.ts";
 import type { ExtensionManifest } from "./extensions.ts";
 /*
  * What the page and the workspace server say to each other, written once and used by both: the page through
@@ -236,6 +237,11 @@ export interface Session {
   workspaces?: WorkspaceSummary[];
   /** Invitations waiting for the caller's verified address. */
   invitations?: PendingInvitation[];
+  /**
+   * Set, with `principal` null, when someone is signed in but their organization requires a second step or a security
+   * key this session did not present (BP18): the page shows the step that enrolls it, or asks them to sign in again.
+   */
+  owed?: SignInOwed;
   /**
    * The services, by module id, the caller's organization turned off (EXT-11): the page leaves their apps out, and
    * the server refuses their capabilities whatever the page shows.

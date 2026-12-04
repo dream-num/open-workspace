@@ -61,6 +61,12 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
 6. `setting:recording.autoStart` starts tracks on the first media-enabled Meet host or co-host admission. The recording indicator is visible to participants. A host can stop it. Joining again leaves it stopped.
 7. `setting:minutes.automatic` requests a private cited draft after the organizer's automatic transcript finishes. Enable Meeting minutes for the organization and select a structured-output model. With Drive and Office installed, the organizer receives an editable Smart Doc in My Drive. Both automatic settings default to off.
 
+### Live captions
+
+1. The administrator runs the call voice service (Outside, 4) and allows its receiving address at the media service.
+2. On the workspace's machine: `setting:rtc.callVoiceUrl` (`WORKSPACE_RTC_CALL_VOICE_URL`), the service's private address, `https` or `http` on a loopback address since its stream carries what people say; `setting:rtc.callVoiceSecret` (`WORKSPACE_RTC_CALL_VOICE_SECRET`), at least 32 bytes, shared with the service, typed by the administrator on the machines; `setting:rtc.callVoiceAddresses` (`WORKSPACE_RTC_CALL_VOICE_ADDRESSES`), where the media service may send microphones to be heard, the same addresses as the media service's `WORKSPACE_RTC_EXIT_ADDRESSES` allows for it.
+3. In Admin › Apps › AI models, turn the feature **Live captions in calls** on with a speech model. Ask first: from then on a person in a call may turn captions on for themselves, and while anyone does, every unmuted microphone of that call is sent to that model. A model that gives words as audio arrives needs a connection whose concurrency is at least twice the microphones of the largest call, since one organization takes half of it; otherwise captions are refused for that call with the reason.
+
 ### Limits and times, the deployment's
 
 Leave them as they are unless a check or the administrator's measurements say otherwise; each is a `WORKSPACE_` variable read at the next start:
@@ -81,7 +87,8 @@ Leave them as they are unless a check or the administrator's measurements say ot
 1. **The media service**, on a machine whose media ports people's devices can reach: started with the same `WORKSPACE_RTC_MEDIA_SECRET`; `WORKSPACE_RTC_ANNOUNCED_ADDRESS` set to the public address browsers reach it at; its media ports (`WORKSPACE_RTC_PORTS`, 44000 and one more per worker unless changed) open in the firewall for UDP first and TCP as the fallback; its control port (3030) on the private network only, reachable by nothing but the workspace.
 2. **A TURN server**, such as coturn, with `use-auth-secret` and the same secret as `static-auth-secret`; reachable from the internet, on 443 over TLS for the strictest networks; its name in DNS and a certificate for it.
 3. **The recorder**, with `ffmpeg` and `ffprobe`, started with the same `WORKSPACE_RECORDING_SECRET`; its receiving address in the workspace's `setting:recording.exitAddresses` and in the media service's `WORKSPACE_RTC_EXIT_ADDRESSES`; its UDP ports reachable from the media service only.
-4. **On each machine**: the variables and the restarts. The secrets are made there, for example with `openssl rand -base64 32`, and never shown here.
+4. **The call voice service** ([services/call-voice](../../../../services/call-voice/README.md)), started with the same `WORKSPACE_RTC_CALL_VOICE_SECRET`; its receiving address (`WORKSPACE_CALL_VOICE_RECEIVE_IP`) in the workspace's `setting:rtc.callVoiceAddresses` and in the media service's `WORKSPACE_RTC_EXIT_ADDRESSES`; its UDP ports (`WORKSPACE_CALL_VOICE_PORTS`) reachable from the media service only.
+5. **On each machine**: the variables and the restarts. The secrets are made there, for example with `openssl rand -base64 32`, and never shown here.
 
 ## Configure an installed TURN service
 

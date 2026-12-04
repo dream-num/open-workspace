@@ -33,10 +33,9 @@ const MinutesSource = lazy(() => import("./RecordingFile").then(module => ({ def
 const partsOf = (route: string) => route.replace(/^\/+/, "").split("/").slice(1).filter(Boolean);
 export const go = (path: string) => { location.hash = `#/meet${path ? `/${path}` : ""}`; };
 
-export default function Meet(props: AppPageProps & { phone?: boolean }) {
+export default function Meet(props: AppPageProps) {
   const session = sessionScope(useSession());
-  const factor = useFormFactor();
-  const phone = props.phone ?? factor === "mobile";
+  const phone = useFormFactor() === "mobile";
   // `?answer=1` follows the call's id when the person accepted it from the ringing card.
   const [first, second, third, revision, evidence] = partsOf(props.route.split("?")[0]);
   const code = first ? meetingCodeOf(first) : undefined;
@@ -54,9 +53,6 @@ export default function Meet(props: AppPageProps & { phone?: boolean }) {
     <Ringer key={session}/>
   </div>;
 }
-
-/** The phone's part of Meet (RTC-058): the same page, one column, with controls in reach. */
-export function MeetPhone(props: AppPageProps) { return <Meet {...props} phone/>; }
 
 function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; app: AppPageProps["app"] }) {
   const t = useT();

@@ -65,9 +65,11 @@ export interface VoiceSessionOptions {
   now?: () => number;
   /** This process's monotonic clock, in milliseconds: what renewals and time limits are paced by. */
   clock?: () => number;
+  /** What the holding carries beside its renewals, from when it takes the session until `signal` aborts: the audio (MA2). */
+  carry?(held: { workspace: string; call: string; fence: number; signal: AbortSignal }): Promise<void>;
 }
 
-export function createVoiceSessions({ repository, events, agents, media, delegations, keeper, leaseMs, log, now = Date.now, clock = () => performance.now() }: VoiceSessionOptions) {
+export function createVoiceSessions({ repository, events, agents, media, delegations, keeper, leaseMs, log, now = Date.now, clock = () => performance.now(), carry }: VoiceSessionOptions) {
   const renewMs = Math.floor(leaseMs / 3);
   // A holding that found its session over is asked again a round later: the keeper has let it go by then, unless an
   // agent joined the call anew meanwhile, in which case the same holding takes the session again.
@@ -253,20 +255,29 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
       if (taken === "stale") return { reason: "stale", stale: true };
       if (taken === "ended") return { reason: "ended", afterMs: OVER_MS };
       await report({ state: "connected" });
+      // What the holding carries ends with it: the audio is this fence's to hear and no later holder's.
+      const carried = new AbortController();
+      const carrying = carry?.({ workspace, call, fence, signal: AbortSignal.any([signal, carried.signal]) })
+        .catch((error) => log(error, "Hearing a call's voice session failed"));
       // Paced by this process's own clock: a wall clock that jumps neither skips a renewal nor makes one early.
       let read = Number.NEGATIVE_INFINITY;
-      while (!signal.aborted) {
-        if (clock() - read >= renewMs) {
-          read = clock();
-          const standing = await stands(workspace, call, fence, signal);
-          if (standing === "aborted") break;
-          if (standing !== "held") return standing === "stale" ? { reason: "stale", stale: true } : { reason: "ended", afterMs: OVER_MS };
+      try {
+        while (!signal.aborted) {
+          if (clock() - read >= renewMs) {
+            read = clock();
+            const standing = await stands(workspace, call, fence, signal);
+            if (standing === "aborted") break;
+            if (standing !== "held") return standing === "stale" ? { reason: "stale", stale: true } : { reason: "ended", afterMs: OVER_MS };
+          }
+          // The agents are read again before every renewal: one that left a moment ago is not kept going for a second more.
+          const endpoints = (await open(repository, workspace, call)).map((agent) => agent.endpoint);
+          if (signal.aborted) break;
+          await media.renewAgents(workspace, call, endpoints).catch((error) => log(error, "Renewing an agent's media lease failed"));
+          await pause(Math.min(mediaRenewMs, renewMs), signal);
         }
-        // The agents are read again before every renewal: one that left a moment ago is not kept going for a second more.
-        const endpoints = (await open(repository, workspace, call)).map((agent) => agent.endpoint);
-        if (signal.aborted) break;
-        await media.renewAgents(workspace, call, endpoints).catch((error) => log(error, "Renewing an agent's media lease failed"));
-        await pause(Math.min(mediaRenewMs, renewMs), signal);
+      } finally {
+        carried.abort();
+        await carrying;
       }
       // A clean stop says so at once, so that nobody waits for the lease to run out to see the agent as reconnecting.
       // A holding that lost its lease writes nothing: its fence is no longer the session's to speak for.

@@ -211,6 +211,14 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 
 The private text and voice paths admit selected connection grants and workspace source types. AGT-27 and AGT-28 cover a CRM record, readable minutes, changed authorization and historical redisplay on both supported databases. The client reuses the Connections settings contribution inside the conversation.
 
+## AX2: A run that answers in public
+
+Needs: AX2 of `modules/authorization` (the audience service) and of `modules/knowledge` (answers for a place).
+
+- [x] `BackgroundTask.shared` in `server/runs.ts`: the turn as data, the role's acts only where the turn instructs, the gate's refusal of what was not offered, the audience's sources as the one reading tool, the check before the answer is handed on, the fixed prompt line and the activity's source (`server/shared-place.ts`).
+
+Proves: HAT-08, and AGH-011 and AGH-012 for a run (`server/shared-place.test.ts`). MA3 and CA2 start such runs from a call's loop and a space's mention and prove them end to end.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

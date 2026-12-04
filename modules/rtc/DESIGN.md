@@ -178,6 +178,35 @@ Each call an agent is in is one write to `cluster_leases` per renewal, every 2 s
 - MA2: the call voice service (`rtc.callVoiceUrl`), its client and stream, exits for what is heard, the listening state and captions. `CALL_AGENTS.join` will refuse where that service is missing, as the design says; today it asks for the media service alone, and `listening`, `captions`, `say`, `clear` and `captionsAfter` are refused with the reason. A hold will also clear the voice there (`voice.clear` with `hold`).
 - MA3: the entry for the agent's voice, which belongs to the agent's endpoint and so falls under its three-second lease, and the loop's session with its acting context.
 
+## MA2: hearing a call
+
+How a call is heard, for the captions a person reads for themselves and, in the step that follows, for an agent that hears the room ([the agent as a call participant](../../docs/design/agent-host.md), sections 2 to 4 and 7; AGH-111 to AGH-114, AGH-304). RTC moves the audio and keeps who hears; it calls no model. The transcription module's part recognizes what is heard (`CALL_VOICE_SESSIONS.hearing`), and Meet offers the capabilities.
+
+| Part | File | Does |
+| --- | --- | --- |
+| The call voice service's client | `server/call-voice-client.ts` | The signed RPC of `platform/core/src/call-voice-service.ts`, as `media-client.ts` is for the media service, and the session's stream: a WebSocket opened with the holding's fence, signed as `session.stream` over the session's id and the fence, with a `ping` a second, ended here too when nothing came for three seconds. What comes on it is read as the service reads what it is sent: a frame that does not read, or a message only the workspace says, ends it |
+| Hearing | `server/hearing.ts` | Carried by the holding of the call's voice session (`carry`), and only while it is needed (`needed`): someone admitted reads captions, or an agent hears the room. Then each person's microphone, never an agent's, goes from the media service through an exit to an address the call voice service answers, used only where `rtc.callVoiceAddresses` allows it and with SRTP off the media service's host; the exit is resumed once the service listens. Frames are handed to the recognition part by participant. A track is heard as Opus or as PCM, as the part asks (`hearIn`), and as PCM where the service says its sender writes no level (`no_level`). Once nothing needs it, the exits and the service's session are closed within a second |
+| Whether it may begin | `server/hearing.ts` (`admit`) | A call that is not heard begins to be heard only where it can be for all its microphones: a recognition part, a call voice service and a media service, room at the call voice service (`node.describe`'s capacity) and at the speech model's connection (the part's `ready`). Otherwise the act is refused with the reason, and nothing is thinned out (AGH-304) |
+| Captions | `server/captions.ts` | Who reads them (`rtc_caption_readers`, migration 332), the final captions with their place in the call (`rtc_captions`, 333), kept under the fence of the holding that made them and forgotten when the call ends, by the sweep that looks at the voice sessions. A caption is a live message, never an event: it goes on the bus between machines to every process, and signaling sends it to the sessions of those who read captions, as the last look read them; a change of readers makes signaling look at once. `CALL_AGENTS.captions` and `captionsAfter` are these, with nothing said before the reader's admission (AGH-011) |
+| The session's hooks | `server/voice-session.ts`, `server/index.ts` | Hearing is a need of MA1's session (`rtc.hearing`, through `CALL_VOICE_SESSIONS.need`), so a session with no agent goes on while someone reads captions, and turning captions on asks for the session with `wake` once the reader is committed. MA1's holding gains `carry`, what it runs beside its renewals and ends with them |
+| Who hears, kept for the next step | `rtc_listening`, migration 332 | The agents that hear the room, by participant, with who turned it on and whether notes are taken (AGH-110, AGH-114). Hearing already counts them; `meet.listening.set` writes them in the step that follows |
+
+### Settings added
+
+| Setting | Scope | Default | Source |
+| --- | --- | --- | --- |
+| `rtc.callVoiceUrl` | The deployment's | None | The design: `https`, or `http` on a loopback address, refused otherwise (`callVoiceAddressProblem`) |
+| `rtc.callVoiceSecret` | The deployment's | None | As the media service's |
+| `rtc.callVoiceAddresses` | The deployment's | `127.0.0.1`, `::1` | As `recording.exitAddresses`: where the media service may send microphones to be heard |
+
+### What it costs
+
+A call that is heard is one session at the call voice service and one exit per person's microphone, each a consumer of the media service's worker; the media service's `WORKSPACE_RTC_EXIT_ADDRESSES` must list the call voice service's address. The exits are renewed every second for ten seconds. Each final caption is one row while the call runs.
+
+### Left for the step that follows
+
+- `meet.listening.set`, the listening state shown to everyone before joining and at a phone's width, turning hearing off when a guest joins where the organization forbids it, the kept transcript and "notes are taken" (MA2's last step).
+
 ## Open
 
 - **The agent's states before it hears.** Without MA2 an agent in a call is `idle`, `held` or `blocked`; `listening` and the others are set by the parts that follow.

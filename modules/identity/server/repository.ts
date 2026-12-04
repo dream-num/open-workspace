@@ -29,7 +29,17 @@ export interface SessionHolder {
   signedInAt?: number;
   /** When the session was last noted as used (BP18): kept to within a few minutes, so that reading costs no write. */
   seenAt?: number;
+  /** How its person signed in (BP18, ADP-010): absent for a session begun before sessions kept it, which satisfies no requirement. */
+  method?: SignInWay;
 }
+
+/**
+ * How a session's person signed in, for an organization's requirements (BP18): `password` alone; `code`, a password
+ * with the second step or a recovery code; `passkey`, one that verified its person and may be synced; `key`, a passkey
+ * whose authenticator said it cannot be backed up, a security key; `provider`, the company's sign-in service, which
+ * answers for how its people sign in; `link`, a recovery link without a second step; `setup`, the set-up link.
+ */
+export type SignInWay = "password" | "code" | "passkey" | "key" | "provider" | "link" | "setup";
 
 /** A session as it is kept, for the list an administrator reads (BP18, ADP-003). `id` is the SHA-256 of its token. */
 export interface StoredSession {
@@ -40,6 +50,7 @@ export interface StoredSession {
   /** The User-Agent header of the request that signed in, shortened. */
   userAgent?: string;
   seenAt?: number;
+  method?: string;
 }
 
 /** A sign-in that has left for the provider and not come back yet. */
@@ -68,6 +79,8 @@ export interface StoredPasskey {
   transports: string[];
   createdAt: number;
   usedAt?: number;
+  /** Whether its authenticator said, when it was made, that the key may be backed up and synced (WebAuthn's BE flag). Absent for one made before this was kept. */
+  backupEligible?: boolean;
 }
 /** The second step's key is kept as a reference to the sealed secrets, never in this table itself. */
 export interface StoredSecondStep { secret: string; confirmedAt?: number; lastStep: number }
@@ -116,7 +129,9 @@ export interface AccountsRepository {
   link(issuer: string, subject: string, userId: string): Promise<void>;
 
   /** `id` is the SHA-256 of the session's token, so a copy of the database signs nobody in. `userAgent` names the browser that signed in. */
-  putSession(id: string, userId: string, now: number, expiresAt: number, userAgent?: string): Promise<void>;
+  putSession(id: string, userId: string, now: number, expiresAt: number, userAgent?: string, method?: SignInWay): Promise<void>;
+  /** Says how a session's person has signed in by now: after they enrolled the factor their organization requires. */
+  setSessionMethod(id: string, method: SignInWay): Promise<void>;
   /**
    * Records that an administrator signed a member out of an organization at `at` (BP18, ADP-003): every sign-in of
    * theirs that began at or before it stops counting there. A later time replaces an earlier one, never the reverse.
@@ -156,6 +171,8 @@ export interface AccountsRepository {
   ownAccount(email: string): Promise<{ userId: string; email: string } | undefined>;
   /** The address an account of the workspace's own signs in with. */
   ownAccountOf(userId: string): Promise<string | undefined>;
+  /** When an account of the workspace's own was made: from when a new member's enrollment period counts (BP18). */
+  ownAccountSince(userId: string): Promise<number | undefined>;
   /** Gives a user an address to sign in with. Answers false when the address is someone else's already. */
   createOwnAccount(email: string, userId: string, now: number): Promise<boolean>;
   /** Moves an account of the workspace's own to another address; false when the address is another account's (FR1). */

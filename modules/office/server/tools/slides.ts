@@ -164,6 +164,7 @@ export async function addSlides(api: FUniver, presentation: Presentation, wanted
   if (!Array.isArray(wanted) || !wanted.length) throw new SlideError("slides must list at least one slide.");
   if (wanted.length > 100) throw new SlideError("At most 100 slides are added at once.");
   const empty = untouched(presentation) ? presentation.getSlides()[0] : undefined;
+  const active = empty ? undefined : presentation.getActiveSlide();
   const count = presentation.getSlides().length;
   if (at !== undefined && (!Number.isInteger(at) || at < 1 || at > count + 1)) throw new SlideError(`at is a slide number from 1 to ${count + 1}.`);
   let index = (at ?? count + 1) - 1;
@@ -179,6 +180,9 @@ export async function addSlides(api: FUniver, presentation: Presentation, wanted
     index += 1;
   }
   if (empty) presentation.deleteSlide(empty);
+  // CreateSlideByLayoutCommand activates each new slide as it runs; leave a new deck on slide 1 and keep an existing deck's active slide.
+  const keep = active ?? presentation.getSlideByIndex(0);
+  if (keep) presentation.setActiveSlide(keep);
   return readPresentation(presentation);
 }
 
@@ -196,6 +200,26 @@ function copyOf(slide: Slide): Partial<ISlidePage> {
     copied[fresh] = { ...structuredClone(element), id: fresh, ...(element.type === PageElementTypeEnum.Group ? { children: element.children.map((child) => ids.get(child) ?? child) } : {}) } as ISlidePageElement;
   }
   return { ...structuredClone(rest), elements: copied, elementOrder: elementOrder.map((id) => ids.get(id) ?? id) };
+}
+
+/**
+ * Puts one reviewed slide into a presentation (BP19, GEN-003), as Gemini's Insert and Replace do: after the slide
+ * named, or at the end without one; or in place of the slide named, which is removed. Answers the new slide.
+ */
+export async function placeSlide(api: FUniver, presentation: Presentation, wanted: NewSlide, mode: "insert" | "replace", slideId?: string) {
+  const before = presentation.getSlides();
+  const index = slideId === undefined ? -1 : before.findIndex((slide) => slide.getId() === slideId);
+  if (slideId !== undefined && index < 0) throw new SlideError("The selected slide is no longer available.");
+  if (mode === "replace" && index < 0) throw new SlideError("Replacing needs the native ID of the slide to replace.");
+  if (!wanted.title?.trim() && !wanted.body?.trim()) throw new SlideError("A slide to put in needs a title or text.");
+  const known = new Set(before.map((slide) => slide.getId()));
+  await addSlides(api, presentation, [wanted], index < 0 ? undefined : index + 2);
+  // Adding to a presentation that held only its first empty slide removed that slide already.
+  const replaced = mode === "replace" ? presentation.getSlides().find((slide) => slide.getId() === slideId) : undefined;
+  if (replaced) presentation.deleteSlide(replaced);
+  const made = presentation.getSlides().findIndex((slide) => !known.has(slide.getId()));
+  if (made < 0) throw new SlideError("The slide could not be added.");
+  return slideView(presentation, presentation.getSlides()[made], made + 1);
 }
 
 /** Changes one slide, or the order of the slides. */

@@ -186,6 +186,27 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.equal(await store.signedOutAt("elsewhere", ada.id), undefined);
   });
 
+  test(`${name}: a session says how its person signed in, and a passkey whether it may be synced (BP18)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    await store.putSession("plain", ada.id, 10, 100);
+    await store.putSession("strong", ada.id, 10, 100, undefined, "code");
+    assert.equal((await store.session("plain", 50))?.method, undefined);
+    assert.equal((await store.session("strong", 50))?.method, "code");
+    await store.setSessionMethod("plain", "key");
+    assert.equal((await store.session("plain", 50))?.method, "key");
+    assert.deepEqual((await store.sessionsOf(ada.id, 50)).map((entry) => [entry.id, entry.method]).sort(), [["plain", "key"], ["strong", "code"]]);
+    assert.equal(await store.ownAccountSince(ada.id), undefined);
+    assert.equal(await store.createOwnAccount("ada@example.com", ada.id, 7), true);
+    assert.equal(await store.ownAccountSince(ada.id), 7);
+    const key = { userId: ada.id, publicKey: "{}", algorithm: -7, signCount: 0, transports: ["usb"], createdAt: 8 };
+    await store.putPasskey({ ...key, id: "hardware", name: "Key", backupEligible: false });
+    await store.putPasskey({ ...key, id: "synced", name: "Phone", backupEligible: true });
+    await store.putPasskey({ ...key, id: "older", name: "Before" });
+    assert.deepEqual((await store.passkeys(ada.id)).map((entry) => [entry.id, entry.backupEligible]).sort(), [["hardware", false], ["older", undefined], ["synced", true]]);
+    assert.equal((await store.passkey("hardware"))?.backupEligible, false);
+  });
+
   test(`${name}: a sign-in attempt is handed out once, and old ones are swept`, async () => {
     const store = await make();
     const attempt = { state: "st", method: "oidc", memo: "{\"verifier\":\"v\"}", returnTo: "#/doc", createdAt: 5 };

@@ -14,6 +14,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 import { SignalingFailure, type CallMedia, type CallMediaState, type MediaSession } from "./media.ts";
+import type { Captions } from "./captions.ts";
 
 /*
  * The signaling gateway (R3; platform/core/src/call-signaling.ts; RTC-021, RTC-023, RTC-029, RTC-030, RTC-034): the
@@ -46,7 +47,11 @@ interface Session extends MediaSession {
   /** The revision of each agent's state this client was told, by its appointment: a newer one is told as a live message. */
   agents: Map<string, number>;
 }
-interface Watch { workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean }
+interface Watch {
+  workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
+  /** The participants who read captions, as the last look read them (MA2): only their sessions are sent captions. */
+  readers?: Set<string>;
+}
 
 export interface SignalingOptions {
   media: CallMedia;
@@ -55,6 +60,8 @@ export interface SignalingOptions {
   watchMs?: number;
   /** A session's connection dropped without `session.leave`, while this server goes on running. */
   dropped?(session: MediaSession): Promise<void>;
+  /** Captions (MA2): who reads them in a call, and each caption and change of readers from every machine. */
+  captions?: Pick<Captions, "readers" | "listen">;
 }
 export function serveSignaling(server: ServerContext, options: SignalingOptions) {
   const { app, http, config, identify, isOn } = server;
@@ -84,6 +91,9 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   async function look(watch: Watch) {
     let state: CallMediaState;
     try { state = await media.state(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading a call's media state failed"); return; }
+    if (options.captions) {
+      try { watch.readers = await options.captions.readers(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading who reads a call's captions failed"); }
+    }
     const sessions = [...watch.sessions];
     const oldest = sessions.reduce((version, session) =>
       session.mediaEpoch === state.mediaEpoch ? Math.min(version, session.mediaVersion) : version, state.mediaVersion);
@@ -160,6 +170,17 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     watches.delete(key);
   }
   const stopListening = media.onChange((workspace, call) => { const watch = watches.get(keyOf(workspace, call)); if (watch) wake(watch); });
+  // A caption goes only to the sessions of those who read captions, as the last look read them; a change of who reads
+  // them is looked at at once (docs/design/agent-host.md, section 7). It is a hint: a client reads a gap again.
+  const stopCaptions = options.captions?.listen((message) => {
+    const watch = watches.get(keyOf(message.workspace, message.call));
+    if (!watch) return;
+    if (message.type === "readers") return wake(watch);
+    for (const session of watch.sessions) {
+      if (!watch.readers?.has(session.participant) || !session.websocket.open) continue;
+      session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [{ type: "caption", caption: message.caption }] } satisfies SignalingLive));
+    }
+  });
 
   async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
@@ -321,6 +342,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     closed = true;
     http.off("upgrade", upgrade);
     stopListening();
+    stopCaptions?.();
     for (const watch of watches.values()) clearInterval(watch.timer);
     watches.clear();
     for (const websocket of sockets) websocket.close(closeCodes.goingAway, "The server is going away.");

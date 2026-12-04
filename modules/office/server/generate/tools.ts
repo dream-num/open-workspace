@@ -12,6 +12,7 @@ import { capability, command, id, present, query } from "../tools/define.ts";
 import { initialContent } from "../tools/initial-content.ts";
 import type { ToolKit } from "../tools/kit.ts";
 import { savedResult } from "../tools/recovery.ts";
+import { protectedEdit } from "../tools/session.ts";
 import { presentations } from "../tools/slide.tools.ts";
 import { addSlides, readPresentation } from "../tools/slides.ts";
 import {
@@ -20,6 +21,7 @@ import {
 import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
+import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 
 /*
  * What Office generates with the model an organization chose (BP19): here a presentation from instructions, as a
@@ -34,11 +36,11 @@ import {
 
 export const generationUses: ModelUseDeclaration[] = [{
   id: DRAFT_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Generated presentations", sends: ["typed", "documents"],
-  description: "Plans a presentation from a person's instructions and the source documents they name, and writes each slide's text and speaker notes from the plan they approved.",
+  description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, and drafts or changes one slide at a time.",
 }];
 export const generationFeatures: ModelFeatureDeclaration[] = [{
   id: "office.generation", name: "Generated presentations", uses: [DRAFT_USE], runs: "asked",
-  description: "Makes a presentation from instructions in Slides: a plan to review first, then the slides with their speaker notes. It sends the instructions and the source documents the person names.",
+  description: "Makes a presentation from instructions in Slides: a plan to review first, then the slides with their speaker notes; and drafts or changes one slide, shown before it is inserted. It sends the instructions, the presentation's titles and the slide being changed, and the source documents the person names.",
 }];
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
@@ -181,7 +183,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
     // folder a new presentation goes in.
     const target = adding ? await kit.fileOf(context, input.id!, "slide") : undefined;
     if (target) {
-      if (!await documents.allowed(owner, target.id, "edit")) throw new WorkspaceError("forbidden", "Editing this presentation requires edit access.");
+      if (!await documents.allowed(owner, target.id, "edit")) {
+        throw new WorkspaceError("forbidden", target.protected ? protectedEdit(target.name) : "Editing this presentation requires edit access.", target.protected ? { detail: { protected: true } } : {});
+      }
       const count = await kit.read(context, target, presentations, (_api, deck) => deck.getSlides().length, input.expectedRevision).catch((error: unknown) => { throw asPresentation(error); });
       if (input.at !== undefined && input.at > count + 1) throw new WorkspaceError("invalid_input", `at is a slide number from 1 to ${count + 1}.`);
     } else if (input.folder !== undefined) {
@@ -208,13 +212,60 @@ export function generationTools(options: GenerationOptions): Capability[] {
     return { file: made, revision: (await options.snapshots.read(owner, made.id)).revision, slides, ...told };
   });
 
+  const draft = capability<{ id: string; instructions: string; slideId?: string; expectedRevision?: number; sources?: string[] }>({
+    ...query, id: "office.slide.draft", openWorld: true,
+    acts: [{ act: "read", resource: "drive.file", target: "id" }],
+    description: "Drafts one slide for a presentation from instructions, with the model the organization chose, as Gemini drafts a slide: its layout, title, text as bullets and speaker notes. With slideId it drafts a change to that slide, the whole slide as it should be afterwards. It changes nothing: a person reviews the draft, and office.slide.place inserts it or replaces the slide with it. The model is given the presentation's slide titles, the selected slide in full, and the sources named, each read as the caller. With expectedRevision it drafts only while the presentation is at that saved revision.",
+    input: {
+      type: "object", required: ["id", "instructions"], additionalProperties: false,
+      properties: {
+        id, instructions: { ...instructions, description: "What the slide should say or how the selected slide should change, in the person's own words." },
+        slideId: { type: "string", minLength: 1, description: "The native ID of the slide to change, from office.slide.read. Left out, the draft is a new slide." },
+        expectedRevision: { type: "integer", minimum: 0, description: "The exact saved revision of the presentation the person sees." },
+        sources: sourceIds,
+      },
+    },
+    output: {
+      type: "object", required: ["slide"],
+      properties: {
+        slide: { type: "object", required: ["layout", "title", "body", "notes"], properties: { layout: { type: "string" }, title: { type: "string" }, body: { type: "string", description: "A bullet per line." }, notes: { type: "string", description: "The speaker notes." } } },
+        slideId: { type: "string", description: "The slide the draft changes, where one was named." },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    const words = asked(input.instructions);
+    if (!words) throw new WorkspaceError("invalid_input", "Say what the slide should say.");
+    const file = await kit.fileOf(context, input.id, "slide");
+    // The presentation's own titles and the selected slide go to the model: a protected one never does (decision 0044).
+    if (file.protected) throw new WorkspaceError("forbidden", `${file.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+    // The presentation as the caller reads it, at the revision they see; the selected slide must still be there.
+    const deck = await kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation), input.expectedRevision);
+    if (input.slideId !== undefined && !deck.slides.some((slide) => slide.id === input.slideId)) throw new WorkspaceError("invalid_input", "The selected slide is no longer available.");
+    const sources = await readSources(reader, context, input.sources, await limits(context));
+    const answer = await models.generate({
+      use: DRAFT_USE, output: draftSchema, maxOutputTokens: 1_500,
+      // The presentation is asked again with the sources when the call's turn comes: still readable, still not protected.
+      async authorize() {
+        await sources.authorize();
+        const now = await documents.find(callerOf(context), file.id);
+        if (!now) throw new WorkspaceError("forbidden", "The presentation can no longer be read. Nothing was sent to a model.");
+        if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+      },
+      messages: draftMessages({ instructions: words, deck, selected: input.slideId, sources: sources.list }),
+    }, context);
+    const slide = draftedSlide(answer.output);
+    if (!slide) throw new WorkspaceError("unavailable", "The model answered with an empty slide. Ask again in other words.");
+    return { slide, ...(input.slideId ? { slideId: input.slideId } : {}), ...together(sources.notices, answer.notices) };
+  });
+
   // Offered where a model serves the use for the caller's organization, beside the packages that work on documents.
-  for (const tool of [outline, generate]) {
+  for (const tool of [outline, generate, draft]) {
     const headless = tool.availability!;
     tool.availability = async (context): Promise<Availability> => {
       const ready = await headless(context);
       return ready.state === "ready" ? models.available(DRAFT_USE, context) : ready;
     };
   }
-  return [outline, generate];
+  return [outline, generate, draft];
 }

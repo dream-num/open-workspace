@@ -1,5 +1,5 @@
 import { API } from "./api.ts";
-import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import type { WorkspaceRole } from "./organization.ts";
 
@@ -44,6 +44,12 @@ export const accountRoutes = {
   setPassword: `${ACCOUNT}/password`,
   /** POST `{}`: starts the second step, answering its key once as `SecondStepSetup`; PUT `{ code }` confirms it and answers `{ recoveryCodes }` once. */
   secondStep: `${ACCOUNT}/second-step`,
+  /**
+   * POST `{ code }`: for a session that owes its organization the second step its account already has (BP18), a code
+   * from the authenticator or a recovery code. The session counts from then on. POST `{ securityKey: true }` to
+   * `passkeyCreation` asks for a key that is carried rather than synced.
+   */
+  presentSecondStep: `${ACCOUNT}/second-step/present`,
 } as const;
 
 /**
@@ -58,6 +64,8 @@ export type AccountStep = { step: "done"; reset?: string; joinedWorkspace?: stri
 export type AccountRefusal =
   /** Too many attempts: wait `retryAfter` seconds. The same whether or not the account exists. */
   | "slow-down"
+  /** The organization requires a second step or a security key the account already has: sign in again and present it (BP18). */
+  | "sign-in-again"
   /** The account is bound to the company's provider, and its organization signs its members in there. */
   | "provider";
 
@@ -71,6 +79,27 @@ export interface AccountError {
   message: string;
   reason?: AccountRefusal | PasswordProblem | "wrong" | "used" | "exists";
   provider?: string;
+}
+
+/**
+ * Signed in, and the organization the session works in requires more before the session counts (BP18, ADP-010 and
+ * ADP-011). The session reaches nothing until then but the steps that enroll what is required, and signing out.
+ */
+export interface SignInOwed {
+  /** `second-step`: a code from an authenticator app, or a passkey. `security-key`: a passkey that cannot be synced. */
+  requirement: "second-step" | "security-key";
+  /** Who is signed in, to show them. */
+  name: string;
+  email?: string;
+  /** The organization that requires it. */
+  organization: string;
+  /**
+   * What the person does next. `present`: the account has a second step this session has not given, and a code from
+   * the authenticator, or a recovery code, is asked for. `enroll`: the account has nothing stronger than what the
+   * session gave, and sets up what is required. `sign-in`: the account has a passkey or security key the session did
+   * not use; the person signs in again with it, so that a password alone never adds a way in beside a stronger one.
+   */
+  next: "present" | "enroll" | "sign-in";
 }
 
 /** What a link is for, before it is used. */
@@ -96,7 +125,8 @@ export interface PasskeyCreation {
   rp: { id: string; name: string };
   user: { id: string; name: string; displayName: string };
   pubKeyCredParams: { type: "public-key"; alg: number }[];
-  authenticatorSelection: { residentKey: "required"; requireResidentKey: true; userVerification: "required" };
+  /** `authenticatorAttachment` is `cross-platform` when a security key is asked for (BP18): a key that is carried, not one a device syncs. */
+  authenticatorSelection: { residentKey: "required"; requireResidentKey: true; userVerification: "required"; authenticatorAttachment?: "cross-platform" };
   attestation: "none";
   excludeCredentials: { type: "public-key"; id: string }[];
   timeout: number;
@@ -228,4 +258,58 @@ export const accountEvents = {
   recovered: event("recovered", "Someone signed in with a recovery link: from mail, from an administrator, or from the server's machine.", {
     by: { enum: ["mail", "administrator", "machine"], description: "Where the link came from." },
   }),
+  passkeyRemoved: event("passkey.removed", "An administrator removed a member's passkey, for one that was lost: it no longer signs in, and the member was signed out.", {
+    passkey: { type: "string", description: "The passkey's id." },
+  }),
+  secondStepReset: event("secondstep.reset", "An administrator took a member's second step off, for someone who lost their authenticator and their recovery codes: the member's sessions ended, and they set a second step up again where their organization requires one."),
 } satisfies Record<string, EventDefinition>;
+
+const memberInput = { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } as const;
+/**
+ * A member's passkeys, for an administrator (BP18, ADP-011): to see who has a security key before requiring one, and
+ * to remove one that was lost, so that its member can add another where a security key is required.
+ */
+export const memberPasskeys = {
+  list: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.member.passkey.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.credential" }],
+    description: "Lists the passkeys of a member of the caller's organization who has an account of the workspace's own: each one's id, name, when it was added and last used, and whether it is a security key, one whose authenticator says it cannot be synced. Never a key. For the organization's administrators.",
+    input: { type: "object", required: ["userId"], additionalProperties: false, properties: memberInput },
+    output: { type: "object", required: ["passkeys"], additionalProperties: false, properties: { passkeys: { type: "array", items: {
+      type: "object", required: ["id", "name", "createdAt", "securityKey"], additionalProperties: false,
+      properties: { id: { type: "string" }, name: { type: "string" }, createdAt: { type: "number" }, lastUsedAt: { type: "number" }, securityKey: { type: "boolean" } },
+    } } } },
+  },
+  remove: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.member.passkey.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "delete", resource: "identity.credential" }],
+    description: "Removes a passkey of a member of the caller's organization, for one that was lost: it no longer signs in, and the member is signed out of each of their organizations, their apps included, as identity.session.ended says. Where a security key is required, they add another at their next sign-in; where it was their only way in, issue them a recovery link. The same administrators who take a second step off may; it cannot be undone. Answers whether a passkey was removed.",
+    input: { type: "object", required: ["userId", "id"], additionalProperties: false, properties: { ...memberInput, id: { type: "string", minLength: 1, maxLength: 1024, description: "The passkey's id, as identity.member.passkey.list gives it." } } },
+    output: { type: "object", required: ["removed"], additionalProperties: false, properties: { removed: { type: "boolean" } } },
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
+/**
+ * The settings by which an organization, or a group of it, requires a second step or a security key (BP18, ADP-010,
+ * ADP-011): the server declares them and Admin's page edits them, and both name them from here.
+ */
+export const signInRequirementKeys = {
+  secondStep: "identity.secondStep", from: "identity.secondStepFrom", enrollmentDays: "identity.secondStepEnrollmentDays", securityKey: "identity.securityKey",
+  /** Off for a group: its members are not asked the second step the organization requires, as Google lets a group's setting override. */
+  secondStepApplies: "identity.secondStepApplies",
+} as const;
+
+/**
+ * An administrator's help for a member locked out by a required second step (BP18, ADP-010). It is administration,
+ * served like the rest of it; unlike a recovery link, its answer signs nobody in.
+ */
+export const secondStepReset = {
+  version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+  id: "identity.secondstep.reset", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+  acts: [{ act: "revoke", resource: "identity.credential" }],
+  description: "Takes the second step off the workspace account of a member of the caller's organization, for someone who lost their authenticator and their recovery codes: its key and recovery codes are forgotten, and the member is signed out of each of their organizations, every session and their apps' tokens, published as identity.session.ended. Where no second step was on, nothing changes and nobody is signed out. The member signs in with their password and, where their organization requires a second step, sets one up before anything else. It does not sign anyone in and shows no secret. Their passkeys stay. Answers whether a second step was on.",
+  input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } },
+  output: { type: "object", required: ["reset"], additionalProperties: false, properties: { reset: { type: "boolean", description: "Whether a second step was on and is now off." } } },
+} satisfies CapabilityDefinition;

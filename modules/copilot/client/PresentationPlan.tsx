@@ -22,14 +22,14 @@ interface Plan { title: string; slides: Step[]; notices?: string[] }
 export interface OpenDeck { workspace: string; id: string }
 
 /** The saved revision of the presentation the form belongs to, as its editor says it now, or why there is none. */
-function revisionNow(deck: OpenDeck): { revision: number } | { reason: string } {
+export function revisionNow(deck: OpenDeck): { revision: number; slide?: string } | { reason: string } {
   const surface = describeSurface();
   if (surface.surfaceId !== `slide:${deck.id}`) return { reason: "copilot.deck.notOpen" };
   const blocked = presentationBlocked(surface);
   const open = openPresentation(surface);
   if (blocked === "unsaved") return { reason: "copilot.deck.unsaved" };
   if (!open || open.id !== deck.id || open.workspace !== deck.workspace) return { reason: "copilot.deck.notOpen" };
-  return { revision: open.revision };
+  return { revision: open.revision, ...(open.slide ? { slide: open.slide } : {}) };
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);

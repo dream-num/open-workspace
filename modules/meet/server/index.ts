@@ -11,6 +11,9 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
+import { captionCapabilities } from "./captions.ts";
+import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { MODELS } from "@open-workspace/server-core/models";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
 
@@ -41,7 +44,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, CALL_AGENTS, MODELS],
     configuration: settings, events,
   },
   async start(context, services) {
@@ -81,6 +84,7 @@ export const meet: ServerModule = {
     services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
-    return { capabilities: meetCapabilities(service, available) };
+    // Captions a person reads for themselves (MA2), where calls can be heard.
+    return { capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS))] };
   },
 };

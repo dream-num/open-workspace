@@ -22,6 +22,10 @@ Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, li
 | Narrow window | Not measured | One column, no card radius, 24px padding |
 | Signed in, in no organization | Not there: a Google account always has its organization | The same card ([NoOrganization.tsx](../../platform/client-core/src/NoOrganization.tsx)): "You're not in an organization yet" as the heading, the account as Google's password step shows it, a chip 32px high with radius 16px, an outline and 14px/20px/500; on the right the invitations waiting, each with Decline and Join, and Sign out ([decision 0020](../decisions/0020-organizations.md)) |
 
+## A step the organization requires (BP18)
+
+When the organization a session works in requires a second step or a security key the session did not give, the page shows one step on the same card as signing in ([SignInOwed.tsx](../../platform/client-core/src/SignInOwed.tsx)), with the account's chip, after Google's "Your organization requires 2-Step Verification" step: "Turn on 2-Step Verification" with "Add a passkey" and "Use an authenticator app", the setup key with its code, then the backup codes and Continue; "Add a security key" with the note that a synced passkey does not count; the code of a second step the account already has; or, where the account has a stronger way in than the session used, "Sign in again". "Sign out" is on each. It uses the sign-in card's own fields and buttons and adds no class. Not compared on screen with Google's step, which needs a managed account to see.
+
 ## An app asking for access
 
 The resource consent page (AP1 step 2, AGP-030 and AGP-032) follows the [Google OAuth Playground selection screen](https://github.com/dream-num/open-workspace/blob/screens/batch-18/ap1/google-consent-select-access.jpg). The Google measurements below come from the light-theme capture taken on 2026-11-26 at 1440 CSS pixels wide. The application values come from [Consent.tsx](../../platform/client-core/src/Consent.tsx) and its [skin](../../interfaces/google/skin/shell.css).

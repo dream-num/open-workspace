@@ -18,7 +18,7 @@ import { visibleAnswers } from "./visible-answers";
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
-export interface Turn { box?: ReturnType<typeof slideTextBox>; summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Turn { box?: ReturnType<typeof slideTextBox>; /** The reworded paragraphs are applied as bullets (BP19). */ bullets?: boolean; summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
@@ -200,12 +200,12 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const purpose = action && surfaceAction(action);
       const passage = action === "suggestRewrite" || action === "proofreadPassage" ? documentPassage(context) : undefined;
       const summary = action === "inlineDocumentSummary" ? inlineDocument(context) : undefined;
-      const box = action === "reviseSlideText" ? slideTextBox(context) : undefined;
+      const box = action === "reviseSlideText" || action === "bulletSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
       const selection = mode === "private" && options?.sourceSelection?.length ? { sourceSelection: options.sourceSelection } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...selection, ...(state.session ? { session: state.session } : {}), ...(context ? { context } : {}) });
-      if (!state.turns.some(turn => turn.run.id === run.id)) set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
+      if (!state.turns.some(turn => turn.run.id === run.id)) set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(run.id);
       return true;
     } catch (error) {

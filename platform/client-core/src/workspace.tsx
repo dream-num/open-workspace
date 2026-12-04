@@ -20,6 +20,7 @@ import { catalogPublished } from "@open-workspace/core/language-packs";
 // The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
 const EditorShell = lazy(() => import("./editor/Editor"));
 const SignIn = lazy(() => import("./SignIn"));
+const SignInOwed = lazy(() => import("./SignInOwed"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
 const Consent = lazy(() => import("./Consent"));
 const EndSession = lazy(() => import("./EndSession"));
@@ -172,7 +173,10 @@ function WorkspacePage({ route }: { route: string }) {
       {link.kind === "join" ? <Join token={link.token} user={who?.principal?.user}/> : <Recover token={link.token}/>}
     </Suspense>;
   }
-  if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
+  if (mustSignIn) {
+    // Signed in, and the organization requires a second step or a security key first (BP18): that step, and nothing else.
+    return <Suspense fallback={<main className="message" role="status"/>}>{who!.owed ? <SignInOwed owed={who!.owed}/> : <SignIn methods={who!.methods}/>}</Suspense>;
+  }
   if (outside) {
     return <Suspense fallback={<main className="message" role="status"/>}>
       <NoOrganization user={who!.principal!.user} invitations={who!.invitations ?? []}/>

@@ -84,3 +84,11 @@ In People, the raised-hand queue uses one entry per admitted person. An admitted
 Chrome passed the desktop flow with a synthetic regular employee, a real local mediasoup audio producer, Gemini transcription and DeepSeek Flash. After the employee enabled listening, naming their agent and asking for a private calendar event created one event at the requested UTC time and duration. The private agent conversation contained the spoken request and the calendar tool actions. Stopping listening kept the call microphone live. The name matcher and listening lifecycle are covered in [wake-name.test.ts](client/call/wake-name.test.ts).
 
 The repeatable [Chrome microphone drill](../../tests/verification/meet/wake-name.mts) uses the installed platform, Chrome, the pinned worker from `services/media` and a local model stand-in. From the workspace root, run `node --test tests/verification/meet/wake-name.mts` after installing the media service. It exercises an ordinary statement followed by an addressed calendar request, verifies the private thread and saved event, and checks that enabling and stopping recognition use the meeting's existing microphone. The desktop [control measurements](../../docs/ui/meet.md#personal-agent-on-the-meeting-microphone) record its size and placement.
+
+## MA2: Hearing the room
+
+Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a call participant](../../docs/design/agent-host.md), sections 7 and 11.
+
+1. Captions a person turns on for themselves, without any agent in the call: `meet.captions.set` and `meet.captions.list`, served over HTTP alone, refused to an agent and to an app acting for the person, and nothing said before the caller's admission ([`server/captions.ts`](server/captions.ts)). Done; proven in [`rtc-captions.test.ts`](../../apps/api/src/rtc-captions.test.ts)
+2. Captions on the page: the button in the call's controls and the captions over the tiles, `client/Captions.tsx`, measured against Google Meet
+3. Hearing for the agent: `meet.listening.set`, the notice for everyone, before joining too and at a phone's width, the kept transcript and "notes are taken"

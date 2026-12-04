@@ -33,7 +33,12 @@ export interface SoftwareAuthenticator {
   readonly id: string | undefined;
 }
 
-export function softwareAuthenticator(kind: "ES256" | "EdDSA" = "ES256"): SoftwareAuthenticator {
+/**
+ * `synced` makes it a passkey a platform backs up and syncs: it sets WebAuthn's backup-eligible and backup-state flags
+ * when it is made and each time it signs in. Without it, it is a key that says it cannot be backed up: a security key.
+ */
+export function softwareAuthenticator(kind: "ES256" | "EdDSA" = "ES256", synced = false): SoftwareAuthenticator {
+  const backup = synced ? 0x08 | 0x10 : 0;
   const { publicKey, privateKey } = kind === "ES256" ? generateKeyPairSync("ec", { namedCurve: "P-256" }) : generateKeyPairSync("ed25519");
   const jwk = (publicKey as KeyObject).export({ format: "jwk" }) as { x: string; y?: string };
   const cose = kind === "ES256"
@@ -47,7 +52,7 @@ export function softwareAuthenticator(kind: "ES256" | "EdDSA" = "ES256"): Softwa
     get id() { return userHandle === undefined ? undefined : credentialId.toString("base64url"); },
     create(options, origin, more = {}) {
       userHandle = options.user.id;
-      const flags = 0x01 | (more.verified === false ? 0 : 0x04) | 0x40;
+      const flags = 0x01 | (more.verified === false ? 0 : 0x04) | 0x40 | backup;
       const length = Buffer.alloc(2);
       length.writeUInt16BE(credentialId.length);
       const count = Buffer.alloc(4);
@@ -62,7 +67,7 @@ export function softwareAuthenticator(kind: "ES256" | "EdDSA" = "ES256"): Softwa
       counter = more.counter ?? counter + 1;
       const count = Buffer.alloc(4);
       count.writeUInt32BE(counter);
-      const authData = Buffer.concat([sha256(more.rpId ?? options.rpId), Buffer.from([0x05]), count]);
+      const authData = Buffer.concat([sha256(more.rpId ?? options.rpId), Buffer.from([0x05 | backup]), count]);
       const client = clientData("webauthn.get", options.challenge, origin);
       const signed = Buffer.concat([authData, sha256(client)]);
       const signature = kind === "ES256" ? sign("sha256", signed, privateKey) : sign(null, signed, privateKey);

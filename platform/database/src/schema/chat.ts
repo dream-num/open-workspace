@@ -449,8 +449,16 @@ export const chatStatements: ChatStatements = {
     const only = (column: string) => messages ? ` AND ${column} IN (${list(ids)})` : "";
     yield q(`DELETE FROM chat_thread_resolutions WHERE workspace_id = ? AND conversation_id = ?${only("thread_id")}`, workspace, conversation, ...ids);
     yield q(`DELETE FROM chat_agent_feedback WHERE workspace_id = ? AND conversation_id = ?${only("message_id")}`, workspace, conversation, ...ids);
-    return (yield q(`DELETE FROM chat_agent_faq WHERE workspace_id = ? AND conversation_id = ?${only("thread_id")} RETURNING id`, workspace, conversation, ...ids))
-      .map((row) => String(row.id)).sort();
+    const removed = (yield q(`DELETE FROM chat_agent_faq WHERE workspace_id = ? AND conversation_id = ?${only("thread_id")} RETURNING id`, workspace, conversation, ...ids))
+      .map((row) => String(row.id));
+    // An entry copied from a reply goes with the reply; the reply is kept in the entry's record, read here.
+    if (messages) {
+      const copied = (yield q("SELECT id, record FROM chat_agent_faq WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation))
+        .filter((row) => { const source = (JSON.parse(String(row.record)) as StoredFaq).source; return source !== undefined && ids.includes(source); }).map((row) => String(row.id));
+      if (copied.length) yield q(`DELETE FROM chat_agent_faq WHERE workspace_id = ? AND id IN (${list(copied)})`, workspace, ...copied);
+      removed.push(...copied);
+    }
+    return removed.sort();
   },
   *releaseUnprompted(workspace, message) {
     yield q("DELETE FROM chat_agent_unprompted WHERE workspace_id = ? AND message_id = ?", workspace, message);

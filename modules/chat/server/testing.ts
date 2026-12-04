@@ -127,6 +127,33 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.decisions("other", "c1"), []);
   });
 
+  test(`${name}: space to-do reminders, private-reminder preferences and weekly lists are kept once each`, async () => {
+    const store = await make();
+    const first = { workspace: "default", conversation: "c1", todo: "t1", kind: "before_due" as const, dueKey: "2026-12-04", owner: "bob", message: "m-rem-1", thread: "th1", sentAt: 100 };
+    const second = { workspace: "default", conversation: "c1", todo: "t1", kind: "overdue" as const, dueKey: "2026-12-04", owner: "bob", message: "m-rem-2", thread: "th1", sentAt: 200 };
+    assert.equal(await store.putTodoReminder(first), true);
+    assert.equal(await store.putTodoReminder({ ...first, message: "m-dup" }), false);
+    assert.equal(await store.putTodoReminder(second), true);
+    assert.deepEqual(await store.todoReminderByMessage("default", "m-rem-1"), first);
+    assert.equal(await store.todoReminderByMessage("other", "m-rem-1"), undefined);
+    assert.deepEqual(await store.todoRemindersByMessages("default", ["m-rem-1", "m-rem-2"]), [first, second]);
+    assert.deepEqual(await store.todoRemindersByMessages("default", []), []);
+    assert.deepEqual(await store.todoRemindersInThread("default", "c1", "th1"), [first, second]);
+    assert.deepEqual(await store.todoRemindersInThread("other", "c1", "th1"), []);
+
+    assert.equal(await store.todoPreference("default", "c1", "bob"), undefined);
+    await store.putTodoPreference({ workspace: "default", conversation: "c1", user: "bob", remindInPrivate: true, updatedAt: 50 });
+    assert.deepEqual(await store.todoPreference("default", "c1", "bob"), { workspace: "default", conversation: "c1", user: "bob", remindInPrivate: true, updatedAt: 50 });
+    await store.putTodoPreference({ workspace: "default", conversation: "c1", user: "bob", remindInPrivate: false, updatedAt: 60 });
+    assert.equal((await store.todoPreference("default", "c1", "bob"))?.remindInPrivate, false);
+
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-07", message: "m-wk-1", sentAt: 300 }), true);
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-07", message: "m-wk-dup", sentAt: 301 }), false);
+    assert.equal(await store.putTodoWeekly({ workspace: "default", conversation: "c1", period: "2026-12-14", sentAt: 400 }), true);
+    assert.deepEqual((await store.todoWeeklies("default", "c1", 5)).map((entry) => [entry.period, entry.message]), [["2026-12-14", undefined], ["2026-12-07", "m-wk-1"]]);
+    assert.deepEqual(await store.todoWeeklies("other", "c1", 5), []);
+  });
+
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {
     const store = await make();
     for (const [message, at] of [["m1", 100], ["m2", 200], ["m3", 300]] as const) await store.putUnprompted({ workspace: "default", conversation: "c1", message, thread: message === "m3" ? "t1" : "", at });

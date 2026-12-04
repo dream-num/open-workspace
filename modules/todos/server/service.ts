@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import type { Role } from "@open-workspace/core/access";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { MentionCreated } from "@open-workspace/core/mention";
+import { spaceIdOfTodoList, spaceTodoListId, type TodoListSubject } from "@open-workspace/core/space-todos";
 import { localOccurrences, parseRecurrence } from "@open-workspace/intl/recurrence";
 import {
   addLocal, dateOf, daysBetween, epochMilliseconds, icalendarDstPolicy, instant, isLocalDateTime, isPlainDate, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, timeOf,
@@ -17,6 +18,7 @@ import type { SharedPlaces } from "@open-workspace/server-core/directory";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { SpaceTodoItem, SpaceTodoProposal, SpaceTodos } from "@open-workspace/server-core/space-todos";
 import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
 import { meetingTodos } from "./meeting-todos.ts";
 import { requireAccepted, type DelegateInput, type ReviewInput, type todoAgentWork } from "./agent-work.ts";
@@ -70,6 +72,8 @@ const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
 export interface TodoService {
   capabilities: Capability[];
   meetingTodos: ReturnType<typeof meetingTodos>;
+  /** A Chat space's shared task board and commitment proposals (CA4, AGH-230 to AGH-234). */
+  spaceTodos: SpaceTodos;
   /** The open planned blocks that make people busy, for the calendar's free and busy. */
   busy: BusySource;
   /** The people a person shares a to-do with, for the directory. */
@@ -177,8 +181,11 @@ export function todoService(options: {
   const roleOn = (context: ExecutionContext, type: string, id: string) =>
     authorization ? authorization.check(context, ref(context.workspace, type, id), "read").then((reach) => reach.role, () => undefined) : Promise.resolve(undefined);
   async function listLevel(context: ExecutionContext, list: TodoListRecord): Promise<ListAccess | undefined> {
-    if (list.owner === context.actor.id && context.actor.kind !== "system") return "manage";
     if (context.actor.kind === "system") return undefined;
+    // A space's shared list follows conversation membership strictly via authorization (AGH-231): even the person who
+    // triggered its creation loses access once they leave the space.
+    if (spaceIdOfTodoList(list.id)) return listLevelOf(await roleOn(context, LIST, list.id));
+    if (list.owner === context.actor.id) return "manage";
     return listLevelOf(await roleOn(context, LIST, list.id));
   }
   async function requireList(context: ExecutionContext, id: string, needed: ListAccess) {
@@ -199,10 +206,11 @@ export function todoService(options: {
   }
   async function listView(context: ExecutionContext, list: TodoListRecord, level: ListAccess, known?: Map<string, string>): Promise<TodoListView> {
     const owners = known ?? await names(context.workspace, [list.owner]);
-    return { id: list.id, title: list.title, owner: personView(list.owner, owners), primary: list.primary, access: level, version: list.version };
+    const conversation = spaceIdOfTodoList(list.id);
+    return { id: list.id, title: list.title, owner: personView(list.owner, owners), primary: list.primary, ...(conversation ? { conversation } : {}), access: level, version: list.version };
   }
   async function reachableLists(context: ExecutionContext): Promise<{ list: TodoListRecord; level: ListAccess }[]> {
-    const own = await repository.lists(context.workspace, context.actor.id);
+    const own = (await repository.lists(context.workspace, context.actor.id)).filter((list) => !spaceIdOfTodoList(list.id));
     const found: { list: TodoListRecord; level: ListAccess }[] = [];
     if (!own.some((list) => list.primary)) found.push({ list: (await listRecord(context.workspace, primaryList(context.actor.id)))!, level: "manage" });
     for (const list of own) found.push({ list, level: "manage" });
@@ -224,11 +232,20 @@ export function todoService(options: {
     const holder = record.parent ? await repository.todo(record.workspace, record.parent) ?? record : record;
     const me = context.actor.id;
     if (holder.owner === me) return "manage";
+    // Pending proposals are private to their owner (or assignee/assigner): other list members never see unconfirmed items (AGH-230, HAT-84).
+    if (holder.state === "pending") {
+      if (holder.assignedTo === me || holder.assignedBy === me) return "read";
+      return undefined;
+    }
     let level: TodoAccess | undefined;
     if (holder.related.includes(me)) level = holder.membersCanEdit ? "edit" : "read";
-    if (holder.assignedTo === me && holder.state === "pending") level = higher(level, "read");
     const list = await listRecord(record.workspace, holder.list);
     const onList = list && await listLevel(context, list);
+    // On a space's shared task board, every member sees open and done items, while only the item's owner edits or completes it (AGH-231, AGH-234).
+    if (list && spaceIdOfTodoList(list.id)) {
+      if (onList) level = higher(level, "read");
+      return level;
+    }
     if (onList === "write") level = higher(level, "edit");
     else if (onList === "read") level = higher(level, "read");
     return level;
@@ -253,7 +270,12 @@ export function todoService(options: {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
           const list = await listRecord(workspace, id);
-          if (list) placed.set(id, { owner: list.owner, parents: [] });
+          if (!list) continue;
+          // Once a space list's initial conversation grant is recorded (version >= 1), a boundary without a fixed role
+          // removes the creator's lasting owner bypass so access follows conversation membership strictly (AGH-231).
+          placed.set(id, spaceIdOfTodoList(list.id) && list.version >= 1
+            ? { owner: list.owner, parents: [], boundary: { id: list.id } }
+            : { owner: list.owner, parents: [] });
         }
         return placed;
       },
@@ -404,6 +426,9 @@ export function todoService(options: {
 
   async function complete(context: ExecutionContext, input: { item: string; steps?: "complete" | "leave"; skip?: boolean }) {
     const { record, level } = await reach(context, input.item, "edit");
+    if (spaceIdOfTodoList(record.list) && record.owner !== context.actor.id) {
+      throw new WorkspaceError("forbidden", "Only the to-do's owner can mark it done.");
+    }
     if (record.state !== "open") {
       if (record.state === "done") return { item: await one(context, record, level) };
       throw new WorkspaceError("conflict", "Only an open to-do is finished: confirm a pending one first.", { hintCapabilities: ["todos.item.confirm"] });
@@ -479,17 +504,18 @@ export function todoService(options: {
     const repeat = input.repeat ? checkedRule(input.repeat) : undefined;
     if (repeat && !due) invalid("A repeating to-do needs a due date: its repetition is counted from it.");
     const planned = input.planned ? plannedOf(input.planned, context) : undefined;
-    const related = (await members(context.workspace, input.related ?? [])).filter((id) => id !== list.owner);
+    const itemOwner = spaceIdOfTodoList(list.id) ? context.actor.id : list.owner;
+    const related = (await members(context.workspace, input.related ?? [])).filter((id) => id !== itemOwner);
     const source = input.source ? await checkedSource(context, input.source) : undefined;
     const pending = Boolean(input.proposed) && !parent;
     const stamp = now();
     const made = await repository.atomically(async (store) => {
       await keptList(store, list);
       const record: TodoRecord = {
-        id: randomUUID(), workspace: context.workspace, list: list.id, owner: list.owner, title, ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
+        id: randomUUID(), workspace: context.workspace, list: list.id, owner: itemOwner, title, ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
         state: pending ? "pending" : "open", ...(due ? { due } : {}), ...(planned ?? {}), busy: input.busy ?? true,
         ...(repeat && due ? { repeat: { rule: repeat, start: dueKey(due) } } : {}), ...(parent ? { parent: parent.id } : {}),
-        position: await positionIn(store, { workspace: context.workspace, list: list.id, owner: list.owner, ...(parent ? { parent: parent.id } : {}) }),
+        position: await positionIn(store, { workspace: context.workspace, list: list.id, owner: itemOwner, ...(parent ? { parent: parent.id } : {}) }),
         related, membersCanEdit: false, ...(source ? { source } : {}), createdBy: creatorOf(context), version: 1, createdAt: stamp, updatedAt: stamp,
       };
       await store.putTodo(record);
@@ -631,7 +657,7 @@ export function todoService(options: {
     if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, record.id), "edit");
     const owner = context.actor.id;
     const { list } = await requireList(context, input.list ?? (record.assignedTo ? primaryList(owner) : record.list), "write");
-    if (list.owner !== owner) invalid("A confirmed to-do goes into one of your own lists.");
+    if (list.owner !== owner && !spaceIdOfTodoList(list.id)) invalid("A confirmed to-do goes into one of your own lists.");
     const title = input.title?.trim();
     if (input.title !== undefined && !title) invalid("A to-do needs a title.");
     const due = input.due ? dueOf(input.due, input.dueTimeZone, context) : undefined;
@@ -734,7 +760,7 @@ export function todoService(options: {
     };
     if (input.list) {
       const { list, level } = await requireList(context, input.list, "read");
-      await add(await repository.inLists(context.workspace, [list.id]), level === "manage" ? "manage" : level === "write" ? "edit" : "read");
+      await add(await repository.inLists(context.workspace, [list.id]), spaceIdOfTodoList(list.id) ? undefined : (level === "manage" ? "manage" : level === "write" ? "edit" : "read"));
     } else {
       await add(await repository.owned(context.workspace, me), "manage");
       const shared = (await reachableLists(context)).filter((entry) => entry.level !== "manage").map((entry) => entry.list.id);
@@ -821,6 +847,7 @@ export function todoService(options: {
     capability<{ list: string }>(ops.deleteList, async (input, context) => {
       const { list } = await requireList(context, input.list, "manage");
       if (list.primary) throw new WorkspaceError("forbidden", "\"My tasks\" is not deleted. Delete its to-dos instead.");
+      if (spaceIdOfTodoList(list.id)) throw new WorkspaceError("forbidden", "A space's task list belongs to its space and is removed with the space.");
       await repository.atomically(async (store) => {
         await store.removeList(context.workspace, list.id);
         await events.publish(context, todoEvents.listDeleted.type, { list: list.id }, { subject: list.id });
@@ -829,17 +856,22 @@ export function todoService(options: {
       return { list: list.id, deleted: true };
     }),
     capability<{ list: string }>(ops.listAccess, async (input, context) => accessList(context, (await requireList(context, input.list, "manage")).list)),
-    capability<{ list: string; subject: { kind: "user" | "group"; id: string }; level: "read" | "write" }>(ops.shareList, async (input, context) => {
+    capability<{ list: string; subject: TodoListSubject; level: "read" | "write" }>(ops.shareList, async (input, context) => {
       const { list } = await requireList(context, input.list, "manage");
       if (!authorization) throw new WorkspaceError("unavailable", "Sharing lists needs the authorization module, which this server does not run.");
       if (input.subject.kind === "user" && input.subject.id === list.owner) throw new WorkspaceError("conflict", "That is the list's owner, who has every access already.");
       if (input.subject.kind === "user") await members(context.workspace, [input.subject.id]);
+      if (input.subject.kind === "chat.conversation") {
+        await authorization.check(context, ref(context.workspace, "chat.conversation", input.subject.id), "read").catch(() => {
+          throw new WorkspaceError("not_found", "There is no such conversation, or you are not in it.");
+        });
+      }
       const kept = await repository.atomically((store) => keptList(store, list));
       await authorization.grant(context, ref(context.workspace, LIST, kept.id), input.subject, input.level === "write" ? "editor" : "viewer");
       await events.publish(context, todoEvents.listShared.type, { list: list.id, subject: input.subject, level: input.level }, { subject: list.id });
       return accessList(context, kept);
     }),
-    capability<{ list: string; subject: { kind: "user" | "group"; id: string } }>(ops.unshareList, async (input, context) => {
+    capability<{ list: string; subject: TodoListSubject }>(ops.unshareList, async (input, context) => {
       const own = input.subject.kind === "user" && input.subject.id === context.actor.id;
       const list = own ? await listRecord(context.workspace, input.list) : (await requireList(context, input.list, "manage")).list;
       if (!list || !authorization) throw listNotFound();
@@ -863,6 +895,9 @@ export function todoService(options: {
     capability<{ item: string; steps?: "complete" | "leave"; skip?: boolean }>(ops.completeItem, (input, context) => complete(context, input)),
     capability<{ item: string }>(ops.reopenItem, async (input, context) => {
       const { record, level } = await reach(context, input.item, "edit");
+      if (spaceIdOfTodoList(record.list) && record.owner !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "Only the to-do's owner can reopen it.");
+      }
       if (record.state !== "done") return one(context, record, level);
       const saved = await repository.atomically(async (store) => {
         const next: TodoRecord = { ...record, state: "open", version: record.version + 1, updatedAt: now() };
@@ -893,14 +928,151 @@ export function todoService(options: {
   async function accessList(context: ExecutionContext, list: TodoListRecord) {
     if (!authorization || list.version === 0) return { list: list.id, entries: [] };
     const listed = await authorization.access(context, ref(context.workspace, LIST, list.id));
-    const entries = listed.grants.filter((grant) => !grant.inherited && (grant.subject.kind === "user" || grant.subject.kind === "group"))
-      .map((grant) => ({ subject: { kind: grant.subject.kind as "user" | "group", id: (grant.subject as { id: string }).id }, level: listLevelOf(grant.role) === "write" ? "write" as const : "read" as const }));
+    const entries = listed.grants.filter((grant) => !grant.inherited && (grant.subject.kind === "user" || grant.subject.kind === "group" || grant.subject.kind === "chat.conversation"))
+      .map((grant) => ({ subject: { kind: grant.subject.kind as TodoListSubject["kind"], id: (grant.subject as { id: string }).id }, level: listLevelOf(grant.role) === "write" ? "write" as const : "read" as const }));
     const known = await names(context.workspace, entries.filter((entry) => entry.subject.kind === "user").map((entry) => entry.subject.id));
     return { list: list.id, entries: entries.map((entry) => ({ ...entry, ...(entry.subject.kind === "user" && known.get(entry.subject.id) ? { name: known.get(entry.subject.id) } : {}) })) };
   }
 
+  /** Space-shared list and commitment proposals for Chat spaces (CA4, AGH-230 to AGH-234). */
+  async function toSpaceItem(record: TodoRecord, zone: TimeZoneId, known: Map<string, string>, access: TodoAccess): Promise<SpaceTodoItem> {
+    const due = record.due && dueAt(record.due);
+    return {
+      id: record.id, list: record.list, owner: personView(record.owner, known), title: record.title,
+      ...(record.notes ? { notes: record.notes } : {}), state: record.state,
+      ...(record.due ? { due: { ...record.due, ...(due !== undefined ? { at: instant(due) } : {}) } } : {}),
+      overdue: overdue(record, zone),
+      ...(record.source ? { source: { ...record.source, available: true as const } } : {}),
+      createdBy: record.createdBy, version: record.version, access,
+    };
+  }
+  const spaceTodosPort: SpaceTodos = {
+    async ensureSpaceList(context, conversation, title) {
+      const id = spaceTodoListId(conversation);
+      const cleanTitle = title.trim().slice(0, 200) || "Space tasks";
+      const existing = await repository.list(context.workspace, id);
+      if (existing && existing.version >= 1) return { id: existing.id, title: existing.title };
+      const stamp = now();
+      const bootstrapOwner = context.actor.kind === "person" ? context.actor.id : existing?.owner || "space-bootstrap";
+      await repository.atomically(async (store) => {
+        const current = await store.list(context.workspace, id);
+        if (current && current.version >= 1) return;
+        await store.putList({
+          id, workspace: context.workspace, owner: current?.owner ?? bootstrapOwner, title: cleanTitle,
+          primary: false, version: 0, createdAt: current?.createdAt ?? stamp, updatedAt: stamp,
+        });
+      });
+      if (authorization) {
+        // Grant the list to the conversation while version is 0 (before the boundary seals out owner bypass).
+        const grantContext: ExecutionContext = {
+          workspace: context.workspace, role: "member", actor: { id: bootstrapOwner, name: bootstrapOwner, kind: "person" },
+          scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
+        };
+        await authorization.grant(grantContext, ref(context.workspace, LIST, id), { kind: "chat.conversation", id: conversation }, "editor");
+      }
+      await repository.atomically(async (store) => {
+        const current = await store.list(context.workspace, id);
+        if (current && current.version === 0) {
+          await store.putList({ ...current, title: cleanTitle, version: 1, updatedAt: now() });
+        }
+      });
+      return { id, title: cleanTitle };
+    },
+    async renameSpaceList(workspace, conversation, title) {
+      const id = spaceTodoListId(conversation);
+      const cleanTitle = title.trim().slice(0, 200);
+      if (!cleanTitle) return;
+      await repository.atomically(async (store) => {
+        const current = await store.list(workspace, id);
+        if (!current || current.title === cleanTitle) return;
+        await store.putList({ ...current, title: cleanTitle, version: current.version + 1, updatedAt: now() });
+      });
+    },
+    async deleteSpaceList(workspace, conversation) {
+      const id = spaceTodoListId(conversation);
+      await repository.atomically(async (store) => {
+        const current = await store.list(workspace, id);
+        if (current) await store.removeList(workspace, id);
+      });
+      await authorization?.forget(workspace, LIST, [id]);
+    },
+    async propose(context, proposal: SpaceTodoProposal) {
+      const title = proposal.title.trim().slice(0, 1024);
+      if (!title) invalid("A proposed to-do needs a title.");
+      // Ensure the space's shared list exists using the commitment owner as bootstrap actor if needed.
+      const bootstrap: ExecutionContext = {
+        workspace: proposal.workspace, role: "member", actor: { id: proposal.owner, name: proposal.owner, kind: "person" },
+        scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
+      };
+      const list = await spaceTodosPort.ensureSpaceList(bootstrap, proposal.conversation, proposal.spaceTitle);
+      const proposalId = "space-todo-" + createHash("sha256")
+        .update(`${proposal.workspace}\0${proposal.conversation}\0${proposal.message}\0${proposal.owner}`)
+        .digest("hex")
+        .slice(0, 32);
+      const zone = context.localization?.timeZone ?? "UTC";
+      const result = await repository.proposeAtomically(async (store) => {
+        const existing = await store.todo(proposal.workspace, proposalId);
+        if (existing) return { created: false, record: existing };
+        const stamp = now();
+        const due: TodoDue | undefined = proposal.due ? { date: plainDate(parsePlainDate(proposal.due)) } : undefined;
+        const source: TodoSource = {
+          type: "chat.conversation",
+          id: proposal.conversation,
+          anchor: { kind: "message", id: proposal.message, ...(proposal.thread ? { thread: proposal.thread } : {}) },
+        };
+        const record: TodoRecord = {
+          id: proposalId,
+          workspace: proposal.workspace,
+          list: list.id,
+          owner: proposal.owner,
+          title,
+          state: "pending",
+          ...(due ? { due } : {}),
+          busy: true,
+          position: await positionIn(store, { workspace: proposal.workspace, list: list.id, owner: proposal.owner }),
+          related: [],
+          membersCanEdit: false,
+          source,
+          spaceProposal: { conversation: proposal.conversation, message: proposal.message, owner: proposal.owner },
+          createdBy: creatorOf(context),
+          version: 1,
+          createdAt: stamp,
+          updatedAt: stamp,
+        };
+        await store.putTodo(record);
+        await events.publish(context, todoEvents.created.type, { item: record.id, list: record.list, state: "pending", by: record.createdBy.kind }, { subject: record.id });
+        if (notifications) {
+          await notifications.notify(context, {
+            recipients: [proposal.owner], includeActor: true, app: "todos", category: "assignment",
+            key: `space-todo:${record.id}:pending`, resource: { type: TODO, id: record.id },
+            link: `/#/calendar/tasks/item/${record.id}`,
+            title: { id: "todos.notify.spaceProposed", params: { title: record.title } },
+          });
+        }
+        return { created: true, record };
+      });
+      const known = await names(proposal.workspace, [result.record.owner]);
+      return { created: result.created, item: await toSpaceItem(result.record, zone, known, "manage") };
+    },
+    async listOpen(workspace, conversation, timeZone) {
+      const id = spaceTodoListId(conversation);
+      const records = (await repository.inLists(workspace, [id]))
+        .filter((record) => record.state === "open" && !record.parent)
+        .sort((left, right) => left.position - right.position || left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+      const known = await names(workspace, records.map((record) => record.owner));
+      return Promise.all(records.map((record) => toSpaceItem(record, timeZone, known, "read")));
+    },
+    async getSystem(workspace, id, timeZone) {
+      const record = await repository.todo(workspace, id);
+      if (!record) return undefined;
+      const known = await names(workspace, [record.owner]);
+      return toSpaceItem(record, timeZone, known, "read");
+    },
+  };
+
   return {
     capabilities,
+    spaceTodos: spaceTodosPort,
     meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, creatorOf, keptList, positionIn,
       canRead: async (context, id) => {
         const row = await repository.todo(context.workspace, id);

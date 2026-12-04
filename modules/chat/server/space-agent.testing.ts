@@ -9,6 +9,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { grantEnd, type GrantDuration } from "@open-workspace/core/grant";
 import { administers } from "@open-workspace/core/organization";
 import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
+import { CHAT_SPACE_TODOS_USE, extractDeterministicCommitment } from "@open-workspace/core/space-todos";
+import type { PlainDate } from "@open-workspace/core/localization";
 import { appointmentMark, type AgentDelegations, type DelegationPlaceRules, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccount, type AgentAccounts } from "@open-workspace/server-core/agents";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -228,7 +230,11 @@ export function standInModels() {
       calls.push({ use: input.use, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}), prompt, system: typeof system?.content === "string" ? system.content : "" });
       const given = JSON.parse(prompt || "{}") as Record<string, unknown>;
       const said = typeof system?.content === "string" ? system.content : "";
-      const output = state.answer?.(input.use, given, said) ?? (said.includes("digest") ? {
+      const output = state.answer?.(input.use, given, said) ?? (input.use === CHAT_SPACE_TODOS_USE || said.includes("commitment") ? (() => {
+        const extracted = typeof given.message === "string" && typeof given.today === "string"
+          ? extractDeterministicCommitment(given.message, given.today as PlainDate) : undefined;
+        return extracted ? { hasCommitment: true, title: extracted.title, ...(extracted.due ? { dueDate: extracted.due } : {}) } : { hasCommitment: false };
+      })() : said.includes("digest") ? {
         items: ((given.messages ?? []) as { number: number; from: string; text: string }[]).map((message) => ({ kind: /decid/i.test(message.text) ? "decision" : /\?$/.test(message.text) ? "question" : "action", text: `${message.from}: ${message.text}`, messages: [message.number] })),
       } : said.includes("conclusion") ? {
         outcome: `Settled in ${((given.messages ?? []) as unknown[]).length} messages.`,

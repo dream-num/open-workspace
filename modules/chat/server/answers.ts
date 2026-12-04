@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { CONVERSATION, MESSAGE, chatRoute, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
+import { CONVERSATION, MESSAGE, chatRoute, type ChatMessage, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -97,6 +97,9 @@ export interface AnswerDeps {
   notifications?: Pick<Notifications, "notify">;
   /** A thread's conclusion from what every member may read (CA5, AGH-242): asked for by a mention, it is the answer. */
   conclusion?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, thread: string):
+    Promise<{ text: string; sources: ResourceRef[] } | undefined>;
+  /** A commitment proposed as a pending to-do when mentioned on a message (CA4, AGH-230, HAT-87). */
+  proposeTodo?(context: ExecutionContext, record: StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">>, space: StoredConversation, asked: ChatMessage):
     Promise<{ text: string; sources: ResourceRef[] } | undefined>;
   log?(error: unknown): void;
   now?: () => number;
@@ -230,6 +233,12 @@ export function spaceAnswers(deps: AnswerDeps) {
       const replied = asked.thread || (await repository.timeline(workspace, id, { thread, from: 0, limit: 1, order: "asc" })).length;
       const made = replied ? await deps.conclusion(context, record, conversation, thread) : undefined;
       if (made) return reply(made.text, [], "conclusion", made.sources);
+    }
+
+    // Mentioned on a message with a commitment, where the space agent tracks to-dos: propose a pending to-do to its owner (CA4, AGH-230, HAT-87).
+    if (prompted && deps.proposeTodo && record.duties.includes("todos")) {
+      const proposed = await deps.proposeTodo(context, record, conversation, asked);
+      if (proposed) return reply(proposed.text, [], "todo-proposal", proposed.sources);
     }
 
     // 1. A frequent question the managers accepted.

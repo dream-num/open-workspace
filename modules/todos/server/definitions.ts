@@ -2,6 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema, localDateTimeSchema, plainDateSchema, plainTimeSchema, timeZoneSchema, type Instant, type LocalDateTime, type PlainDate, type PlainTime, type TimeZoneId } from "@open-workspace/core/localization";
 import { mentionCreatedEvent } from "@open-workspace/core/mention";
+import { todoListSubjectSchema } from "@open-workspace/core/space-todos";
 import type { TodoAgentWork, TodoCreator, TodoState, TaskRule } from "./repository.ts";
 
 /*
@@ -21,7 +22,7 @@ export type ListAccess = "manage" | "write" | "read";
 
 export interface PersonView { id: string; name?: string }
 
-export interface TodoListView { id: string; title: string; owner: PersonView; primary: boolean; access: ListAccess; version: number }
+export interface TodoListView { id: string; title: string; owner: PersonView; primary: boolean; conversation?: string; access: ListAccess; version: number }
 
 export interface DueView { date: PlainDate; time?: PlainTime; timeZone?: TimeZoneId; at?: Instant }
 export interface PlannedView { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean }
@@ -147,13 +148,11 @@ const listSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "title", "owner", "primary", "access", "version"],
   properties: {
     id: { type: "string" }, title: { type: "string" }, owner: person, primary: { type: "boolean", description: "The owner's \"My tasks\", which is not deleted." },
+    conversation: { type: "string", description: "The Chat space this list belongs to, when it is a space's shared task board." },
     access: { type: "string", enum: ["manage", "write", "read"] }, version: { type: "integer" },
   },
 };
-const subject: JsonSchema = {
-  type: "object", additionalProperties: false, required: ["kind", "id"], description: "Whom: a person by user id or a group by id.",
-  properties: { kind: { type: "string", enum: ["user", "group"] }, id: { type: "string", minLength: 1 } },
-};
+const subject: JsonSchema = todoListSubjectSchema;
 const accessListSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["list", "entries"],
   properties: {
@@ -207,14 +206,14 @@ export const todoOperations = {
   shareList: {
     ...command, idempotent: true, id: "todos.list.share",
     acts: [{ act: "share", resource: "todos.list", target: "list", reaches: ["people"] }],
-    description: "Shares one of the caller's lists with a person or a group: read to see its to-dos, write to also add and change them. Sharing again changes the level. Answers who it is shared with now.",
+    description: "Shares one of the caller's lists with a person, a group or a Chat conversation: read to see its to-dos, write to also add and change them. Sharing with a conversation follows its membership. Sharing again changes the level. Answers who it is shared with now.",
     input: { type: "object", additionalProperties: false, required: ["list", "subject", "level"], properties: { list: listId, subject, level: { type: "string", enum: ["read", "write"] } } },
     output: accessListSchema,
   },
   unshareList: {
     ...command, idempotent: true, id: "todos.list.unshare",
     acts: [{ act: "revoke", resource: "todos.list", target: "list" }],
-    description: "Stops sharing a list with a person or a group; someone it is shared with may also leave it themselves. The to-dos in it stay. Answers who it is shared with now.",
+    description: "Stops sharing a list with a person, a group or a Chat conversation; someone it is shared with may also leave it themselves. The to-dos in it stay. Answers who it is shared with now.",
     input: { type: "object", additionalProperties: false, required: ["list", "subject"], properties: { list: listId, subject } },
     output: accessListSchema,
   },

@@ -50,6 +50,7 @@ test("an administrator raises the least length, a member's short password must c
   test.setTimeout(120_000);
   const pages = await prepareAccounts(browser);
   const [hedy] = pages;
+  await restore(hedy);
   // Fourteen characters: enough for the default 8, not for the 20 Hedy will ask.
   const omar = await member(browser, hedy, "Omar Short", madePassword(14));
   try {

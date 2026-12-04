@@ -177,6 +177,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_question_submit", "meet_question_list", "meet_question_vote", "meet_question_answer", "meet_question_hide",
     "meet_reaction_send", "meet_reaction_set", "meet_reaction_summary",
     "meet_breakout_create", "meet_breakout_assign", "meet_breakout_open", "meet_breakout_broadcast", "meet_breakout_help", "meet_breakout_close", "meet_breakout_get",
+    // After the meeting (MA9): posting/approving minutes, inspecting post status, listing/checking/muting action-item follow-ups.
+    "meet_minutes_post", "meet_minutes_status", "meet_followup_list", "meet_followup_check", "meet_followup_mute",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.

@@ -363,6 +363,8 @@ async function seeded() {
   });
   await meet.putCallAnswer({ id: "ans", workspace: "default", call: "call", visibility: "public", channel: "voice", status: "answered", askedBy: "grace", askedByName: "Grace", agentId: "agent-ada", agentName: "Mochi · Ada's agent", question: "What is the budget?", answer: "Budget is 100.", citations: [{ id: "c1", kind: "file", title: "Budget", excerpt: "Item Cost" }], at: now + 50 });
   await meet.putOpenQuestion({ id: "oq", workspace: "default", call: "call", question: "When do we ship?", askedBy: "grace", askedByName: "Grace", notedBy: "u-ada", notedByName: "Ada", at: now + 60 });
+  await meet.putMinutesPost({ workspace: "default", summary: "minutes", meeting: "moved-meeting", call: "call", conversation: "studio", thread: "report", host: "u-ada", state: "posted", share: "viewer", reviewBeforePost: false, file: "sheet", message: "report", summaryRevision: 2, createdAt: now + 70, updatedAt: now + 70, postedAt: now + 70 });
+  await meet.putActionFollowup({ id: "fu-1", workspace: "default", meeting: "moved-meeting", call: "call", summary: "minutes", todoId: "todo-1", host: "u-ada", owner: "grace", title: "Ship release", dueDate: "2026-12-10", state: "following", followUntil: now + 30 * 86_400_000, createdAt: now + 75, updatedAt: now + 75 });
   const rtc = sqliteRtc(database);
   await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
     createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
@@ -423,7 +425,7 @@ function expectedTables() {
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "meet_agent_appointments", rows: 0 }, { table: "meet_agendas", rows: 1 }, { table: "meet_call_answers", rows: 1 }, { table: "meet_open_questions", rows: 1 },
     { table: "meet_polls", rows: 0 }, { table: "meet_poll_voters", rows: 0 }, { table: "meet_poll_votes", rows: 0 },
     { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },
-    { table: "meet_agent_acts", rows: 0 },
+    { table: "meet_agent_acts", rows: 0 }, { table: "meet_minutes_posts", rows: 1 }, { table: "meet_action_followups", rows: 1 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },

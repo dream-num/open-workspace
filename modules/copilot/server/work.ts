@@ -26,6 +26,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
@@ -152,7 +153,8 @@ export interface WorkOptions {
   events?: Events;
   notifications?: Notifications;
   memberships?: Pick<Memberships, "of" | "partnerForWork">;
-  documents?: Pick<Documents, "metadata">;
+  documents?: Pick<Documents, "metadata"> & Partial<Pick<Documents, "allowed">>;
+  minutes?: () => MeetingMinutesSource | undefined;
   localize?: LocalizationResolver;
   time?: ITimeService;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
@@ -217,7 +219,7 @@ export function createWork(options: WorkOptions) {
   const routines = new Map<string, Routine>();
   const time = options.time ?? createTimeService();
   const conversation = createConversation({
-    repository, registry, models, events, tasks, notifications, documents: options.documents, now, time, contextFor: (workspace, person) => personContext(workspace, person),
+    repository, registry, models, events, tasks, notifications, documents: options.documents, minutes: options.minutes, now, time, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
     sourceActor: routineActor,
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",

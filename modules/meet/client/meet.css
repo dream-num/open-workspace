@@ -706,3 +706,14 @@ audio.mr-player { background: transparent; }
 
 .meet-phone .mc-reaction-strip { position: fixed; left: 12px; right: 12px; bottom: 108px; transform: none; max-width: none; justify-content: space-between; }
 .meet-phone .mc-bar-end button { font-size: var(--ow-font-size-12); padding: 4px 8px; }
+
+.mam-panel { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--ow-color-outline-variant); display: flex; flex-direction: column; gap: 10px; }
+.mam-panel h3 { margin: 0; font-size: 14px; font-weight: 500; color: var(--ow-color-on-surface); }
+.mam-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ow-color-on-surface-variant); }
+.mam-field select { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.mam-card { padding: 10px 12px; border-radius: 10px; background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-outline-variant); display: flex; flex-direction: column; gap: 8px; }
+.mam-pending { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); border-color: var(--ow-color-primary); }
+.mam-card-title { margin: 0; font-size: 13px; font-weight: 500; }
+.mam-card-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mam-link { font-size: 13px; color: var(--ow-color-primary); text-decoration: none; font-weight: 500; }
+.mam-link:hover { text-decoration: underline; }

@@ -61,6 +61,8 @@ export interface AgendaActionItem {
   dueDate?: string;
   /** Marked confirmed aloud in the meeting; does NOT confirm a personal to-do by itself (AGH-146, AGH-182). */
   confirmed: boolean;
+  /** True when the owner themselves accepted this action item aloud in the meeting; still waits for confirmation (AGH-182). */
+  acceptedInMeeting?: boolean;
   confirmedAt?: number;
   recordedAt: number;
   recordedBy: string;
@@ -99,7 +101,7 @@ export interface ParkedItem {
 
 export interface PreviousOpenSummary {
   decisions: string[];
-  actions: { text: string; owner?: string; ownerName?: string; dueDate?: string }[];
+  actions: { text: string; owner?: string; ownerName?: string; dueDate?: string; todoId?: string; status?: "pending" | "open" | "done" | "overdue" | "dismissed" }[];
   parked: { text: string; raisedByName?: string }[];
 }
 
@@ -380,7 +382,7 @@ export const agendaDecisionSchema = {
   type: "object", required: ["id", "text", "confirmed", "recordedAt", "recordedBy"], additionalProperties: false,
   properties: {
     id, text: { type: "string", minLength: 1, maxLength: 1000 },
-    confirmed: { type: "boolean" }, confirmedAt: time, recordedAt: time, recordedBy: id,
+    confirmed: { type: "boolean" }, acceptedInMeeting: { type: "boolean" }, confirmedAt: time, recordedAt: time, recordedBy: id,
   },
 } as const satisfies JsonSchema;
 
@@ -390,7 +392,7 @@ export const agendaActionItemSchema = {
     id, text: { type: "string", minLength: 1, maxLength: 1000 },
     owner: id, ownerName: { type: "string", maxLength: 120 },
     dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "ISO calendar date YYYY-MM-DD when named." },
-    confirmed: { type: "boolean" }, confirmedAt: time, recordedAt: time, recordedBy: id,
+    confirmed: { type: "boolean" }, acceptedInMeeting: { type: "boolean" }, confirmedAt: time, recordedAt: time, recordedBy: id,
   },
 } as const satisfies JsonSchema;
 
@@ -429,7 +431,7 @@ export const meetingAgendaSchema = {
       type: "object",
       properties: {
         decisions: { type: "array", items: { type: "string" } },
-        actions: { type: "array", items: { type: "object", properties: { text: { type: "string" }, owner: { type: "string" }, ownerName: { type: "string" }, dueDate: { type: "string" } } } },
+        actions: { type: "array", items: { type: "object", properties: { text: { type: "string" }, owner: { type: "string" }, ownerName: { type: "string" }, dueDate: { type: "string" }, todoId: { type: "string" }, status: { type: "string", enum: ["pending", "open", "done", "overdue", "dismissed"] } } } },
         parked: { type: "array", items: { type: "object", properties: { text: { type: "string" }, raisedByName: { type: "string" } } } },
       },
     },
@@ -593,6 +595,7 @@ export const callAgendaCapabilities = {
         dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Explicitly named due date (YYYY-MM-DD); omit when nobody named a date." },
         clearDueDate: { type: "boolean", description: "True to clear a previously set due date and leave it open." },
         confirmed: { type: "boolean", description: "True when confirmed aloud in the meeting (marks confirmed in minutes; does not confirm a personal to-do by itself)." },
+        acceptedInMeeting: { type: "boolean", description: "True when the named owner accepted this action item aloud in the meeting; still waits for their confirmation as a pending to-do (AGH-182)." },
         announce: { type: "boolean", description: "True to have the appointed hosting agent state this decision or action item aloud via meet.agent.say for confirmation." },
       },
     },
@@ -600,7 +603,7 @@ export const callAgendaCapabilities = {
       type: "object", required: ["kind", "entry", "agenda"], additionalProperties: false,
       properties: {
         kind: { type: "string", enum: ["decision", "action"] },
-        entry: { type: "object", properties: { id, text: { type: "string" }, confirmed: { type: "boolean" }, owner: id, ownerName: { type: "string" }, dueDate: { type: "string" } } },
+        entry: { type: "object", properties: { id, text: { type: "string" }, confirmed: { type: "boolean" }, acceptedInMeeting: { type: "boolean" }, owner: id, ownerName: { type: "string" }, dueDate: { type: "string" } } },
         agenda: meetingAgendaSchema,
         announced: { type: "string", description: "Utterance id when stated aloud via meet.agent.say." },
       },

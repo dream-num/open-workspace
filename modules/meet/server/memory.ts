@@ -1,7 +1,7 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type {
-  AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
-  CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, PollRecord, PollVoteRecord, QuestionRecord,
+  ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
+  CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord,
 } from "./repository.ts";
 
 /* Meetings and their messages/interactions in memory: the repository's second implementation, for tests. */
@@ -21,6 +21,8 @@ export function memoryMeet(): MeetRepository {
     questionVotes: new Set<string>(),
     breakouts: new Map<string, BreakoutSessionRecord>(),
     interactionSettings: new Map<string, CallInteractionSettingsRecord>(),
+    minutesPosts: new Map<string, MinutesPostRecord>(),
+    actionFollowups: new Map<string, ActionFollowupRecord>(),
   };
   const key = (workspace: string, id: string) => JSON.stringify([workspace, id]);
   const voteKey = (workspace: string, question: string, userId: string) => JSON.stringify([workspace, question, userId]);
@@ -176,6 +178,47 @@ export function memoryMeet(): MeetRepository {
     async agentActs(workspace, call, limit) {
       return state.acts.filter((each) => each.workspace === workspace && each.call === call)
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);
+    },
+    async minutesPost(workspace, summary) {
+      const found = state.minutesPosts.get(key(workspace, summary));
+      return found && copy(found);
+    },
+    async minutesPosts(workspace, filter) {
+      const limit = filter?.limit ?? 100;
+      return [...state.minutesPosts.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter?.meeting || entry.meeting === filter.meeting)
+          && (!filter?.call || entry.call === filter.call))
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.summary.localeCompare(left.summary))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putMinutesPost(record) {
+      state.minutesPosts.set(key(record.workspace, record.summary), copy(record));
+    },
+    async actionFollowup(workspace, id) {
+      const found = state.actionFollowups.get(key(workspace, id));
+      return found && copy(found);
+    },
+    async actionFollowupByTodo(workspace, todoId) {
+      const found = [...state.actionFollowups.values()].find((entry) => entry.workspace === workspace && entry.todoId === todoId);
+      return found && copy(found);
+    },
+    async actionFollowups(workspace, filter) {
+      const limit = filter?.limit ?? 200;
+      return [...state.actionFollowups.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter?.meeting || entry.meeting === filter.meeting)
+          && (!filter?.call || entry.call === filter.call)
+          && (!filter?.owner || entry.owner === filter.owner)
+          && (!filter?.host || entry.host === filter.host)
+          && (!filter?.state || entry.state === filter.state))
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putActionFollowup(record) {
+      state.actionFollowups.set(key(record.workspace, record.id), copy(record));
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

@@ -601,7 +601,7 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
  * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
  * are followed by the agent's hearing and voice once those exist (MA2, MA3).
  */
-export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean }
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor" }
 export const callAgentSettingsSchema = {
   type: "object", description: "What the host chose for the agent beside its lists.",
   properties: {
@@ -609,6 +609,8 @@ export const callAgentSettingsSchema = {
     voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
     admitRule: callAgentAdmitRuleSchema,
     attendance: { type: "boolean", description: "True to have the agent enable attendance tracking when the call starts (AGH-174)." },
+    reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation (AGH-180)." },
+    minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
   },
 } as const satisfies JsonSchema;
 /**
@@ -719,6 +721,8 @@ export const callAgentCapabilities = {
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         admitRule: callAgentAdmitRuleSchema,
         attendance: { type: "boolean", description: "True to turn attendance tracking on for this call when the agent joins (AGH-174)." },
+        reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
+        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
       },
     },
@@ -763,6 +767,8 @@ export const callAgentCapabilities = {
         quiet: { type: "boolean", description: "True to have it speak only when named." },
         admitRule: callAgentAdmitRuleSchema,
         attendance: { type: "boolean", description: "True to have the agent enable attendance tracking for the call (AGH-174)." },
+        reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
+        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
       },
     },
     output: appointment,

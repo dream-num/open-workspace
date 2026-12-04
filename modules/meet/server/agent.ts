@@ -77,6 +77,8 @@ export interface MeetAgentOptions {
   guestsAllowed?(workspace: string): Promise<boolean>;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
+  onRevoked?(workspace: string, meeting: string, call: string, host: string, reason: string): void | Promise<void>;
+  onAppointed?(workspace: string, call: string): void | Promise<void>;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -97,8 +99,8 @@ interface Answer {
 }
 type Which = { call?: string; meeting?: string };
 type StopInput = Which & { delegation?: string; role?: CallAgentRole };
-type Appoint = Which & { role?: CallAgentRole; series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; lists?: DelegationLists };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean };
+type Appoint = Which & { role?: CallAgentRole; series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; lists?: DelegationLists };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor" };
 type FloorInput = { call: string; delegation?: string; release?: boolean };
 
 export function meetAgent(options: MeetAgentOptions) {
@@ -114,6 +116,8 @@ export function meetAgent(options: MeetAgentOptions) {
     series: row.series, ...(row.settings.notes !== undefined && { notes: row.settings.notes }), ...(row.settings.voice !== undefined && { voice: row.settings.voice }),
     ...(row.settings.language !== undefined && { language: row.settings.language }), ...(row.settings.quiet !== undefined && { quiet: row.settings.quiet }),
     ...(row.settings.admitRule !== undefined && { admitRule: row.settings.admitRule }), ...(row.settings.attendance !== undefined && { attendance: row.settings.attendance }),
+    ...(row.settings.reviewBeforePost !== undefined && { reviewBeforePost: row.settings.reviewBeforePost }),
+    ...(row.settings.minutesShare !== undefined && { minutesShare: row.settings.minutesShare }),
   };
 
   /** Builds a marked ExecutionContext for the appointed hosting agent in its call. */
@@ -462,6 +466,9 @@ export function meetAgent(options: MeetAgentOptions) {
     if (wasListening && beforePlace) {
       await publish(actor, "meet.listening.changed", call, { on: false, participant: beforePlace.participant.id, by: delegation.endedBy ?? by?.actor.id ?? delegation.appointedBy, notes: false });
     }
+    if (row && delegation.ended && delegation.ended !== "place_ended" && delegation.ended !== "expired") {
+      await options.onRevoked?.(delegation.workspace, row.meeting, call, row.host, delegation.ended);
+    }
     if (row || (delegation.role === "attendee" && beforePlace)) {
       await publish(actor, "meet.agent.stopped", call,
         { delegation: delegation.id, account: delegation.agent.id, ...((delegation.endedBy ?? by?.actor.id) && { by: delegation.endedBy ?? by?.actor.id }), reason: delegation.ended ?? "stopped" });
@@ -492,6 +499,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const current = await repository.agentAppointment(as.workspace, meeting.id);
     await repository.putAgentAppointment({ workspace: as.workspace, meeting: meeting.id, host: meeting.host, state: "appointed", call: call.id, delegation: delegation.id,
       series: chosen.series, settings: chosen.settings, revision: (current?.revision ?? 0) + 1, updatedAt: now() });
+    await options.onAppointed?.(as.workspace, call.id);
     if (before?.delegation !== delegation.id) {
       await publish(as, "meet.agent.appointed", call.id, { delegation: delegation.id, account: account.id, by: meeting.host, ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }) });
       // Apply attendance rule and process anyone already waiting when the agent joins (AGH-172, AGH-174).
@@ -585,7 +593,16 @@ export function meetAgent(options: MeetAgentOptions) {
     const settings: AgentAppointmentRecord["settings"] = {
       ...existing?.settings, ...(input.lists && { lists: input.lists }), ...(input.hear !== undefined && { hear: input.hear }), ...(input.notes !== undefined && { notes: input.notes }),
       ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }),
     };
+    if (input.reviewBeforePost !== undefined || input.minutesShare !== undefined) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
+    }
     const series = input.series ?? existing?.series ?? false;
     if (series && !meeting.recurrence) throw new WorkspaceError("invalid_input", "Only a meeting that repeats is appointed for as a series.");
     if (call && !callOver(call.state)) {
@@ -721,11 +738,20 @@ export function meetAgent(options: MeetAgentOptions) {
     const delegation = await needs(options.delegations()).update(context, current.delegation.id, input.revision, lists);
     const settings = { ...current.row.settings, lists, ...(input.notes !== undefined && { notes: input.notes }), ...(input.voice !== undefined && { voice: input.voice }),
       ...(input.language !== undefined && { language: input.language }), ...(input.quiet !== undefined && { quiet: input.quiet }),
-      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }) };
+      ...(input.admitRule !== undefined && { admitRule: input.admitRule }), ...(input.attendance !== undefined && { attendance: input.attendance }),
+      ...(input.reviewBeforePost !== undefined && { reviewBeforePost: input.reviewBeforePost }), ...(input.minutesShare !== undefined && { minutesShare: input.minutesShare }) };
     const row = { ...current.row, settings, revision: current.row.revision + 1, updatedAt: now() };
     await repository.putAgentAppointment(row);
     if (input.attendance === true && call && !callOver(call.state)) {
       await enableAttendanceIfConfigured(context.workspace, input.call, current.row.meeting, delegation);
+    }
+    if (meeting && (input.reviewBeforePost !== undefined || input.minutesShare !== undefined)) {
+      const nextPostMinutes = {
+        ...meeting.postMinutes,
+        ...(input.reviewBeforePost !== undefined ? { reviewBeforePost: input.reviewBeforePost } : {}),
+        ...(input.minutesShare !== undefined ? { share: input.minutesShare } : {}),
+      };
+      await repository.putMeeting({ ...meeting, postMinutes: nextPostMinutes, revision: meeting.revision + 1 });
     }
     // If the agent is already listening, changing `notes` updates the live listening notice and kept transcript immediately (AGH-114).
     if (input.notes !== undefined && call && !callOver(call.state)) {

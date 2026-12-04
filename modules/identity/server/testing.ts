@@ -172,6 +172,20 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.deepEqual(await store.sessionsOf("nobody", 50), []);
   });
 
+  test(`${name}: a member's sign-out is a time per organization that only moves forward (BP18)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    assert.equal(await store.signedOutAt("default", ada.id), undefined);
+    await store.signOut("default", ada.id, 40);
+    await store.signOut("default", ada.id, 30);
+    assert.equal(await store.signedOutAt("default", ada.id), 40);
+    await store.signOut("default", ada.id, 50);
+    assert.equal(await store.signedOutAt("default", ada.id), 50);
+    // It is that organization's and that member's alone.
+    assert.equal(await store.signedOutAt("default", "grace"), undefined);
+    assert.equal(await store.signedOutAt("elsewhere", ada.id), undefined);
+  });
+
   test(`${name}: a session says how its person signed in, and a passkey whether it may be synced (BP18)`, async () => {
     const store = await make();
     await store.putUser(ada, 1);
@@ -326,6 +340,12 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     assert.deepEqual([(await apps.token("t-descended"))?.expiresAt, (await apps.token("t-standing"))?.expiresAt, (await apps.token("t-standing"))?.revokedAt], [50, 50, undefined]);
     assert.deepEqual([(await apps.token("t-refresh"))?.expiresAt, (await apps.token("t-refresh"))?.revokedAt], [200, 7]);
     assert.equal(await apps.expireTokensOf(grant.id, 60), 0);
+    // A grant keeps the latest sign-in of its app, whatever becomes of the tokens made from it.
+    assert.equal(await apps.lastSignInOf(grant.id), undefined);
+    await apps.noteSignIn(grant.id, 65);
+    await apps.noteSignIn(grant.id, 40);
+    assert.equal(await apps.lastSignInOf(grant.id), 65);
+    assert.equal(await apps.lastSignInOf("no-grant"), undefined);
   });
 
   test(`${name}: a terminal's trust is kept for one device sign-in and carried by the tokens issued for it alone`, async () => {

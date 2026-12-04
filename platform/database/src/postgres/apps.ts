@@ -166,6 +166,11 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("UPDATE service_account_credentials SET used_at = $1 WHERE id = $2 AND (used_at IS NULL OR used_at < $3)", [now, id, now - 60_000]);
     },
     async revokeTokensOf(on, grantId, now) { await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, grantId]); },
+    async noteSignIn(on, grantId, at) { await on.query("UPDATE oauth_grants SET signed_in_at = $1 WHERE id = $2 AND (signed_in_at IS NULL OR signed_in_at < $1)", [at, grantId]); },
+    async lastSignInOf(on, grantId) {
+      const [row] = (await on.query<{ latest: string | null }>("SELECT signed_in_at AS latest FROM oauth_grants WHERE id = $1", [grantId])).rows;
+      return row?.latest === null || row === undefined ? undefined : Number(row.latest);
+    },
     expireTokensOf: async (on, grantId, now) => (await on.query("UPDATE oauth_tokens SET expires_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL AND expires_at > $1", [now, grantId])).rowCount ?? 0,
     async credentialAttempts(on, key) {
       const [row] = (await on.query<AttemptsRow>("SELECT failures, last_at, blocked_until FROM credential_attempts WHERE key = $1", [key])).rows;
@@ -224,5 +229,5 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
+  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust", "lastSignInOf"] });
 }

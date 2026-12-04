@@ -20,7 +20,7 @@ import { taskCredentialLifetime } from "@open-workspace/server-core/config";
 import type { AuthenticateTaskBearer, ReadMentionTask } from "@open-workspace/server-core/task-credentials";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TerminalTrust, TokenHolder } from "./apps-repository.ts";
-import { sessionLifetimes } from "./session-control.ts";
+import { sessionLifetimes, type AppFacts } from "./session-control.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
 import { approvedItems, grantOffers, grantRevoked, recordGrants, revokeAppGrant } from "./grants.ts";
 import { basicCredentials, CredentialsError, serviceAccounts } from "./service-accounts.ts";
@@ -309,25 +309,31 @@ export function appsServer(options: AppsOptions) {
     const account = await repository.serviceAccount(grant.clientId);
     if (account) return account.grantId === grant.id ? services.standing(grant, client, user, { state: account.state, workspaceName: account.workspaceName }) : null;
     if (client.taskOnly && (await options.mentionable?.()?.get(grant.workspace, user.id, "chat", client.id))?.kind !== "agent") return null;
+    // What an app holds without a token, work it queued or a session it opened for a WebView, stands on the app's
+    // latest sign-in: an administrator's sign-out ends it, and for an app that administers so does the app length
+    // (ADP-002, ADP-003). A grant nobody signs in through, such as a delegation to a chat platform, is not asked.
+    const signedInAt = await repository.lastSignInOf(grant.id);
+    if (signedInAt !== undefined && await lifetimes.delegated({ signedInAt, grant }, factsOf(grant, client), Date.now())) return null;
     return standing(grant, client, user, trustId ? await repository.trust(trustId) : undefined);
   }
 
   const lifetimes = sessionLifetimes(configuration);
   /** Whether the sign-in a person's token descends from has outlived its organization's longest, or cannot be told (ADP-002). */
-  const signInOutlived = (held: TokenHolder, now: number) => lifetimes.app(held, {
-    trusted: async () => await repository.policy(held.grant.workspace, held.client.id) === "trusted",
-    // The trust of the device sign-in this very token descends from, cut to the organization's longest as it is now.
-    trustedTerminal: async () => Boolean(held.trust && held.trust.grant === held.grant.id && mayBeTrusted(held.client)
-      && heldUntil(held.trust, await trustLongest(configuration, held.grant.workspace), now)),
-  }, now);
+  const factsOf = (grant: AppGrant, client: AppClient): AppFacts => ({
+    trusted: async () => await repository.policy(grant.workspace, client.id) === "trusted",
+    signedOutAt: () => accounts.signedOutAt(grant.workspace, grant.userId),
+  });
+  const signInOutlived = (held: TokenHolder, now: number) => lifetimes.app(held, factsOf(held.grant, held.client), now);
 
   /**
    * Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). `trust`
    * is the terminal trust of the device sign-in they are issued for, or that the refreshed token carried. `signedInAt`
-   * is when the person approved the sign-in: now for a code, and the refreshed token's own for a refresh, so that
-   * refreshing never makes a sign-in younger (ADP-002).
+   * is the sign-in they descend from: when its code was made for a code, which is no later than the person's
+   * approval, and the refreshed token's own for a refresh, so that refreshing never makes a sign-in younger and an
+   * administrator's sign-out reaches what is minted after it from a sign-in before it (ADP-002, ADP-003).
    */
-  async function tokensFor(grant: AppGrant, now: number, trust?: TerminalTrust, signedInAt = now) {
+  async function tokensFor(grant: AppGrant, now: number, trust: TerminalTrust | undefined, signedInAt: number) {
+    await repository.noteSignIn(grant.id, signedInAt);
     const access = secret();
     const refresh = secret();
     const carried = trust && trust.grant === grant.id && trust.endedAt === undefined ? trust.id : undefined;
@@ -479,7 +485,7 @@ export function appsServer(options: AppsOptions) {
     }
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
     if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
-    return app ? signedIn(app, grant, code, now, request.id) : tokensFor(grant, now);
+    return app ? signedIn(app, grant, code, now, request.id) : tokensFor(grant, now, undefined, code.createdAt);
   }
 
   /**
@@ -509,9 +515,8 @@ export function appsServer(options: AppsOptions) {
     if (held.expiresAt <= now || held.grant.revokedAt) throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
     if (!(await admitted(held.grant.workspace, held.client.id)).ok) throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
-    const outlived = await signInOutlived(held, now);
-    if (outlived === "unknown") throw new OAuthError("invalid_grant", "The organization's sign-in policy could not be read now. Try again, or sign in again.");
-    if (outlived) throw new OAuthError("invalid_grant", `The organization asks this app to be signed in again every ${await lifetimes.appHours(held)} hours. Sign in again.`);
+    const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
+    if (refusal || held.signedInAt === undefined) throw new OAuthError("invalid_grant", refusal ?? "Sign in again.");
     await repository.revokeToken(hash(body.refresh_token!), now);
     return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }
@@ -529,7 +534,7 @@ export function appsServer(options: AppsOptions) {
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
     if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
     // The trust its person gave on this sign-in, if any, is carried by its tokens alone.
-    return tokensFor(grant, now, await repository.trustOfCode(code.id));
+    return tokensFor(grant, now, await repository.trustOfCode(code.id), code.createdAt);
   }
 
   function serve(app: FastifyInstance) {

@@ -6,8 +6,10 @@ import type { AccountsRepository, SessionHolder } from "./repository.ts";
 
 /*
  * For the browser tests alone (WORKSPACE_TESTING=1): a sign-in cannot be made hours old by waiting, and no
- * organization allows less than an hour. These two routes make the caller's own session, or an app token the caller
- * presents, as old as asked. They only ever make a sign-in older, so they open nothing.
+ * organization allows less than an hour. The first route makes the caller's own session as old as asked. The second
+ * takes an access token that still works, ends it, and mints an access and a refresh token of the same grant whose
+ * sign-in is that old: it hands whoever holds an access token a refresh token too, which the server never does
+ * otherwise. Neither makes a sign-in younger. A server that is not a test server does not have them.
  */
 
 const HOUR = 60 * 60 * 1000;

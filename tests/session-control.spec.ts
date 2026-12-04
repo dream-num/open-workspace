@@ -129,7 +129,7 @@ test("an administrator makes connected apps sign in again, and an app signed in 
   }
 });
 
-test("an administrator signs a member out of one device and then everywhere", async ({ browser }) => {
+test("an administrator signs a member out of one device and then of the organization", async ({ browser }) => {
   test.setTimeout(120_000);
   const started = Date.now();
   const pages = await prepareAccounts(browser);
@@ -154,7 +154,6 @@ test("an administrator signs a member out of one device and then everywhere", as
     await hedy.getByLabel("Member", { exact: true }).selectOption(id);
     const sessions = hedy.getByRole("table", { name: "Sessions of Katherine Johnson" });
     await expect(sessions.getByRole("row")).toHaveCount(3);
-    await expect(sessions.getByRole("row").nth(1)).toContainText("This organization");
     await expect(hedy.getByText(/^\d+ connected apps? in this organization\.$/)).toBeVisible();
 
     // The older one is the phone: the newest is listed first. Hedy signs it out.
@@ -168,15 +167,15 @@ test("an administrator signs a member out of one device and then everywhere", as
     await expect(signedIn(katherine, "Katherine Johnson")).toBeVisible();
     expect((await program.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(200);
 
-    // Everywhere: the laptop is asked to sign in, and the app is refused.
-    await hedy.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
-    const dialog = hedy.getByRole("dialog", { name: "Sign Katherine Johnson out everywhere?" });
-    await expect(dialog).toContainText("in every organization they belong to");
+    // Out of the organization: the laptop is asked to sign in, and the app is refused.
+    await hedy.getByRole("button", { name: "Sign out of this organization", exact: true }).click();
+    const dialog = hedy.getByRole("dialog", { name: "Sign Katherine Johnson out of this organization?" });
+    await expect(dialog).toContainText("Their sessions in other organizations are not touched.");
     await expect(dialog).toContainText("What they allowed those apps stands.");
-    await dialog.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
+    await dialog.getByRole("button", { name: "Sign out of this organization", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(hedy.getByRole("status").filter({ hasText: /Katherine Johnson was signed out of 1 session and \d+ apps?\./ })).toBeVisible();
-    await expect(hedy.getByText("Katherine Johnson is not signed in anywhere.")).toBeVisible();
+    await expect(hedy.getByRole("status").filter({ hasText: /Katherine Johnson was signed out of this organization: 1 session and \d+ apps?\./ })).toBeVisible();
+    await expect(hedy.getByText("Katherine Johnson is not signed in to this organization anywhere.")).toBeVisible();
     await visit(katherine, "#/files");
     await expect(askedToSignIn(katherine)).toBeVisible();
     expect((await program.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(401);

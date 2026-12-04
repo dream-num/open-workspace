@@ -104,3 +104,31 @@ test("control-plane sessions and leased media bindings retain distinct identitie
   assert.equal(ajv.validate(participantSchema, { ...member, permissionRevision: -1 }), false);
   assert.ok(ajv.validate(callInvitationSchema, { call: "c", invitee: member.user, invitedBy: "h", state: "offered", offeredAt: 1, expiresAt: 5, revision: 1 }));
 });
+
+test("a participant may be an agent, marked as one, and a call says when an agent listens (docs/design/agent-host.md, section 2)", async () => {
+  const { Ajv } = await import("ajv");
+  const { listeningStateSchema, participantKinds, participantViewSchema } = await import("./call.ts");
+  const ajv = new Ajv();
+  const participant = ajv.compile(participantViewSchema);
+  const person = { id: "p1", user: { id: "ada", name: "Ada" }, role: "host", admission: "admitted", endpoints: [], stopped: { audio: false, video: false, screen: false } };
+  assert.ok(participant(person), "a view without a kind is a person's, as before");
+  const agent = { ...person, id: "p2", user: { id: "agent-ada", name: "Mochi · Ada's agent" }, role: "participant", kind: "agent", agent: { of: "ada", hosting: true, face: { shape: "cloud", color: "#1a73e8", eyes: "#ffffff" } } };
+  assert.ok(participant(agent), JSON.stringify(participant.errors));
+  assert.ok(participant({ ...agent, agent: { of: "ada", hosting: false } }));
+  assert.equal(participant({ ...agent, kind: "robot" }), false);
+  assert.equal(participant({ ...agent, agent: { hosting: true } }), false, "an agent names its person");
+  assert.deepEqual([...participantKinds], ["person", "agent"]);
+  const listening = ajv.compile(listeningStateSchema);
+  assert.ok(listening({ participant: "p2", by: "ada", since: 1, notes: true }));
+  assert.equal(listening({ participant: "p2", since: 1, notes: false }), false, "who turned hearing on is always said");
+  assert.equal(listening({ participant: "p2", by: "ada", since: 1 }), false, "whether notes are taken is always said (AGH-114)");
+  // The kind `agent` of an endpoint is shown and never taken: joining offers the devices' kinds alone (AGH-100).
+  const { callInvitationCapabilities } = await import("./call-invitations.ts");
+  const { callViewSchema, endpointViewSchema } = await import("./call.ts");
+  assert.ok(ajv.validate(endpointViewSchema, { id: "e1", clientKind: "agent", mode: "publish", state: "connected" }));
+  assert.equal(ajv.validate(callInvitationCapabilities.join.input, { call: "c", clientKind: "agent" }), false);
+  assert.ok(ajv.validate(callInvitationCapabilities.join.input, { call: "c", clientKind: "page" }));
+  assert.ok(ajv.compile(callViewSchema)({ id: "c", workspace: "w", origin: { type: "meet.meeting", id: "m" }, mode: "meeting", state: "active", createdBy: "ada", createdAt: 1,
+    policy: { locked: false, publish: { audio: "everyone", video: "everyone", screen: "everyone" }, endsWithStarter: false }, policyRevision: 1, revision: 1, mediaEpoch: 1,
+    listening: [{ participant: "p2", by: "ada", since: 1, notes: false }] }), "a call's view says who hears the room, before joining too (AGH-111)");
+});

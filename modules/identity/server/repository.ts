@@ -132,6 +132,13 @@ export interface AccountsRepository {
   putSession(id: string, userId: string, now: number, expiresAt: number, userAgent?: string, method?: SignInWay): Promise<void>;
   /** Says how a session's person has signed in by now: after they enrolled the factor their organization requires. */
   setSessionMethod(id: string, method: SignInWay): Promise<void>;
+  /**
+   * Records that an administrator signed a member out of an organization at `at` (BP18, ADP-003): every sign-in of
+   * theirs that began at or before it stops counting there. A later time replaces an earlier one, never the reverse.
+   */
+  signOut(workspace: string, userId: string, at: number): Promise<void>;
+  /** When an administrator last signed the member out of the organization, if ever. */
+  signedOutAt(workspace: string, userId: string): Promise<number | undefined>;
   /** Notes that a session was used at `now`. */
   touchSession(id: string, now: number): Promise<void>;
   /** A person's sessions that have not ended, the newest first. */

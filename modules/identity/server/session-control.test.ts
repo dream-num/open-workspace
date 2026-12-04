@@ -34,10 +34,11 @@ test("a web session is held to the longest of the organization it works in", asy
   assert.equal(await lifetimes.webLongest("acme"), 2 * HOUR);
 });
 
-/** What is known of the app beside its token: not trusted by the organization, and no terminal its person trusts. */
-const plain = { trusted: async () => false, trustedTerminal: async () => false };
+/** What is known of the app beside its token: not trusted by the organization, and its person never signed out by an administrator. */
+const plain = { trusted: async () => false, signedOutAt: async (): Promise<number | undefined> => undefined };
 const trustedApp = { ...plain, trusted: async () => true };
-const trustedTerminal = { ...plain, trustedTerminal: async () => true };
+/** An administrator signed the person out of the organization that many hours ago. */
+const signedOut = (hoursAgo: number) => ({ ...plain, signedOutAt: async () => now - hoursAgo * HOUR });
 const administering: AppGrant = { ...grant, scopes: ["read", "write", "administer"] };
 const ago = (hours: number, of: AppGrant = grant) => ({ signedInAt: now - hours * HOUR, grant: of });
 
@@ -46,9 +47,11 @@ test("settings that cannot be read let nobody in on an old sign-in", async () =>
   assert.equal(await away.web(now - 3 * HOUR, "acme", now), "unknown");
   assert.equal(await away.app(ago(3), plain, now), "unknown");
   assert.equal(await away.app(ago(3, administering), plain, now), "unknown");
-  // What is asked of the app failing is no better: a trust that cannot be read is not taken to hold.
-  const failing = { trusted: async () => false, trustedTerminal: async (): Promise<boolean> => { throw new Error("the trusts are away"); } };
-  assert.equal(await sessionLifetimes(settings({})).app(ago(3), failing, now), "unknown");
+  // What is asked of the app failing is no better: a sign-out that cannot be read is not taken for none.
+  const failing = { trusted: async () => false, signedOutAt: async (): Promise<number | undefined> => { throw new Error("the sign-outs are away"); } };
+  assert.equal(await sessionLifetimes(settings({})).app(ago(0.1), failing, now), "unknown");
+  assert.equal(await sessionLifetimes(settings({})).delegated(ago(0.1), failing, now), "unknown");
+  assert.match((await away.appRefusal(ago(3), plain, now))!, /could not be read/);
   // Younger than any organization may ask for, nothing needs reading.
   assert.equal(await away.web(now - HOUR / 2, "acme", now), false);
   assert.equal(await away.app(ago(0.5), plain, now), false);
@@ -87,13 +90,37 @@ test("an organization may ask every connected app to sign in again as often", as
   assert.equal(await all.app(ago(9, { ...grant, workspace: "other" }), plain, now), false);
 });
 
-test("a terminal its person trusts keeps its trust's own limit, unless it holds administration", async () => {
-  const all = sessionLifetimes(settings({ "identity.appSessionScope": "all", "identity.appSessionMaxHours": 8 }));
-  assert.equal(await all.app(ago(100), trustedTerminal, now), false);
-  // Once the trust no longer holds, the organization's length does again.
-  assert.equal(await all.app(ago(100), plain, now), true);
-  assert.equal(await all.app(ago(9, administering), trustedTerminal, now), true);
-  assert.equal(await sessionLifetimes(settings({})).app(ago(17, administering), trustedTerminal, now), true);
+test("an administrator's sign-out ends every sign-in that began at or before it, however young, and none after", async () => {
+  const lifetimes = sessionLifetimes(settings({}));
+  // A web session: signed in two hours ago, signed out one hour ago.
+  assert.equal(await lifetimes.web(now - 2 * HOUR, "acme", now, now - HOUR), true);
+  assert.equal(await lifetimes.web(now - 60_000, "acme", now, now - 30_000), true);
+  assert.equal(await lifetimes.web(now - 60_000, "acme", now, now - 60_000), true, "the same moment is not after");
+  assert.equal(await lifetimes.web(now - 30_000, "acme", now, now - 60_000), false);
+  // An app: what a refresh mints afterwards carries the old sign-in's time and is ended with it.
+  assert.equal(await lifetimes.app(ago(2), signedOut(1), now), true);
+  assert.equal(await lifetimes.app(ago(0.01), signedOut(0.005), now), true);
+  assert.equal(await lifetimes.app(ago(0.5), signedOut(1), now), false);
+  assert.equal(await lifetimes.app(ago(2, administering), signedOut(1), now), true);
+  // A trusted app's exemption is from the length, never from a sign-out.
+  const exempting = sessionLifetimes(settings({ "identity.appSessionTrustedExempt": true }));
+  assert.equal(await exempting.app(ago(2), { ...signedOut(1), trusted: async () => true }, now), true);
+  // A service account is nobody's sign-in.
+  assert.equal(await lifetimes.app({ grant, service: { state: "active", workspaceName: "Acme" } }, signedOut(0), now), false);
+  assert.match((await lifetimes.appRefusal(ago(2), signedOut(1), now))!, /administrator of the organization signed you out/);
+  assert.match((await lifetimes.appRefusal(ago(17, administering), plain, now))!, /every 16 hours/);
+  assert.match((await lifetimes.appRefusal({ grant }, plain, now))!, /does not say when its person signed in/);
+  assert.equal(await lifetimes.appRefusal(ago(2), plain, now), undefined);
+});
+
+test("what an app holds without a token ends with a sign-out, and with the app length only where it administers", async () => {
+  const lifetimes = sessionLifetimes(settings({}));
+  assert.equal(await lifetimes.delegated(ago(2), signedOut(1), now), true);
+  assert.equal(await lifetimes.delegated(ago(0.5), signedOut(1), now), false);
+  // Work an app that does not administer queued runs while its grant stands, however old its sign-in.
+  assert.equal(await lifetimes.delegated(ago(10_000), plain, now), false);
+  assert.equal(await lifetimes.delegated(ago(15, administering), plain, now), false);
+  assert.equal(await lifetimes.delegated(ago(17, administering), plain, now), true);
 });
 
 test("a trusted app is exempt only where the organization says so, and a service account is no person's session", async () => {

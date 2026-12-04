@@ -420,7 +420,16 @@ export function accounts(config: Config, repository: AccountsRepository, members
    */
   async function outlived(holder: SessionHolder, now: number) {
     if (installation || holder.signedInAt === undefined) return false;
-    return lifetimes.web(holder.signedInAt, chosen(await memberships.of(holder.user.id), holder.workspace)?.id, now);
+    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
+    // An administrator's sign-out of this person from the organization ends every session of theirs that began at or
+    // before it, once it works there (ADP-003). Where that cannot be read, nobody is let in on the session.
+    let signedOutAt: number | undefined;
+    try {
+      signedOutAt = workspace ? await repository.signedOutAt(workspace, holder.user.id) : undefined;
+    } catch {
+      return "unknown" as const;
+    }
+    return lifetimes.web(holder.signedInAt, workspace, now, signedOutAt);
   }
 
   const requirements = signInRequirements(extra.configuration);

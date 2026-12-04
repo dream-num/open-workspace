@@ -23,7 +23,7 @@ interface EmbedServices {
   /** Whether apps sign in for people here (K1). Without them no app asks for a session, and its capability is not offered. */
   apps?: boolean;
   memberships?: Memberships;
-  delegation(grant: string, user: { id: string; name: string }): Promise<Principal | null>;
+  delegation(grant: string, user: { id: string; name: string }, since?: number): Promise<Principal | null>;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
   enabledOrigins(workspace: string): Promise<string[]>;
 }
@@ -65,7 +65,7 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
     const token = "owe_" + randomBytes(32).toString("base64url");
     await sessions.atomically(async store => {
       await store.expire(now);
-      await store.issue(digest(token), { workspace: context.workspace, actor: context.actor, grantId: context.delegation?.grant, request: input, expiresAt });
+      await store.issue(digest(token), { workspace: context.workspace, actor: context.actor, grantId: context.delegation?.grant, request: input, createdAt: now, expiresAt });
     });
     return { token, expiresAt, entry: input.entry, audience: input.audience };
   }
@@ -116,7 +116,9 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
     const store = await available(record.workspace, target);
     const context: ExecutionContext = { workspace: record.workspace, actor: record.actor, channel: "http", requestId: request.id, scopes: target.access === "edit" ? ["read", "write"] : ["read"] };
     if (record.grantId) {
-      const granted = await services.delegation(record.grantId, record.actor);
+      // A session issued at or before an administrator signed its person out ends with the sign-out, even once the app
+      // is signed in again; one from before sessions kept their time is taken for that (BP18).
+      const granted = await services.delegation(record.grantId, record.actor, record.createdAt ?? 0);
       if (!granted?.via || granted.workspace?.id !== record.workspace || granted.user.id !== record.actor.id || !granted.scopes.includes("read")) throw denied();
       if (client !== undefined && granted.via.client !== client) throw denied();
       context.scopes = context.scopes.filter(scope => granted.scopes.includes(scope));

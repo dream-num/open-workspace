@@ -31,9 +31,11 @@ export interface Identity {
   /**
    * Who an app's grant lets it act as now, for work it asked for that runs later (AG-04): `null` once the grant was
    * taken back, the app blocked, or the person left. Absent where nobody signs in with apps. `trust` is the terminal
-   * trust the work was asked for under (`Delegation.trust`): it is in the answer only while it still holds.
+   * trust the work was asked for under (`Delegation.trust`): it is in the answer only while it still holds. `since` is
+   * when the work, or the session it opened, was made: one made at or before an administrator signed the person out
+   * of the organization is `null` from then on, even once the app is signed in again (BP18).
    */
-  delegation?(grant: string, user: User, trust?: string): Promise<Principal | null>;
+  delegation?(grant: string, user: User, trust?: string, since?: number): Promise<Principal | null>;
 }
 
 /**

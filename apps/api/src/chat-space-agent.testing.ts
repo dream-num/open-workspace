@@ -9,6 +9,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SPACE_AGENT_RUNS, type SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 import { SHARED_FILE_ANSWERS, type SharedFileAccess, type SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import { MODELS, type ModelService } from "@open-workspace/server-core/models";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import type { KnowledgeAnswer, KnowledgePassage } from "@open-workspace/core/knowledge";
 
 /*
@@ -39,17 +40,22 @@ export async function homeserver(context: TestContext) {
  * The fixture module. `answers` is what the stand-in agent replies to a wake, or nothing to stay silent; `restored`
  * makes its calls as a run restored from storage makes them, with no mark and known by its binding alone.
  */
-export function spaceAgentFixture(options: { answers?: SharedFileAnswers; models?: ModelService } = {}) {
+export function spaceAgentFixture(options: {
+  answers?: SharedFileAnswers; models?: ModelService;
+  /** Holds people's agents to a rule that lets them change files in Drive, as Copilot's rules do, for a server without Copilot (CA5's decision log). */
+  agentsChangeFiles?: boolean;
+} = {}) {
   const delegations = standInDelegations();
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {
     manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true,
-      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
+      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }, AUTHORIZATION] },
     start(_host, services) {
       if (options.answers) services.provide(SHARED_FILE_ANSWERS, options.answers);
       // The models module's stand-in, for the space agent's summaries (CA5), where the test runs without the models module.
       if (options.models) services.provide(MODELS, options.models);
+      if (options.agentsChangeFiles) services.find(AUTHORIZATION)?.registerAgentLimits?.({ limit: async () => ({ access: "change", rule: "copilot.agentAppDrive", level: "default" }) });
       services.provide(AGENT_DELEGATIONS, delegations.port);
       services.provide(HOST_ACTS, delegations.hostActs);
       services.provide(SPACE_AGENT_RUNS, runs.port);

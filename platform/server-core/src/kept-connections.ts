@@ -313,8 +313,7 @@ export function keptConnections(options: {
       share = Math.ceil(wanted.length / Math.max(1, processes)) + 1;
     } catch (error) { fail(error); }
     // Connections another process holds now are not asked for: only those held here are renewed, and free ones taken.
-    // A lease another process let lapse is that process's death or its cutting off: its connection is taken whatever
-    // the share, which limits only connections nobody held, so that a takeover is never held back by a count.
+    // A lease another process let lapse is that process's death or its cutting off.
     let others = new Set<string>(), lapsed = new Set<string>();
     try {
       const prefix = only?.length === 1 ? leaseName(only[0].name, "") : connectionPrefix;
@@ -325,7 +324,11 @@ export function keptConnections(options: {
     } catch (error) { fail(error); }
     let room = share - wanted.filter((item) => held.has(item.name)).length;
     // A name whose last holding is still closing is not taken again before it has closed.
-    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && (lapsed.has(item.name) || room-- > 0)));
+    // Only a source with a lease of its own, whose takeover is bounded in seconds, takes a lapsed lease outside the
+    // share; the others' lapsed connections are spread by the share as new ones are, so that after a crash the
+    // processes that are left divide them instead of the first to look taking all.
+    const urgent = (item: { source: KeptConnectionSource; name: string }) => item.source.lease !== undefined && lapsed.has(item.name);
+    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && (urgent(item) || room-- > 0)));
     await Promise.all(asked.map(async ({ source, key, name }) => {
       const length = lengths(source), deadline = began + length.leaseMs - length.margin;
       try {

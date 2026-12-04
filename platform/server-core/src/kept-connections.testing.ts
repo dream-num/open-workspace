@@ -399,4 +399,30 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     assert.deepEqual(two.held("short").sort(), keys);
     await two.stop();
   });
+  test(`${name}: connections of a source with the keeper's lengths that a dead process left are divided by the share`, async () => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    const one = keeper(leases, "one"), two = keeper(leases, "two"), three = keeper(leases, "three");
+    const first = source(keys), second = source(keys), third = source(keys);
+    one.add(first.entry); two.add(second.entry); three.add(third.entry);
+    await until(async () => { await one.round(); return first.open.size === keys.length; }, "the first, alone, holds every connection");
+    await two.round();
+    await three.round();
+    assert.equal(second.open.size + third.open.size, 0);
+    // The first dies without letting go. Its leases and its own lapse; the two that are left, whose own leases their
+    // rounds kept renewing meanwhile, share what it held.
+    await wait(leaseMs + 20);
+    const at = await leases.now();
+    for (const alive of ["two", "three"]) await leases.takeLease(`kept-process:${alive}`, alive, at, at + leaseMs);
+    await until(async () => {
+      await two.round();
+      await three.round();
+      return second.open.size + third.open.size === keys.length;
+    }, "every connection is held again");
+    const share = Math.ceil(keys.length / 2) + 1;
+    assert.ok(second.open.size <= share && third.open.size >= keys.length - share, `divided ${second.open.size} and ${third.open.size}, not all by the first to look`);
+    assert.ok(third.open.size > 0);
+    await two.stop();
+    await three.stop();
+  });
 }

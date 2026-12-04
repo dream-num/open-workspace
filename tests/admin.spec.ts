@@ -110,10 +110,10 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   for (const section of ["Directory", "Devices", "Apps", "Connections", "Security", "Reporting", "Billing", "Account"]) {
     await expect(nav.getByRole("heading", { name: section, exact: true })).toBeVisible();
   }
-  // Usage reports are not built: the place is kept, greyed, and says so.
-  await expect(nav.getByRole("link", { name: "Reports", exact: true })).toHaveClass(/planned/);
-  await nav.getByRole("link", { name: "Reports", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+  // Billing subscriptions are not built: the place is kept, greyed, and says so.
+  await expect(nav.getByRole("link", { name: "Subscriptions", exact: true })).toHaveClass(/planned/);
+  await nav.getByRole("link", { name: "Subscriptions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Subscriptions", exact: true })).toBeVisible();
   await expect(page.getByText("No work package brings it yet.")).toBeVisible();
   // Users are the organization module's page, which took the place's id: a workspace of one's own has its one person.
   await expect(nav.getByRole("link", { name: "Users", exact: true })).not.toHaveClass(/planned/);

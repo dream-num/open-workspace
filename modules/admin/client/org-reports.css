@@ -13,7 +13,7 @@
 .rp-metric-label { font: 500 12px/16px var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 .rp-metric-value { font: 500 22px/28px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 
-.rp-scroll { overflow-x: auto; max-width: 1040px; }
+.rp-scroll { width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
 .rp-scroll .ad-table { margin-top: 8px; }
 .rp-bar-cell { min-width: 120px; }
 .rp-bar-wrap { display: flex; align-items: center; gap: 8px; }

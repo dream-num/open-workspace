@@ -55,6 +55,7 @@ test("an administrator reviews organization trends, app adoption, and member act
 
   // 4. Phone viewport (390x844) must not overflow horizontally.
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   await expect(activityTable).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
@@ -113,6 +114,7 @@ test("an administrator evaluates and triages security alerts in Alert center and
   // Phone viewport (390x844) on Alert center must not overflow horizontally.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/admin/p/console.alerts");
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   await expect(page.getByRole("heading", { name: "Alert center", exact: true })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);

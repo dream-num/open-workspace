@@ -143,9 +143,9 @@ Needs: CA1, CA2, AX2's port (AUDIENCES, used where installed), the models module
 - [x] A reader's catch-up at the unread line: `chat.agent.catchup`, the use `chat.catchUp` in its AI feature, the offer and the private card on the page
 - [x] The digest: daily or weekly at 09:00 in the organization's zone, posted in managed mode and cut by the audience check, or sent in private to the members who ask for it; `chat.digest.set`, `.get`, `.subscribe`, `chat.digest.posted`
 - [x] A thread's conclusion when it is resolved or goes quiet, or on request when mentioned
-- [ ] The decision log: a document of the space appended to as the agent, posted as a card that grants the conversation, kept in a worktree where review is on
+- [x] The decision log: a document of the space appended to as the agent, posted as a card that grants the conversation, kept in a worktree where review is on; `share` on `chat.message.send` and the card with its cover
 
-Proves: HAT-88 in `server/catch-up.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-summaries.test.ts`, and in the browser in `tests/chat-space-summaries.spec.ts`; HAT-89, HAT-90 and HAT-07 in `server/summaries.test.ts` and over HTTP and MCP on both databases in the same API test, HAT-89 in the browser in `tests/chat-space-digests.spec.ts`; HAT-91 with the decision log.
+Proves: HAT-88 in `server/catch-up.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-summaries.test.ts`, and in the browser in `tests/chat-space-summaries.spec.ts`; HAT-89, HAT-90 and HAT-07 in `server/summaries.test.ts` and over HTTP and MCP on both databases in the same API test, HAT-89 in the browser in `tests/chat-space-digests.spec.ts`; HAT-91 in `server/decision-log.test.ts`, with Office over HTTP and MCP on both databases in `apps/api/src/chat-space-decisions.test.ts` and in the browser in `tests/chat-space-decisions.spec.ts`.
 
 ## Every step
 

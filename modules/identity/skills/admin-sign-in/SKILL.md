@@ -79,9 +79,11 @@ The page is Admin › Security › Authentication. Each holds from each member's
 
 The page is Admin › Security › Password management. Each holds for passwords chosen from then on and, where said, at each member's next sign-in. Members who sign in through the company's sign-in service or only with a passkey are not affected. A person in several organizations follows the strictest of them.
 
-- `setting:identity.passwordMinLength`: the fewest characters, 12 unless changed, up to 100. It never goes below 12.
+- `setting:identity.passwordMinLength`: the fewest characters, 8 unless changed, as in Google Workspace; up to 100.
 - `setting:identity.passwordMaxLength`: the most characters, 128 unless changed.
-- `setting:identity.passwordReuse`: off unless changed, and then none of a member's last 24 passwords can be chosen again.
+- `setting:identity.passwordStrong`: on unless changed: a commonly used or trivial password, or one made of the member's own name or address, is refused at any length. Off leaves only the lengths.
+- `setting:identity.passwordReuse`: off unless changed, and then none of the passwords remembered can be chosen again.
+- `setting:identity.passwordHistory`: how many passwords are remembered, the current one included: 24 unless changed, 1 to 24.
 - `setting:identity.passwordExpiryDays`: after how many days a password must be changed at the next sign-in; 0, unless changed, is never. Say that members whose password is older than this will be asked at once.
 - `setting:identity.passwordEnforceNextSignIn`: on asks a member whose password is now too short or too long to change it at their next sign-in, before anything else. Off: the policy holds from their next change.
 - Who does not comply: `identity.password.report` (an account capability, offered where the workspace keeps accounts of its own) answers the policy and each member with a password: its length against the policy, when it was chosen, whether it expired, and whether the second step and a security key are on. It never shows a password. Read it before raising the length or turning enforcement on, and say how many people will be asked.

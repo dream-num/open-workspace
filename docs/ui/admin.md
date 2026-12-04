@@ -408,10 +408,10 @@ Security › Password management ([Passwords.tsx](../../modules/identity/client/
 
 | Part | Here |
 | --- | --- |
-| Password policy | "Minimum length" and "Maximum length" as numbers with "Save lengths"; "Allow password reuse"; "Expiration" (Never expires, 30, 60, 90, 180 and 365 days, Google's choices); "Enforce password policy at next sign-in". The checkboxes and the select save when changed |
+| Password policy | "Minimum length" and "Maximum length" as numbers with "Save lengths"; "Enforce strong password"; "Allow password reuse"; "Passwords remembered" (the current one, 3, 5, 10 or 24), disabled while reuse is allowed; "Expiration" (Never expires, 30, 60, 90, 180 and 365 days, Google's choices); "Enforce password policy at next sign-in". The checkboxes and the select save when changed |
 | Password report | One row per member with a workspace password: name and address, "Length" against the policy (Meets the policy, Too short, Too long, or not known until the next sign-in), "Last changed", "Expired", "2-Step Verification" and "Security keys" |
 
-Not measured: Google's Password management page was not captured. What differs, from Google's help page: Google's least length goes down to 8 and here to 12, Google offers "Strength: enforce strong password" as a choice and here a strong password is always asked for, and Google sets the policy by organizational unit while here it is the organization's.
+Not measured: Google's Password management page was not captured. What differs, from Google's help page: Google has no "Passwords remembered", which is added for its reuse setting, and Google sets the policy by organizational unit while here it is the organization's.
 
 ## Session control (BP18)
 

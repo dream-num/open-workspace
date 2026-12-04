@@ -6,7 +6,10 @@ import { after, before, beforeEach, test, type TestContext } from "node:test";
 import type { JoinAnswer, ListeningState } from "@open-workspace/core/call";
 import type { Caption, SignalingLive } from "@open-workspace/core/call-agent";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { CALL_EXITS, type CallExits } from "@open-workspace/server-core/call-exits";
 import { CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -65,12 +68,14 @@ async function workspace(
   const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target), ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}) });
   let exits!: CallExits;
   let voiceSessions!: CallVoiceSessions;
+  let registry!: CapabilityRegistry;
   const stages: { call: string; utterance: string; stage: string; ms: number }[] = [];
   const observer: ServerModule = {
-    manifest: { id: "speechtestobserver", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALL_EXITS, CALL_VOICE_SESSIONS] },
+    manifest: { id: "speechtestobserver", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALL_EXITS, CALL_VOICE_SESSIONS, CAPABILITIES] },
     start(_ctx, services) {
       exits = services.get(CALL_EXITS);
       voiceSessions = services.get(CALL_VOICE_SESSIONS);
+      registry = services.get(CAPABILITIES);
       const stop = voiceSessions.onStage?.((event) => stages.push(event));
       return { close() { stop?.(); } };
     },
@@ -175,7 +180,7 @@ async function workspace(
     return line ? /http:\/\/[^\s]+?\/metrics/.exec(line)?.[0] : undefined;
   }
 
-  return { app, media, voice, exits, stages, who, as, meeting, join, eventually, catalogEntry, metricsUrl };
+  return { app, media, voice, exits, registry: () => registry, stages, who, as, meeting, join, eventually, catalogEntry, metricsUrl };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -411,5 +416,54 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const speechOff = await workspace(t, engine, { enableSpeech: false });
     const entryOff = await speechOff.catalogEntry("ada", "meet.agent.say");
     assert.equal(entryOff?.availability.state, "not_enabled");
+  });
+
+  test(`${engine}: meet.agent.say refuses another user, an OAuth app acting for Ada, and an unappointed agent (AGH-002, AGH-013)`, async (t) => {
+    const ws = await workspace(t, engine);
+    const { code } = await ws.meeting("ada");
+    const ada = await ws.join("ada", code);
+    await ws.join("bob", code);
+    const call = ada.call;
+
+    const appointed = await ws.as("ada")("meet.agent.appoint", { call });
+    assert.equal(appointed.status, 200, JSON.stringify(appointed.body));
+    const appointedAgent = appointed.body.delegation.agent as { id: string; name: string };
+
+    // (a) Another user (Bob, non-appointer) is refused 403.
+    const byBob = await ws.as("bob")("meet.agent.say", { call, text: "Bob should not speak for Mochi." });
+    assert.equal(byBob.status, 403, JSON.stringify(byBob.body));
+
+    // (b) An OAuth app acting for Ada (with context.delegation) is refused 403.
+    const helper = await ws.app.app("Helper", ws.who.ada, "read write");
+    const byApp = await ws.app.capability("meet.agent.say", { call, text: "OAuth app should not speak for Mochi." }, helper.headers);
+    assert.equal(byApp.status, 403, JSON.stringify(byApp.body));
+
+    // (c) An unappointed agent (same agent without appointmentMark, or another agent) is refused forbidden (403).
+    const unmarkedOwnAgent: ExecutionContext = {
+      workspace: "default",
+      actor: { id: "ada", name: "ada", kind: "person", agent: { id: appointedAgent.id, name: appointedAgent.name } },
+      scopes: ["read", "write"],
+      channel: "page",
+      requestId: randomUUID(),
+    };
+    await assert.rejects(
+      ws.registry().execute("meet.agent.say", { call, text: "Unmarked agent call." }, unmarkedOwnAgent),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden",
+    );
+
+    const otherAgent: ExecutionContext = {
+      workspace: "default",
+      actor: { id: "bob", name: "bob", kind: "person", agent: { id: "agent-bob-unappointed", name: "OtherBot" } },
+      scopes: ["read", "write"],
+      channel: "page",
+      requestId: randomUUID(),
+    };
+    await assert.rejects(
+      ws.registry().execute("meet.agent.say", { call, text: "Unappointed agent call." }, otherAgent),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden",
+    );
+
+    // None of the refused callers triggered any TTS synthesis.
+    assert.equal((await speechRequests()).filter((req) => req.path === "/v1/audio/speech").length, 0);
   });
 }

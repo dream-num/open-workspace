@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { namesAgent, type AgentDelegation } from "@open-workspace/core/agent-delegation";
+import { personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { callAgentCapabilities } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -65,9 +66,12 @@ export function speechCapabilities(options: SpeechCapabilityOptions): Capability
       if (!current) throw new WorkspaceError("not_found", "No agent is appointed to this call.");
       const { row, delegation, meeting } = current;
 
-      // Only the appointed agent (acting for its appointer) or the appointer directly may speak for it.
-      const isAppointedAgent = context.actor.agent?.id === delegation.agent.id && context.actor.id === delegation.appointedBy;
-      const isAppointer = !namesAgent(context) && context.actor.id === delegation.appointedBy;
+      // Only the appointed agent's own marked run or the appointer acting in person may speak for it (AGH-002, AGH-013).
+      const isAppointedAgent =
+        appointmentMark(context) === delegation.id &&
+        context.actor.agent?.id === delegation.agent.id &&
+        context.actor.id === delegation.appointedBy;
+      const isAppointer = personInPerson(context) && context.actor.id === delegation.appointedBy;
       if (!isAppointedAgent && !isAppointer) {
         throw new WorkspaceError("forbidden", "Only the appointed agent or the person who appointed it may speak for it.");
       }

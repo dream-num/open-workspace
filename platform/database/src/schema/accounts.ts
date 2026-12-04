@@ -251,6 +251,64 @@ const browserTables = (big: string) => `
 `;
 accountsMigrations.push({ id: 193, name: "approved browsers: keys, authenticators, approvals and once-only values", sqlite: browserTables("INTEGER"), postgres: browserTables("BIGINT") });
 
+/*
+ * Session control (BP18, ADP-001 to ADP-003). A session remembers the browser that signed in and when it was last
+ * used, so that an administrator can tell one device's session from another before ending it. A token of an app
+ * remembers when its person approved the sign-in it descends from, carried through every refresh, so that an
+ * organization can ask for a new sign-in after so many hours; a token issued before this step counts from its own
+ * making, the earliest time known of it.
+ */
+const sessionControl = (big: string) => `
+  ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+  ALTER TABLE sessions ADD COLUMN seen_at ${big};
+  ALTER TABLE oauth_tokens ADD COLUMN signed_in_at ${big};
+  UPDATE oauth_tokens SET signed_in_at = created_at WHERE kind IN ('access', 'refresh') AND credential_id IS NULL;
+`;
+accountsMigrations.push({ id: 340, name: "session devices and the sign-in an app's token descends from", sqlite: sessionControl("INTEGER"), postgres: sessionControl("BIGINT") });
+
+/*
+ * An administrator's sign-out of a member (BP18, ADP-003) is a time kept per organization and member, not only the
+ * rows it removes: a sign-in that began at or before it does not count in that organization. A refresh that was under
+ * way when the administrator signed the member out copies its sign-in's time, so what it mints is ended too, and a
+ * session that worked elsewhere cannot come over. It says nothing of the member's other organizations.
+ *
+ * A grant remembers the latest sign-in of its app, which outlasts the tokens made from it: work the app queued and a
+ * session it opened for a WebView hold no token, and stand on that sign-in. A grant without one is taken for ended, so
+ * the step gives each grant its earliest token's sign-in, or when it was made where it has no token.
+ */
+const signOuts = (big: string) => `
+  CREATE TABLE member_sign_outs (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    signed_out_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+  );
+  ALTER TABLE oauth_grants ADD COLUMN signed_in_at ${big};
+  UPDATE oauth_grants SET signed_in_at = COALESCE((SELECT MIN(oauth_tokens.signed_in_at) FROM oauth_tokens WHERE oauth_tokens.grant_id = oauth_grants.id), oauth_grants.created_at);
+`;
+accountsMigrations.push({ id: 341, name: "when an administrator signed a member out of an organization", sqlite: signOuts("INTEGER"), postgres: signOuts("BIGINT") });
+
+/*
+ * When a sign-in began, for what carries none of a token's (BP18, ADP-003): a device code's person approves it later
+ * than the code was asked for, so its sign-in counts from the approval; a WebView session counts from when it was
+ * issued. Either, made at or before an administrator's sign-out, ends with it. Rows made before this step have none:
+ * a code lives ten minutes and counts from when it was made, a WebView session lives minutes and is taken for ended.
+ */
+const signInTimes = (big: string) => `
+  ALTER TABLE oauth_codes ADD COLUMN approved_at ${big};
+  ALTER TABLE embed_sessions ADD COLUMN created_at ${big};
+`;
+accountsMigrations.push({ id: 343, name: "when a device code was approved and a WebView session issued", sqlite: signInTimes("INTEGER"), postgres: signInTimes("BIGINT") });
+
+/** The columns of a session an administrator is shown, the same on both databases. */
+export const sessionColumns = "id, workspace_id, created_at, expires_at, user_agent, seen_at";
+export interface SessionDbRow { id: string; workspace_id: string | null; created_at: number | string; expires_at: number | string; user_agent: string | null; seen_at: number | string | null }
+export const sessionRow = (row: SessionDbRow) => ({
+  id: row.id, createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+  ...(row.workspace_id ? { workspace: row.workspace_id } : {}), ...(row.user_agent ? { userAgent: row.user_agent } : {}),
+  ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }),
+});
+
 export interface BrowserKeyDbRow {
   id: string; user_id: string; jwk: string; hardware: number | boolean; name: string; system: string; created_at: number | string; verified_at: number | string;
   proved_at: number | string | null; revoked_at: number | string | null; revoked_by: string | null;

@@ -1,7 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
-import { administratorSignIn, agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -116,15 +116,28 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async link(on, issuer, subject, userId) {
       await on.query("INSERT INTO user_identities (issuer, subject, user_id) VALUES ($1, $2, $3)", [issuer, subject, userId]);
     },
-    async putSession(on, id, userId, now, expiresAt) {
-      await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)", [id, userId, now, expiresAt]);
+    async putSession(on, id, userId, now, expiresAt, userAgent) {
+      await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES ($1, $2, $3, $4, $5, $3)", [id, userId, now, expiresAt, userAgent ?? null]);
+    },
+    async touchSession(on, id, now) { await on.query("UPDATE sessions SET seen_at = $1 WHERE id = $2", [now, id]); },
+    async signOut(on, workspace, userId, at) {
+      await on.query(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES ($1, $2, $3)
+        ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = GREATEST(member_sign_outs.signed_out_at, excluded.signed_out_at)`, [workspace, userId, at]);
+    },
+    async signedOutAt(on, workspace, userId) {
+      const [row] = (await on.query<{ signed_out_at: string }>("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = $2", [workspace, userId])).rows;
+      return row && Number(row.signed_out_at);
+    },
+    async sessionsOf(on, userId, now) {
+      return (await on.query<SessionDbRow>(`SELECT ${sessionColumns} FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`, [userId, now])).rows.map(sessionRow);
     },
     async session(on, id, now) {
-      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number }>(`
-        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at FROM sessions
+      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | string | null }>(`
+        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at FROM sessions
         JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
       `, [id, now])).rows;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at) };
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
+        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }) };
     },
     async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
     async removeSession(on, id) { await on.query("DELETE FROM sessions WHERE id = $1", [id]); },
@@ -178,5 +191,5 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
+  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt"] });
 }

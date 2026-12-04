@@ -1,4 +1,5 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -90,6 +91,13 @@ export interface MeetRepository {
   agentAppointmentOfCall(workspace: string, call: string): Promise<AgentAppointmentRecord | undefined>;
   putAgentAppointment(appointment: AgentAppointmentRecord): Promise<void>;
   removeAgentAppointment(workspace: string, meeting: string): Promise<void>;
+  /** A meeting's planned agenda (`meeting:<id>`) or a specific call's agenda (`call:<id>`). */
+  agenda(workspace: string, scopeKey: string): Promise<MeetingAgenda | undefined>;
+  /** The agenda recorded for a specific call, if any. */
+  agendaByCall(workspace: string, call: string): Promise<MeetingAgenda | undefined>;
+  /** The most recent call's agenda for a meeting (excluding `excludeCall`), to recall open items on recurrence (AGH-016). */
+  previousCallAgenda(workspace: string, meeting: string, excludeCall?: string): Promise<MeetingAgenda | undefined>;
+  putAgenda(scopeKey: string, agenda: MeetingAgenda): Promise<void>;
   meeting(workspace: string, id: string): Promise<MeetingRecord | undefined>;
   meetingByCode(code: string): Promise<MeetingRecord | undefined>;
   /** Reserve a new meeting. A collision on its id or public code leaves both existing meetings untouched. */

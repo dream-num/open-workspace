@@ -1,3 +1,4 @@
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { AgentAppointmentRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -62,12 +63,42 @@ const appointments = (big: string) => `
   CREATE INDEX meet_agent_appointments_call ON meet_agent_appointments (workspace_id, call_id) WHERE call_id IS NOT NULL;
 `;
 
+/*
+ * Meeting and call agendas (MA5; AGH-140 to AGH-147): planned agendas keyed by `meeting:<id>` and per-call live/historical
+ * agendas keyed by `call:<id>`, keeping items, decisions, action items and parked points across occurrences.
+ */
+const agendas = (big: string) => `
+  CREATE TABLE meet_agendas (
+    workspace_id TEXT NOT NULL,
+    scope_key TEXT NOT NULL,
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    call_id TEXT,
+    data TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, scope_key)
+  );
+  CREATE INDEX meet_agendas_meeting ON meet_agendas (workspace_id, meeting_id, updated_at);
+  CREATE INDEX meet_agendas_call ON meet_agendas (workspace_id, call_id) WHERE call_id IS NOT NULL;
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
+  { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 215, name: "the languages of a meeting's captions and transcript", sqlite: languages, postgres: languages },
 ];
-export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments"] as const;
+export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments", "meet_agendas"] as const;
+
+export interface AgendaRow {
+  workspace_id: string; scope_key: string; meeting_id: string; call_id: string | null; data: string; revision: number; updated_at: number | string;
+}
+export const agendaColumns = "workspace_id, scope_key, meeting_id, call_id, data, revision, updated_at";
+export const agendaUpdate = "meeting_id = excluded.meeting_id, call_id = excluded.call_id, data = excluded.data, revision = excluded.revision, updated_at = excluded.updated_at";
+export const agendaValues = (scopeKey: string, entry: MeetingAgenda) => [
+  entry.workspace, scopeKey, entry.meeting, entry.call ?? null, JSON.stringify(entry), entry.revision, entry.updatedAt,
+];
+export const agendaRow = (row: AgendaRow): MeetingAgenda => JSON.parse(row.data) as MeetingAgenda;
 
 export interface AgentAppointmentRow {
   workspace_id: string; meeting_id: string; host: string; state: string; call_id: string | null; delegation_id: string | null; series: number; settings: string;

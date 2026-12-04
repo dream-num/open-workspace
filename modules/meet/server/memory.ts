@@ -1,8 +1,14 @@
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { AgentAppointmentRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
-  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[], appointments: new Map<string, AgentAppointmentRecord>() };
+  let state = {
+    meetings: new Map<string, MeetingRecord>(),
+    messages: [] as MessageRecord[],
+    appointments: new Map<string, AgentAppointmentRecord>(),
+    agendas: new Map<string, { scopeKey: string; agenda: MeetingAgenda }>(),
+  };
   const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
@@ -34,6 +40,24 @@ export function memoryMeet(): MeetRepository {
     },
     async putAgentAppointment(appointment) { state.appointments.set(key(appointment.workspace, appointment.meeting), copy(appointment)); },
     async removeAgentAppointment(workspace, meeting) { state.appointments.delete(key(workspace, meeting)); },
+    async agenda(workspace, scopeKey) {
+      const found = state.agendas.get(key(workspace, scopeKey));
+      return found && copy(found.agenda);
+    },
+    async agendaByCall(workspace, call) {
+      const found = [...state.agendas.values()].find((entry) => entry.agenda.workspace === workspace && entry.agenda.call === call);
+      return found && copy(found.agenda);
+    },
+    async previousCallAgenda(workspace, meeting, excludeCall) {
+      const matches = [...state.agendas.values()]
+        .map((entry) => entry.agenda)
+        .filter((agenda) => agenda.workspace === workspace && agenda.meeting === meeting && agenda.call !== undefined && agenda.call !== excludeCall)
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.revision - left.revision);
+      return matches[0] && copy(matches[0]);
+    },
+    async putAgenda(scopeKey, agenda) {
+      state.agendas.set(key(agenda.workspace, scopeKey), { scopeKey, agenda: copy(agenda) });
+    },
   };
   let turn: Promise<unknown> = Promise.resolve();
   const inside: MeetRepository = { ...store, atomically: (change) => change(inside) };

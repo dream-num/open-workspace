@@ -90,7 +90,7 @@ async function on(context: TestContext, engine: Engine) {
     return call("POST", accountRoutes.passkey, { credential: device.get(asked.body as PasskeyRequest, PAGE) }, page);
   }
   /** Changes a setting of the organization, or of one of its groups, against the version it stands at. */
-  async function set(key: string, value: string | number, groupId?: string) {
+  async function set(key: string, value: string | number | boolean, groupId?: string) {
     const place = groupId ? { groupId } : {};
     const listed = (await capability("admin.setting.list", groupId ? { scope: "group", groupId } : { scope: "organization" }, ada)).body as { key: string; own?: { version: number } }[];
     const changed = await capability("admin.setting.change", { key, value, expectedVersion: listed.find((entry) => entry.key === key)?.own?.version ?? 0, ...place }, ada);
@@ -335,6 +335,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await state(back)).owed?.next, "enroll", "her new session stands");
     const events = (await capability("admin.event.list", { type: "identity.session.ended" }, ada)).body as { subject: string }[];
     assert.equal(events.filter((event) => event.subject === erin.id).length, ended.filter((event) => event.subject === erin.id).length);
+  });
+
+  test(`ADT-04 on ${where}: a group the organization exempts is not asked the second step, as in Google Workspace`, async (context) => {
+    const { reaches, member, set, group, state } = await on(context, engine);
+    const gina = await member("gina@example.com", "Gina Contractor");
+    const hal = await member("hal@example.com", "Hal Employee");
+    const contractors = await group("Contractors", gina.id);
+    await set("identity.secondStep", "required");
+    assert.equal(await reaches(gina.first), false);
+    // The group's own setting overrides the organization's: its members are not asked.
+    await set("identity.secondStepApplies", false, contractors);
+    assert.equal(await reaches(gina.first), true);
+    assert.equal(await reaches(hal.first), false);
+    assert.equal((await state(hal.first)).owed!.requirement, "second-step");
+    // A security key the organization requires is not exempted by it.
+    await set("identity.securityKey", "required");
+    assert.equal((await state(gina.first)).owed!.requirement, "security-key");
   });
 
   test(`ADT-05 on ${where}: a group that must use security keys signs in with one that cannot be synced, and with nothing less`, async (context) => {

@@ -26,6 +26,12 @@ export const requirementSettings: ConfigDefinition[] = [{
   description: "required: a member who signs in with a workspace password must also give a code from their authenticator app, or sign in with a passkey; one who has no second step sets it up at their next sign-in before anything else. optional: each person decides. A group may require it where the organization does not. Members who sign in through the company's sign-in service are not affected: it answers for how they sign in.",
   default: "optional", scopes: ["organization", "group"], narrows: true, effect: "live",
 }, {
+  // Google lets a group's setting override the organization's, turning 2-Step Verification off for that group. Group
+  // values here may only narrow, so the exemption is a switch a group turns off; a member of any exempt group is exempt.
+  key: requirementKeys.secondStepApplies, version: 1, type: "boolean", label: "Second step asked of this group",
+  description: "Off for a group: its members are not asked the second step even where the organization requires it, as in Google Workspace a group's setting overrides the organization's. On unless changed. A member of any group that turns it off is not asked. It does not touch a security key a group requires.",
+  default: true, scopes: ["group"], narrows: true, effect: "live",
+}, {
   key: requirementKeys.from, version: 1, type: "string", label: "Second step required from",
   description: "A date as YYYY-MM-DD from which the requirement holds, so that people can be told first. Not set: at once. A value that is not a date counts as at once.",
   scopes: ["organization"], effect: "live",
@@ -67,19 +73,20 @@ export function signInRequirements(configuration: ConfigurationService | undefin
     async owed(session: { method?: SignInWay }, member: { organization: string; user: string; accountSince?: number }, now: number): Promise<OwedAnswer> {
       if (session.method === "provider") return undefined;
       if (!configuration) return undefined;
-      let step: string | undefined, key: string | undefined, from: string | undefined, days: number | undefined;
+      let step: string | undefined, key: string | undefined, from: string | undefined, days: number | undefined, applies: boolean | undefined;
       try {
         // The person is named so that the strictest of their groups holds for them.
         const at = { organization: member.organization, user: member.user };
-        [step, key, from, days] = await Promise.all([
+        [step, key, from, days, applies] = await Promise.all([
           configuration.value<string>(requirementKeys.secondStep, at), configuration.value<string>(requirementKeys.securityKey, at),
           configuration.value<string>(requirementKeys.from, { organization: member.organization }), configuration.value<number>(requirementKeys.enrollmentDays, { organization: member.organization }),
+          configuration.value<boolean>(requirementKeys.secondStepApplies, at),
         ]);
       } catch {
         return "unknown";
       }
       const wantsKey = key === "required";
-      const wantsStep = step === "required";
+      const wantsStep = step === "required" && applies !== false;
       if (!wantsKey && !wantsStep) return undefined;
       // A new member's enrollment period: time to set it up, counted from when their account was made.
       if (member.accountSince !== undefined && now < member.accountSince + (days ?? 0) * DAY) return undefined;

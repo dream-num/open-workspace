@@ -36,6 +36,11 @@ function setup() {
   const serviceAccounts: ServiceAccounts = {
     async of(id) { return accounts[id] && { id, ...accounts[id] }; },
     async people(of, ids) { return ids.filter((id) => accounts[id]?.workspace === of).map((id) => ({ id, name: accounts[id].name })); },
+    async active(of) {
+      return Object.entries(accounts)
+        .filter(([, entry]) => entry.workspace === of && entry.active)
+        .map(([id, entry]) => ({ id, name: entry.name }));
+    },
   };
   const events: { type: string; data: Record<string, unknown> }[] = [];
   const registry = createRegistry({ checkOutputs: true });
@@ -203,6 +208,34 @@ test("a disabled service account keeps its place in a shared drive and reaches n
     const administered = await execute("drive.admin.drive.get", { id }, as("mel")) as Omit<TeamDrive, "members"> & { members: { userId: string; inactive?: true }[] };
     assert.equal(administered.members.find((member) => member.userId === "sa-off")?.inactive, true);
     await assert.rejects(execute(operations.addMember.id, { id, userId: "sa-off", role: "viewer" }, as("ada")), isError("invalid_input"));
+  } finally {
+    accounts["sa-off"].active = true;
+  }
+});
+
+test("only a person who manages a shared drive lists active service accounts of its organization to pick from (K6)", async () => {
+  const { execute, as } = setup();
+  const { id } = await execute(operations.create.id, { name: "Accounting" }, as("ada")) as TeamDrive;
+  accounts["sa-off"].active = false;
+  try {
+    // A manager (not an administrator) gets active service accounts of this organization only, over HTTP and MCP.
+    for (const channel of ["http", "mcp"] as const) {
+      const listed = await execute(operations.serviceAccounts.id, { id }, as("ada", channel)) as { accounts: { id: string; name: string }[] };
+      assert.deepEqual(listed, { accounts: [{ id: "sa-invoices", name: "Invoices import" }] });
+    }
+    // Someone outside the drive gets not_found; a non-manager member gets forbidden.
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sol")), isError("not_found"));
+    await execute(operations.addMember.id, { id, userId: "sol", role: "contributor" }, as("ada"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sol")), isError("forbidden"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sol", "mcp")), isError("forbidden"));
+    // Even if a service account or an organization guest is made a manager of the drive, neither can enumerate the organization's service accounts.
+    await execute(operations.addMember.id, { id, userId: "sa-invoices", role: "manager" }, as("ada"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sa-invoices")), isError("forbidden"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sa-invoices", "mcp")), isError("forbidden"));
+    await execute(operations.update.id, { id, settings: { allowGuests: true }, expectedVersion: 0 }, as("ada"));
+    await execute(operations.addMember.id, { id, userId: "gus", role: "manager" }, as("ada"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("gus")), isError("forbidden"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("gus", "mcp")), isError("forbidden"));
   } finally {
     accounts["sa-off"].active = true;
   }

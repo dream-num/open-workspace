@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Member } from "@open-workspace/core/organization";
-import { teamDriveOperations, teamDriveRoles, teamDriveSettingKeys, type TeamDrive, type TeamDriveMember, type TeamDriveRole, type TeamDriveSetting } from "@open-workspace/core/team-drives";
+import { teamDriveOperations, teamDriveRoles, teamDriveSettingKeys, type TeamDrive, type TeamDriveMember, type TeamDriveRole, type TeamDriveServiceAccount, type TeamDriveSetting } from "@open-workspace/core/team-drives";
 import { ArrowLeft, Settings } from "@open-workspace/client-core/ui/icons";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -39,6 +39,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
   const me = useSession()?.principal?.user.id;
   const [drive, setDrive] = useState<TeamDriveView>();
   const [people, setPeople] = useState<Member[]>();
+  const [serviceAccounts, setServiceAccounts] = useState<TeamDriveServiceAccount[]>();
   const [directoryFailure, setDirectoryFailure] = useState("");
   const [failure, setFailure] = useState<{ message: string; conflict: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -69,6 +70,18 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
     });
     return () => { live = false; };
   }, [edit]);
+
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    const load = administration
+      ? callCapability<{ accounts: { id: string; name: string; state: string }[] }>("identity.serviceaccount.list", {})
+        .then((answer) => answer.accounts.filter((entry) => entry.state === "active").map(({ id: accountId, name }) => ({ id: accountId, name })))
+      : callCapability<{ accounts: TeamDriveServiceAccount[] }>(teamDriveOperations.serviceAccounts.id, { id })
+        .then((answer) => answer.accounts);
+    load.then((answer) => { if (live) setServiceAccounts(answer); }, () => { if (live) setServiceAccounts([]); });
+    return () => { live = false; };
+  }, [edit, id, administration]);
 
   function accept(answer: TeamDriveView) {
     setDrive(answer);
@@ -126,7 +139,11 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
 
   const eligible = (people ?? []).filter((member) => member.state === "active" && (drive?.settings.allowGuests || member.role !== "guest")
     && !(administration && member.userId === me) && !drive?.members?.some(({ userId }) => userId === member.userId));
-  const nameOf = (userId: string) => people?.find((member) => member.userId === userId)?.name || userId;
+  const eligibleServices = (serviceAccounts ?? []).filter((account) => !drive?.members?.some(({ userId }) => userId === account.id));
+  const hasCandidates = eligible.length > 0 || eligibleServices.length > 0;
+  const validChoice = eligible.some(({ userId }) => userId === person) || eligibleServices.some(({ id: accountId }) => accountId === person);
+  const nameOf = (userId: string) => people?.find((member) => member.userId === userId)?.name
+    || serviceAccounts?.find((account) => account.id === userId)?.name || userId;
   const options = teamDriveRoles.map((entry) => <option key={entry} value={entry}>{t(roleNames[entry])}</option>);
 
   return <>
@@ -143,8 +160,8 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             const person = edit ? people?.find(entry => entry.userId === member.userId) : undefined;
             const name = member.name || person?.name || member.userId;
             return <li key={member.userId}>
-              <span className="td-avatar" aria-hidden>{Array.from(name)[0]}</span>
-              <span className="td-person"><span>{name}</span>{member.kind === "service" ? <small>{t("drive.teamDrives.serviceAccount")}</small>
+              <span className={member.kind === "service" ? "td-avatar td-avatar-service" : "td-avatar"} aria-hidden>{Array.from(name)[0]}</span>
+              <span className="td-person"><span>{name}</span>{member.kind === "service" ? <small><span className="td-badge">{t("drive.teamDrives.serviceAccount")}</span></small>
                 : person?.email && <small>{person.email}</small>}</span>
               {edit ? <select className="td-role" aria-label={t("drive.teamDrives.roleFor", { name })}
                 value={member.role} disabled={busy} onChange={event => event.target.value === "remove"
@@ -160,7 +177,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             <tbody>{drive.members.map((member) => {
               const name = member.name || nameOf(member.userId);
               return <tr key={member.userId}>
-                <td>{name}{member.kind === "service" && <div className="ad-hint">{t("drive.teamDrives.serviceAccount")}</div>}
+                <td>{name}{member.kind === "service" && <div className="ad-hint"><span className="td-badge">{t("drive.teamDrives.serviceAccount")}</span></div>}
                   {member.inactive && <div className="ad-hint">{t("drive.teamDrives.memberInactive")}</div>}</td>
                 <td>{edit && !(administration && me === member.userId)
                   ? <select className="ad-input" aria-label={t("drive.teamDrives.roleFor", { name })} value={member.role} disabled={busy || member.inactive}
@@ -174,18 +191,25 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
         </div> : <p>{t("drive.teamDrives.noMembers")}</p>}
 
         {edit && directoryFailure && <p className="td-error" role="alert">{t(directoryFailure)}</p>}
-        {edit && eligible.length > 0 && <form className="ad-filters td-form" onSubmit={(event) => {
+        {edit && hasCandidates && <form className="ad-filters td-form" onSubmit={(event) => {
           event.preventDefault();
-          if (eligible.some(({ userId }) => userId === person)) void changeMember(person, role, true);
+          if (validChoice) void changeMember(person, role, true);
         }}>
           <select className="ad-input" aria-label={t("drive.teamDrives.choosePerson")} value={person} onChange={(event) => setPerson(event.target.value)}>
             <option value="">{t("drive.teamDrives.choosePerson")}</option>
-            {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.userId}{member.email ? ` (${member.email})` : ""}</option>)}
+            {eligibleServices.length > 0 ? <>
+              {eligible.length > 0 && <optgroup label={t("drive.teamDrives.people")}>
+                {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.userId}{member.email ? ` (${member.email})` : ""}</option>)}
+              </optgroup>}
+              <optgroup label={t("drive.teamDrives.serviceAccounts")}>
+                {eligibleServices.map((account) => <option key={account.id} value={account.id}>{t("drive.teamDrives.serviceAccountOption", { name: account.name })}</option>)}
+              </optgroup>
+            </> : eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.userId}{member.email ? ` (${member.email})` : ""}</option>)}
           </select>
           <select className="ad-input" aria-label={t("drive.teamDrives.newRole")} value={role}
             onChange={(event) => setRole(event.target.value as TeamDriveRole)}>{options}</select>
           <button className={administration ? "ad-button primary" : button} type="submit"
-            disabled={busy || !eligible.some(({ userId }) => userId === person)}>{t("drive.teamDrives.addMember")}</button>
+            disabled={busy || !validChoice}>{t("drive.teamDrives.addMember")}</button>
         </form>}
       </section>}
       {(administration || showSettings) && <section className="td-section">

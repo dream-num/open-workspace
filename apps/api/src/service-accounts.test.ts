@@ -125,6 +125,10 @@ for (const engine of engines) {
       const inFirst = bearer(first.access_token);
 
       // The assistant lists the first organization's tools and files, over HTTP and over MCP, and reaches nothing of the second.
+      const helloFirst = await server.mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Assistant", version: "1" } }, inFirst);
+      assert.equal(helloFirst.status, 200);
+      assert.equal(helloFirst.body.result.serverInfo.name, "open-workspace");
+      assert.equal(helloFirst.body.result.serverInfo.title, "Open Workspace — My organization");
       assert.ok((await toolNames(server, inFirst)).includes("drive_file_list"));
       const seen = await tool(server, inFirst, "drive_file_list");
       assert.match(seen.text, /Plans of the first/);
@@ -141,6 +145,10 @@ for (const engine of engines) {
       // Connecting for the second organization is a grant of its own, shown under its name.
       const second = await app("Assistant", ada, { items: [access] }, "acme", client);
       assert.equal(second.tokens.organization_name, "Acme");
+      const helloSecond = await server.mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Assistant", version: "1" } }, second.headers);
+      assert.equal(helloSecond.status, 200);
+      assert.equal(helloSecond.body.result.serverInfo.name, "open-workspace");
+      assert.equal(helloSecond.body.result.serverInfo.title, "Open Workspace — Acme");
       assert.deepEqual((await capability("drive.file.list", {}, second.headers)).body.map((entry: { id: string }) => entry.id), [acmes]);
       assert.equal((await capability("drive.access.explain", { id: mine }, second.headers)).status, 404);
       const grants = (await capability("identity.app.list", {}, ada)).body as { grant: string; name: string; workspace: string; workspaceName: string }[];
@@ -160,7 +168,7 @@ for (const engine of engines) {
       const server = await workspace(context, engine);
       const { call, capability, person } = server;
       const grace = await person("grace", "admin", "default", 3 * 24 * 60 * 60 * 1000);
-      const ada = await person("ada", "member");
+      const ada = await person("ada", "member", "default", 3 * 24 * 60 * 60 * 1000);
 
       // What the organization holds: a folder to read, a folder to write into, and one nobody gave the account.
       const reports = (await capability("drive.folder.create", { name: "Reports" }, grace)).body.id as string;
@@ -219,6 +227,10 @@ for (const engine of engines) {
       assert.equal(posted.status, 200);
 
       // Over MCP its tools are those of a caller that reads and writes; no administrative one is among them.
+      const helloService = await server.mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Invoices", version: "1" } }, it);
+      assert.equal(helloService.status, 200);
+      assert.equal(helloService.body.result.serverInfo.name, "open-workspace");
+      assert.equal(helloService.body.result.serverInfo.title, "Open Workspace — My organization");
       const tools = await toolNames(server, it);
       assert.ok(tools.includes("drive_file_list") && tools.includes("drive_folder_create"));
       assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(identity_serviceaccount|admin_|organization_member_(invite|change)|authorization_grant)/.test(name)), []);
@@ -307,6 +319,24 @@ for (const engine of engines) {
       assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).status, 404);
       assert.deepEqual((await tool(server, it, "drive_drive_list")).value, []);
 
+      // A non-admin shared drive manager lists active service accounts of their organization (by id and name only,
+      // with zero secrets) over HTTP and MCP to pick one, while non-managers and service accounts are refused.
+      const adaDrive = (await capability(teamDriveOperations.create.id, { name: "Ada's team" }, ada)).body as { id: string };
+      const picked = await capability(teamDriveOperations.serviceAccounts.id, { id: adaDrive.id }, ada);
+      assert.equal(picked.status, 200, JSON.stringify(picked.body));
+      assert.deepEqual(picked.body, { accounts: [{ id, name: "Invoices import" }] });
+      assert.equal(JSON.stringify(picked.body).includes(secret), false);
+      const adaApp = await server.app("Drive helper", ada, { items: [kindGrant("drive.drive", "read")] });
+      const pickedOverMcp = await tool(server, adaApp.headers, "drive_drive_serviceaccount_list", { id: adaDrive.id });
+      assert.equal(pickedOverMcp.refused, false, pickedOverMcp.text);
+      assert.deepEqual(pickedOverMcp.value, { accounts: [{ id, name: "Invoices import" }] });
+      assert.equal((await capability(teamDriveOperations.serviceAccounts.id, { id: drive.id }, ada)).status, 404);
+      assert.equal((await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: "ada", role: "contributor" }, grace)).status, 200);
+      assert.equal((await capability(teamDriveOperations.serviceAccounts.id, { id: drive.id }, ada)).status, 403);
+      assert.equal((await capability(teamDriveOperations.addMember.id, { id: adaDrive.id, userId: id, role: "manager" }, ada)).status, 200);
+      assert.equal((await capability(teamDriveOperations.serviceAccounts.id, { id: adaDrive.id }, it)).status, 403);
+      assert.equal((await capability(teamDriveOperations.removeMember.id, { id: adaDrive.id, userId: id }, ada)).status, 200);
+
       // Nothing of the directory, no app of anyone's, and no hand in service accounts, its own included.
       assert.equal((await capability("organization.member.list", {}, it)).status, 403);
       assert.equal((await capability("identity.app.list", {}, it)).status, 403);
@@ -372,6 +402,8 @@ for (const engine of engines) {
       const version = ((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].version;
       assert.equal((await capability(ops.update.id, { id, expectedVersion: version + 1, state: "disabled" }, grace)).status, 409);
       assert.equal((await capability(ops.update.id, { id, expectedVersion: version, state: "disabled" }, grace)).body.state, "disabled");
+      // Once disabled, it is no longer offered by the shared-drive picker.
+      assert.deepEqual((await capability(teamDriveOperations.serviceAccounts.id, { id: adaDrive.id }, ada)).body, { accounts: [] });
       assert.equal((await capability("drive.file.list", {}, back)).status, 401);
       assert.equal((await credentials(server, id, again.credential.secret!)).status, 401);
       const kinds = ((await capability("admin.event.list", {}, grace)).body as { type: string }[]).map((entry) => entry.type).filter((type) => type.startsWith("identity.serviceaccount."));
@@ -473,6 +505,8 @@ for (const engine of engines) {
       assert.equal(movedAcrossOverMcp.refused, true);
       assert.match(movedAcrossOverMcp.text, /no such file/i);
       assert.equal((await capability("drive.file.list", {}, it)).status, 200, "nothing the other organization tried touched it");
+      // Neither can the other organization's shared-drive manager see this organization's service account in its picker.
+      assert.deepEqual((await capability(teamDriveOperations.serviceAccounts.id, { id: books.id }, hedy)).body, { accounts: [] });
 
       // Given administration by name, it still administers nothing until its organization opens administration to
       // programs; then it administers that organization, and still nothing of another.

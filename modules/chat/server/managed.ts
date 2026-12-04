@@ -45,7 +45,7 @@ export function managedWake(deps: ManagedDeps) {
   /** What the rules say of a message now: why it wakes nothing, or `undefined` when it may wake the agent. */
   async function decide(workspace: string, conversation: string, message: string): Promise<ManagedSkip | "question" | "gone" | undefined> {
     const record = await repository.spaceAgent(workspace, conversation);
-    if (!appointed(record) || !record.duties.includes("answering")) return "mode";
+    if (!appointed(record) || (!record.duties.includes("answering") && !record.duties.includes("housekeeping"))) return "mode";
     const space = await repository.conversation(workspace, conversation);
     const stored = await repository.message(workspace, message);
     if (!space || space.deletedAt || space.kind !== "space" || !stored || stored.conversation !== conversation || stored.removedAt) return "gone";

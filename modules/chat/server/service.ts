@@ -1052,6 +1052,7 @@ export function createChat(deps: ChatDeps) {
       const mine = new Set((await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active").map((member) => member.conversation));
       return Promise.all(spaces.map(async (space) => ({
         id: space.id, name: space.name, ...(space.description ? { description: space.description } : {}), joined: mine.has(space.id),
+        joinApproval: Boolean(space.settings.joinApproval),
         memberCount: (await repository.members(context.workspace, space.id)).filter((member) => member.state === "active").length,
       })));
     },
@@ -1061,8 +1062,25 @@ export function createChat(deps: ChatDeps) {
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't join spaces by browsing (CHAT-064).");
       const conversation = await repository.conversation(context.workspace, id);
       if (!conversation || conversation.deletedAt || conversation.kind !== "space" || !conversation.discoverable) throw notFound();
+      if (conversation.settings.joinApproval) {
+        throw new WorkspaceError("forbidden", "Joining this space requires a manager's approval. Request to join instead.", {
+          hint: "Call chat.join.request for this space.", hintCapabilities: ["chat.join.request"],
+        });
+      }
       await addPeople(context, conversation, [context.actor.id], undefined);
       return service.conversation(context, id);
+    },
+
+    /** Admits a member into a space once their join request is approved by a manager or matching admission rule (AGH-221). */
+    async admitJoin(context: ExecutionContext, id: string, user: string) {
+      const conversation = await repository.conversation(context.workspace, id);
+      if (!conversation || conversation.deletedAt || conversation.kind !== "space") throw notFound();
+      const role = (await rolesOf(context.workspace, [user])).get(user);
+      if (!role || role === "guest") throw new WorkspaceError("forbidden", "Only active non-guest members of the organization can be admitted on a join request.");
+      const existing = await repository.member(context.workspace, id, user);
+      if (existing?.state === "active") return { conversation: id, user, admitted: true };
+      await addPeople(context, conversation, [user], undefined);
+      return { conversation: id, user, admitted: true };
     },
 
     async leave(context: ExecutionContext, id: string) {

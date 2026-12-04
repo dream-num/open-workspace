@@ -316,9 +316,58 @@ export interface ConversationPermissions {
 
 /**
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
- * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
+ * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA3 welcoming and
+ * housekeeping, CA5 summaries.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "summaries"];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "welcoming", "housekeeping", "summaries"];
+
+/** A pinned message in a conversation (CHAT-014, AGH-224). */
+export interface PinView {
+  conversation: string;
+  message: string;
+  thread?: string;
+  text: string;
+  sender: ChatAuthor;
+  sentAt: number;
+  pinnedBy: string;
+  pinnedAt: number;
+  note?: string;
+  byAgent?: string;
+}
+
+/** A rule violation flagged privately by the space agent to the space's managers (AGH-225). */
+export interface FlagView {
+  id: string;
+  conversation: string;
+  message: string;
+  thread?: string;
+  messageText?: string;
+  messageSender?: ChatAuthor;
+  rule: string;
+  reason: string;
+  state: "open" | "dismissed" | "acknowledged";
+  flaggedBy: string;
+  flaggedAt: number;
+  resolvedBy?: string;
+  resolvedAt?: number;
+}
+
+/** An inactive member proposed for removal to the space's managers (AGH-226). The agent removes nobody. */
+export interface InactiveMemberView {
+  id: string;
+  conversation: string;
+  user: string;
+  name: string;
+  email?: string;
+  external?: boolean;
+  lastActiveAt: number;
+  inactiveDays: number;
+  state: "proposed" | "removed" | "dismissed";
+  proposedBy: string;
+  proposedAt: number;
+  decidedBy?: string;
+  decidedAt?: number;
+}
 
 /** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
 export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
@@ -412,6 +461,8 @@ export interface SpaceSettings {
   agentMessageAnswers?: boolean;
   /** Let the configured knowledge worker extract cited topics from this internal space's messages. */
   knowledgeTopics?: boolean;
+  /** Require a manager's approval (via AP3 join request) before a member joins this discoverable space (AGH-221). */
+  joinApproval?: boolean;
 }
 export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyone: "members" };
 

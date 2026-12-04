@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
+  StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
 } from "./repository.ts";
 
 /*
@@ -33,6 +34,10 @@ interface Tables {
   subscribers: Map<string, DigestSubscriber>;
   digests: Map<string, StoredDigest>;
   decisions: Map<string, StoredDecision>;
+  pins: Map<string, StoredPin>;
+  welcomes: Map<string, PendingWelcome>;
+  flags: Map<string, StoredFlag>;
+  inactive: Map<string, StoredInactiveProposal>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -53,6 +58,7 @@ export function memoryChat(): ChatRepository {
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
+    pins: new Map(), welcomes: new Map(), flags: new Map(), inactive: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -70,6 +76,72 @@ export function memoryChat(): ChatRepository {
     const agentsOf = (workspace: string) => [...t().spaceAgents.values()].filter((entry) => entry.workspace === workspace);
     const repository: ChatRepository = {
       atomically: async (_organization, change) => change(repository),
+      pins: async (workspace, conversation) => copy([...t().pins.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.pinnedAt - left.pinnedAt || (left.message < right.message ? -1 : 1))),
+      pin: async (workspace, conversation, message) => copy(t().pins.get(key(workspace, conversation, message))),
+      async putPin(entry) { t().pins.set(key(entry.workspace, entry.conversation, entry.message), copy(entry)); },
+      async removePin(workspace, conversation, message) { return t().pins.delete(key(workspace, conversation, message)); },
+      pendingWelcomes: async (workspace, conversation, batchId) => copy([...t().welcomes.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && (batchId === undefined || entry.batchId === batchId))
+        .sort((left, right) => left.joinedAt - right.joinedAt || (left.user < right.user ? -1 : 1))),
+      async putPendingWelcome(entry) { t().welcomes.set(key(entry.workspace, entry.conversation, entry.user), copy(entry)); },
+      async clearPendingWelcomes(workspace, conversation, batchId) {
+        const matched = [...t().welcomes.values()]
+          .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.batchId === batchId)
+          .sort((left, right) => left.joinedAt - right.joinedAt || (left.user < right.user ? -1 : 1));
+        for (const entry of matched) t().welcomes.delete(key(entry.workspace, entry.conversation, entry.user));
+        return copy(matched);
+      },
+      flags: async (workspace, conversation) => copy([...t().flags.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.flaggedAt - left.flaggedAt || (left.id < right.id ? -1 : 1))),
+      flag: async (workspace, id) => copy(t().flags.get(key(workspace, id))),
+      async putFlag(entry) {
+        const exists = [...t().flags.values()].some((other) => other.workspace === entry.workspace && other.conversation === entry.conversation && other.message === entry.message && other.rule === entry.rule);
+        if (exists) return false;
+        t().flags.set(key(entry.workspace, entry.id), copy(entry));
+        return true;
+      },
+      async updateFlag(entry) { t().flags.set(key(entry.workspace, entry.id), copy(entry)); },
+      inactiveProposals: async (workspace, conversation) => copy([...t().inactive.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => right.proposedAt - left.proposedAt || (left.id < right.id ? -1 : 1))),
+      inactiveProposal: async (workspace, id) => copy(t().inactive.get(key(workspace, id))),
+      async putInactiveProposal(entry) {
+        const exists = [...t().inactive.values()].some((other) => other.workspace === entry.workspace && other.conversation === entry.conversation && other.user === entry.user && other.state === "proposed");
+        if (exists && entry.state === "proposed") return false;
+        t().inactive.set(key(entry.workspace, entry.id), copy(entry));
+        return true;
+      },
+      async updateInactiveProposal(entry) { t().inactive.set(key(entry.workspace, entry.id), copy(entry)); },
+      async memberActivity(workspace, conversation) {
+        const activity = new Map<string, MemberActivity>();
+        const touch = (user: string) => activity.get(user) ?? activity.set(user, { user, lastMessageAt: 0, lastReadAt: 0 }).get(user)!;
+        for (const msg of t().messages.values()) {
+          if (msg.workspace === workspace && msg.conversation === conversation && !msg.removedAt && !msg.app && !msg.notice) {
+            const slot = touch(msg.sender);
+            if (msg.sentAt > slot.lastMessageAt) slot.lastMessageAt = msg.sentAt;
+          }
+        }
+        for (const read of t().reads.values()) {
+          if (read.workspace === workspace && read.conversation === conversation) {
+            const slot = touch(read.user);
+            if (read.at > slot.lastReadAt) slot.lastReadAt = read.at;
+          }
+        }
+        return [...activity.values()].sort((left, right) => left.user < right.user ? -1 : 1);
+      },
+      async forgetManagementRecords(workspace, conversation, messages) {
+        const match = (entry: { workspace: string; conversation: string }, message?: string) =>
+          entry.workspace === workspace && entry.conversation === conversation && (!messages || (message !== undefined && messages.includes(message)));
+        for (const [k, entry] of t().pins) if (match(entry, entry.message)) t().pins.delete(k);
+        for (const [k, entry] of t().flags) if (match(entry, entry.message)) t().flags.delete(k);
+        if (!messages) {
+          for (const [k, entry] of t().welcomes) if (entry.workspace === workspace && entry.conversation === conversation) t().welcomes.delete(k);
+          for (const [k, entry] of t().inactive) if (entry.workspace === workspace && entry.conversation === conversation) t().inactive.delete(k);
+        }
+      },
       resolution: async (workspace, thread) => copy(t().resolutions.get(key(workspace, thread))),
       async putResolution(entry) { t().resolutions.set(key(entry.workspace, entry.thread), copy(entry)); },
       faqs: async (workspace, conversation) => copy([...t().faqs.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)

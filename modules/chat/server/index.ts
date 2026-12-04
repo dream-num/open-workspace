@@ -22,7 +22,9 @@ import { chatForwarding } from "./forward.ts";
 import { CHAT_CATCH_UP_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { catchUp } from "./catch-up.ts";
 import { DECISION_TASK, decisionEvents, decisionLog, type DecisionTask } from "./decision-log.ts";
+import { managementEvents, managementMessages, spaceManagement, WELCOME_TASK, type WelcomeTask } from "./management.ts";
 import { DOCUMENT_REVIEW } from "@open-workspace/server-core/document-review";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { DIGEST_TASK, QUIET_TASK, spaceSummaries, summaryEvents, summaryMessages, type DigestTask, type QuietTask } from "./summaries.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { TIME } from "@open-workspace/server-core/time";
@@ -78,8 +80,8 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }],
-    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, mentionCreatedEvent("chat", CONVERSATION)],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }],
+    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...managementEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -187,7 +189,7 @@ export const chat: ServerModule = {
     });
     const spaceAgent = agents;
     // Whoever keeps appointments is told Chat's places once every module has started, and again whenever it is asked.
-    app.addHook("onReady", async () => { spaceAgent.link(); });
+    app.addHook("onReady", async () => { spaceAgent.link(); management.link(); });
     events?.subscribe({
       name: "chat.spaceAgent.mentioned", types: ["chat.mention.created"],
       async handle(event) { if (await isOn(event.workspace)) await spaceAgent.mentioned(event); },
@@ -203,7 +205,9 @@ export const chat: ServerModule = {
       name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
       async handle(event) {
         const { conversation, message } = event.data as { conversation: string; message?: string };
-        await answers.gone(event.workspace, conversation, event.type === "chat.message.removed" ? message : undefined);
+        const target = event.type === "chat.message.removed" ? message : undefined;
+        await answers.gone(event.workspace, conversation, target);
+        await management.gone(event.workspace, conversation, target);
       },
     });
     // Managed mode's wake waits for people to answer first, in a task of its own queue.
@@ -240,6 +244,35 @@ export const chat: ServerModule = {
         if (!await isOn(context.workspace)) return { added: false };
         return decisions.due(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
+    // Managing the group (CA3): pins, join requests with directory advice, batched welcomes, rule flags and inactive members.
+    const management = spaceManagement({
+      chat: service, repository, settings, agents: spaceAgent, registry: () => services.find(CAPABILITIES),
+      requests: () => services.find(REQUESTS), memberships: services.find(MEMBERSHIPS), models: () => services.find(MODELS),
+      localization, schedule: scheduleTask, notifications: services.find(NOTIFICATIONS), events, log,
+      now: () => Date.parse(time.now()),
+    });
+    management.link();
+    queue?.define({ kind: WELCOME_TASK, queue: "chat.agents", description: "Post one batched welcome message with the space's rules for members who joined together.", maxAttempts: 3,
+      async run(input: WelcomeTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { welcomed: false };
+        return management.welcomeDue(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    events?.subscribe({
+      name: "chat.spaceAgent.welcome", types: ["chat.member.added"],
+      async handle(event) { if (queue && await isOn(event.workspace)) await management.onMemberAdded(event); },
+    });
+    events?.subscribe({
+      name: "chat.spaceAgent.housekeeping", types: ["chat.message.created"],
+      async handle(event) { if (await isOn(event.workspace)) await management.onMessageCreated(event); },
+    });
+    events?.subscribe({
+      name: "chat.spaceAgent.resolvedPin", types: ["chat.thread.resolved"],
+      async handle(event) { if (await isOn(event.workspace)) await management.onThreadResolved(event); },
+    });
+    events?.subscribe({
+      name: "chat.spaceAgent.approvedProposal", types: ["workspace.request.approved"],
+      async handle(event) { if (await isOn(event.workspace)) await management.onRequestApproved(event); },
+    });
     const summaries = spaceSummaries({
       chat: service, repository, settings, agents: spaceAgent, models: () => services.find(MODELS), audiences: () => services.find(AUDIENCES), registry: () => services.find(CAPABILITIES),
       time, events, notifications: services.find(NOTIFICATIONS), log, localization, schedule: scheduleTask, decided: decisions.decided,
@@ -279,8 +312,8 @@ export const chat: ServerModule = {
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", {
-      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"] },
-      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"], ...summaryMessages["zh-CN"] },
+      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"], ...managementMessages["en-US"] },
+      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"], ...summaryMessages["zh-CN"], ...managementMessages["zh-CN"] },
     });
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
@@ -385,7 +418,8 @@ export const chat: ServerModule = {
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
         // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
         catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
-        ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability],
+        ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability,
+        ...management.capabilities(chatAvailability(settings)) as Capability[]],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

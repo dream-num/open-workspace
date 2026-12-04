@@ -2,7 +2,7 @@ import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
-import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
+import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -156,6 +156,14 @@ export interface StoredSpaceAgent {
   tone?: string;
   /** Who answers what, the managers' list the agent hands a question over to (AGH-213). */
   contacts?: SpaceAgentContact[];
+  /** Written rules of the space, shared in welcomes and checked when flagging violations to managers (AGH-220, AGH-225). */
+  rules?: string[];
+  /** Optional welcome greeting and where-to-start guidance for new members (AGH-220). */
+  welcome?: SpaceAgentWelcome;
+  /** Other spaces to suggest once for off-topic questions (AGH-223). */
+  relatedSpaces?: Pick<SpaceAgentRoute, "conversation" | "topic">[];
+  /** Optional directory group ids whose active members match the space's admission rule for join requests (AGH-221). */
+  admitGroups?: string[];
   appointedBy?: string;
   appointedAt?: number;
   expiresAt?: number;
@@ -217,7 +225,49 @@ export interface StoredDecision {
 /** A member who asked for the space's digest in private. */
 export interface DigestSubscriber { workspace: string; conversation: string; user: string; at: number }
 
+/** A message pinned in a conversation (CHAT-014, AGH-224). */
+export interface StoredPin { workspace: string; conversation: string; message: string; pinnedBy: string; pinnedAt: number; note?: string; byAgent?: string }
+/** A member waiting to be welcomed together with others who joined within the batch window (AGH-220). */
+export interface PendingWelcome { workspace: string; conversation: string; user: string; joinedAt: number; batchId: string }
+/** A rule violation flagged privately by the space agent to the space's managers (AGH-225). */
+export interface StoredFlag {
+  workspace: string; id: string; conversation: string; message: string; rule: string; reason: string;
+  state: "open" | "dismissed" | "acknowledged"; flaggedBy: string; flaggedAt: number; resolvedBy?: string; resolvedAt?: number;
+}
+/** An inactive member proposed for removal to the space's managers (AGH-226). */
+export interface StoredInactiveProposal {
+  workspace: string; id: string; conversation: string; user: string; lastActiveAt: number; inactiveDays: number;
+  state: "proposed" | "removed" | "dismissed"; proposedBy: string; proposedAt: number; decidedBy?: string; decidedAt?: number;
+}
+/** Each active member's latest post and read times in a conversation, for inactivity checks (AGH-226). */
+export interface MemberActivity { user: string; lastMessageAt: number; lastReadAt: number }
+
 export interface ChatRepository {
+  /** Pinned messages of a conversation, newest pin first (CHAT-014, AGH-224). */
+  pins(workspace: string, conversation: string): Promise<StoredPin[]>;
+  pin(workspace: string, conversation: string, message: string): Promise<StoredPin | undefined>;
+  putPin(entry: StoredPin): Promise<void>;
+  removePin(workspace: string, conversation: string, message: string): Promise<boolean>;
+  /** Pending welcome joins in a space, oldest join first (AGH-220). */
+  pendingWelcomes(workspace: string, conversation: string, batchId?: string): Promise<PendingWelcome[]>;
+  putPendingWelcome(entry: PendingWelcome): Promise<void>;
+  clearPendingWelcomes(workspace: string, conversation: string, batchId: string): Promise<PendingWelcome[]>;
+  /** Rule violation flags for a space, newest first (AGH-225). */
+  flags(workspace: string, conversation: string): Promise<StoredFlag[]>;
+  flag(workspace: string, id: string): Promise<StoredFlag | undefined>;
+  /** Inserts a flag once per (workspace, conversation, message, rule); answers false if already flagged. */
+  putFlag(entry: StoredFlag): Promise<boolean>;
+  updateFlag(entry: StoredFlag): Promise<void>;
+  /** Inactive member removal proposals for a space, newest first (AGH-226). */
+  inactiveProposals(workspace: string, conversation: string): Promise<StoredInactiveProposal[]>;
+  inactiveProposal(workspace: string, id: string): Promise<StoredInactiveProposal | undefined>;
+  /** Inserts a proposal once while an open proposal exists for the user; answers false if already open. */
+  putInactiveProposal(entry: StoredInactiveProposal): Promise<boolean>;
+  updateInactiveProposal(entry: StoredInactiveProposal): Promise<void>;
+  /** Latest non-removed human post and read times per user in a conversation (AGH-226). */
+  memberActivity(workspace: string, conversation: string): Promise<MemberActivity[]>;
+  /** Forgets pins and flags for removed messages or a deleted conversation, plus pending welcomes and inactive proposals for a deleted conversation. */
+  forgetManagementRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<void>;
   /** Who asked for a space's digest in private, in the order they asked. */
   digestSubscribers(workspace: string, conversation: string): Promise<DigestSubscriber[]>;
   putDigestSubscriber(entry: DigestSubscriber): Promise<void>;

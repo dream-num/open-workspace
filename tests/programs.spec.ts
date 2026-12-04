@@ -170,6 +170,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_agenda_get", "meet_agenda_update", "meet_agenda_advance", "meet_agenda_park", "meet_agenda_decide", "meet_hand_next", "meet_agent_instruct",
     // Grounded meeting Q&A and Sources panel (MA6): meet_sources_list and meet_openquestion_add (meet_agent_ask appears once a model serves copilot.callHost).
     "meet_sources_list", "meet_openquestion_add",
+    // After the meeting (MA9): posting/approving minutes, inspecting post status, listing/checking/muting action-item follow-ups.
+    "meet_minutes_post", "meet_minutes_status", "meet_followup_list", "meet_followup_check", "meet_followup_mute",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.

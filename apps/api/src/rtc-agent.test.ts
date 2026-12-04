@@ -132,17 +132,27 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
    * the lease is given to a holder that does not exist, which is what the others see of a dead one; the process that
    * held it finds the lease another's at its next round and lets go without a word, as one cut off from its lease does.
    */
-  async function killHolder(call: string, lastsMs: number) {
-    const name = `kept:rtc.voice:${call}:default`, cluster = app.database.cluster;
-    const lease = await cluster.lease(name);
-    assert.equal(lease?.holder, keeper.holder, "this process held the session");
-    await cluster.releaseLease(name, keeper.holder);
+  async function killHolder(call: string, lastsMs: number) { return killHolders([call], lastsMs); }
+  /**
+   * The same for several calls at once, as when the one worker that held them all dies. `countedMs`: how long the dead
+   * process still counts as one among those that share the work, by its own lease.
+   */
+  async function killHolders(list: string[], lastsMs: number, countedMs = lastsMs) {
+    const cluster = app.database.cluster, dead = "a-worker-that-died";
     const at = await cluster.now();
-    await cluster.takeLease(name, "a-worker-that-died", at, at + lastsMs);
-    await eventually(() => keeper.held("rtc.voice"), (held) => !held.includes(`${call}:default`), "the process let go of a lease that is another's");
-    return Date.now();
+    await cluster.takeLease(`kept-process:${dead}`, dead, at, at + countedMs);
+    for (const call of list) {
+      const name = `kept:rtc.voice:${call}:default`;
+      const lease = await cluster.lease(name);
+      assert.equal(lease?.holder, keeper.holder, "this process held the session");
+      await cluster.releaseLease(name, keeper.holder);
+      await cluster.takeLease(name, dead, at, at + lastsMs);
+    }
+    const died = Date.now();
+    await eventually(() => keeper.held("rtc.voice"), (held) => list.every((call) => !held.includes(`${call}:default`)), "the process let go of leases that are another's");
+    return died;
   }
-  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, roster, appointments, ended, delegations,
+  return { captions, failing, voices: () => voices, app, media, port, who, http, tool, start, appoint, eventually, snapshot, agentOf, events, connect, killHolder, killHolders, roster, appointments, ended, delegations,
     calls: () => calls, agents: () => agents, keeper: () => keeper, registry: () => registry, attendance: () => attendance, rtc: app.database.rtc };
 }
 
@@ -274,6 +284,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.app.server.close();
     assert.equal((await ws.rtc.voiceSession("default", call.id))?.state, "lost");
     assert.equal((await ws.rtc.endpoint("default", endpoint))?.state, "reconnecting");
+  });
+
+  test(`${engine}: HAT-27 with four calls: the one worker that held them all dies, and another takes every one over within 10 seconds`, async (t) => {
+    const ws = await workspace(t, engine);
+    const calls: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const { call } = await ws.start(["ada", "bob"]);
+      await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.ada);
+      await ws.appoint("ada", call.id);
+      calls.push(call.id);
+    }
+    const states = () => Promise.all(calls.map(async (call) => ws.agentOf(await ws.snapshot(call, ws.who.ada))[0]?.endpoints[0]?.state));
+    await ws.eventually(states, (all) => all.every((state) => state === "connected"), "a worker holds every agent");
+    const fences = await Promise.all(calls.map(async (call) => (await ws.rtc.voiceSession("default", call))!.fence));
+    // It dies having just renewed, and still counts as a process for 30 seconds: more than the share of the one that is left.
+    const died = await ws.killHolders(calls, 6000, 30_000);
+    const taken = () => Promise.all(calls.map(async (call, index) => {
+      const session = await ws.rtc.voiceSession("default", call);
+      return session?.state === "held" && session.fence > fences[index];
+    }));
+    await ws.eventually(taken, (all) => all.every(Boolean), "every session was taken over", 15_000);
+    const took = Date.now() - died;
+    assert.ok(took <= CALL_AGENT_BOUNDS.takeoverSeconds * 1000, `every agent was taken over ${took} ms after its holder died`);
+    assert.deepEqual(await ws.eventually(states, (all) => all.every((state) => state === "connected"), "every endpoint is connected again"), ["connected", "connected", "connected", "connected"]);
+    assert.deepEqual(ws.keeper().held("rtc.voice").sort(), calls.map((call) => `${call}:default`).sort());
   });
 
   test(`${engine}: AGH-302: a hold and a stop land at once while the worker holding the session is dead: the calling process closes the endpoint itself`, async (t) => {

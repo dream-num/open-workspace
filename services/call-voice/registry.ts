@@ -62,8 +62,8 @@ export interface CallVoiceOptions {
   log?(line: string): void;
 }
 
-/** What is kept of the moment before a voice, in packets: 100 ms at the usual 20 ms. */
-const PREROLL_PACKETS = 5;
+/** What is kept of the moment before a voice, in packets, the voiced one among them: 100 ms before it at the usual 20 ms. */
+const PREROLL_PACKETS = 6;
 /** After how many packets without a level a track that declared one is given up as `no_level`: a second of audio. */
 const NO_LEVEL_PACKETS = 50;
 /** After how many packets in a row that do not decode a track is given up. */

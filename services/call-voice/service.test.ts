@@ -120,11 +120,11 @@ test("a track is sent on only while there is voice, from a little before it to a
     { type: "voice", track: 1, speaking: true, atMs: 200 },
     { type: "voice", track: 1, speaking: false, atMs: 400 },
   ]);
-  // Four packets before the voice, the ten of it, and the ten of the 200 ms after its last: nothing of the silence around them.
+  // The 100 ms before the voice, the ten packets of it, and the ten of the 200 ms after its last: nothing of the silence around them.
   assert.deepEqual(stream.frames.map(shape), [
-    ...[120, 140, 160, 180].map((ms, index) => ({ sequence: index, ms, level: SILENT, voice: false })),
-    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 4 + index, ms: 200 + 20 * index, level: LOUD, voice: true })),
-    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 14 + index, ms: 400 + 20 * index, level: SILENT, voice: false })),
+    ...[100, 120, 140, 160, 180].map((ms, index) => ({ sequence: index, ms, level: SILENT, voice: false })),
+    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 5 + index, ms: 200 + 20 * index, level: LOUD, voice: true })),
+    ...Array.from({ length: 10 }, (_, index) => ({ sequence: 15 + index, ms: 400 + 20 * index, level: SILENT, voice: false })),
   ]);
   for (const frame of stream.frames) assert.deepEqual({ direction: frame.direction, format: frame.format, stream: frame.stream, payload: [...frame.payload] }, { direction: "heard", format: "opus", stream: 1, payload: [...OPUS_SILENCE] });
   assert.equal(service.inspect()[0].tracks[0].state, "receiving");
@@ -135,8 +135,8 @@ test("a track is sent on only while there is voice, from a little before it to a
   await exit.send(1, 50);
   await stream.until(({ frames }) => frames.length > before);
   assert.deepEqual(stream.messages.at(-1), { type: "voice", track: 1, speaking: true, atMs: 860 });
-  assert.equal(stream.frames[before].sequence, 24);
-  assert.equal(stream.frames.length, before + 5);
+  assert.equal(stream.frames[before].sequence, 25);
+  assert.equal(stream.frames.length, before + 6);
 });
 
 test("packets leave in the order they were sent, a lost one is waited for 40 ms, and a muted microphone ends its voice", async (context) => {
@@ -181,10 +181,10 @@ test("a track passed through without a level cannot be told voice from silence, 
   context.after(() => heard.close());
   await heard.send(6, undefined, loudPacket(0));
   await heard.send(3, undefined, loudPacket(64));
-  await stream.until(({ frames }) => frames.filter((frame) => frame.stream === 3).length === 7);
+  await stream.until(({ frames }) => frames.filter((frame) => frame.stream === 3).length === 8);
   const frames = stream.frames.filter((frame) => frame.stream === 3);
   assert.deepEqual(frames.map((frame) => [frame.format, frame.level, frame.voice, frame.payload.byteLength, pcmLevel(frame.payload)]), [
-    ...Array.from({ length: 4 }, () => ["pcm16", 127, false, 640, 127]), ...Array.from({ length: 3 }, () => ["pcm16", 6, true, 640, 6]),
+    ...Array.from({ length: 5 }, () => ["pcm16", 127, false, 640, 127]), ...Array.from({ length: 3 }, () => ["pcm16", 6, true, 640, 6]),
   ]);
 });
 
@@ -194,9 +194,9 @@ test("PCM is decoded only around a voice where the sender wrote the level, and a
   const { stream, exit, workspace } = await hearing(context, { codec: counting, format: "pcm16" });
   await exit.send(30, SILENT, loudPacket(0));
   await exit.send(1, LOUD, loudPacket(64));
-  await stream.until(({ frames }) => frames.length === 5);
-  assert.equal(decoded, 5, "thirty packets of silence were not decoded: only the moment before the voice and the voice");
-  assert.deepEqual(stream.frames.map((frame) => [frame.level, pcmLevel(frame.payload)]), [[127, 127], [127, 127], [127, 127], [127, 127], [30, 6]], "the level is the sender's, the audio the decoder's");
+  await stream.until(({ frames }) => frames.length === 6);
+  assert.equal(decoded, 6, "thirty packets of silence were not decoded: only the moment before the voice and the voice");
+  assert.deepEqual(stream.frames.map((frame) => [frame.level, pcmLevel(frame.payload)]), [[127, 127], [127, 127], [127, 127], [127, 127], [127, 127], [30, 6]], "the level is the sender's, the audio the decoder's");
 
   // Bytes that are an Opus packet by their first byte and no more: after 25 in a row the track ends, and says why.
   await exit.send(25, LOUD, new Uint8Array([OPUS_SILENCE[0]]));

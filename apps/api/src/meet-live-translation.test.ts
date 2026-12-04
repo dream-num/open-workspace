@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
@@ -8,8 +8,11 @@ import type { Transcript } from "@open-workspace/core/call-artifacts";
 import type { Caption, SignalingLive, SpokenInterpretation } from "@open-workspace/core/call-agent";
 import type { CallTranslationState, TranslatedCaptionsResult } from "@open-workspace/core/call-translation";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { callVoiceStandIn } from "./call-voice.testing.ts";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
@@ -56,7 +59,7 @@ const speechSynthesisRequests = async () =>
 async function workspace(
   t: TestContext,
   engine: "sqlite" | "postgres",
-  options: { enableTranslator?: boolean; enableInterpretationSpeech?: boolean; enableAgentSpeech?: boolean } = {},
+  options: { enableTranslator?: boolean; enableInterpretationSpeech?: boolean; enableAgentSpeech?: boolean; voice?: boolean } = {},
 ) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex");
@@ -64,10 +67,12 @@ async function workspace(
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44001 }, webRtcServer: true });
   const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
   let accounts!: AgentAccounts;
+  let registry!: CapabilityRegistry;
   const probe: ServerModule = {
-    manifest: { id: "translationprobe", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS] },
+    manifest: { id: "translationprobe", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AGENT_ACCOUNTS, CAPABILITIES] },
     start(_ctx, services) {
       accounts = services.get(AGENT_ACCOUNTS);
+      registry = services.get(CAPABILITIES);
       return {};
     },
   };
@@ -80,8 +85,7 @@ async function workspace(
     WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
     WORKSPACE_RTC_MEDIA_URL: media.url,
     WORKSPACE_RTC_MEDIA_SECRET: secret,
-    WORKSPACE_RTC_CALL_VOICE_URL: voice.url,
-    WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret,
+    ...(options.voice !== false && { WORKSPACE_RTC_CALL_VOICE_URL: voice.url, WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret }),
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
   }, [...installed, probe]).finally(() => { if (pg) t.after(() => pg.stop()); });
   await app.server.app.listen({ port: 0, host: "127.0.0.1" });
@@ -103,6 +107,14 @@ async function workspace(
   who.outsider = await app.person("outsider", "owner", "other-org");
 
   const mochi = await accounts.open("default", { id: "ada", name: "ada" }, "Mochi");
+  const bobAgent = await accounts.open("default", { id: "bob", name: "bob" }, "Echo");
+  const acting = (person: string, agent: { id: string; label: string }): ExecutionContext => ({
+    workspace: "default",
+    actor: { id: person, name: person, kind: "person", agent: { id: agent.id, name: agent.label } },
+    scopes: ["read", "write"],
+    channel: "http",
+    requestId: randomUUID(),
+  });
 
   const raw = (as: string) => (id: string, input: object) => app.capability(id, input, who[as]);
   const http = async <T = any>(id: string, input: object, as: string): Promise<T> => {
@@ -192,7 +204,7 @@ async function workspace(
     }
   }
 
-  return { app, media, voice, who, mochi, raw, http, tool, mcpTools, catalogEntry, refused, join, eventually };
+  return { app, media, voice, who, mochi, bobAgent, speechConnectionId: speechConn.id, acting, registry: () => registry, raw, http, tool, mcpTools, catalogEntry, refused, join, eventually };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -229,9 +241,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(adaGet.language, undefined);
     assert.deepEqual(adaGet.meetingLanguages, { caption: "en-US", transcription: "en-US" });
 
-    // Declared event `meet.translation.changed` recorded on outbox without any caption text.
+    // Declared event `meet.translation.changed` recorded on outbox with `audience: "actor"` and no caption text (B1, AGH-195).
     const outboxEvents = await ws.app.database.work.outbox.list({ workspace: "default", type: "meet.translation.changed", limit: 20 });
     assert.equal(outboxEvents.length, 3);
+    assert.ok(outboxEvents.every((event) => event.audience === "actor"), "meet.translation.changed must be restricted to actor audience");
 
     // Everyone turns on live captions.
     for (const user of ["ada", "bob", "cho", "dan"]) {
@@ -369,6 +382,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(agentInterp.originalText, AGENT_SAID);
     assert.deepEqual(ada.interpretations(), [], "Ada still receives zero interpretation messages");
     assert.deepEqual(cho.interpretations(), [], "Cho still receives zero interpretation messages");
+
+    // AGH-026 (B2): captions and live translation are never a tap for an agent acting for a participant.
+    const asBobAgent = ws.acting("bob", ws.bobAgent);
+    for (const [capability, input] of [
+      ["meet.translation.get", { call }],
+      ["meet.translation.set", { call, language: "fr" }],
+      ["meet.translation.captions", { call }],
+      ["meet.translation.interpret", { call, caption: bobInterp.captionId }],
+    ] as const) {
+      await assert.rejects(
+        ws.registry().execute(capability, input, asBobAgent),
+        (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden",
+        `Agent must be refused 403 on ${capability}`,
+      );
+    }
   });
 
   test(`${engine}: HAT-70, security & isolation: unconfigured translator/speech degrade with reasons; outsiders, waiting guests, cross-workspace callers and late joiners are enforced; cleanup on call end`, async (t) => {
@@ -395,7 +423,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.notEqual(captionsCatalog?.availability.state, "ready");
     assert.ok(captionsCatalog?.availability.reason);
 
-    // 2. Translator configured, NO speech model configured -> translated captions work, spoken interpretation disabled with reason.
+    // 2. Translator + speech configured, NO call voice service -> AGH-304 hearing admission refuses `interpretation: true` BEFORE persisting (B3).
+    const noVoice = await workspace(t, engine, { enableTranslator: true, enableInterpretationSpeech: true, voice: false });
+    const { meeting: mNoVoice } = await noVoice.http<{ meeting: { id: string; code: string } }>("meet.meeting.create", { title: "No voice service", access: "restricted", invitees: ["bob"] }, "ada");
+    const adaNoVoice = await noVoice.join("ada", mNoVoice.code);
+    await noVoice.join("bob", mNoVoice.code);
+    const noVoiceLang = await noVoice.http<CallTranslationState>("meet.translation.set", { call: adaNoVoice.call, language: "zh-CN" }, "bob");
+    assert.equal(noVoiceLang.language, "zh-CN");
+    assert.equal(noVoiceLang.interpretation, false);
+    await noVoice.refused("meet.translation.set", { call: adaNoVoice.call, interpretation: true }, "bob", [403, 503]);
+    const afterRefusal = await noVoice.http<CallTranslationState>("meet.translation.get", { call: adaNoVoice.call }, "bob");
+    assert.equal(afterRefusal.interpretation, false, "failed hearing admission must not persist interpretation: true");
+
+    // 3. Translator configured, NO speech model configured -> translated captions work, spoken interpretation disabled with reason.
     const transOnly = await workspace(t, engine, { enableTranslator: true, enableInterpretationSpeech: false });
     const { meeting: m2 } = await transOnly.http<{ meeting: { id: string; code: string } }>("meet.meeting.create", { title: "Restricted call", access: "restricted", invitees: ["bob", "dan"] }, "ada");
     const ada2 = await transOnly.join("ada", m2.code);
@@ -415,22 +455,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await transOnly.refused("meet.translation.get", { call: call2 }, "gus", [403]);
     await transOnly.refused("meet.translation.set", { call: call2, language: "fr" }, "gus", [403]);
     await transOnly.refused("meet.translation.captions", { call: call2 }, "gus", [403]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: "c1", language: "fr" }, "gus", [403, 404]);
 
     // Non-participant member `erin` -> refused!
     await transOnly.refused("meet.translation.get", { call: call2 }, "erin", [403]);
     await transOnly.refused("meet.translation.set", { call: call2, language: "fr" }, "erin", [403]);
     await transOnly.refused("meet.translation.captions", { call: call2 }, "erin", [403]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: "c1", language: "fr" }, "erin", [403, 404]);
 
     // Cross-workspace caller `outsider` -> refused!
     await transOnly.refused("meet.translation.get", { call: call2 }, "outsider", [403, 404]);
     await transOnly.refused("meet.translation.set", { call: call2, language: "fr" }, "outsider", [403, 404]);
     await transOnly.refused("meet.translation.captions", { call: call2 }, "outsider", [403, 404]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: "c1", language: "fr" }, "outsider", [403, 404]);
 
-    // Late joiner `dan` joins AFTER Ada spoke -> cannot read earlier captions (AGH-011).
+    // Late joiner `dan` joins AFTER Ada spoke -> cannot read or interpret earlier captions (AGH-011).
     await transOnly.http("meet.captions.set", { call: call2, on: true }, "bob");
     await transOnly.eventually(() => transOnly.voice.hears(ada2.participant), (ok) => ok, "Ada's mic heard");
     transOnly.voice.speak(ada2.participant, 1000);
-    await transOnly.eventually(
+    const bobRead = await transOnly.eventually(
       async () => (await transOnly.http<TranslatedCaptionsResult>("meet.translation.captions", { call: call2 }, "bob")).captions,
       (list) => list.length === 1 && list[0].translation?.text === `zh-CN: ${SAID}`,
       "Bob sees translated caption",
@@ -439,6 +482,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await transOnly.http("meet.translation.set", { call: call2, language: "es" }, "dan");
     const danCaptions = await transOnly.tool<TranslatedCaptionsResult>("meet.translation.captions", { call: call2 }, "dan");
     assert.deepEqual(danCaptions.captions, [], "late joiner never sees captions spoken before admission");
+
+    // Enable spoken interpretation model on `transOnly` and confirm `meet.translation.interpret` also enforces waiting/outsider/cross-workspace/late-joiner isolation.
+    await transOnly.http("models.default.set", { kind: "speech", model: { connection: transOnly.speechConnectionId, model: "tts-1" } }, "ada");
+    assert.deepEqual(await turnOnWithDefaults(transOnly.raw("ada"), ["meet.interpretation"]), ["meet.interpretation"]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: bobRead[0].id, language: "fr" }, "gus", [403, 404]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: bobRead[0].id, language: "fr" }, "erin", [403, 404]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: bobRead[0].id, language: "fr" }, "outsider", [403, 404]);
+    await transOnly.refused("meet.translation.interpret", { call: call2, caption: bobRead[0].id, language: "es" }, "dan", [403, 404]);
 
     // Ending the call forgets per-call preferences and cached translations (AGH-114).
     assert.equal((await transOnly.app.database.rtc.captionPreferences("default", call2)).length, 2);

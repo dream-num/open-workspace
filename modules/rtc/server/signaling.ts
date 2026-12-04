@@ -250,12 +250,21 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
           app.log.warn(error, `Live caption translation to ${targetLang} failed; falling back to original caption`);
         }
       }
-      for (const session of readers) sendLive(session, [{ type: "caption", caption: translatedCaption }]);
-      if (interpreters.length && translator) {
+      for (const session of readers) {
+        if (!watch.readers?.has(session.participant)) continue;
+        if (watch.preferences?.get(session.participant)?.language !== targetLang) continue;
+        sendLive(session, [{ type: "caption", caption: translatedCaption }]);
+      }
+      // Skip automatic spoken interpretation when the caption is already in the listener's target language to avoid a live TTS echo.
+      if (interpreters.length && translator && translatedCaption.translation) {
         try {
           const interpretation = await translator.interpretCaption(watch.workspace, watch.call, translatedCaption, targetLang);
           if (interpretation) {
-            for (const session of interpreters) sendLive(session, [{ type: "interpretation", interpretation }]);
+            for (const session of interpreters) {
+              const latest = watch.preferences?.get(session.participant);
+              if (!latest?.interpretation || latest.language !== targetLang) continue;
+              sendLive(session, [{ type: "interpretation", interpretation }]);
+            }
           }
         } catch (error) {
           app.log.warn(error, `Live spoken interpretation to ${targetLang} failed`);

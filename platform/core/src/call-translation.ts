@@ -39,6 +39,8 @@ export const LIVE_TRANSLATION_BOUNDS = {
   translationLatencyMs: 2000,
   /** Maximum in-memory synthesized interpretation entries cached per process while calls run. */
   maxAudioCacheEntries: 200,
+  /** Maximum total decoded bytes of spoken interpretation audio kept in memory per server process (20 MB). */
+  maxAudioCacheBytes: 20 * 1024 * 1024,
   /** Default volume applied to remote speakers' audio while spoken interpretation plays (AGH-196). */
   duckedRemoteVolume: 0.2,
 } as const;
@@ -252,6 +254,8 @@ export const callTranslationEvents: EventDefinition[] = [
     version: 1,
     description: "A participant changed their own live caption target language or private spoken interpretation setting in a call.",
     resource: "rtc.call",
+    audience: "actor",
+    flowSubjectRead: true,
     data: {
       type: "object",
       required: ["call", "participant", "interpretation"],

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { CAPTION_LIMITS, type Caption, type CaptionTranslation, type SpokenInterpretation } from "@open-workspace/core/call-agent";
 import {
   callTranslationCapabilities, LIVE_TRANSLATION_BOUNDS, withCaptionTranslation,
@@ -37,6 +38,26 @@ export const MEET_INTERPRETATION_SPEECH_USE = "meet.interpretation";
 
 const baseLanguage = (tag: string) => tag.split("-")[0].toLowerCase();
 
+const forPerson = (context: ExecutionContext) => {
+  if (namesAgent(context)) {
+    throw new WorkspaceError("forbidden", "Captions and live translation are for a person admitted to the call, never an agent.");
+  }
+};
+
+/** Lets an individual HTTP caller abort waiting without cancelling shared coalesced model work for other listeners. */
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 const systemContext = (workspace: string, call: string): ExecutionContext => ({
   workspace,
   actor: SYSTEM_ACTOR,
@@ -63,22 +84,41 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
   const inFlightTranslations = new Map<string, Promise<CaptionTranslation | undefined>>();
   /** In-flight deduplication for concurrent spoken interpretation syntheses. */
   const inFlightInterpretations = new Map<string, Promise<SpokenInterpretation | undefined>>();
-  /** Bounded in-memory interpretation audio cache (never written to DB/disk; evicted on call end). */
-  const audioCache = new Map<string, SpokenInterpretation>();
+  /** Bounded in-memory interpretation audio cache (entry count + total byte cap; never written to DB/disk; evicted on call end). */
+  const audioCache = new Map<string, { value: SpokenInterpretation; bytes: number }>();
+  let audioCacheBytes = 0;
 
-  function rememberAudio(key: string, value: SpokenInterpretation) {
-    if (audioCache.has(key)) audioCache.delete(key);
-    else if (audioCache.size >= LIVE_TRANSLATION_BOUNDS.maxAudioCacheEntries) {
-      const oldest = audioCache.keys().next().value;
-      if (oldest !== undefined) audioCache.delete(oldest);
+  function evictOldestAudio() {
+    const oldest = audioCache.entries().next().value as [string, { value: SpokenInterpretation; bytes: number }] | undefined;
+    if (!oldest) return;
+    audioCache.delete(oldest[0]);
+    audioCacheBytes = Math.max(0, audioCacheBytes - oldest[1].bytes);
+  }
+
+  function rememberAudio(key: string, value: SpokenInterpretation, bytes: number) {
+    const existing = audioCache.get(key);
+    if (existing) {
+      audioCache.delete(key);
+      audioCacheBytes = Math.max(0, audioCacheBytes - existing.bytes);
     }
-    audioCache.set(key, value);
+    if (bytes > LIVE_TRANSLATION_BOUNDS.maxAudioCacheBytes) return;
+    while (
+      audioCache.size >= LIVE_TRANSLATION_BOUNDS.maxAudioCacheEntries
+      || (audioCache.size > 0 && audioCacheBytes + bytes > LIVE_TRANSLATION_BOUNDS.maxAudioCacheBytes)
+    ) {
+      evictOldestAudio();
+    }
+    audioCache.set(key, { value, bytes });
+    audioCacheBytes += bytes;
   }
 
   function forgetCall(workspace: string, call: string) {
     const prefix = `${workspace}\0${call}\0`;
-    for (const key of [...audioCache.keys()]) {
-      if (key.startsWith(prefix)) audioCache.delete(key);
+    for (const [key, entry] of [...audioCache.entries()]) {
+      if (key.startsWith(prefix)) {
+        audioCache.delete(key);
+        audioCacheBytes = Math.max(0, audioCacheBytes - entry.bytes);
+      }
     }
   }
 
@@ -158,13 +198,14 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
 
     const key = `${workspace}\0${call}\0${caption.id}\0${canonical}`;
     const existing = inFlightTranslations.get(key);
-    if (existing) return existing;
+    if (existing) return awaitWithSignal(existing, signal);
 
     const service = translator();
     if (!service) {
       throw new WorkspaceError("not_configured", "Translated captions need the translation module and a configured translator.");
     }
 
+    // Shared in-flight translation runs detached from any single HTTP caller's AbortSignal so one disconnect never breaks coalesced listeners.
     const execContext = callerContext ?? systemContext(workspace, call);
     const work = (async (): Promise<CaptionTranslation | undefined> => {
       const again = await port?.cachedCaptionTranslation?.(workspace, call, caption.id, canonical);
@@ -174,7 +215,6 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         ...(sourceLang ? { from: sourceLang } : {}),
         to: canonical,
         ...(authorize ? { authorize } : {}),
-        ...(signal ? { signal } : {}),
       }, execContext);
       if (result.sameLanguage) return undefined;
       const translation: CaptionTranslation = {
@@ -189,7 +229,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     });
 
     inFlightTranslations.set(key, work);
-    return work;
+    return awaitWithSignal(work, signal);
   }
 
   async function interpretCaption(
@@ -207,21 +247,22 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
 
     const key = `${workspace}\0${call}\0${caption.id}\0${canonical}\0${voice ?? ""}`;
     const cached = audioCache.get(key);
-    if (cached) return cached;
+    if (cached) return cached.value;
 
     const existing = inFlightInterpretations.get(key);
-    if (existing) return existing;
+    if (existing) return awaitWithSignal(existing, signal);
 
     const modelService = models();
     if (!modelService) {
       throw new WorkspaceError("not_configured", "Spoken interpretation needs the models module and a configured speech model.");
     }
 
+    // Shared in-flight interpretation runs detached from any single caller's AbortSignal.
     const execContext = callerContext ?? systemContext(workspace, call);
     const work = (async (): Promise<SpokenInterpretation | undefined> => {
       let spokenText = caption.translation?.language === canonical ? caption.translation.text : undefined;
       if (!spokenText) {
-        const translated = await translateCaption(workspace, call, caption, canonical, callerContext, signal, authorize);
+        const translated = await translateCaption(workspace, call, caption, canonical, callerContext, undefined, authorize);
         spokenText = translated?.text ?? caption.text;
       }
       const spoken = await modelService.speak({
@@ -231,8 +272,8 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         ...(voice ? { voice } : {}),
         priority: "interactive",
         ...(authorize ? { authorize } : {}),
-        ...(signal ? { signal } : {}),
       }, execContext);
+      const audioBytes = spoken.bytes.byteLength;
       const interpretation: SpokenInterpretation = {
         captionId: caption.id,
         participant: caption.participant,
@@ -244,14 +285,14 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         mediaType: spoken.mediaType,
         machineInterpretation: true as const,
       };
-      rememberAudio(key, interpretation);
+      rememberAudio(key, interpretation, audioBytes);
       return interpretation;
     })().finally(() => {
       inFlightInterpretations.delete(key);
     });
 
     inFlightInterpretations.set(key, work);
-    return work;
+    return awaitWithSignal(work, signal);
   }
 
   async function buildState(context: ExecutionContext, call: string): Promise<CallTranslationState> {
@@ -304,6 +345,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     definition: callTranslationCapabilities.get,
     availability: callsReady,
     async run({ call }, context) {
+      forPerson(context);
       return buildState(context, call);
     },
   };
@@ -312,6 +354,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     definition: callTranslationCapabilities.set,
     availability: callsReady,
     async run(input, context) {
+      forPerson(context);
       const port = requireAgents();
       // Verify admission and workspace isolation before checking or changing anything.
       const current = await port.captionPreference!(context, input.call);
@@ -354,6 +397,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     definition: callTranslationCapabilities.captions,
     availability: translationAvailability,
     async run({ call, language, after, limit }, context, signal) {
+      forPerson(context);
       const port = requireAgents();
       const page = await port.admittedCaptionsAfter!(context, call, after, limit);
       const enriched = await enrichForCaller(context, call, page.captions, language, signal);
@@ -372,6 +416,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     definition: callTranslationCapabilities.interpret,
     availability: interpretationAvailability,
     async run({ call, caption: captionId, language, voice }, context, signal) {
+      forPerson(context);
       const port = requireAgents();
       const pref = await port.captionPreference!(context, call);
       const target = language !== undefined ? parseLanguage(language) : pref.language;
@@ -402,7 +447,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     hook,
     enrichForCaller,
     forgetCall,
-    close() { audioCache.clear(); inFlightTranslations.clear(); inFlightInterpretations.clear(); },
+    close() { audioCache.clear(); audioCacheBytes = 0; inFlightTranslations.clear(); inFlightInterpretations.clear(); },
     capabilities: [get, set, captions, interpret] as Capability[],
   };
 }

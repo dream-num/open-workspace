@@ -1,3 +1,4 @@
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { CAPTION_LIMITS, captionsSince, type Caption, type CaptionTranslation } from "@open-workspace/core/call-agent";
 import type { CallTranslationPreference } from "@open-workspace/core/call-translation";
 import { callOver } from "@open-workspace/core/call";
@@ -52,8 +53,11 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
     if (!await bus.publish(CAPTIONS_CHANNEL, JSON.stringify(message)).catch(() => false)) tell(message);
   }
 
-  /** The caller's own participant in the call, admitted now: captions are a participant's, for their own devices. */
+  /** The caller's own participant in the call, admitted now: captions and live translation are for a human participant alone (AGH-026). */
   async function admitted(store: RtcRepository, context: ExecutionContext, call: string) {
+    if (namesAgent(context)) {
+      throw new WorkspaceError("forbidden", "Captions and live translation are for a person admitted to the call, never an agent.");
+    }
     const found = await store.call(context.workspace, call);
     const participant = found && !callOver(found.state) ? await store.participantOf(context.workspace, call, context.actor.id) : undefined;
     if (!participant || participant.admission !== "admitted" || participant.kind === "agent") throw new WorkspaceError("forbidden", "Captions are for a person admitted to the call, for themselves.");
@@ -152,6 +156,21 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
       call: string,
       input: { language?: string | null; interpretation?: boolean },
     ): Promise<{ participant: string; preference: CallTranslationPreference }> {
+      const pre = await repository.atomically(async (store) => {
+        const participant = await admitted(store, context, call);
+        const existing = await store.captionPreference(context.workspace, call, participant.id);
+        const nextLanguage = input.language === undefined ? existing?.language : (input.language ?? undefined);
+        const nextInterpretation = input.interpretation === undefined
+          ? (nextLanguage ? Boolean(existing?.interpretation) : false)
+          : input.interpretation;
+        if (nextInterpretation && !nextLanguage) {
+          throw new WorkspaceError("invalid_input", "Choose a target language before enabling spoken interpretation.");
+        }
+        return { needsHearing: nextInterpretation && !(await heard(store, context.workspace, call)) };
+      });
+      // Turning spoken interpretation on starts room hearing; enforce hearing admission before persisting (AGH-304).
+      if (pre.needsHearing) await admit(context, call);
+
       const result = await repository.atomically(async (store) => {
         const participant = await admitted(store, context, call);
         const existing = await store.captionPreference(context.workspace, call, participant.id);
@@ -174,7 +193,7 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
         await store.putCaptionPreference(record);
         return { participant: participant.id, record };
       });
-      if (result.record.interpretation) await wake(context.workspace, call).catch(() => undefined);
+      if (result.record.interpretation) await wake(context.workspace, call);
       await send({ type: "readers", workspace: context.workspace, call });
       return { participant: result.participant, preference: preferenceView(result.record) };
     },

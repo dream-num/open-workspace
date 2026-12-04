@@ -1,14 +1,17 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { fileEntrySchema } from "@open-workspace/core/files";
+import { contentRevision, fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { Events } from "@open-workspace/server-core/events";
+import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { OfficeRepository } from "../locale/repository.ts";
 import { capability, command, id, present, query } from "../tools/define.ts";
+import { officeEvents } from "../tools/events.ts";
 import { initialContent } from "../tools/initial-content.ts";
 import type { ToolKit } from "../tools/kit.ts";
 import { savedResult } from "../tools/recovery.ts";
@@ -22,7 +25,16 @@ import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
 import { docBlockSchema, docBlocksText, docDraftMessages, docDraftSchema, draftedDocument, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
+import {
+  allowedImageTypes, BRIEF_PROMPT_THRESHOLD, buildIllustrationPrompt, defaultShape, ILLUSTRATION_FEATURE, ILLUSTRATION_USE,
+  MAX_IMAGE_ALT, MAX_IMAGE_PROMPT, MAX_IMAGE_STYLE, sanitizeAlt, validateImageBytes,
+} from "./illustration.ts";
 import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
+import {
+  detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_NARRATION_SLIDES, MAX_SLIDE_SCRIPT_CHARS,
+  MAX_SPOKEN_AUDIO_BYTES, MAX_SPOKEN_CHARACTERS, MAX_SPOKEN_SECTIONS, MAX_TTS_CHUNK_CHARS, parsedSlideNarrations,
+  slideNarrationMessages, slideNarrationSchema, slideTitleOf, SPEECH_USE, splitDocumentSections, splitIntoChunks, SPOKEN_FEATURE,
+} from "./spoken.ts";
 
 /*
  * What Office generates with the model an organization chose (BP19): here a presentation from instructions, as a
@@ -38,10 +50,22 @@ import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 export const generationUses: ModelUseDeclaration[] = [{
   id: DRAFT_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Generated presentations", sends: ["typed", "documents"],
   description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, drafts or changes one slide at a time, and drafts a document from instructions, sources and an optional sample document's style.",
+}, {
+  id: SPEECH_USE, kind: "speech", priority: "batch", label: "Spoken documents and slide narration", sends: ["documents"],
+  description: "Reads a document aloud section by section into an audio file kept beside it in Drive, and reads each slide's narration script aloud.",
+}, {
+  id: ILLUSTRATION_USE, kind: "image", priority: "interactive", label: "Illustrations and images", sends: ["typed", "documents"],
+  description: "Draws an illustration for a slide or an image for a document from a person's description and optional context from the open slide or document.",
 }];
 export const generationFeatures: ModelFeatureDeclaration[] = [{
   id: "office.generation", name: "Generated presentations", uses: [DRAFT_USE], runs: "asked",
   description: "Makes a presentation from instructions in Slides, drafts or changes one slide, and drafts a document in Docs from instructions, source documents and an optional sample document's style, shown before anything changes. It sends the instructions, the open document or presentation context, the sample document and the source documents the person names.",
+}, {
+  id: SPOKEN_FEATURE, name: "Spoken documents and slide narration", uses: [SPEECH_USE], runs: "asked",
+  description: "Creates an audio file beside a document by reading it section by section, and narrates each slide of a presentation with its script and audio. Sends the document's sections or slide narration scripts to the chosen speech model.",
+}, {
+  id: ILLUSTRATION_FEATURE, name: "Illustrations and images", uses: [ILLUSTRATION_USE], runs: "asked",
+  description: "Creates illustrations in Slides and images in Docs from a person's description, shown before anything is inserted. It sends the description and optional context from the open slide or document.",
 }];
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
@@ -66,6 +90,8 @@ export interface GenerationOptions {
   textOf(snapshot: unknown): string;
   license: string;
   configuration?: Pick<ConfigurationService, "value">;
+  repository?: OfficeRepository;
+  events?: Events;
 }
 
 const outlineView = {
@@ -196,7 +222,7 @@ export function generationTools(options: GenerationOptions): Capability[] {
     }
     const sources = await readSources(reader, context, input.sources, await limits(context));
     const request = deckMessages({ outline: approved, instructions: asked(input.instructions), sources: sources.list });
-    const answer = await models.generate({ use: DRAFT_USE, ...request, authorize: sources.authorize }, context);
+    const answer = await models.generate({ use: DRAFT_USE, ...request, authorize: sources.authorize, allowance: "presentationGeneration" }, context);
     const slides = slidesOf(approved, answer.output);
     const told = together(sources.notices, answer.notices);
     if (target) {
@@ -349,6 +375,7 @@ export function generationTools(options: GenerationOptions): Capability[] {
     const sources = await readSources(reader, context, input.sources, lim);
     const answer = await models.generate({
       use: DRAFT_USE, output: docDraftSchema, maxOutputTokens: 4_000,
+      ...(sampleDoc ? { allowance: "docStyleImitation" as const } : {}),
       // Re-check every file (sources, sample and open document) when the model call's turn arrives.
       async authorize() {
         await sources.authorize();
@@ -375,6 +402,547 @@ export function generationTools(options: GenerationOptions): Capability[] {
     };
   });
 
+  const sectionSummarySchema = {
+    type: "object", required: ["index", "heading", "characters"],
+    properties: {
+      index: { type: "integer", minimum: 1 },
+      heading: { type: "string" },
+      characters: { type: "integer", minimum: 1 },
+    },
+  } as const;
+
+  const docSpeak = capability<{ id: string; voice?: string; language?: string; name?: string; folder?: string | null; expectedRevision?: number }>({
+    ...command, execution: "task", id: "office.doc.speak", idempotent: false, openWorld: true,
+    acts: [{ act: "export", resource: "drive.file", target: "id", undo: "drive.file.trash" }],
+    description: "Reads a doc or smart doc aloud section by section through the organization's speech model on the worker queue, saves the combined audio as a file beside the document in Drive, and records which document revision it reads. Refuses unreadable, non-exportable, empty or protected documents before calling any model. Returns a queued task whose output is the audio file, its sections and its source revision.",
+    input: {
+      type: "object", required: ["id"], additionalProperties: false,
+      properties: {
+        id,
+        voice: { type: "string", minLength: 1, maxLength: 100, description: "Optional speech voice name offered by the configured model." },
+        language: { type: "string", minLength: 2, maxLength: 35, description: "Optional BCP-47 language tag such as en-US." },
+        name: { type: "string", minLength: 1, maxLength: 200, description: "Optional audio file name. Left out, uses the document name with (Audio) and its extension." },
+        folder: { type: ["string", "null"], description: "Optional folder id to keep the audio file in; null for the top of My files. Left out, beside the document." },
+        expectedRevision: { type: "integer", minimum: 0, description: "Optional saved document revision to require before synthesizing." },
+      },
+    },
+    output: {
+      type: "object", required: ["id", "file", "source", "mediaType", "bytes", "sections", "outOfDate"],
+      properties: {
+        id: { type: "string" },
+        file: fileEntrySchema,
+        source: {
+          type: "object", required: ["id", "name", "kind", "revision"],
+          properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, revision: { type: "integer" } },
+        },
+        mediaType: { type: "string" },
+        bytes: { type: "integer" },
+        sections: { type: "array", items: sectionSummarySchema },
+        outOfDate: { type: "boolean" },
+      },
+    },
+  }, async (input, context) => {
+    const owner = callerOf(context);
+    const file = await documents.find(owner, input.id);
+    if (!file) {
+      throw new WorkspaceError("forbidden", `The document ${input.id} cannot be read: there is no file with that id, or you may not read it. Nothing was sent to a model.`);
+    }
+    if (file.kind !== "doc" && file.kind !== "smartdoc") {
+      throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. Spoken documents read a document or a smart document.`);
+    }
+    if (file.protected) {
+      throw new WorkspaceError("forbidden", `${file.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+    }
+    if (!await documents.allowed(owner, file.id, "export")) {
+      throw new WorkspaceError("forbidden", `Creating audio from ${file.name} is not allowed to you by its settings. Nothing was sent to a model.`);
+    }
+    // Validate an explicitly named destination folder up front so refusals happen before calling any speech model.
+    if (typeof input.folder === "string") {
+      const targetFolder = await documents.find(owner, input.folder);
+      if (!targetFolder || (targetFolder.kind !== "folder" && targetFolder.kind !== "project")) {
+        throw new WorkspaceError("not_found", "There is no folder or shared drive with that id that you can see. Nothing was sent to a model.");
+      }
+      if (!await documents.allowed(owner, targetFolder.id, "create_child")) {
+        throw new WorkspaceError("forbidden", `You may not add files to ${targetFolder.name}. Nothing was sent to a model.`);
+      }
+    }
+    const { snapshot, revision } = await options.snapshots.read(owner, file.id);
+    if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+      throw new WorkspaceError("precondition_failed", "The document changed since you asked to read it aloud. Request spoken audio again.");
+    }
+    const whole = snapshot === undefined ? "" : options.textOf(snapshot).trim();
+    const sections = splitDocumentSections(whole);
+    if (!sections.length) {
+      throw new WorkspaceError("invalid_input", `${file.name} has no text to read aloud.`);
+    }
+    const totalChars = sections.reduce((sum, section) => sum + section.characters, 0);
+    if (totalChars > MAX_SPOKEN_CHARACTERS) {
+      throw new WorkspaceError("invalid_input", `${file.name} has ${totalChars.toLocaleString("en-US")} characters; spoken documents read at most ${MAX_SPOKEN_CHARACTERS.toLocaleString("en-US")} characters.`);
+    }
+    if (sections.length > MAX_SPOKEN_SECTIONS) {
+      throw new WorkspaceError("invalid_input", `${file.name} has ${sections.length} sections; spoken documents read at most ${MAX_SPOKEN_SECTIONS} sections.`);
+    }
+    const configuredChunk = await options.configuration?.value<number>("models.speech.maxCharacters", placesOf(context.workspace)).catch(() => undefined);
+    const chunkLimit = Math.max(200, Math.min(MAX_TTS_CHUNK_CHARS, typeof configuredChunk === "number" ? configuredChunk : MAX_TTS_CHUNK_CHARS));
+    const voice = present(input.voice)?.trim();
+    const language = present(input.language)?.trim();
+
+    const authorize = async () => {
+      const now = await documents.find(owner, file.id);
+      if (!now) throw new WorkspaceError("forbidden", `The document ${file.id} can no longer be read. Nothing was sent to a model.`);
+      if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+      if (!await documents.allowed(owner, file.id, "export")) {
+        throw new WorkspaceError("forbidden", `Creating audio from ${now.name} is no longer allowed to you by its settings.`);
+      }
+    };
+
+    const clips: { bytes: Uint8Array; mediaType: string }[] = [];
+    let totalBytes = 0;
+    for (const section of sections) {
+      const chunks = splitIntoChunks(section.text, chunkLimit);
+      for (const chunk of chunks) {
+        const spoken = await models.speak({
+          use: SPEECH_USE, text: chunk, voice, language, priority: "batch", authorize,
+        }, context);
+        totalBytes += spoken.bytes.byteLength;
+        if (totalBytes > MAX_SPOKEN_AUDIO_BYTES) {
+          throw new WorkspaceError("invalid_input", "The combined spoken audio exceeds the 25 MB limit.");
+        }
+        clips.push({ bytes: spoken.bytes, mediaType: spoken.mediaType });
+      }
+    }
+
+    const joined = joinAudio(clips);
+    const ext = extensionForAudio(joined.mediaType);
+    const parentId = input.folder !== undefined
+      ? input.folder
+      : file.parentId && await documents.allowed(owner, file.parentId, "create_child") ? file.parentId : null;
+    const baseName = present(input.name)?.trim() || `${file.name} (Audio)`;
+    const fileName = baseName.toLowerCase().endsWith(`.${ext}`) ? baseName : `${baseName}.${ext}`;
+    const eventId = context.taskId
+      ? createHash("sha256").update(JSON.stringify(["office.doc.spoken", owner.workspace, owner.user, context.taskId, context.idempotencyKey])).digest("hex")
+      : randomUUID();
+    const sectionSummaries = sections.map(({ index, heading, characters }) => ({ index, heading, characters }));
+
+    const made = await documents.upload(owner, file.id, { name: fileName, parentId, mediaType: joined.mediaType }, joined.bytes, {
+      async previous() {
+        const kept = await options.events?.get(eventId);
+        return (kept?.data as { file?: string } | undefined)?.file;
+      },
+      async created(entry) {
+        await options.events?.publish(context, officeEvents.spoken.type, {
+          id: file.id, kind: file.kind, file: entry.id, revision, sections: sectionSummaries.length, mediaType: joined.mediaType,
+        }, { subject: file.id, id: eventId });
+      },
+    });
+
+    const record = options.repository
+      ? await options.repository.saveSpokenDocument({
+        workspace: owner.workspace, id: eventId, source: file.id, file: made.id, sourceRevision: revision,
+        mediaType: joined.mediaType, sections: sectionSummaries, ...(context.taskId ? { task: context.taskId } : {}),
+        createdAt: Date.now(), createdBy: owner.user,
+      })
+      : { id: eventId };
+
+    return {
+      id: record.id,
+      file: made,
+      source: { id: file.id, name: file.name, kind: file.kind, revision },
+      mediaType: joined.mediaType,
+      bytes: joined.bytes.byteLength,
+      sections: sectionSummaries,
+      outOfDate: false,
+    };
+  });
+
+  const docSpokenGet = capability<{ id: string }>({
+    ...query, id: "office.doc.spoken.get", openWorld: false,
+    acts: [{ act: "read", resource: "drive.file", target: "id" }],
+    description: "Reads the latest spoken audio version generated for a doc or smart doc, which document revision it reads, and whether the document has moved to a newer revision (outOfDate). Returns null for spoken when none exists or its audio file is no longer readable.",
+    input: {
+      type: "object", required: ["id"], additionalProperties: false,
+      properties: { id },
+    },
+    output: {
+      type: "object", required: ["source", "spoken"],
+      properties: {
+        source: {
+          type: "object", required: ["id", "name", "kind", "currentRevision"],
+          properties: {
+            id: { type: "string" }, name: { type: "string" }, kind: { type: "string" },
+            currentRevision: { type: "integer" }, protected: { type: "boolean" },
+          },
+        },
+        spoken: {
+          type: ["object", "null"],
+          required: ["id", "file", "sourceRevision", "outOfDate", "mediaType", "sections", "createdAt"],
+          properties: {
+            id: { type: "string" },
+            file: fileEntrySchema,
+            sourceRevision: { type: "integer" },
+            outOfDate: { type: "boolean" },
+            mediaType: { type: "string" },
+            sections: { type: "array", items: sectionSummarySchema },
+            createdAt: { type: "number" },
+          },
+        },
+      },
+    },
+  }, async (input, context) => {
+    const owner = callerOf(context);
+    const file = await documents.find(owner, input.id);
+    if (!file) {
+      throw new WorkspaceError("forbidden", `The document ${input.id} cannot be read: there is no file with that id, or you may not read it.`);
+    }
+    if (file.kind !== "doc" && file.kind !== "smartdoc") {
+      throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. Spoken documents belong to a document or a smart document.`);
+    }
+    if (file.protected) {
+      return {
+        source: { id: file.id, name: file.name, kind: file.kind, currentRevision: contentRevision(file), protected: true },
+        spoken: null,
+      };
+    }
+    const { revision: currentRevision } = await options.snapshots.read(owner, file.id);
+    const latest = options.repository ? await options.repository.latestSpokenDocument(owner.workspace, file.id) : undefined;
+    if (!latest) {
+      return { source: { id: file.id, name: file.name, kind: file.kind, currentRevision }, spoken: null };
+    }
+    const audioFile = await documents.find(owner, latest.file);
+    if (!audioFile) {
+      return { source: { id: file.id, name: file.name, kind: file.kind, currentRevision }, spoken: null };
+    }
+    return {
+      source: { id: file.id, name: file.name, kind: file.kind, currentRevision },
+      spoken: {
+        id: latest.id,
+        file: audioFile,
+        sourceRevision: latest.sourceRevision,
+        outOfDate: currentRevision !== latest.sourceRevision,
+        mediaType: latest.mediaType,
+        sections: latest.sections,
+        createdAt: latest.createdAt,
+      },
+    };
+  });
+
+  const slideNarrate = capability<{ id: string; slideId?: string; voice?: string; language?: string; includeAudio?: boolean }>({
+    ...query, id: "office.slide.narrate", openWorld: true,
+    acts: [{ act: "read", resource: "drive.file", target: "id" }],
+    description: "Returns a narration script and synthesized speech audio per slide of a presentation. Uses each slide's speaker notes when present, or writes a narration script from the slide's title and text where it has none. Pass slideId (native slide ID or 1-based slide number) to narrate one slide, or leave it out for the whole presentation. Refuses unreadable or protected presentations before any model is called.",
+    input: {
+      type: "object", required: ["id"], additionalProperties: false,
+      properties: {
+        id,
+        slideId: { type: "string", minLength: 1, description: "Optional native slide ID or 1-based slide number to narrate a single slide." },
+        voice: { type: "string", minLength: 1, maxLength: 100, description: "Optional speech voice name offered by the configured model." },
+        language: { type: "string", minLength: 2, maxLength: 35, description: "Optional BCP-47 language tag such as en-US." },
+        includeAudio: { type: "boolean", description: "Whether to synthesize and return base64 audio for each slide. Defaults to true." },
+      },
+    },
+    output: {
+      type: "object", required: ["presentation", "slides"],
+      properties: {
+        presentation: {
+          type: "object", required: ["id", "name", "revision", "totalSlides"],
+          properties: {
+            id: { type: "string" }, name: { type: "string" }, revision: { type: "integer" }, totalSlides: { type: "integer" },
+          },
+        },
+        slides: {
+          type: "array",
+          items: {
+            type: "object", required: ["slideId", "number", "title", "source", "script", "characters"],
+            properties: {
+              slideId: { type: "string" },
+              number: { type: "integer" },
+              title: { type: "string" },
+              source: { type: "string", enum: ["notes", "generated"] },
+              script: { type: "string" },
+              characters: { type: "integer" },
+              mediaType: { type: "string" },
+              audio: { type: "string", description: "Base64-encoded audio bytes for this slide." },
+              bytes: { type: "integer" },
+            },
+          },
+        },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    const owner = callerOf(context);
+    const file = await documents.find(owner, input.id);
+    if (!file) {
+      throw new WorkspaceError("forbidden", `The presentation ${input.id} cannot be read: there is no file with that id, or you may not read it. Nothing was sent to a model.`);
+    }
+    if (file.kind !== "slide") {
+      throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. Slide narration reads a presentation.`);
+    }
+    if (file.protected) {
+      throw new WorkspaceError("forbidden", `${file.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+    }
+    const { revision } = await options.snapshots.read(owner, file.id);
+    const deck = await kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation));
+    let targetSlides = deck.slides;
+    if (input.slideId !== undefined) {
+      const wanted = input.slideId.trim();
+      const matched = deck.slides.find((slide) => slide.id === wanted)
+        ?? (/^\d+$/.test(wanted) ? deck.slides.find((slide) => slide.number === Number(wanted)) : undefined);
+      if (!matched) throw new WorkspaceError("invalid_input", "The selected slide is no longer available.");
+      targetSlides = [matched];
+    }
+    if (!targetSlides.length) {
+      throw new WorkspaceError("invalid_input", `${file.name} has no slides to narrate.`);
+    }
+    if (targetSlides.length > MAX_NARRATION_SLIDES) {
+      throw new WorkspaceError("invalid_input", `Narration reads at most ${MAX_NARRATION_SLIDES} slides at once. Pass slideId to narrate one slide.`);
+    }
+
+    const voice = present(input.voice)?.trim();
+    const language = present(input.language)?.trim();
+    const includeAudio = input.includeAudio !== false;
+    const extraNotices: string[] = [];
+
+    const authorize = async () => {
+      const now = await documents.find(owner, file.id);
+      if (!now) throw new WorkspaceError("forbidden", `The presentation ${file.id} can no longer be read. Nothing was sent to a model.`);
+      if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+    };
+
+    const missingNotes = targetSlides.filter((slide) => !slide.notes?.trim());
+    let generatedScripts = new Map<string, string>();
+    let modelNotices: readonly string[] | undefined;
+    if (missingNotes.length) {
+      const draftReady = await models.available(DRAFT_USE, context);
+      if (draftReady.state === "ready") {
+        const answer = await models.generate({
+          use: DRAFT_USE,
+          output: slideNarrationSchema,
+          maxOutputTokens: Math.min(8_000, 300 * missingNotes.length + 256),
+          authorize,
+          messages: slideNarrationMessages({ deckName: file.name, slides: missingNotes, language }),
+        }, context);
+        generatedScripts = parsedSlideNarrations(answer.output, missingNotes);
+        modelNotices = answer.notices;
+      } else {
+        for (const slide of missingNotes) generatedScripts.set(slide.id, fallbackSlideScript(slide));
+        extraNotices.push("Slides without speaker notes were narrated directly from slide text because Generated presentations is not enabled.");
+      }
+    }
+
+    const slidesOut: {
+      slideId: string; number: number; title: string; source: "notes" | "generated";
+      script: string; characters: number; mediaType?: string; audio?: string; bytes?: number;
+    }[] = [];
+    let totalAudioBytes = 0;
+
+    for (const slide of targetSlides) {
+      const notes = slide.notes?.trim();
+      const source: "notes" | "generated" = notes ? "notes" : "generated";
+      const rawScript = notes || generatedScripts.get(slide.id) || fallbackSlideScript(slide);
+      if (rawScript.length > MAX_SLIDE_SCRIPT_CHARS) {
+        extraNotices.push(`Slide ${slide.number}'s narration was shortened to ${MAX_SLIDE_SCRIPT_CHARS.toLocaleString("en-US")} characters.`);
+      }
+      const script = rawScript.slice(0, MAX_SLIDE_SCRIPT_CHARS).trim();
+      const title = slideTitleOf(slide);
+      if (!includeAudio) {
+        slidesOut.push({ slideId: slide.id, number: slide.number, title, source, script, characters: script.length });
+        continue;
+      }
+      const spoken = await models.speak({
+        use: SPEECH_USE, text: script, voice, language, priority: "interactive", authorize,
+      }, context);
+      const mediaType = detectAudioMediaType(spoken.bytes, spoken.mediaType);
+      totalAudioBytes += spoken.bytes.byteLength;
+      if (totalAudioBytes > MAX_SPOKEN_AUDIO_BYTES) {
+        throw new WorkspaceError("invalid_input", "The combined narration audio exceeds the 25 MB limit. Narrate fewer slides at a time.");
+      }
+      slidesOut.push({
+        slideId: slide.id, number: slide.number, title, source, script, characters: script.length,
+        mediaType, audio: Buffer.from(spoken.bytes).toString("base64"), bytes: spoken.bytes.byteLength,
+      });
+    }
+
+    return {
+      presentation: { id: file.id, name: file.name, revision, totalSlides: deck.slides.length },
+      slides: slidesOut,
+      ...together(extraNotices, modelNotices),
+    };
+  });
+
+  const generatedImageView = {
+    type: "object", required: ["data", "mediaType", "width", "height", "shape", "alt"],
+    properties: {
+      data: { type: "string", description: "Base64-encoded PNG, JPEG or WebP image bytes for preview and placement." },
+      mediaType: { type: "string", enum: [...allowedImageTypes], description: "Verified image media type." },
+      width: { type: "integer", minimum: 1, description: "Intrinsic width of the generated picture in pixels." },
+      height: { type: "integer", minimum: 1, description: "Intrinsic height of the generated picture in pixels." },
+      shape: { type: "string", enum: [...imageShapes], description: "The aspect shape requested." },
+      alt: { type: "string", maxLength: MAX_IMAGE_ALT, description: "Sanitized plain-text description for alt text." },
+    },
+  } as const;
+
+  const slideIllustrate = capability<{ prompt: string; style?: string; shape?: ImageShape; id?: string; slideId?: string; expectedRevision?: number; useSlideContext?: boolean }>({
+    ...query, id: "office.slide.illustrate", openWorld: true,
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
+    description: "Draws an illustration for a slide from a description, with the organization's chosen image model. It changes nothing: a person previews the picture, and office.slide.image.place inserts it onto the slide at expectedRevision. Optionally names a presentation and slide to verify access, check revision and enrich a brief prompt with the slide's text; unreadable or protected presentations are refused before any model is called.",
+    input: {
+      type: "object", required: ["prompt"], additionalProperties: false,
+      properties: {
+        prompt: { type: "string", minLength: 1, maxLength: MAX_IMAGE_PROMPT, description: "What the illustration should show, in the person's own words." },
+        style: { type: "string", maxLength: MAX_IMAGE_STYLE, description: "Optional visual style, such as flat illustration, watercolor or photorealistic." },
+        shape: { type: "string", enum: [...imageShapes], description: "Aspect shape: landscape (default for slides), square or portrait." },
+        id: { ...id, description: "Optional presentation ID this illustration is for." },
+        slideId: { type: "string", minLength: 1, description: "With id: native ID of the target slide, from office.slide.read." },
+        expectedRevision: { type: "integer", minimum: 0, description: "With id: exact saved revision of the presentation." },
+        useSlideContext: { type: "boolean", description: "With id and slideId: include the slide's text as context for the illustration." },
+      },
+    },
+    output: {
+      type: "object", required: ["image"],
+      properties: {
+        image: generatedImageView,
+        slideId: { type: "string", description: "The target slide ID when one was named." },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    if (input.id === undefined && (input.slideId !== undefined || input.expectedRevision !== undefined || input.useSlideContext !== undefined)) {
+      throw new WorkspaceError("invalid_input", "slideId, expectedRevision and useSlideContext belong to a presentation named by id.");
+    }
+    if (input.useSlideContext && !input.slideId) {
+      throw new WorkspaceError("invalid_input", "useSlideContext requires slideId.");
+    }
+    const shape = input.shape ?? defaultShape("slide");
+    const owner = callerOf(context);
+    let target: Awaited<ReturnType<typeof kit.fileOf>> | undefined;
+    let slideContext: string | undefined;
+    if (input.id !== undefined) {
+      target = await kit.fileOf(context, input.id, "slide");
+      if (target.protected) {
+        throw new WorkspaceError("forbidden", `${target.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      const deck = await kit.read(context, target, presentations, (_api, presentation) => readPresentation(presentation), input.expectedRevision);
+      if (input.slideId !== undefined) {
+        const chosen = deck.slides.find((slide) => slide.id === input.slideId);
+        if (!chosen) throw new WorkspaceError("invalid_input", "The selected slide is no longer available.");
+        const shouldUseContext = input.useSlideContext === true
+          || (input.useSlideContext !== false && input.prompt.trim().length < BRIEF_PROMPT_THRESHOLD);
+        if (shouldUseContext) {
+          const text = [...chosen.elements.map((el) => el.text ?? ""), chosen.notes ?? ""].filter(Boolean).join(" ").trim();
+          if (text) slideContext = text;
+        }
+      }
+    }
+    const fullPrompt = buildIllustrationPrompt({ kind: "slide", prompt: input.prompt, style: input.style, context: slideContext });
+    const drawn = await models.draw({
+      use: ILLUSTRATION_USE,
+      prompt: fullPrompt,
+      shape,
+      ...(target ? {
+        async authorize() {
+          const now = await documents.find(owner, target!.id);
+          if (!now) throw new WorkspaceError("forbidden", "The presentation can no longer be read. Nothing was sent to a model.");
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        },
+      } : {}),
+    }, context);
+    const valid = validateImageBytes(drawn.bytes, drawn.mediaType, "unavailable");
+    const alt = sanitizeAlt(input.prompt, "Slide illustration");
+    return {
+      image: {
+        data: Buffer.from(valid.bytes).toString("base64"),
+        mediaType: valid.mediaType,
+        width: valid.width,
+        height: valid.height,
+        shape,
+        alt,
+      },
+      ...(input.slideId ? { slideId: input.slideId } : {}),
+      ...together(drawn.notices),
+    };
+  });
+
+  const docIllustrate = capability<{ prompt: string; style?: string; shape?: ImageShape; id?: string; expectedRevision?: number; useDocContext?: boolean }>({
+    ...query, id: "office.doc.illustrate", openWorld: true,
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
+    description: "Draws an image for a document or smart document from a description, with the organization's chosen image model. It changes nothing: a person previews the image, and office.doc.image.place inserts it into the document at expectedRevision. Optionally names a document to verify access, check revision and enrich a brief prompt with a bounded excerpt; unreadable or protected documents are refused before any model is called.",
+    input: {
+      type: "object", required: ["prompt"], additionalProperties: false,
+      properties: {
+        prompt: { type: "string", minLength: 1, maxLength: MAX_IMAGE_PROMPT, description: "What the image should show, in the person's own words." },
+        style: { type: "string", maxLength: MAX_IMAGE_STYLE, description: "Optional visual style, such as diagram, watercolor or photorealistic." },
+        shape: { type: "string", enum: [...imageShapes], description: "Aspect shape: square (default for documents), landscape or portrait." },
+        id: { ...id, description: "Optional doc or smart doc ID this image is for." },
+        expectedRevision: { type: "integer", minimum: 0, description: "With id: exact saved revision of the document." },
+        useDocContext: { type: "boolean", description: "With id: include a bounded excerpt of the document as context." },
+      },
+    },
+    output: {
+      type: "object", required: ["image"],
+      properties: {
+        image: generatedImageView,
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    if (input.id === undefined && (input.expectedRevision !== undefined || input.useDocContext !== undefined)) {
+      throw new WorkspaceError("invalid_input", "expectedRevision and useDocContext belong to a document named by id.");
+    }
+    const shape = input.shape ?? defaultShape("doc");
+    const owner = callerOf(context);
+    let target: Awaited<ReturnType<typeof kit.fileOf>> | undefined;
+    let docContext: string | undefined;
+    if (input.id !== undefined) {
+      target = await kit.fileOf(context, input.id, "doc", "smartdoc");
+      if (target.protected) {
+        throw new WorkspaceError("forbidden", `${target.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      const { snapshot, revision } = await options.snapshots.read(owner, target.id);
+      if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+        throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new image.");
+      }
+      const shouldUseContext = input.useDocContext === true
+        || (input.useDocContext !== false && input.prompt.trim().length < BRIEF_PROMPT_THRESHOLD);
+      if (shouldUseContext && snapshot !== undefined) {
+        const text = options.textOf(snapshot).trim();
+        if (text) docContext = text;
+      }
+    }
+    const fullPrompt = buildIllustrationPrompt({ kind: "doc", prompt: input.prompt, style: input.style, context: docContext });
+    const drawn = await models.draw({
+      use: ILLUSTRATION_USE,
+      prompt: fullPrompt,
+      shape,
+      ...(target ? {
+        async authorize() {
+          const now = await documents.find(owner, target!.id);
+          if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        },
+      } : {}),
+    }, context);
+    const valid = validateImageBytes(drawn.bytes, drawn.mediaType, "unavailable");
+    const alt = sanitizeAlt(input.prompt, "Document image");
+    return {
+      image: {
+        data: Buffer.from(valid.bytes).toString("base64"),
+        mediaType: valid.mediaType,
+        width: valid.width,
+        height: valid.height,
+        shape,
+        alt,
+      },
+      ...together(drawn.notices),
+    };
+  });
+
   // Offered where a model serves the use for the caller's organization, beside the packages that work on documents.
   for (const tool of [outline, generate, draft, docDraft]) {
     const headless = tool.availability!;
@@ -383,5 +951,22 @@ export function generationTools(options: GenerationOptions): Capability[] {
       return ready.state === "ready" ? models.available(DRAFT_USE, context) : ready;
     };
   }
-  return [outline, generate, draft, docDraft];
+  const speakHeadless = docSpeak.availability!;
+  docSpeak.availability = async (context): Promise<Availability> => {
+    const ready = await speakHeadless(context);
+    return ready.state === "ready" ? models.available(SPEECH_USE, context, "durable-task") : ready;
+  };
+  const narrateHeadless = slideNarrate.availability!;
+  slideNarrate.availability = async (context): Promise<Availability> => {
+    const ready = await narrateHeadless(context);
+    return ready.state === "ready" ? models.available(SPEECH_USE, context) : ready;
+  };
+  for (const tool of [slideIllustrate, docIllustrate]) {
+    const headless = tool.availability!;
+    tool.availability = async (context): Promise<Availability> => {
+      const ready = await headless(context);
+      return ready.state === "ready" ? models.available(ILLUSTRATION_USE, context) : ready;
+    };
+  }
+  return [outline, generate, draft, docDraft, docSpeak, docSpokenGet, slideNarrate, slideIllustrate, docIllustrate];
 }

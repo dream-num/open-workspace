@@ -712,4 +712,6 @@ export default {
   "workspace.setup.administrator.timeZone": "Time zone",
   "workspace.setup.administrator.fromBrowser": "Taken from this browser. Change them later in Admin.",
   "workspace.setup.administrator.wayIn": "Your account, {email}, is made. Choose how you sign in to finish.",
+  "workspace.sso.companySso": "Sign in with company SSO",
+  "workspace.sso.noneForDomain": "No single sign-on provider is configured for that domain.",
 } satisfies Record<string, string>;

@@ -1,0 +1,12 @@
+/* Security › Data export (BP18, ADP-050): uses the console's tables, dialogs and buttons with --ow-color-* tokens. */
+.de-scroll { overflow-x: auto; max-width: 1040px; }
+.de-apps { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--ow-color-divider); border-radius: 8px; background: var(--ow-color-surface); }
+.de-apps legend { padding: 0 6px; font: 500 13px/18px var(--ph-heading); color: var(--ow-color-on-surface); }
+.de-app { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ow-color-on-surface); }
+.de-app input { margin-top: 3px; }
+.de-app-desc { display: block; font-size: 12px; line-height: 16px; color: var(--ow-color-on-surface-variant); }
+.de-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.de-row-actions a.ad-button { display: inline-flex; align-items: center; text-decoration: none; }
+.de-manifest-list { max-height: 320px; overflow: auto; margin: 12px 0; border: 1px solid var(--ow-color-divider); border-radius: 6px; }
+.de-manifest-list table { margin: 0; border: 0; border-radius: 0; }
+.de-hash { font: 400 11px/16px "Roboto Mono", ui-monospace, monospace; word-break: break-all; color: var(--ow-color-on-surface-variant); }

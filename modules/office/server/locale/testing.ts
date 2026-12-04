@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, WorktreeRecord } from "./repository.ts";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /* What every store of the Office module keeps, run against each: memory here, both databases in platform/database. */
 
@@ -84,5 +84,27 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.worktree("default", "w1"), merged);
     assert.equal(await store.moveWorktree({ ...merged, state: "discarded" }, ["written", "submitted"]), false, "what is merged stays merged");
     assert.equal(await store.worktree("other", "w1"), undefined);
+  });
+
+  test(`${name}: a spoken document record is idempotent by id and returns the latest audio for a source document`, async () => {
+    const store = await make();
+    assert.equal(await store.latestSpokenDocument("default", "doc-1"), undefined);
+    const first: SpokenDocumentRecord = {
+      workspace: "default", id: "sp-1", source: "doc-1", file: "audio-1", sourceRevision: 2, mediaType: "audio/wav",
+      sections: [{ index: 1, heading: "Intro", characters: 42 }], task: "task-1", createdAt: 100, createdBy: "ada",
+    };
+    assert.deepEqual(await store.saveSpokenDocument(first), first);
+    // Saving the same id again keeps the first record.
+    assert.deepEqual(await store.saveSpokenDocument({ ...first, file: "audio-dup", sourceRevision: 9 }), first);
+    const second: SpokenDocumentRecord = {
+      workspace: "default", id: "sp-2", source: "doc-1", file: "audio-2", sourceRevision: 5, mediaType: "audio/mpeg",
+      sections: [{ index: 1, heading: "Intro", characters: 42 }, { index: 2, heading: "Body", characters: 88 }],
+      createdAt: 200, createdBy: "ada",
+    };
+    assert.deepEqual(await store.saveSpokenDocument(second), second);
+    assert.deepEqual(await store.latestSpokenDocument("default", "doc-1"), second);
+    assert.deepEqual(await store.spokenDocument("default", "sp-1"), first);
+    assert.equal(await store.latestSpokenDocument("other", "doc-1"), undefined);
+    assert.equal(await store.spokenDocument("other", "sp-1"), undefined);
   });
 }

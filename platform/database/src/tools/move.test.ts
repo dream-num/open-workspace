@@ -20,6 +20,7 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresSso } from "../postgres/sso.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
 import { postgresPlatformSchedules } from "../postgres/chat-platform-schedules.ts";
@@ -40,6 +41,7 @@ import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteSso } from "../sqlite/sso.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteDelegations } from "../sqlite/delegations.ts";
 import { sqliteAutomation } from "../sqlite/automation.ts";
@@ -62,6 +64,8 @@ import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
+import { sqliteDataExports } from "../sqlite/data-export.ts";
+import { postgresDataExports } from "../postgres/data-export.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -125,6 +129,13 @@ async function seeded() {
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
   await accounts.claimAdministrator("ada@example.com", "u-ada");
+  const sso = sqliteSso(database);
+  await sso.create({
+    id: "idp-move", workspace: "default", protocol: "saml", name: "Acme SAML", enabled: true, domains: ["acme.example"],
+    idpEntityId: "https://idp.acme.example/metadata", ssoUrl: "https://idp.acme.example/sso",
+    certificatePem: "-----BEGIN CERTIFICATE-----\nMOVE\n-----END CERTIFICATE-----", version: 1, createdBy: "u-ada", createdAt: now, updatedAt: now,
+  });
+  await sso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now);
   // Ada let an app act for her, which the organization trusts.
   const apps = sqliteApps(database);
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
@@ -372,6 +383,12 @@ async function seeded() {
   await rtc.openAttendance(endpoint, "observed-grace", now + 1000);
   await rtc.putEndpoint({ ...endpoint, state: "left", seenAt: now + 5000, leftAt: now + 5000 });
   await rtc.closeAttendance("default", "call", now + 5000, endpoint.id);
+  await sqliteDataExports(database).create({
+    id: "export-1", workspace: "default", status: "ready", apps: ["drive", "chat"],
+    requestedBy: { id: "u-ada", name: "Ada" }, taskId: "task-export-1", createdAt: now,
+    startedAt: now + 100, completedAt: now + 500, expiresAt: now + 86_400_000,
+    archiveKey: "default-export-1.zip", archiveSize: 1024, archiveSha256: "e".repeat(64), fileCount: 2,
+  });
   database.close();
   return { directory, now };
 }
@@ -382,7 +399,7 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
@@ -435,7 +452,7 @@ function expectedTables() {
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
-    { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 },
+    { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 },
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
@@ -447,6 +464,7 @@ function expectedTables() {
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 3 },
     { table: "setup_steps", rows: 0 },
+    { table: "data_exports", rows: 1 },
   ];
 }
 
@@ -529,8 +547,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
+  assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
+  const movedSso = postgresSso(target);
+  assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
+  assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);
   assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);
   assert.deepEqual(await moved.taken(["deleted-minutes-doc"]), ["deleted-minutes-doc"]);
   assert.deepEqual(await moved.firstDayPair("default", "u-ada"), { guide: "deleted-guide", checklist: "sheet" });

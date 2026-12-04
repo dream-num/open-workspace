@@ -182,6 +182,7 @@ const resourceKindFlags = {
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.
   "admin.audit": true, // The organization's audit records, including exportable history.
+  "admin.export": true, // An organization data export job and its downloadable archive.
   "admin.indexing": true, // An indexing control for one module or place.
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
@@ -190,6 +191,7 @@ const resourceKindFlags = {
   "identity.browser": true, // A browser registered for access from an approved device.
   "identity.app": true, // An app connected by a person or governed by an organization's trust policy.
   "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
+  "identity.ssoprovider": true, // An external OIDC or SAML 2.0 identity provider configured for an organization.
   "identity.serviceaccount": true, // A service account with its own identity and credentials.
   "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
   "identity.grant": true, // A person's delegation to a specific app in an organization.

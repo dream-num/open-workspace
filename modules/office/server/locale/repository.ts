@@ -32,6 +32,27 @@ export interface ExportRecord extends ExportContext {
   id: string;
 }
 
+/** One section read aloud in a spoken document (BP19; GEN-007). */
+export interface SpokenSectionSummary {
+  index: number;
+  heading: string;
+  characters: number;
+}
+
+/** Record of a spoken audio file generated for a document at one revision (BP19; GEN-007). */
+export interface SpokenDocumentRecord {
+  workspace: string;
+  id: string;
+  source: string;
+  file: string;
+  sourceRevision: number;
+  mediaType: string;
+  sections: SpokenSectionSummary[];
+  task?: string;
+  createdAt: number;
+  createdBy: string;
+}
+
 export interface OfficeRepository extends ReviewRepository {
   locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
   /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
@@ -44,6 +65,12 @@ export interface OfficeRepository extends ReviewRepository {
   fixExport(record: ExportRecord): Promise<ExportRecord>;
   /** Names the file an export made. */
   exported(workspace: string, id: string, file: string): Promise<void>;
+  /** Keeps a spoken document record unless one exists under its id already, and returns the stored record. */
+  saveSpokenDocument(record: SpokenDocumentRecord): Promise<SpokenDocumentRecord>;
+  /** Latest spoken audio record created for a source document, or undefined. */
+  latestSpokenDocument(workspace: string, source: string): Promise<SpokenDocumentRecord | undefined>;
+  /** Spoken audio record by its id, or undefined. */
+  spokenDocument(workspace: string, id: string): Promise<SpokenDocumentRecord | undefined>;
   atomically<T>(change: (store: OfficeRepository) => Promise<T>): Promise<T>;
 }
 

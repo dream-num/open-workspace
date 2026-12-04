@@ -28,6 +28,8 @@ export const identityPages: AdminPage[] = [
   // Security › Encrypted connections, for requiring TLS on sign-ins and API calls (BP18, ADP-030).
   { id: "identity.transport", section: "security", name: "Encrypted connections", messages: "identity", order: 28, Page: lazy(() => import("./EncryptedConnections")),
     managedSettings: Object.values(transportSettingKeys) },
+  // Security › Single sign-on, for external OIDC/SAML 2.0 identity providers and workspace OIDC relying-party apps (BP18, ADP-060).
+  { id: "identity.sso", section: "security", name: "Single sign-on", messages: "identity", order: 29, Page: lazy(() => import("./SingleSignOn")) },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },

@@ -105,6 +105,7 @@ Needs: A1, A6. For [BP19](../../docs/roadmap.md#business-plus-parity), whose ill
 | Id | Scenario | Requirements | Held by |
 | --- | --- | --- | --- |
 | GEN-AT-01 | An administrator chooses an image model for a use; a call answers one picture over HTTP and MCP and records it as usage; a connection that cannot draw is refused with the reason, and a model that fails gives way to the use's next | GEN-010 | `apps/api/src/model-images.test.ts` on SQLite and PostgreSQL, `server/calls.test.ts`, `server/engines/draw.test.ts`, `server/catalog.test.ts` |
+| GEN-AT-11 | With an allowance of one, the second request of the month is refused with the allowance's name, its number and the day it starts again, in the page and over HTTP and MCP | GEN-013, GEN-014 | `apps/api/src/bp19-allowances.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/allowances.test.ts`, `server/testing.ts` on memory/SQLite/PostgreSQL, `tests/bp19-allowances.spec.ts` |
 
 ## AP7: Work without a model, and the inside agents' costs metered apart
 

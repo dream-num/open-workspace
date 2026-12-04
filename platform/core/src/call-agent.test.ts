@@ -141,7 +141,9 @@ test("every capability and event is named by the rules, its schemas compile, and
   assert.ok(ajv.validate(appoint.input, { call: "c" }));
   assert.ok(ajv.validate(appoint.input, { meeting: "m", series: true, hear: true, notes: true }), "appointed before the meeting, for its series, with notes");
   assert.ok(ajv.validate(appoint.input, { call: "c", lists: { free: ["meet.agent.say"], ask: [], never: ["rtc.call.end"] } }));
-  assert.equal(ajv.validate(appoint.input, {}), false, "an appointment names a call or a meeting");
+  for (const definition of Object.values(callAgentCapabilities)) {
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) assert.equal(keyword in definition.input, false, `${definition.id} exposes top-level ${keyword}`);
+  }
   assert.equal(ajv.validate(appoint.input, { call: "c", agent: "someone-elses" }), false, "one appoints one's own agent, so none is named (AGH-002)");
   assert.equal(ajv.validate(stop.input, { call: "c", participant: "p" }), false);
   assert.equal(ajv.validate(say.input, { call: "c", text: "" }), false);

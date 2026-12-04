@@ -262,6 +262,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ws = await workspace(t, engine);
     const { id, code } = await ws.meeting("ada");
     const call = (await ws.join(code, "ada")).call.id;
+    // Naming neither a call nor a meeting is refused at runtime (schemas omit top-level anyOf for MCP clients).
+    for (const capability of ["meet.agent.appoint", "meet.agent.get", "meet.agent.stop"]) {
+      await ws.refused(capability, {}, "ada", 400, /Name a call or a meeting/);
+    }
     // Hearing is MA2's: it is not taken and quietly dropped.
     await ws.refused("meet.agent.appoint", { call, hear: true }, "ada", 503, /call voice service/);
     // Dan hosts a meeting and never opened his agent.

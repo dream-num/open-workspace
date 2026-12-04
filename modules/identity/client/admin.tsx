@@ -5,14 +5,20 @@ import { registerMessages } from "@open-workspace/client-core/i18n";
 registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /*
- * The identity module's pages in the Admin console, where Google's console has them: Security › Session control,
+ * The identity module's pages in the Admin console, where Google's console has them: Security › Authentication,
+ * Security › Session control,
  * Security › API controls › App access control, and Apps › Web and mobile apps for the tools people sign in to with their workspace account (K8);
  * and Connections › Chat platforms, which Google's console has no place for.
  * The capabilities behind them (modules/identity/server/apps.ts, openid.ts) decide what the caller may do.
  */
 export const identityPages: AdminPage[] = [
   // Security › Session control, for Google's "Google session control" and "Google Cloud session control" (BP18).
-  { id: "identity.sessions", section: "security", name: "Session control", messages: "identity", order: 25, Page: lazy(() => import("./SessionControl")) },
+  // Security › Authentication, for Google's 2-Step Verification and security-key policy (BP18); it takes the console's
+  // placeholder of the same id.
+  { id: "identity.authentication", section: "security", name: "Authentication", messages: "identity", order: 10, Page: lazy(() => import("./Authentication")),
+    managedSettings: ["identity.secondStep", "identity.secondStepFrom", "identity.secondStepEnrollmentDays", "identity.securityKey"] },
+  { id: "identity.sessions", section: "security", name: "Session control", messages: "identity", order: 25, Page: lazy(() => import("./SessionControl")),
+    managedSettings: ["identity.sessionMaxHours", "identity.appSessionMaxHours", "identity.appSessionScope", "identity.appSessionTrustedExempt"] },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },

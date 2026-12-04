@@ -147,6 +147,18 @@ Needs: CA1, CA2, AX2's port (AUDIENCES, used where installed), the models module
 
 Proves: HAT-88 in `server/catch-up.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-summaries.test.ts`, and in the browser in `tests/chat-space-summaries.spec.ts`; HAT-89, HAT-90 and HAT-07 in `server/summaries.test.ts` and over HTTP and MCP on both databases in the same API test, HAT-89 in the browser in `tests/chat-space-digests.spec.ts`; HAT-91 in `server/decision-log.test.ts`, with Office over HTTP and MCP on both databases in `apps/api/src/chat-space-decisions.test.ts` and in the browser in `tests/chat-space-decisions.spec.ts`.
 
+## CA6: Arranging meetings from a space
+
+Needs: CA1, L1, R2, AX1's keeper, AX2's `AUDIENCES`.
+
+- [x] Shared contracts and pure slot-finding/agenda helpers (`platform/core/src/space-meeting.ts`) and `SPACE_MEETING_PLANNER` port (`platform/server-core/src/space-meetings.ts`), provided by Copilot (`modules/copilot/server/space-meetings.ts`)
+- [x] Storage (`chat_agent_meetings`, migration 365) on SQLite and PostgreSQL, registered in `chatTables` and `move.test.ts`
+- [x] `chat.meeting.{propose,vote,confirm,get,list,minutes.post}` and `chat.meeting.*` events, mention trigger, Calendar `calendar.defaultReminderMinutes` setting, deterministic reminder and rich start-time meeting card worker tasks without ringing anyone
+- [x] Minutes posted back to the originating thread once as a shared Drive card (`viewer` or `editor`), automatically via `minutes.summary.ready` (`CALLS.originOf` + `MEETING_MINUTES_SOURCE.describe`) or explicitly via `chat.meeting.minutes.post`
+- [x] Chat UI (`SpaceMeeting.tsx`, `Message.tsx`, `Conversation.tsx`, EN + zh-CN messages) with Arrange meeting dialog, interactive time-slot poll, rich start-time meeting card, and shared minutes card on desktop and phone
+
+Proves: HAT-92 to HAT-95 in `modules/chat/server/meetings.test.ts`, over HTTP and MCP on SQLite and PostgreSQL in `apps/api/src/chat-space-meetings.test.ts`, and in desktop + phone Chrome in `tests/chat-space-meetings.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

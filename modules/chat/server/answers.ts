@@ -16,7 +16,7 @@ import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { systemContext } from "./projection.ts";
 import type { AnswerFeedback, ChatRepository, StoredConversation, StoredFaq, StoredMessage, StoredSpaceAgent } from "./repository.ts";
-import type { Chat } from "./service.ts";
+import { answerState, type Chat } from "./service.ts";
 import type { SpaceAgents } from "./space-agent.ts";
 
 /*
@@ -338,13 +338,20 @@ export function spaceAnswers(deps: AnswerDeps) {
     return { conversation: conversation.id, thread: root.id, resolved: { at, by: context.actor.id } };
   }
 
-  /** The entry the agent proposes for a resolved thread: its question, and the agent's answer there or else the last reply. */
+  /**
+   * The entry the agent proposes for a resolved thread: its question, and the last answer in it, a person's reply or
+   * an answer of the agent's own that nobody disputes. The agent's "I cannot answer", "I don't know" or handover is
+   * never taken for an answer, nor an app's post.
+   */
   async function proposeFaq(context: ExecutionContext, conversation: StoredConversation, root: StoredMessage): Promise<StoredFaq | undefined> {
     const { workspace } = context;
     const record = await repository.spaceAgent(workspace, conversation.id);
     if (!appointedAgent(record) || !record.duties.includes("answering")) return undefined;
     const replies = (await repository.timeline(workspace, conversation.id, { thread: root.id, from: 0, limit: 200, order: "asc" })).filter((entry) => !entry.removedAt && !entry.notice);
-    const last = [...replies].reverse().find((entry) => entry.app && entry.sender === record.agent.id) ?? [...replies].reverse().find((entry) => !entry.app);
+    const answers = replies.filter((entry) => isAgentAnswer(entry) && entry.sender === record.agent.id);
+    const said = answers.length ? await repository.feedback(workspace, answers.map((entry) => entry.id)) : [];
+    const disputed = (entry: StoredMessage) => Boolean(answerState(said.filter((each) => each.message === entry.id), "").disputed);
+    const last = [...replies].reverse().find((entry) => entry.app ? answers.includes(entry) && !disputed(entry) : true);
     if (!last) return undefined;
     const text = async (id: string) => (await chat.message(context, { conversation: conversation.id, message: id }).catch(() => undefined))?.text.trim() ?? "";
     const [question, answer] = await Promise.all([text(root.id), text(last.id)]);

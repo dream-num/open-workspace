@@ -130,6 +130,23 @@ test("a question its sources do not answer is handed over to the person named fo
   assert.equal(await world.call("chat.agent.feedback", { conversation: world.sales.id, message: handed.id, verdict: "wrong" }, as("bob")).then(() => "allowed", (error) => error.code), "invalid_input");
 });
 
+test("a resolved thread proposes a person's answer, never the agent's \"I don't know\" (AGH-214)", async () => {
+  const world = await space({ answers: knowledge({}).port });
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  const unanswered = await world.mention("who approves travel?", "grace");
+  await world.deliver();
+  assert.equal((await world.agentReplies(unanswered.id))[0].text, "I don't know the answer from this space's sources.");
+  await world.call("chat.thread.resolve", { conversation: world.sales.id, thread: unanswered.id }, as("grace"));
+  assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries, []);
+  // Where a person answered after the agent, theirs is proposed.
+  const asked = await world.mention("who approves expenses?", "grace");
+  await world.deliver();
+  await world.call("chat.message.send", { conversation: world.sales.id, thread: asked.id, text: "Your manager approves expenses." }, as("bob"));
+  await world.call("chat.thread.resolve", { conversation: world.sales.id, thread: asked.id }, as("grace"));
+  const [proposed] = (await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries;
+  assert.equal(proposed.answer, "Your manager approves expenses.");
+});
+
 test("a resolved thread is proposed as a frequent question, accepted, then cited; a wrong answer is disputed until corrected (HAT-78)", async () => {
   const world = await space({ answers: knowledge({}).port });
   await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));

@@ -36,6 +36,7 @@ import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
+import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
@@ -503,6 +504,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())
+    .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
+    .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(CHAT_REPOSITORY, database.chat)
@@ -879,6 +882,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
+        await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now);
       },
     });
   startWork = () => {

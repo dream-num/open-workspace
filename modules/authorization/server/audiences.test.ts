@@ -37,10 +37,17 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
   /** How often one person was asked about one kind, to count what a check costs. */
   const asked: string[] = [];
   const listeners: ((event: EventEnvelope) => void)[] = [];
+  /** Run after a person's reading was decided and before the check goes on: where a test makes a change mid-check. */
+  const hooks: { afterRead?: (person: string) => Promise<void> } = {};
   const audiences = createAudiences({
     authorization: {
       resolves: authorization.resolves, placementsOf: authorization.placementsOf,
-      async readableAmong(context, type, ids) { asked.push(`${context.actor.id}:${type}:${ids.length}`); return authorization.readableAmong(context, type, ids); },
+      async readableAmong(context, type, ids) {
+        asked.push(`${context.actor.id}:${type}:${ids.length}`);
+        const found = await authorization.readableAmong(context, type, ids);
+        await hooks.afterRead?.(context.actor.id);
+        return found;
+      },
       protectedAmong: async (_workspace, _type, placements) => new Set([...placements].filter(([, placement]) => placement.parents.includes("safe")).map(([id]) => id)),
     },
     roles: async (_workspace, users) => new Map(users.filter((user) => roles.has(user)).map((user) => [user, roles.get(user)!])),
@@ -69,7 +76,7 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
     return resources.map((resource) => Boolean(member && positions.has(resource.id) && positions.get(resource.id)! >= member.from));
   } });
   return {
-    authorization, audiences, asked, files, roles, members,
+    authorization, audiences, asked, files, roles, members, hooks,
     join(person: string, role: WorkspaceRole = roles.get(person) ?? "member") { admitted.get("standup")!.push({ id: person, role }); joins++; },
     leave(person: string) { admitted.set("standup", admitted.get("standup")!.filter((entry) => entry.id !== person)); joins++; },
     pass(ms: number) { clock += ms; },
@@ -358,4 +365,23 @@ test("what was found is forgotten when access changes, is never used for longer 
   world.pass(-10_000);
   await world.audiences.readable(await world.now(call()), [file("figures")]);
   assert.equal(world.asked.length, 8);
+});
+
+test("a change heard while a check is running keeps that check's answers from being kept", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("bob");
+  const audience = await world.now(call());
+  // Bob's reading is decided as before the change; the change is committed and heard before the check ends.
+  world.hooks.afterRead = async (person) => {
+    if (person !== "bob") return;
+    world.hooks.afterRead = undefined;
+    await world.authorization.revoke(as("ada", "owner"), file("figures"), { kind: "members" });
+    world.heard("authorization.access.changed");
+  };
+  assert.equal((await world.audiences.readable(audience, [file("figures")]))[0].readable, true);
+  // What that check found from before the change is not kept: the next check asks again and sees the change.
+  const asked = world.asked.length;
+  assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, false);
+  assert.ok(world.asked.length > asked);
 });

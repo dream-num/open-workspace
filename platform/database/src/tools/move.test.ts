@@ -41,6 +41,7 @@ import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
+import { sqliteDelegations } from "../sqlite/delegations.ts";
 import { sqliteAutomation } from "../sqlite/automation.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
 import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
@@ -133,6 +134,11 @@ async function seeded() {
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);
   assert.equal(await apps.approveTaskOnce("default", "mention-task"), true);
+  // Ada appointed her agent to host one call, and a request made under the appointment is bound to it (AX1).
+  const delegations = sqliteDelegations(database);
+  assert.equal(await delegations.add({ id: "delegation", workspace: "default", place: { type: "rtc.call", id: "call" }, role: "host", agent: { kind: "personal", id: "agent-ada", name: "Mochi", person: "u-ada" },
+    appointedBy: "u-ada", free: ["rtc.hand.lower"], ask: ["rtc.participant.remove"], never: [], source: "consent", startsAt: now, expiresAt: now + 1000, revision: 1 }, now), true);
+  assert.equal(await delegations.bind("default", "request:q1", "delegation", now), "delegation");
   await sqliteAutomation(database).addMentionTask({ id: "mention-task", workspace: "default", conversation: "room", thread: "root", message: "root",
     author: "u-ada", connector: "agent", files: [], state: "queued", sequence: 0, createdAt: now, grantExpiresAt: now + 1000,
     reach: { capability: "automation.mentiontask.dispatch", channel: "automation", items: [], targets: [], uses: [] } });
@@ -348,7 +354,7 @@ function expectedTables() {
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
-    { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
+    { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },

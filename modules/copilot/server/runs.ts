@@ -920,15 +920,26 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const ref = waitingRequest(error);
         if (!ref || asked >= 3) throw error;
         if (live.background) {
+          const detailRule = isWorkspaceError(error) ? (error.toBody().detail as { rule?: { key: string; level: string } } | undefined)?.rule : undefined;
           // Under an appointment (e.g. a Meet hosting agent), the pipeline already created and bound the confirmation
-          // request `ref` routed to the appointer/managers (AGH-171). Do not duplicate it with a separate proposal.
+          // request `ref` routed to the appointer/managers (AGH-171). Do not duplicate it with a separate proposal,
+          // while still recording the activity note (with rule and role-skill attribution) against the call's request id.
           if (appointmentMark(live.base)) {
+            if (options.work) {
+              await options.work.record(live.base, {
+                capability: tool.capability, effect: tool.effect, outcome: "proposed",
+                confirmation: ref.id, request: context.requestId,
+                ...(detailRule ? { rule: detailRule } : {}),
+                reason: isWorkspaceError(error) ? error.message : "The agent's rules ask its person first.",
+                source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
+                ...(live.background.roleSkill ? { skill: live.background.roleSkill } : {}),
+              }).catch(() => undefined);
+            }
             const reason = `This waits for ${live.base.actor.name}'s confirmation as request ${ref.id}. Tell them clearly what you asked to confirm and wait for their yes or tap.`;
             live.gates.set(call, { allow: false, outcome: "proposed", reason });
             throw new Proposed(reason);
           }
           if (!options.work) throw error;
-          const detailRule = isWorkspaceError(error) ? (error.toBody().detail as { rule?: { key: string; level: string } } | undefined)?.rule : undefined;
           const proposal = await options.work.propose(live.base, {
             capability: tool.capability, input, effect: tool.effect, why: isWorkspaceError(error) ? error.message : "The agent's rules ask its person first.",
             ...(detailRule ? { rule: detailRule } : {}),

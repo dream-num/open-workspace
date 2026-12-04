@@ -226,7 +226,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         session.state("thinking");
 
         const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
-        const seriesId = session.call.origin.type === "meet.meeting" ? session.call.origin.id : undefined;
+        const seriesId = session.call.origin?.type === "meet.meeting" ? session.call.origin.id : undefined;
         const hostActIds = new Set(
           (options.hostActs?.()?.of("host") ?? [])
             .map((entry) => entry.capability)
@@ -657,7 +657,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       // Recurring meeting opening recall (AX3; AGH-016, HAT-09): when a meeting series already has remembered
       // decisions or open items and the hosting agent has not yet opened this call, recall them aloud once.
       const openingRecall = (async () => {
-        const seriesId = session.call.origin.type === "meet.meeting" ? session.call.origin.id : undefined;
+        const seriesId = session.call.origin?.type === "meet.meeting" ? session.call.origin.id : undefined;
         if (!seriesId || !options.placeMemory || introduced || session.held() || session.signal.aborted) return;
         const recalled = await options.placeMemory.recall(session.workspace, "meeting_series", seriesId).catch(() => []);
         if (!recalled.length || introduced || session.held() || session.signal.aborted || activeSpeakers.size > 0) return;

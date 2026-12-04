@@ -7,7 +7,8 @@
   "exports": {
     ".": "./index.ts",
     "./repository": "./repository.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./fixture": "./fixture.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -19,6 +20,11 @@
       {
         "export": "meet",
         "order": 140
+      },
+      {
+        "export": "meetAgentFixture",
+        "from": "./fixture",
+        "order": 141
       }
     ]
   }

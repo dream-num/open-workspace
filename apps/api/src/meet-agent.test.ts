@@ -13,7 +13,7 @@ import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { delegationsStandIn } from "./agent-delegations.testing.ts";
+import { delegationsStandIn } from "@open-workspace/meet-server/fixture";
 import { mediaStandIn } from "./rtc-media.testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 import { installed } from "./server.ts";

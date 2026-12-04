@@ -18,7 +18,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
-import { INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -26,7 +26,7 @@ import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
 import { knowledgeAnswers, sharedRead } from "./answer.ts";
-import { passageReader } from "./audience.ts";
+import { audienceAnswers, passageReader } from "./audience.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
@@ -45,7 +45,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
@@ -166,6 +166,12 @@ export const knowledge: ServerModule = {
       if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
       return answers.answer({ ...options, question }, service, signal, sharedAccess(service, shared), persona);
     } });
+    // Answers given where others hear or read them (AX2): only what everyone present in the place may read.
+    // Without the audience service no place has an audience, so nothing is answered there.
+    const audiences = services.find(AUDIENCES) ?? { register() {}, registerReader() {}, of: async () => undefined, readable: async () => [] };
+    services.provide(AUDIENCE_ANSWERS, audienceAnswers({ search: (input, context) => index.search(input, context), get: searchSources.get }, audiences, services.find(MODELS), async reader => {
+      if (!await host.isOn(reader.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
+    }));
     const tasks = services.get(TASKS);
     const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });

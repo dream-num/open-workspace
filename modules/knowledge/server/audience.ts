@@ -1,7 +1,13 @@
+import { agentPersonas } from "@open-workspace/core/agent-face";
+import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { AudienceReader } from "@open-workspace/server-core/audiences";
+import { readableNow, type AudienceReader, type Audiences } from "@open-workspace/server-core/audiences";
+import type { AudienceAnswers, AudienceChecked } from "@open-workspace/server-core/knowledge";
+import type { ModelService } from "@open-workspace/server-core/models";
+import { instructions, named, output, PASSAGES } from "./answer.ts";
 
 /*
  * Passages for the audience of a shared place (AX2; requirements-agent-host, AGH-010; docs/design/agent-host.md,
@@ -31,6 +37,119 @@ export function passageReader(
       if (!ids.length || !await enabled(context.workspace)) return resources.map(() => false);
       const allowed = await visible(context, await passages(context.workspace, ids), undefined, mode);
       return resources.map((resource) => mine(resource) && allowed.has(resource.id));
+    },
+  };
+}
+
+/*
+ * Answers for a shared place (AUDIENCE_ANSWERS). The reader is the agent's person: the question is searched as they
+ * would search it, in the index alone, so what they may not read is never a candidate, and what is theirs alone, in
+ * their own products, is never asked for. Of what was found, the top candidates are asked of the audience in the
+ * sources' cheaper mode, the ones kept are given the full check, and only those reach a model. The audience is read
+ * again, and every source asked about again, before the model is sent anything and before the answer is returned.
+ */
+
+/** The model is also told where its answer goes, after the instructions a single reader's answer has. */
+const shared = "Your answer is given where several people hear or read it. Answer only from the passages; when they do not answer the question, say so by `found`, and never say what else you might know.";
+
+interface Index {
+  search(input: KnowledgeSearchInput, context: ExecutionContext): Promise<KnowledgeSearchPage>;
+  get(id: string, context: ExecutionContext): Promise<KnowledgePassage>;
+}
+
+export function audienceAnswers(index: Index, audiences: Audiences, models: ModelService | undefined, available: (reader: ExecutionContext) => Promise<void>): AudienceAnswers {
+  const nothing = (withheld = false, revision?: string): AudienceChecked & { passages: KnowledgePassage[] } => ({ passages: [], checked: [], withheld, ...(revision ? { revision } : {}) });
+
+  /** The passages among these that everyone present may read, in their order, at most `limit`. */
+  async function cut(found: KnowledgePassage[], place: ResourceRef, limit: number) {
+    const audience = await audiences.of(place);
+    // A place nobody answers for, or that is gone: there is nobody to answer to.
+    if (!audience) return nothing();
+    if (!found.length) return nothing(false, audience.revision);
+    const candidates = found.slice(0, AUDIENCE_DEFAULTS.candidates);
+    const early = await audiences.readable(audience, candidates.map(passageRef), "candidate");
+    const kept = candidates.filter((_passage, position) => early[position].readable).slice(0, limit);
+    // Whatever is used is given the full check.
+    const full = kept.length ? await audiences.readable(audience, kept.map(passageRef)) : [];
+    const passages = kept.filter((_passage, position) => full[position].readable);
+    return {
+      passages, checked: passages.map(passageRef), revision: audience.revision,
+      withheld: early.some((verdict) => !verdict.readable) || full.some((verdict) => !verdict.readable),
+    };
+  }
+
+  async function search(input: KnowledgeSearchInput, reader: ExecutionContext, place: ResourceRef) {
+    await available(reader);
+    if (place.workspace !== reader.workspace) throw new WorkspaceError("invalid_input", "The place must belong to this organization.");
+    const { cursor: _cursor, limit = 20, ...query } = input;
+    // The index alone: a person's own products answer that person and nobody else (AGH-012).
+    const page = await index.search({ ...query, limit: AUDIENCE_DEFAULTS.candidates }, reader);
+    return cut(page.passages, place, Math.min(limit, AUDIENCE_DEFAULTS.candidates));
+  }
+
+  /** Whether the sources are as they were chosen: each still at its revision for the reader, and readable by everyone present now. */
+  async function still(passages: KnowledgePassage[], reader: ExecutionContext, place: ResourceRef) {
+    for (const passage of passages) {
+      const current = await index.get(passage.id, reader).catch((error: unknown) => {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return undefined;
+        throw error;
+      });
+      if (current?.revision !== passage.revision) return undefined;
+    }
+    const now = await readableNow(audiences, place, passages.map(passageRef));
+    return now.all ? now.revision : undefined;
+  }
+
+  return {
+    search,
+    async answer(input, reader, place, options) {
+      const { question, evidence, limit = PASSAGES, ...filters } = input;
+      const most = Math.min(limit, 20);
+      // Where no model serves answers, the caller shows why, as for a single reader's answer.
+      if (!models) throw new WorkspaceError("not_enabled", "Answers need the AI models service, which this server does not have.");
+      const ready = await models.available(knowledgeAnswerUse, reader);
+      if (ready.state !== "ready") throw new WorkspaceError("not_enabled", ready.reason ?? "Knowledge answers are unavailable.");
+      let found: Awaited<ReturnType<typeof cut>>;
+      if (evidence) {
+        // Passages the asker pinned are read again as the reader, at the revision pinned, and then asked of the audience.
+        await available(reader);
+        const pinned: KnowledgePassage[] = [];
+        for (const ref of evidence.slice(0, most)) {
+          const current = await index.get(ref.id, reader).catch(() => undefined);
+          if (!current || current.revision !== ref.revision || ref.id.startsWith("source.")) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
+          pinned.push(current);
+        }
+        found = await cut(pinned, place, most);
+      } else found = await search({ ...filters, query: question, limit: most }, reader, place);
+      const none = (withheld: boolean, revision = found.revision): AudienceChecked & KnowledgeAnswer => ({ found: false, sources: [], checked: [], withheld, ...(revision ? { revision } : {}) });
+      // Nothing that everyone present may read speaks of it: said without asking a model, which would only guess.
+      if (!found.passages.length) return none(found.withheld);
+      const { passages } = found;
+      const persona = options?.persona;
+      let changed = false;
+      const result = await models.generate({
+        use: knowledgeAnswerUse, output, signal: options?.signal,
+        // The model's queue may outlive a share, a revision or the room as it was: asked again before anything is sent.
+        authorize: async () => {
+          if (await still(passages, reader, place)) return;
+          changed = true;
+          throw new WorkspaceError("forbidden", "A source or the people present changed. Ask again.");
+        },
+        messages: [
+          { role: "system", content: [instructions, shared, ...(persona ? ["Writing style: " + agentPersonas[persona]] : [])].join("\n") },
+          { role: "user", content: JSON.stringify({ question, passages: passages.map((passage, position) => ({ number: position + 1, text: passage.text })) }) },
+        ],
+      }, reader).catch((error: unknown) => {
+        if (changed) return undefined;
+        throw error;
+      });
+      // Someone joined, or a source changed, while the answer was made: it is not given, and nothing of it is.
+      if (!result) return none(true, undefined);
+      const revision = await still(passages, reader, place);
+      if (!revision) return none(true, undefined);
+      const said: KnowledgeAnswer = named(result.output, passages);
+      if (!said.found) return none(found.withheld, revision);
+      return { ...said, checked: said.sources.map(passageRef), withheld: false, revision };
     },
   };
 }

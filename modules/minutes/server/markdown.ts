@@ -23,6 +23,13 @@ export function summaryMarkdown(summary: MeetingSummary): string {
     }
     lines.push("");
   }
-  if (!summary.structuredResult.length) lines.push("No supported points were found in this transcript.");
+  if (summary.openQuestions?.length) {
+    lines.push("## Open questions", "");
+    for (const entry of summary.openQuestions) {
+      lines.push(`- **open question** — ${literal(entry.question)} (asked by ${literal(entry.askedBy.name)})`);
+    }
+    lines.push("");
+  }
+  if (!summary.structuredResult.length && !summary.openQuestions?.length) lines.push("No supported points were found in this transcript.");
   return lines.join("\n") + "\n";
 }

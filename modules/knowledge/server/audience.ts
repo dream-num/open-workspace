@@ -55,6 +55,7 @@ const shared = "Your answer is given where several people hear or read it. Answe
 interface Index {
   search(input: KnowledgeSearchInput, context: ExecutionContext): Promise<KnowledgeSearchPage>;
   get(id: string, context: ExecutionContext): Promise<KnowledgePassage>;
+  visible?(context: ExecutionContext, candidates: KnowledgePassage[], additional?: undefined, mode?: "candidate"): Promise<Set<string>>;
 }
 
 export function audienceAnswers(index: Index, audiences: Audiences, models: ModelService | undefined, available: (reader: ExecutionContext) => Promise<void>): AudienceAnswers {
@@ -100,8 +101,107 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
     return now.all ? now.revision : undefined;
   }
 
+  /** Passages among `found` that `partner` may also read right now, keeping their order (MA6; AGH-154, HAT-50). */
+  async function filterForPartner(found: KnowledgePassage[], partner: ExecutionContext, limit: number): Promise<{ passages: KnowledgePassage[]; withheld: boolean }> {
+    if (!found.length) return { passages: [], withheld: false };
+    const candidates = found.slice(0, AUDIENCE_DEFAULTS.candidates);
+    if (index.visible) {
+      const early = await index.visible(partner, candidates, undefined, "candidate");
+      const kept = candidates.filter((passage) => early.has(passage.id)).slice(0, limit);
+      const full = kept.length ? await index.visible(partner, kept) : new Set<string>();
+      const passages = kept.filter((passage) => full.has(passage.id));
+      return { passages, withheld: early.size < candidates.length || full.size < kept.length };
+    }
+    const passages: KnowledgePassage[] = [];
+    let withheld = false;
+    for (const candidate of candidates) {
+      const seen = await index.get(candidate.id, partner).catch((error: unknown) => {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return undefined;
+        throw error;
+      });
+      if (seen && seen.revision === candidate.revision) {
+        if (passages.length < limit) passages.push(candidate);
+      } else {
+        withheld = true;
+      }
+    }
+    return { passages, withheld };
+  }
+
+  /** Whether both `reader` and `partner` still read every passage at the chosen revision. */
+  async function stillBetween(passages: KnowledgePassage[], reader: ExecutionContext, partner: ExecutionContext): Promise<boolean> {
+    for (const passage of passages) {
+      const [asReader, asPartner] = await Promise.all([
+        index.get(passage.id, reader).catch((error: unknown) => {
+          if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return undefined;
+          throw error;
+        }),
+        index.get(passage.id, partner).catch((error: unknown) => {
+          if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return undefined;
+          throw error;
+        }),
+      ]);
+      if (asReader?.revision !== passage.revision || asPartner?.revision !== passage.revision) return false;
+    }
+    return true;
+  }
+
+  async function searchBetween(input: KnowledgeSearchInput, reader: ExecutionContext, partner: ExecutionContext): Promise<{ passages: KnowledgePassage[]; withheld: boolean }> {
+    if (partner.workspace !== reader.workspace) throw new WorkspaceError("invalid_input", "Both participants must belong to this organization.");
+    await available(reader);
+    const { cursor: _cursor, limit = 20, ...query } = input;
+    // Search in the content index alone as `reader` (the agent's person), then intersect with `partner` (AGH-154).
+    const page = await index.search({ ...query, limit: AUDIENCE_DEFAULTS.candidates }, reader);
+    return filterForPartner(page.passages, partner, Math.min(limit, AUDIENCE_DEFAULTS.candidates));
+  }
+
+  async function answerBetween(input: Parameters<NonNullable<AudienceAnswers["answerBetween"]>>[0], reader: ExecutionContext, partner: ExecutionContext, options?: { signal?: AbortSignal; persona?: import("@open-workspace/core/agent-face").AgentPersona }): Promise<KnowledgeAnswer & { withheld: boolean }> {
+    if (partner.workspace !== reader.workspace) throw new WorkspaceError("invalid_input", "Both participants must belong to this organization.");
+    const { question, evidence, limit = PASSAGES, ...filters } = input;
+    const most = Math.min(limit, 20);
+    if (!models) throw new WorkspaceError("not_enabled", "Answers need the AI models service, which this server does not have.");
+    const ready = await models.available(knowledgeAnswerUse, reader);
+    if (ready.state !== "ready") throw new WorkspaceError("not_enabled", ready.reason ?? "Knowledge answers are unavailable.");
+    let found: { passages: KnowledgePassage[]; withheld: boolean };
+    if (evidence) {
+      await available(reader);
+      const pinned: KnowledgePassage[] = [];
+      for (const ref of evidence.slice(0, most)) {
+        const current = await index.get(ref.id, reader).catch(() => undefined);
+        if (!current || current.revision !== ref.revision || ref.id.startsWith("source.")) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
+        pinned.push(current);
+      }
+      found = await filterForPartner(pinned, partner, most);
+    } else found = await searchBetween({ ...filters, query: question, limit: most }, reader, partner);
+    if (!found.passages.length) return { found: false, sources: [], withheld: found.withheld };
+    const { passages } = found;
+    const persona = options?.persona;
+    let changed = false;
+    const result = await models.generate({
+      use: knowledgeAnswerUse, output, signal: options?.signal,
+      authorize: async () => {
+        if (await stillBetween(passages, reader, partner)) return;
+        changed = true;
+        throw new WorkspaceError("forbidden", "A source changed or is no longer readable by both people. Ask again.");
+      },
+      messages: [
+        { role: "system", content: [instructions, shared, ...(persona ? ["Writing style: " + agentPersonas[persona]] : [])].join("\n") },
+        { role: "user", content: JSON.stringify({ question, passages: passages.map((passage, position) => ({ number: position + 1, text: passage.text })) }) },
+      ],
+    }, reader).catch((error: unknown) => {
+      if (changed) return undefined;
+      throw error;
+    });
+    if (!result || !await stillBetween(passages, reader, partner)) return { found: false, sources: [], withheld: true };
+    const said = named(result.output, passages);
+    if (!said.found) return { found: false, sources: [], withheld: found.withheld };
+    return { ...said, withheld: false };
+  }
+
   return {
     search,
+    searchBetween,
+    answerBetween,
     async answer(input, reader, place, options) {
       if (place.workspace !== reader.workspace || place.source) throw new WorkspaceError("invalid_input", "The place must belong to this organization.");
       const { question, evidence, limit = PASSAGES, ...filters } = input;

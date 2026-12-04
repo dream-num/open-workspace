@@ -6,6 +6,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { createTimeService, isPlainDate } from "@open-workspace/intl/time";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ArtifactPermissions, MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
+import type { CallOpenQuestions } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
@@ -54,7 +55,8 @@ function cite(draft: Draft, transcript: Transcript, day: ReturnType<typeof meeti
 
 export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingTranscriptSource, permissions: ArtifactPermissions, tasks: Tasks,
   events: Events, models: ModelService, region?: RegionPolicyService, memberships?: Memberships,
-  ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>) {
+  ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>,
+  openQuestions?: () => CallOpenQuestions | undefined) {
   const time = createTimeService();
   permissions.register("minutes.summary", { async get(workspace, id) {
     const row = await store.get(workspace, id);
@@ -85,7 +87,8 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       if (!task || task.state === "failed") state = "failed";
       if (task?.state === "cancelled" || task?.state === "running") state = task.state;
     }
-    return { id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult: row.structuredResult, revision: row.revision, state };
+    const noted = row.call ? await openQuestions?.()?.list(context.workspace, row.call).catch(() => []) ?? [] : [];
+    return { id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult: row.structuredResult, ...(noted.length ? { openQuestions: noted } : {}), revision: row.revision, state };
   }
   async function find(context: ExecutionContext, id: string, revision?: number, shared?: {
     organizer(recording: string): Promise<string | undefined>; check(summary: string): Promise<boolean>;

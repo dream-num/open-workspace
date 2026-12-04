@@ -183,6 +183,13 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     const watch = watches.get(keyOf(message.workspace, message.call));
     if (!watch) return;
     if (message.type === "readers") return wake(watch);
+    if (message.type === "sources") {
+      for (const session of watch.sessions) {
+        if (!session.websocket.open) continue;
+        session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [{ type: "sources.updated", answer: message.answer, at: message.at }] } satisfies SignalingLive));
+      }
+      return;
+    }
     for (const session of watch.sessions) {
       if (!watch.readers?.has(session.participant) || !session.websocket.open) continue;
       session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [{ type: "caption", caption: message.caption }] } satisfies SignalingLive));

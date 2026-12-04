@@ -7,7 +7,7 @@ import { holdToConfirmed, type Capability } from "@open-workspace/server-core/ca
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import { modelKinds, type ModelKind } from "@open-workspace/server-core/models";
+import { modelAllowances, modelKinds, type ModelKind } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
@@ -94,6 +94,7 @@ const usageSchema: JsonSchema = {
     attempt: { type: "integer", description: "0 for the use's first model, then its fallbacks in order." },
     meter: { enum: [...modelMeters], description: "Whose cost it is (AGP-073): a person's `conversation` with their Workspace Agent, the agent working `onItsOwn`, the `organizationAgent`, or a workspace `service` a person, a program or a flow called." },
     app: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } }, description: "The outside app the call came through, by the grant its person gave it: a workspace service it called. Its own model is its owner's cost and is never here." },
+    allowance: { type: "string", enum: [...modelAllowances], description: "The per-person AI allowance this call counted against, if any (BP19, GEN-013)." },
   },
 };
 

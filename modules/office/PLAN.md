@@ -109,7 +109,7 @@ Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/c
 - [x] Refresh only the enrolled native cells after a setup event or reopening. Exercise concurrent sharing and source loss in real Drive saves on both adapters and in native SQLite collaboration. The installed Chrome case verifies that dismissing a step changes the painted cells in the already-open sheet.
 - [x] Recheck native PostgreSQL authorization and revision in one transaction. An [open editor](../../tests/setup-live-checklist.spec.ts) sees the update. A [disconnect test](../../platform/database/src/postgres/checklist-commit.test.ts) verifies the two possible outcomes of a lost commit reply.
 
-## BP19: Generated presentations, documents and spoken documents (in progress)
+## BP19: Generated presentations, documents and spoken documents (done)
 
 Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to GEN-015 and acceptance GEN-AT-01 to GEN-AT-12 in [requirements-business-plus.md](../../docs/requirements-business-plus.md#generated-presentations-documents-and-spoken-documents). Each step is a pull request.
 
@@ -118,7 +118,7 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 3. A document from instructions and by a sample's style (GEN-005, GEN-006): `office.doc.draft`, `office.doc.place`, `server/generate/doc-draft.ts`, `modules/copilot/client/DocDraft.tsx`. Done
 4. The spoken document and narration per slide (GEN-007, GEN-008): `office.doc.speak`, `office.doc.spoken.get`, `office.slide.narrate`, `office.speech` in `office.spoken`, `office_spoken_documents` (migration 347), `server/generate/spoken.ts`, `modules/copilot/client/SpokenDoc.tsx`, `modules/copilot/client/SlideNarration.tsx`. Done
 5. Illustrations in slides and images in documents, on the models module's kind `image` (GEN-009): `office.slide.illustrate`, `office.doc.illustrate`, `office.slide.image.place`, `office.doc.image.place`, the `office.illustration` use in `office.illustrations`, embedded asset storage with Drive read guards, and `modules/copilot/client/IllustrationDraft.tsx`. Done
-6. Google's allowances as settings (GEN-013). Planned
+6. Google's allowances as settings (GEN-013, GEN-014): `models.allowance.docStyleImitation` (30/month), `models.allowance.imageGeneration` (30/month), `models.allowance.presentationGeneration` (20/day), `models.allowances.get`, Admin › Apps › AI models › Policies, wired into `office.doc.draft` (with `sample`), `office.presentation.generate` and `ModelService.draw`. Done
 
 | Id | Scenario | Requirements | Held by |
 | --- | --- | --- | --- |
@@ -132,6 +132,7 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 | GEN-AT-08 | Ada asks for the spoken version of a document with three sections; a queued worker task creates an audio file beside the document that plays in the page, and after an edit the page marks the audio out of date; unreadable, empty, over-limit and protected docs are refused with no model call | GEN-007, GEN-012, GEN-014, GEN-015 | `apps/api/src/office-spoken.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/spoken.test.ts`, `tests/spoken-docs.spec.ts` |
 | GEN-AT-09 | A deck where one of three slides has no notes returns three scripts (the missing one written from its slide) and audio for each; unreadable and protected decks are refused with no model call | GEN-008, GEN-012, GEN-014, GEN-015 | The same API test, unit test and `tests/spoken-docs.spec.ts` |
 | GEN-AT-10 | Ada describes a picture in Slides and in Docs, sees the preview before anything changes, and inserts it on her click at the saved revision; permissions, protected files, MIME/magic-byte validation and agent-review holds are enforced | GEN-009, GEN-010, GEN-011, GEN-012, GEN-014 | `apps/api/src/office-illustrations.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/illustration.test.ts`, `tests/bp19-illustrations.spec.ts` |
+| GEN-AT-11 | With an allowance of one, the second request of the month is refused with the allowance's name, its number and the day it starts again, in the page and over HTTP and MCP | GEN-013, GEN-014 | `apps/api/src/bp19-allowances.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `modules/models/server/allowances.test.ts`, `tests/bp19-allowances.spec.ts` |
 
 ## Every step
 

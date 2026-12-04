@@ -643,6 +643,11 @@ const policy = {
 } as const;
 const monthlyAmounts = [[policy.limit, "models.policies.limit"], [policy.quota, "models.policies.quota"],
   [policy.ownWork, "models.policies.ownWorkLimit"], [policy.conversations, "models.policies.conversationLimit"]] as const;
+const allowanceFields = [
+  ["docStyleImitation", "models.policies.allowance.docStyleImitation"],
+  ["imageGeneration", "models.policies.allowance.imageGeneration"],
+  ["presentationGeneration", "models.policies.allowance.presentationGeneration"],
+] as const;
 
 /**
  * The organization's policy (A2): the models allowed, whether people choose their own, the data kept on the
@@ -657,10 +662,12 @@ function PoliciesTab() {
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const [budget, setBudget] = useState<Record<string, string>>({});
+  const [allowances, setAllowances] = useState<Record<string, string>>({});
   const setting = (name: string) => read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`));
   useEffect(() => {
     const value = (name: string) => { const found = read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`))?.value; return found === undefined ? "" : String(found); };
     setBudget({ ...Object.fromEntries(monthlyAmounts.map(([name]) => [name, value(name)])), [policy.warn]: value(policy.warn), [policy.interactive]: value(policy.interactive) || "warn" });
+    setAllowances(Object.fromEntries(allowanceFields.map(([name]) => [name, value(name)])));
   }, [read.answer]);
   /** Saves settings one after the other, each against the version read; then reads the policy again. */
   async function save(changes: { key: string; value: unknown }[]) {
@@ -688,6 +695,7 @@ function PoliciesTab() {
   const kept = new Set((setting(policy.privateData)?.value as string[] | undefined) ?? []);
   const personal = setting(policy.personal)?.value !== false;
   const amount = (key: string) => budget[key]?.trim() ? Number(budget[key]) : undefined;
+  const allowanceAmount = (key: string) => allowances[key]?.trim() ? Number(allowances[key]) : undefined;
   return <section>
     <p className="ad-message">{t("models.policies.lead")}</p>
     <Failure text={failure}/>
@@ -744,6 +752,7 @@ function PoliciesTab() {
         void save([
           ...monthlyAmounts.map(([key]) => ({ key, value: amount(key) })),
           { key: policy.warn, value: amount(policy.warn) }, { key: policy.interactive, value: budget[policy.interactive] },
+          ...allowanceFields.map(([key]) => ({ key, value: allowanceAmount(key) })),
         ].filter(({ key, value }) => (setting(key)?.value ?? undefined) !== value && !locked(key)));
       }}>
         <div className="md-fields md-budget">
@@ -759,6 +768,13 @@ function PoliciesTab() {
         </div>
         <p className="md-hint">{t("models.policies.budgetLead")}</p>
         <p className="md-hint">{t("models.policies.agentLimits")}</p>
+        <h3>{t("models.policies.allowances")}</h3>
+        <p className="md-hint">{t("models.policies.allowancesLead")}</p>
+        <div className="md-fields md-budget">
+          {allowanceFields.map(([name, label]) => <label key={name} className="md-field">{t(label)}<input type="number" min={0} max={1000000} step={1}
+            disabled={busy || Boolean(locked(name))} value={allowances[name] ?? ""}
+            onChange={(event) => setAllowances((current) => ({ ...current, [name]: event.target.value }))}/><Lock name={name}/></label>)}
+        </div>
         <button className="ad-button primary" disabled={busy}>{t("models.save")}</button>
       </form>
     </div>

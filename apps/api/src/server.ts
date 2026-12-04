@@ -166,7 +166,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    */
   machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
     /** How outside WebSockets are opened, and how fast kept connections change hands: the tests' stand-ins. */
-    taskClock?: () => number; outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
+    clock?: () => number; taskClock?: () => number; outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -639,7 +639,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   let identity: Identity | undefined;
   // A program on a route that stands for a capability is decided and recorded by the pipeline (AGP-070).
   const context = createContext(config, app, () => identity!, modulesOff, localize,
-    (capability, input, principal, requestId) => registry.admitRoute(capability, input, contextFor(principal, "http", requestId)));
+    (capability, input, principal, requestId) => registry.admitRoute(capability, input, contextFor(principal, "http", requestId)), machine.clock);
   // The SDK's own HTTP transport and WebSocket endpoints bypass Fastify's route hooks.
   const identifyWorkspace = context.identify;
   context.identify = (request) => isContentHost(request?.headers.host) ? Promise.resolve(undefined) : identifyWorkspace(request);

@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
   quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SharedRole, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -436,7 +436,11 @@ export function createChat(deps: ChatDeps) {
           task: message.app.task, state: message.app.state, requester: message.app.requester, ...(message.app.kept && { kept: message.app.kept }),
           canCancel: personWriting(context) && context.actor.id === message.app.requester && ["queued", "running", "waiting_for_input"].includes(message.app.state),
         } } : {}),
-        everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => cards.get(id) ?? { id, state: "restricted" }),
+        everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => {
+          const card = cards.get(id) ?? { id, state: "restricted" as const };
+          // What its posting gave the conversation is said on the card, to whoever may open the file (the owner's answer of 2026-12-04, item 10).
+          return card.state === "ok" && message.shared?.[id] ? { ...card, shared: message.shared[id] } : card;
+        }),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
@@ -595,6 +599,34 @@ export function createChat(deps: ChatDeps) {
     }
     const roles = await rolesBefore(repository, rolesOf, workspace, event.type === "message" ? [conversation.id] : []);
     return apply(roles);
+  }
+
+  /**
+   * Gives the conversation's members a role on files through Drive, as a post that shares them does (CHAT-041; the
+   * owner's answer of 2026-12-04, item 10): a document posted into a conversation is a card sent as "can view" or "can
+   * edit", and access then follows the conversation's membership. Whoever shares must be able to share each file, read
+   * as `sharer`; Drive's rules and the guest policy decide the rest. Made before the post, so that its card opens for
+   * everyone at once.
+   */
+  async function shareFiles(context: ExecutionContext, sharer: ExecutionContext, conversation: StoredConversation, files: string[], role: SharedRole) {
+    if (!files.length) throw new WorkspaceError("invalid_input", "Name the files to share with the conversation.");
+    if (!["viewer", "editor"].includes(role)) throw new WorkspaceError("invalid_input", "Share as viewer or editor.");
+    if (!authorization || !documents) throw new WorkspaceError("unsupported", "Sharing needs Drive and the authorization service, which this server does not run.");
+    const cards = await cardsFor(sharer, files);
+    for (const file of files) {
+      const card = cards.get(file);
+      if (card?.state !== "ok" || !card.canShare) throw new WorkspaceError("forbidden", "You cannot share one of these files. Send it without sharing, or ask its owner.");
+    }
+    for (const file of files) await authorization.grant(context, { workspace: context.workspace, type: "drive.file", id: file }, { kind: CONVERSATION_SUBJECT, id: conversation.id } as never, role);
+    return Object.fromEntries(files.map((file) => [file, role])) as Record<string, SharedRole>;
+  }
+  /** Keeps on a message what its posting gave the conversation, once it is in the store. */
+  async function markShared(workspace: string, id: string, shared: Record<string, SharedRole> | undefined) {
+    if (!shared) return;
+    await repository.atomically(workspace, async (store) => {
+      const stored = await store.message(workspace, id);
+      if (stored && !stored.shared) await store.putMessage({ ...stored, shared });
+    });
   }
 
   async function projectOwn(context: ExecutionContext, conversation: StoredConversation, sent: Extract<ProviderEvent, { type: "message" }>) {
@@ -1225,7 +1257,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
@@ -1249,8 +1281,10 @@ export function createChat(deps: ChatDeps) {
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       const message: ProviderMessage = { id, ...draft, ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const shared = input.share ? await shareFiles(context, context, conversation, draft.files, input.share) : undefined;
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
       await projectOwn(context, conversation, sent);
+      await markShared(context.workspace, id, shared);
       return service.message(context, { conversation: conversation.id, message: id });
     },
 
@@ -1262,7 +1296,7 @@ export function createChat(deps: ChatDeps) {
      * appointment again right before the provider takes the message, so a stop that lands meanwhile posts nothing
      * (AGH-004). The agent mentions people only, and never everyone.
      */
-    async sendAsAgent(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; files?: string[]; id?: string },
+    async sendAsAgent(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; files?: string[]; id?: string; share?: SharedRole },
       agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true }, authorize: () => Promise<void>) {
       const entry = await repository.conversationMembership(context.workspace, input.conversation, agent.reader);
       if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || entry.conversation.kind !== "space" || entry.conversation.encrypted) throw notFound();
@@ -1296,12 +1330,19 @@ export function createChat(deps: ChatDeps) {
         id, text, mentions, everyone: false, files, ...(root ? { root: root.eventId } : {}),
         app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
+      // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
+      // and 12): what its person may share, as the run's own act. Checked once more right before the provider takes it.
+      const shared = input.share ? await shareFiles(context, reading, conversation, files, input.share) : undefined;
       const sent = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, authorize);
       if (sent.message.id !== id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
       const stored = await projectSent(context, conversation, sent) ?? await repository.message(context.workspace, id);
       if (!stored || stored.eventId !== sent.eventId || stored.sender !== agent.id) {
         if (stored?.eventId !== sent.eventId) await provider.redact(context.workspace, room(conversation), sent.eventId, "The message id was already in use.");
         throw new WorkspaceError("conflict", "That message id is taken.");
+      }
+      if (shared) {
+        await markShared(context.workspace, id, shared);
+        return view({ ...stored, shared });
       }
       return view(stored);
     },

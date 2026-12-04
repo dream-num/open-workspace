@@ -35,11 +35,11 @@ const sentToSpeech = async () => (await (await fetch(`http://127.0.0.1:${speech.
   .filter((entry) => entry.path !== "/v1/models");
 const person = (id: string): ExecutionContext => ({ workspace: "default", actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: randomUUID() });
 
-async function workspace(t: TestContext, engine: "sqlite" | "postgres", options: { model?: "gpt-realtime-whisper" | "whisper-1"; capacity?: { sessions: number; tracks: number }; voice?: boolean; concurrency?: number } = {}) {
+async function workspace(t: TestContext, engine: "sqlite" | "postgres", options: { model?: "gpt-realtime-whisper" | "whisper-1"; capacity?: { sessions: number; tracks: number }; voice?: boolean; concurrency?: number; targetIp?: string } = {}) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex"), voiceSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44001 }, webRtcServer: true });
-  const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target), ...(options.capacity ? { capacity: options.capacity } : {}) });
+  const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target), ...(options.capacity ? { capacity: options.capacity } : {}), ...(options.targetIp ? { targetIp: options.targetIp } : {}) });
   let calls!: Calls;
   const roster = new Map<string, Set<string>>();
   const fixture: ServerModule = {
@@ -237,6 +237,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(refused.status, 503, JSON.stringify(refused.body));
     assert.match(refused.body.message, /takes 1 stream at once for this organization, and this call has 2 microphones/);
     assert.deepEqual(ws.voice.sessions(), []);
+  });
+
+  test(`${engine}: a microphone is sent only to an address the deployment allows for the call voice service`, async (t) => {
+    // The service asks for its tracks at an address rtc.callVoiceAddresses does not list.
+    const ws = await workspace(t, engine, { targetIp: "192.0.2.77" });
+    const call = (await ws.start(["ada", "bob"])).id;
+    const ada = await ws.join("ada", call);
+    await ws.join("bob", call);
+    assert.equal((await ws.captions("bob", call, true)).status, 200);
+    await ws.eventually(() => ws.voice.sessions(), (sessions) => sessions.some((session) => session.tracks.length >= 2), "the service was asked for the tracks");
+    await wait(1500);
+    assert.deepEqual(ws.media.objects(call, "exit"), [], "no exit was made to an address the deployment does not allow");
+    assert.equal(ws.media.calls.filter((entry) => entry.method === "exit.create").length, 0, "the media service was not even asked");
+    assert.equal(ws.voice.hears(ada.participant), false);
   });
 
   test(`${engine}: AGH-105: without a call voice service captions are offered disabled with the reason`, async (t) => {

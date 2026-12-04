@@ -47,6 +47,8 @@ export interface CallVoiceStandInOptions {
   /** What the stand-in hears in: without `pcm16` it says it has no codec. */
   hears?: VoiceFormat[];
   capacity?: { sessions: number; tracks: number };
+  /** The address it asks the media service to send tracks to: a loopback address unless a test says otherwise. */
+  targetIp?: string;
 }
 
 export async function callVoiceStandIn(context: TestContext, secret: string, options: CallVoiceStandInOptions) {
@@ -96,7 +98,7 @@ export async function callVoiceStandIn(context: TestContext, secret: string, opt
       if (existing && live(existing)) return { track: existing.number, target: existing.target };
       if (!hears.includes(format)) throw new Refusal("unsupported", "No codec.");
       if (trackCount() >= capacity.tracks) throw new Refusal("capacity", "Full.");
-      const track: Track = { trackId, number: session.next++, participant: String(request.participant), format, target: { ip: "127.0.0.1", port: port++ }, started: false, sequence: 0 };
+      const track: Track = { trackId, number: session.next++, participant: String(request.participant), format, target: { ip: options.targetIp ?? "127.0.0.1", port: port++ }, started: false, sequence: 0 };
       session.tracks.set(trackId, track);
       return { track: track.number, target: track.target };
     },

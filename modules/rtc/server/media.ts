@@ -93,6 +93,8 @@ const live = (endpoint: EndpointRecord | undefined): endpoint is EndpointRecord 
 const producerView = (object: MediaObjectRecord): ProducerView => ({
   id: object.id, participant: object.participant, endpoint: object.endpoint, source: object.source!, kind: kindOfSource(object.source!), paused: object.state === "paused",
 });
+/** How long a request about an agent's endpoint waits for the media service: a stop lands within five seconds, and a renewal every second. */
+const AGENT_REQUEST_MS = 1000;
 /** How long an intent may wait for its confirmation before `reconcile` takes it for abandoned, in milliseconds. */
 const PENDING_MS = 30_000;
 
@@ -908,7 +910,8 @@ export function createCallMedia({ repository, configuration, permissions, events
       const client = await service(), binding = await repository.binding(workspace, callId);
       if (!client || binding?.state !== "ready") return false;
       try {
-        await client.call("endpoint.close", { callId, epoch: binding.mediaEpoch, endpointId: endpoint });
+        // A time limit of its own, well inside the stop's five seconds, whatever rtc.mediaTimeoutSeconds says.
+        await client.call("endpoint.close", { callId, epoch: binding.mediaEpoch, endpointId: endpoint }, { timeoutMs: AGENT_REQUEST_MS });
         return true;
       } catch (error) {
         if (!(error instanceof MediaServiceError)) throw error;
@@ -924,7 +927,9 @@ export function createCallMedia({ repository, configuration, permissions, events
       const client = await service(), binding = await repository.binding(workspace, callId);
       if (!client || binding?.state !== "ready" || !endpoints.length) return false;
       try {
-        const answer = await client.call("lease.renew", { seconds: CALL_AGENT_BOUNDS.agentMediaLeaseSeconds, rooms: [{ callId, epoch: binding.mediaEpoch, endpoints: [], agents: endpoints }] });
+        // Renewed every second for three: a renewal that waits longer than a second is of no use.
+        const answer = await client.call("lease.renew", { seconds: CALL_AGENT_BOUNDS.agentMediaLeaseSeconds, rooms: [{ callId, epoch: binding.mediaEpoch, endpoints: [], agents: endpoints }] },
+          { timeoutMs: AGENT_REQUEST_MS });
         return answer.missing.length === 0;
       } catch (error) {
         if (!(error instanceof MediaServiceError)) throw error;

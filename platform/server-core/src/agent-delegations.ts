@@ -72,7 +72,11 @@ export interface DelegationPlaceRules {
  * is always named: it is the caller, or, where a rule makes the delegation, the person in whose name it is made, as a
  * series' appointment is made when someone else starts the call.
  */
-export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & { startsAt?: number; expiresAt?: number };
+export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "appointedBy" | "free" | "ask" | "never" | "source"> & {
+  startsAt?: number;
+  /** Absent: the place's default end, a day for a call and 90 days for a space. `null`: until revoked, where the organization allows it. */
+  expiresAt?: number | null;
+};
 
 /** How a capability names the place it acts on, so that a delegation of that place can cover its calls. */
 export interface DelegatedPlaceOf {

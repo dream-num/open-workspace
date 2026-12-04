@@ -77,6 +77,19 @@ The page is Admin › Security › Authentication. Each holds from each member's
 - Someone who lost a passkey or security key: `identity.member.passkey.list` with their `userId` shows their passkeys, security keys marked; `identity.member.passkey.remove` with its `id` removes it and signs them out everywhere. Where a key is required they add another at their next sign-in. Before requiring security keys of the whole organization, list the administrators' passkeys and say who has none.
 - `setting:identity.secondStepApplies`: off for a group exempts its members from the second step the organization requires, as in Google Workspace; set it with the group's `groupId`. It cannot be undone, shows no code and signs nobody in. Do it only once the administrator knows it is that person who asks.
 
+### The password policy
+
+The page is Admin › Security › Password management. Each holds for passwords chosen from then on and, where said, at each member's next sign-in. Members who sign in through the company's sign-in service or only with a passkey are not affected. A person in several organizations follows the strictest of them.
+
+- `setting:identity.passwordMinLength`: the fewest characters, 8 unless changed, as in Google Workspace; up to 100.
+- `setting:identity.passwordMaxLength`: the most characters, 128 unless changed.
+- `setting:identity.passwordStrong`: on unless changed: a commonly used or trivial password, or one made of the member's own name or address, is refused at any length. Off leaves only the lengths.
+- `setting:identity.passwordReuse`: off unless changed, and then none of the passwords remembered can be chosen again.
+- `setting:identity.passwordHistory`: how many passwords are remembered, the current one included: 24 unless changed, 1 to 24.
+- `setting:identity.passwordExpiryDays`: after how many days a password must be changed at the next sign-in; 0, unless changed, is never. Say that members whose password is older than this will be asked at once.
+- `setting:identity.passwordEnforceNextSignIn`: on asks a member whose password is now too short or too long to change it at their next sign-in, before anything else. Off: the policy holds from their next change.
+- Who does not comply: `identity.password.report` (an account capability, offered where the workspace keeps accounts of its own) answers the policy and each member with a password: its length against the policy, when it was chosen, whether it expired, and whether the second step and a security key are on. It never shows a password. Read it before raising the length or turning enforcement on, and say how many people will be asked.
+
 ### Signing a member out
 
 For a lost device or an account someone else may be using. `capability:identity.session.list` with the member's `user` id (from `capability:organization.member.list`) answers where they are signed in to this organization: each browser session that works in it, with its browser and system, when it began and was last used, and how many apps they connected here. Sessions of theirs in other organizations are not shown: say so, and that those organizations' administrators end them. `capability:identity.session.end` with `session` ends that one; with `all: true` it signs the member out of this organization: every session that works in it, the tokens of their apps in it and what those apps queued, and no older session of theirs can switch to it. A guest answers `not_found`; an owner is signed out by an owner, and a deployment administrator by the deployment's. Neither can be undone, and the member may sign in again at once: to keep someone out, suspend or remove them with `capability:organization.member.update` or `capability:organization.member.remove`. Ask first, and name the member and what will end.

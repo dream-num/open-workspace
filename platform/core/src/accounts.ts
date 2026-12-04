@@ -70,8 +70,10 @@ export type AccountRefusal =
   | "provider";
 
 /** Why a password is not taken. */
-export type PasswordProblem = "short" | "long" | "common" | "personal";
-export const PASSWORD_MIN = 12;
+/** `short` and `long` are against the organization's policy (BP18); `reused`, a password the person used before where the policy refuses that. */
+export type PasswordProblem = "short" | "long" | "common" | "personal" | "reused";
+/** The fewest and most characters a password may have under any policy: Google's least, 8, and the workspace's most. */
+export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
 /** An error answer of these routes. `provider` names the provider to sign in with instead. */
@@ -87,7 +89,8 @@ export interface AccountError {
  */
 export interface SignInOwed {
   /** `second-step`: a code from an authenticator app, or a passkey. `security-key`: a passkey that cannot be synced. */
-  requirement: "second-step" | "security-key";
+  /** `password-change`: the organization's password policy asks for a new password, expired or too short or long (BP18). */
+  requirement: "second-step" | "security-key" | "password-change";
   /** Who is signed in, to show them. */
   name: string;
   email?: string;
@@ -99,7 +102,9 @@ export interface SignInOwed {
    * session gave, and sets up what is required. `sign-in`: the account has a passkey or security key the session did
    * not use; the person signs in again with it, so that a password alone never adds a way in beside a stronger one.
    */
-  next: "present" | "enroll" | "sign-in";
+  next: "present" | "enroll" | "sign-in" | "change";
+  /** Why a password change is asked: `expired`, or `policy` for one whose length the organization no longer allows. */
+  because?: "expired" | "policy";
 }
 
 /** What a link is for, before it is used. */
@@ -290,6 +295,52 @@ export const memberPasskeys = {
     output: { type: "object", required: ["removed"], additionalProperties: false, properties: { removed: { type: "boolean" } } },
   },
 } satisfies Record<string, CapabilityDefinition>;
+
+/**
+ * The settings of an organization's password policy (BP18, ADP-020): the server declares them and Admin's page edits
+ * them, and both name them from here.
+ */
+export const passwordPolicyKeys = {
+  minLength: "identity.passwordMinLength", maxLength: "identity.passwordMaxLength", reuse: "identity.passwordReuse",
+  expiryDays: "identity.passwordExpiryDays", enforceAtNextSignIn: "identity.passwordEnforceNextSignIn",
+  strong: "identity.passwordStrong", history: "identity.passwordHistory",
+} as const;
+/** `strong`: common, trivial and personal passwords are refused. `history`: how many passwords, the current one included, reuse is refused against. */
+export interface PasswordPolicy { minLength: number; maxLength: number; reuse: boolean; expiryDays: number; enforceAtNextSignIn: boolean; strong: boolean; history: number }
+/** One account of the report: never a password, a hash or a key. `length` compares the kept length with the policy. */
+export interface PasswordReportRow {
+  userId: string; name: string; email: string;
+  password: boolean;
+  length?: "compliant" | "short" | "long" | "unknown";
+  changedAt?: number;
+  expired: boolean;
+  secondStep: boolean;
+  securityKey: boolean;
+  passkeys: number;
+}
+
+/** Password monitoring (BP18, ADP-021): the organization's accounts of the workspace's own against its password policy. */
+export const passwordReport = {
+  version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+  id: "identity.password.report", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+  acts: [{ act: "read", resource: "identity.account" }],
+  description: "Reports, for the caller's organization's administrators, each member who signs in with an account of the workspace's own against the organization's password policy: whether they have a password, whether its length is within the policy (as kept when it was chosen or last used, or unknown), when it was changed and whether it has expired, and whether the second step and a security key are on, with how many passkeys. Never a password, a hash, a key or a code. Members who sign in through the company's sign-in service are the service's and are not listed. Answers the policy in effect with the accounts.",
+  input: { type: "object", additionalProperties: false, properties: {} },
+  output: {
+    type: "object", required: ["policy", "accounts"], additionalProperties: false,
+    properties: {
+      policy: { type: "object", required: ["minLength", "maxLength", "reuse", "expiryDays", "enforceAtNextSignIn", "strong", "history"], additionalProperties: false,
+        properties: { minLength: { type: "integer" }, maxLength: { type: "integer" }, reuse: { type: "boolean" }, expiryDays: { type: "integer", description: "0: passwords do not expire." }, enforceAtNextSignIn: { type: "boolean" },
+          strong: { type: "boolean", description: "Whether common, trivial and personal passwords are refused." }, history: { type: "integer", description: "How many passwords, the current one included, a new one may not repeat where reuse is refused." } } },
+      accounts: { type: "array", items: { type: "object", required: ["userId", "name", "email", "password", "expired", "secondStep", "securityKey", "passkeys"], additionalProperties: false,
+        properties: {
+          userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, password: { type: "boolean" },
+          length: { enum: ["compliant", "short", "long", "unknown"] }, changedAt: { type: "number" }, expired: { type: "boolean" },
+          secondStep: { type: "boolean" }, securityKey: { type: "boolean" }, passkeys: { type: "integer" },
+        } } },
+    },
+  },
+} satisfies CapabilityDefinition;
 
 /**
  * The settings by which an organization, or a group of it, requires a second step or a security key (BP18, ADP-010,

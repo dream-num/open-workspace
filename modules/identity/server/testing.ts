@@ -207,13 +207,48 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.equal((await store.passkey("hardware"))?.backupEligible, false);
   });
 
+  test(`${name}: a password keeps its length, and the ones it replaced, the latest first and no more than the policy compares (BP18)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    await store.putPassword(ada.id, "h1", 10);
+    assert.deepEqual(plain(await store.password(ada.id)), { hash: "h1", changedAt: 10 });
+    await store.notePasswordLength(ada.id, 14);
+    assert.equal((await store.password(ada.id))?.length, 14);
+    // A rehash of the same password, at its own time, keeps no history and its length.
+    await store.putPassword(ada.id, "h1-rehashed", 10);
+    assert.deepEqual(await store.passwordHistory(ada.id), []);
+    assert.equal((await store.password(ada.id))?.length, 14);
+    await store.putPassword(ada.id, "h2", 20, 16);
+    await store.putPassword(ada.id, "h3", 30, 18);
+    assert.deepEqual(plain(await store.password(ada.id)), { hash: "h3", changedAt: 30, length: 18 });
+    assert.deepEqual(await store.passwordHistory(ada.id), ["h2", "h1-rehashed"]);
+    // Removing a password retires its hash into the history too, even at the same timestamp, so removal cannot bypass reuse.
+    await store.removePassword(ada.id, 30);
+    assert.equal(await store.password(ada.id), undefined);
+    assert.deepEqual(await store.passwordHistory(ada.id), ["h3", "h2", "h1-rehashed"]);
+    await store.removePassword(ada.id, 31);
+    assert.deepEqual(await store.passwordHistory(ada.id), ["h3", "h2", "h1-rehashed"]);
+    for (let index = 0; index < 30; index++) await store.putPassword(ada.id, `x${index}`, 100 + index, 12);
+    const kept = await store.passwordHistory(ada.id);
+    assert.equal(kept.length, 24);
+    assert.equal(kept[0], "x28");
+    // Removing after a full history retires the current hash and prunes to the 24 most recent.
+    await store.removePassword(ada.id, 200);
+    const afterRemove = await store.passwordHistory(ada.id);
+    assert.equal(afterRemove.length, 24);
+    assert.deepEqual([afterRemove[0], afterRemove[1]], ["x29", "x28"]);
+    assert.equal(await store.passwordHistory("grace").then((list) => list.length), 0);
+  });
+
   test(`${name}: a sign-in attempt is handed out once, and old ones are swept`, async () => {
     const store = await make();
     const attempt = { state: "st", method: "oidc", memo: "{\"verifier\":\"v\"}", returnTo: "#/doc", createdAt: 5 };
     await store.putAttempt(attempt);
     await store.putAttempt({ ...attempt, state: "old", createdAt: 1 });
+    assert.deepEqual(await store.attempt("st"), attempt);
     const [first, second] = await Promise.all([store.takeAttempt("st"), store.takeAttempt("st")]);
     assert.deepEqual([first, second].filter(Boolean), [attempt]);
+    assert.equal(await store.attempt("st"), undefined);
     await store.putUser(ada, 1);
     await store.putSession("ended", ada.id, 1, 10);
     await store.putSession("live", ada.id, 1, 100);

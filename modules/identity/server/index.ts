@@ -86,6 +86,7 @@ import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from ".
 import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
 import { isSecurityKey, requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
+import { passwordPolicySettings } from "./password-policy.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -148,7 +149,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, AGENT_DELEGATIONS, HOST_ACTS],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...browserSettings],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...browserSettings],
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
     },
@@ -507,9 +508,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
     if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
     const accountSince = await repository.ownAccountSince(holder.user.id);
     if (accountSince === undefined) return undefined;
+    const organizations = await memberships.of(holder.user.id);
     // The organization the session works in, or the one an app is approved for from it (B1 of #1055's review).
-    const workspace = organization ?? chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
-    return workspace ? requirements.owed(holder, { organization: workspace, user: holder.user.id, accountSince }, now) : undefined;
+    const workspaceId = organization ?? chosen(organizations, holder.workspace)?.id;
+    if (!workspaceId) return undefined;
+    // The organization's sign-in requirements first; then, for a session that gave the password, its policy (ADP-020).
+    return await requirements.owed(holder, { organization: workspaceId, user: holder.user.id, accountSince }, now)
+      ?? await selfKept?.passwordOwed(holder, organizations.map((entry) => entry.id), now);
   }
   /** The person a request's session is, with the organization it works in, once the session owes nothing. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {

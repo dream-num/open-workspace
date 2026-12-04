@@ -70,7 +70,7 @@ const eventSchema: JsonSchema = {
 };
 
 /** What picks records of the audit, for the page and for an export (ENT-015). */
-type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number; task?: string; operation?: string; grant?: string; agent?: string };
+type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number; task?: string; operation?: string; grant?: string; agent?: string; query?: string };
 const auditQuery = {
   actor: { type: "string", description: "The id of the person, app or service that acted." },
   capability: { type: "string", description: "One capability, by its whole id." },
@@ -83,6 +83,7 @@ const auditQuery = {
   operation: { type: "string", description: "One operation: an act and every retry of it." },
   grant: { type: "string", description: "The calls made under one grant of an app." },
   agent: { type: "string", description: "The calls made through one agent or app: an app's client id, a service account's id, or the account of a person's Workspace Agent." },
+  query: { type: "string", maxLength: 200, description: "Free-text substring search across capability, actor, resource id, outcome, channel and operation details." },
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;

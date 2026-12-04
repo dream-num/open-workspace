@@ -322,7 +322,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
-  const here = (entry: { href: string }) => !words && entry.href === `#${route.replace(/\/$/, "")}`;
+  const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${route.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
   const pageRoute = route.split("/").slice(4).join("/");

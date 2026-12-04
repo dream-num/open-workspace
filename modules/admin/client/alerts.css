@@ -1,0 +1,24 @@
+/* Security › Alert center (BP16): uses --ow-color-* tokens from interfaces/google/tokens.css. */
+.al-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; max-width: 1040px; margin-bottom: 16px; }
+.al-toolbar-end { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.al-scroll { width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
+.al-scroll .ad-table { margin-top: 8px; }
+
+.al-severity { display: inline-block; padding: 2px 10px; border-radius: var(--ow-radius-12); font: 500 12px/16px var(--ow-font-family-display); }
+.al-severity.critical, .al-severity.high { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.al-severity.medium { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.al-severity.low { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+
+.al-title { font: 500 14px/20px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.al-summary { margin: 2px 0 0; font: 400 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.al-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.al-row-actions a.ad-button { display: inline-flex; align-items: center; text-decoration: none; }
+
+.al-detail-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 16px; font-size: 13px; }
+.al-detail-list dt { color: var(--ow-color-on-surface-variant); font-weight: 500; }
+.al-detail-list dd { margin: 0; color: var(--ow-color-on-surface); word-break: break-word; }
+.al-form { display: flex; flex-direction: column; gap: 12px; }
+.al-form textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
+.al-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+
+:root[data-form-factor="mobile"] .al-toolbar-end { margin-left: 0; }

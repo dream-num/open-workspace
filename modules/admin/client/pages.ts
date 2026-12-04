@@ -8,6 +8,10 @@ import { dataExportSettingKeys } from "@open-workspace/core/data-export";
 export const reportPages: AdminPage[] = [
   { id: "console.audit", section: "reporting", name: "Audit and investigation", messages: "admin", order: 10, Page: lazy(() => import("./reports").then((module) => ({ default: module.Audit }))) },
   { id: "console.tasks", section: "reporting", name: "Tasks", messages: "admin", order: 15, Page: lazy(() => import("./reports").then((module) => ({ default: module.Tasks }))) },
+  // Organization trend summary, app adoption & member/admin activity reports (BP16).
+  { id: "console.reports", section: "reporting", name: "Reports", messages: "admin", order: 20, Page: lazy(() => import("./org-reports")) },
+  // Security alerts & triage console (BP16, Alert Center).
+  { id: "console.alerts", section: "security", name: "Alert center", messages: "admin", order: 15, Page: lazy(() => import("./alerts")) },
   { id: "console.developers", section: "security", name: "Developer tools", messages: "admin", order: 40, Page: lazy(() => import("./developer")) },
   // Organization data export (Takeout; BP18, ADP-050): queued per-app ZIP archive with SHA-256 manifest.
   { id: "console.dataExport", section: "security", name: "Data export", messages: "admin", order: 29, Page: lazy(() => import("./data-export")),

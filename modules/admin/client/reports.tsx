@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
+import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { finished, type TaskView } from "@open-workspace/core/task";
@@ -31,19 +32,38 @@ function useWhen() {
  * written from the module's name because they are capability ids, which the page's check of messages would otherwise
  * take for message ids, as it does not for a capability named to `capability(...)`.
  */
-const prefix = (mod: string, rest: string) => `${mod}.${rest}`;
+const cap = (module: string, rest = "") => `${module}.${rest}`;
 const KINDS = [
-  [prefix("drive", ""), "admin.audit.kind.files"],
-  [prefix("drive", "file.download"), "admin.audit.kind.downloads"],
-  [prefix("drive", "access."), "admin.audit.kind.sharing"],
-  [prefix("drive", "admin."), "admin.audit.kind.administration"],
-  [prefix("identity", ""), "admin.audit.kind.signIn"],
-  [prefix("identity", "saml."), "admin.audit.kind.samlSignIn"],
-  [prefix("meet", "agent."), "admin.audit.kind.meetingAgents"],
-  [prefix("chat", "agent."), "admin.audit.kind.spaceAgents"],
-  [prefix("identity", "delegation."), "admin.audit.kind.appointments"],
-  [prefix("identity", "activity."), "admin.audit.kind.agentUndo"],
+  [cap("drive"), "admin.audit.kind.files"],
+  [cap("drive", "file.download"), "admin.audit.kind.downloads"],
+  [cap("drive", "access."), "admin.audit.kind.sharing"],
+  [cap("drive", "admin."), "admin.audit.kind.administration"],
+  [cap("office"), "admin.audit.kind.office"],
+  [cap("chat"), "admin.audit.kind.chat"],
+  [cap("chat", "agent."), "admin.audit.kind.spaceAgents"],
+  [cap("meet"), "admin.audit.kind.meet"],
+  [cap("meet", "agent."), "admin.audit.kind.meetingAgents"],
+  [cap("calendar"), "admin.audit.kind.calendar"],
+  [cap("contacts"), "admin.audit.kind.contacts"],
+  [cap("mail"), "admin.audit.kind.mail"],
+  [cap("sites"), "admin.audit.kind.sites"],
+  [cap("automation"), "admin.audit.kind.automation"],
+  [cap("copilot"), "admin.audit.kind.copilot"],
+  [cap("identity"), "admin.audit.kind.signIn"],
+  [cap("identity", "saml."), "admin.audit.kind.samlSignIn"],
+  [cap("identity", "delegation."), "admin.audit.kind.appointments"],
+  [cap("identity", "activity."), "admin.audit.kind.agentUndo"],
+  [cap("organization"), "admin.audit.kind.organization"],
+  [cap("admin"), "admin.audit.kind.adminConsole"],
+  [cap("admin", "export."), "admin.audit.kind.dataExport"],
+  [cap("admin", "alert."), "admin.audit.kind.securityAlerts"],
 ] as const;
+
+function parseAuditRoute(route?: string): URLSearchParams {
+  if (!route) return new URLSearchParams();
+  const idx = route.indexOf("?");
+  return new URLSearchParams(idx >= 0 ? route.slice(idx + 1) : route);
+}
 
 /** A day of the date field as the start of that day where the administrator is, in milliseconds. */
 const dayStart = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
@@ -62,37 +82,56 @@ function keep(name: string, mediaType: string, content: string) {
  * Reporting › Audit and investigation: who did what, through what, and how it ended. It answers for a period and a
  * person or a file, by a kind of action, and exports what it shows as CSV or JSON (ENT-015).
  */
-export function Audit() {
+export function Audit({ route }: { route?: string } = {}) {
   const t = useT();
   const when = useWhen();
+  const initial = useMemo(() => parseAuditRoute(route), [route]);
   const [records, setRecords] = useState<AuditRecord[]>();
   const [more, setMore] = useState(false);
   const [failure, setFailure] = useState("");
-  const [outcome, setOutcome] = useState("");
-  const [search, setSearch] = useState("");
-  const [kind, setKind] = useState("");
-  const [person, setPerson] = useState("");
-  const [file, setFile] = useState("");
+  const [outcome, setOutcome] = useState(() => initial.get("outcome") ?? "");
+  const [search, setSearch] = useState(() => initial.get("capability") ?? "");
+  const [queryText, setQueryText] = useState(() => initial.get("query") ?? "");
+  const [kind, setKind] = useState(() => initial.get("kind") ?? "");
+  const [person, setPerson] = useState(() => initial.get("actor") ?? "");
+  const [file, setFile] = useState(() => initial.get("resource") ?? "");
   // The ids a person's activity shows for a task, an act and a grant: asked by one, the audit tells two tasks, one
   // act retried and one act shown twice apart (AGP-044).
-  const [task, setTask] = useState("");
-  const [operation, setOperation] = useState("");
-  const [grant, setGrant] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [task, setTask] = useState(() => initial.get("task") ?? "");
+  const [operation, setOperation] = useState(() => initial.get("operation") ?? "");
+  const [grant, setGrant] = useState(() => initial.get("grant") ?? "");
+  const [from, setFrom] = useState(() => initial.get("from") ?? "");
+  const [to, setTo] = useState(() => initial.get("to") ?? "");
   const [exporting, setExporting] = useState(false);
+  const [inspecting, setInspecting] = useState<AuditRecord>();
+  useEffect(() => {
+    if (!route) return;
+    const params = parseAuditRoute(route);
+    setOutcome(params.get("outcome") ?? "");
+    setSearch(params.get("capability") ?? "");
+    setQueryText(params.get("query") ?? "");
+    setKind(params.get("kind") ?? "");
+    setPerson(params.get("actor") ?? "");
+    setFile(params.get("resource") ?? "");
+    setTask(params.get("task") ?? "");
+    setOperation(params.get("operation") ?? "");
+    setGrant(params.get("grant") ?? "");
+    setFrom(params.get("from") ?? "");
+    setTo(params.get("to") ?? "");
+  }, [route]);
   const page = 100;
   const filter = useMemo(() => {
     const start = dayStart(from);
     // The last day chosen is included: the period ends where the next day starts.
     const end = dayStart(to);
     return {
-      ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}), ...(kind ? { kind } : {}),
+      ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}),
+      ...(queryText.trim() ? { query: queryText.trim() } : {}), ...(kind ? { kind } : {}),
       ...(person.trim() ? { actor: person.trim() } : {}), ...(file.trim() ? { resource: file.trim() } : {}),
       ...(task.trim() ? { task: task.trim() } : {}), ...(operation.trim() ? { operation: operation.trim() } : {}), ...(grant.trim() ? { grant: grant.trim() } : {}),
       ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end + 24 * 60 * 60 * 1000 } : {}),
     };
-  }, [outcome, search, kind, person, file, task, operation, grant, from, to]);
+  }, [outcome, search, queryText, kind, person, file, task, operation, grant, from, to]);
   const load = useCallback((before?: string) => {
     capability<AuditRecord[]>("admin.audit.list", { ...filter, ...(before ? { before } : {}), limit: page })
       .then((found) => { setRecords((shown) => before ? [...(shown ?? []), ...found] : found); setMore(found.length === page); setFailure(""); })
@@ -121,6 +160,7 @@ export function Audit() {
         <option value="">{t("admin.audit.anyKind")}</option>
         {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
       </select></label>
+      <label className="ad-field">{t("admin.audit.search")}<input className="ad-input" aria-label={t("admin.audit.search")} placeholder={t("admin.audit.searchHint")} value={queryText} onChange={(event) => setQueryText(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.capability")}<input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.outcome")}<select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
         <option value="">{t("admin.audit.anyOutcome")}</option>
@@ -135,7 +175,7 @@ export function Audit() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <table className="ad-table" aria-label={t("admin.audit.title")}>
-      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
+      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th><th><span className="ad-hidden">{t("admin.audit.details")}</span></th></tr></thead>
       <tbody>{records.map((record) => <tr key={record.id}>
         <td>{when(record.at)}</td>
         <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
@@ -152,9 +192,29 @@ export function Audit() {
         </td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
+        <td className="ad-row-actions"><button type="button" className="ad-button" onClick={() => setInspecting(record)}>{t("admin.audit.inspect")}</button></td>
       </tr>)}</tbody>
     </table>)}
     {more && records && <button type="button" className="ad-button ad-more" onClick={() => load(records[records.length - 1].id)}>{t("admin.more")}</button>}
+    {inspecting && (
+      <Dialog title={inspecting.capability} onClose={() => setInspecting(undefined)}>
+        <dl className="ad-detail-list">
+          <dt>{t("admin.audit.when")}</dt><dd>{when(inspecting.at)}</dd>
+          <dt>{t("admin.audit.who")}</dt><dd>{inspecting.actor.name} (<code className="ad-code">{inspecting.actor.id}</code> · {inspecting.actor.kind})</dd>
+          <dt>{t("admin.audit.through")}</dt><dd>{t(`admin.channel.${inspecting.channel}`)}</dd>
+          <dt>{t("admin.audit.outcome")}</dt><dd>{t(`admin.outcome.${inspecting.outcome}`)}</dd>
+          <dt>{t("admin.audit.requestId")}</dt><dd><code className="ad-code">{inspecting.requestId}</code></dd>
+          {inspecting.correlationId && <><dt>{t("admin.audit.correlationId")}</dt><dd><code className="ad-code">{inspecting.correlationId}</code></dd></>}
+          {inspecting.operation?.resource && <><dt>{t("admin.audit.about")}</dt><dd><code className="ad-code">{inspecting.operation.resource.type}: {inspecting.operation.resource.id}</code></dd></>}
+          {inspecting.delegation && <><dt>{t("admin.audit.app")}</dt><dd>{inspecting.delegation.name} (<code className="ad-code">{inspecting.delegation.client}</code>)</dd></>}
+        </dl>
+        <div className="ad-actions">
+          <button type="button" className="ad-button" onClick={() => { setPerson(inspecting.actor.id); setInspecting(undefined); }}>{t("admin.audit.filterActor")}</button>
+          {inspecting.operation?.resource && <button type="button" className="ad-button" onClick={() => { setFile(inspecting.operation!.resource!.id); setInspecting(undefined); }}>{t("admin.audit.filterResource")}</button>}
+          <button type="button" className="ad-button primary" onClick={() => setInspecting(undefined)}>{t("admin.dataExport.close")}</button>
+        </div>
+      </Dialog>
+    )}
   </>;
 }
 

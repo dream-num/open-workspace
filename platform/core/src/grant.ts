@@ -182,6 +182,8 @@ const resourceKindFlags = {
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.
   "admin.audit": true, // The organization's audit records, including exportable history.
+  "admin.report": true, // Organization trend, app adoption and member activity reports.
+  "admin.alert": true, // Organization security alerts and administrator triage decisions.
   "admin.export": true, // An organization data export job and its downloadable archive.
   "admin.indexing": true, // An indexing control for one module or place.
   "identity.account": true, // A workspace sign-in account and its recovery options.

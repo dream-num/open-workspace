@@ -36,4 +36,7 @@ export const officeEvents = {
   exported: documentEvent("office.document.exported",
     "A document of the editors was exported to an Office file kept in Drive. `file` is the new file's id, `format` its format.",
     { id: { type: "string" }, kind: { type: "string" }, format: { type: "string" }, file: { type: "string" } }),
+  spoken: documentEvent("office.doc.spoken",
+    "A spoken audio version of a document was created and kept in Drive beside it. `file` is the audio file's id, `revision` the document revision it reads, `sections` how many sections were read, and `mediaType` its audio format.",
+    { id: string, kind: string, file: string, revision: integer, sections: integer, mediaType: string }),
 };

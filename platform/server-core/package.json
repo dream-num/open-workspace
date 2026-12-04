@@ -123,6 +123,7 @@
     "./space-todos": "./src/space-todos.ts",
     "./call-agents": "./src/call-agents.ts",
     "./call-presentations": "./src/call-presentations.ts",
+    "./place-memory": "./src/place-memory.ts",
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts"
   },

@@ -85,7 +85,7 @@ export function asksSomething(text: string) {
 }
 
 export interface AnswerDeps {
-  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf" | "appAudience">;
+  chat: Pick<Chat, "within" | "message" | "members" | "rolesOf">;
   repository: ChatRepository;
   agents: Pick<SpaceAgents, "posting" | "post" | "managers">;
   answers(): SharedFileAnswers | undefined;
@@ -126,32 +126,17 @@ export function spaceAnswers(deps: AnswerDeps) {
 
   /**
    * Who is in the space, read once for one answer (design, section 9, "Calling the port"): every candidate source and
-   * the check right before posting are asked of this one reading. With the audience service (AX2) the audience is read
-   * once and each check reads who is present again, so a change of people fails closed; a space of more than 500 people
-   * reads nothing. Without it, a bounded fallback asks each member, for spaces of at most 500 people as well.
+   * the check right before posting are asked of this one reading. The audience is read once and each check reads who
+   * is present again, so a change of people fails closed; a space of more than 500 people reads nothing. The
+   * authorization module always provides the audience service; where it is not there, nothing is readable.
    */
   async function readingOf(workspace: string, conversation: StoredConversation): Promise<(resources: readonly ResourceRef[]) => Promise<boolean[]>> {
     const nothing = async (resources: readonly ResourceRef[]) => resources.map(() => false);
     const audiences = deps.audiences();
-    if (audiences) {
-      const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
-      if (!audience || audience.principals.length > AUDIENCE_DEFAULTS.principals) return nothing;
-      return async (resources) => resources.length ? (await audiences.readable(audience, resources)).map((verdict) => verdict.readable) : [];
-    }
-    const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
-    if (!members.length || members.length > AUDIENCE_DEFAULTS.principals) return nothing;
-    const audience = await chat.appAudience(workspace, conversation);
-    return async (resources) => {
-      const readable: boolean[] = [];
-      for (const resource of resources) {
-        if (resource.type === "drive.file") readable.push(await audience.readable(resource.id).catch(() => false));
-        else if (resource.type === MESSAGE) {
-          const message = await repository.message(workspace, resource.id);
-          readable.push(Boolean(message && message.conversation === conversation.id && !message.app && !message.notice && !message.removedAt && audience.readsMessage(message.position)));
-        } else readable.push(false);
-      }
-      return readable;
-    };
+    if (!audiences) return nothing;
+    const audience = await audiences.of({ workspace, type: CONVERSATION, id: conversation.id });
+    if (!audience || audience.principals.length > AUDIENCE_DEFAULTS.principals) return nothing;
+    return async (resources) => resources.length ? (await audiences.readable(audience, resources)).map((verdict) => verdict.readable) : [];
   }
 
   /**

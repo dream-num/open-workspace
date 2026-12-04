@@ -1,8 +1,8 @@
-import type { AgentAppointmentRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { AgentActRecord, AgentAppointmentRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
-  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[], appointments: new Map<string, AgentAppointmentRecord>() };
+  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[], appointments: new Map<string, AgentAppointmentRecord>(), acts: [] as AgentActRecord[] };
   const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
@@ -34,6 +34,13 @@ export function memoryMeet(): MeetRepository {
     },
     async putAgentAppointment(appointment) { state.appointments.set(key(appointment.workspace, appointment.meeting), copy(appointment)); },
     async removeAgentAppointment(workspace, meeting) { state.appointments.delete(key(workspace, meeting)); },
+    async putAgentAct(entry) {
+      if (!state.acts.some((each) => each.id === entry.id)) state.acts.push(copy(entry));
+    },
+    async agentActs(workspace, call, limit) {
+      return state.acts.filter((each) => each.workspace === workspace && each.call === call)
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);
+    },
   };
   let turn: Promise<unknown> = Promise.resolve();
   const inside: MeetRepository = { ...store, atomically: (change) => change(inside) };

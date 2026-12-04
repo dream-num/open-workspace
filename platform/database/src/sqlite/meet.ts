@@ -1,7 +1,7 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
-  agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
-  type AgentAppointmentRow, type MeetingRow, type MessageRow,
+  agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
+  type AgentActRow, type AgentAppointmentRow, type MeetingRow, type MessageRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -22,11 +22,15 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const putAppointment = sql(`INSERT INTO meet_agent_appointments (${agentAppointmentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, meeting_id) DO UPDATE SET ${agentAppointmentUpdate}`);
   const removeAppointment = sql("DELETE FROM meet_agent_appointments WHERE workspace_id = ? AND meeting_id = ?");
+  const putAct = sql(`INSERT INTO meet_agent_acts (${agentActColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
+  const acts = sql("SELECT * FROM (SELECT * FROM meet_agent_acts WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     putAgentAppointment: (entry) => void putAppointment.run(...agentAppointmentValues(entry)),
     removeAgentAppointment: (workspace, id) => void removeAppointment.run(workspace, id),
+    putAgentAct: (entry) => void putAct.run(...agentActValues(entry)),
+    agentActs: (workspace, call, limit) => (acts.all(workspace, call, limit) as AgentActRow[]).map(agentActRow),
     meeting: (workspace, id) => { const row = meeting.get(workspace, id) as MeetingRow | undefined; return row && meetingRow(row); },
     meetingByCode: (code) => { const row = byCode.get(code) as MeetingRow | undefined; return row && meetingRow(row); },
     insertMeeting: entry => reserve.run(...meetingValues(entry)).changes > 0,

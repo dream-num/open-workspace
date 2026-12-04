@@ -65,6 +65,8 @@ export interface Calls {
   originOf?(workspace: string, call: string): Promise<CallOrigin | undefined>;
   /** Who the context is in a call, or `undefined` when they are not in it. */
   participant(context: ExecutionContext, call: string): Promise<ParticipantView | undefined>;
+  /** The participants visible to this caller in a call (including waiting participants for hosts). */
+  participants?(context: ExecutionContext, call: string): Promise<ParticipantView[]>;
   /** The invitations of a call, as its participants see them. */
   invitations(context: ExecutionContext, call: string): Promise<InvitationView[]>;
   /**

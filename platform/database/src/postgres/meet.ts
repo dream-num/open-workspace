@@ -1,5 +1,9 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
-import { agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, type AgentAppointmentRow, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues, type MeetingRow, type MessageRow } from "../schema/meet.ts";
+import {
+  agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
+  type AgentActRow, type AgentAppointmentRow, type MeetingRow, type MessageRow,
+} from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
@@ -31,6 +35,11 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     async removeAgentAppointment(on, workspace, id) {
       await on.query("DELETE FROM meet_agent_appointments WHERE workspace_id = $1 AND meeting_id = $2", [workspace, id]);
     },
+    async putAgentAct(on, entry) {
+      await on.query(`INSERT INTO meet_agent_acts (${agentActColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING`, agentActValues(entry));
+    },
+    agentActs: async (on, workspace, call, limit) => (await on.query<AgentActRow>(`SELECT * FROM (SELECT * FROM meet_agent_acts WHERE workspace_id = $1 AND call_id = $2
+      ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(agentActRow),
     async putMessage(on, entry) {
       await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));
     },

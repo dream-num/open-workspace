@@ -1,4 +1,4 @@
-import type { AgentAppointmentRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
+import type { AgentActRecord, AgentAppointmentRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -62,12 +62,56 @@ const appointments = (big: string) => `
   CREATE INDEX meet_agent_appointments_call ON meet_agent_appointments (workspace_id, call_id) WHERE call_id IS NOT NULL;
 `;
 
+/*
+ * Host controls by the agent (MA8; migration 395): agent-attributed host acts in a call (with private notices)
+ * and agent attribution on recordings started by an appointed agent.
+ */
+const hostControls = (big: string) => `
+  ALTER TABLE recording_recordings ADD COLUMN started_by_agent TEXT;
+  CREATE TABLE meet_agent_acts (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    call_id TEXT NOT NULL,
+    delegation_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    agent_json TEXT NOT NULL,
+    target_json TEXT,
+    reason TEXT,
+    is_private INTEGER NOT NULL,
+    recipient TEXT,
+    at ${big} NOT NULL
+  );
+  CREATE INDEX meet_agent_acts_call ON meet_agent_acts (workspace_id, call_id, at);
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 215, name: "the languages of a meeting's captions and transcript", sqlite: languages, postgres: languages },
+  { id: 395, name: "host controls by the agent: call host-act notices and recording attribution", sqlite: hostControls("INTEGER"), postgres: hostControls("BIGINT") },
 ];
-export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments"] as const;
+export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments", "meet_agent_acts"] as const;
+
+export interface AgentActRow {
+  id: string; workspace_id: string; call_id: string; delegation_id: string; action: string; capability: string;
+  agent_json: string; target_json: string | null; reason: string | null; is_private: number | boolean; recipient: string | null; at: number | string;
+}
+export const agentActColumns = "id, workspace_id, call_id, delegation_id, action, capability, agent_json, target_json, reason, is_private, recipient, at";
+export const agentActValues = (entry: AgentActRecord) => [
+  entry.id, entry.workspace, entry.call, entry.delegation, entry.action, entry.capability, JSON.stringify(entry.agent),
+  entry.target ? JSON.stringify(entry.target) : null, entry.reason ?? null, entry.private ? 1 : 0, entry.recipient ?? null, entry.at,
+];
+export const agentActRow = (row: AgentActRow): AgentActRecord => ({
+  id: row.id, workspace: row.workspace_id, call: row.call_id, delegation: row.delegation_id,
+  action: row.action as AgentActRecord["action"], capability: row.capability,
+  agent: JSON.parse(row.agent_json) as AgentActRecord["agent"],
+  ...(row.target_json ? { target: JSON.parse(row.target_json) as AgentActRecord["target"] } : {}),
+  ...(row.reason !== null ? { reason: row.reason } : {}),
+  ...(Boolean(row.is_private) ? { private: true } : {}),
+  ...(row.recipient !== null ? { recipient: row.recipient } : {}),
+  at: Number(row.at),
+});
 
 export interface AgentAppointmentRow {
   workspace_id: string; meeting_id: string; host: string; state: string; call_id: string | null; delegation_id: string | null; series: number; settings: string;

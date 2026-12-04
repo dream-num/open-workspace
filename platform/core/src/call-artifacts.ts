@@ -235,6 +235,8 @@ export interface RecordingView extends Recording {
   origin: { type: string; id: string };
   title?: string;
   startedBy: { id: string; name: string };
+  /** Present when an appointed agent started this recording (AGH-171, AGH-176). */
+  startedByAgent?: { id: string; name: string; delegation?: string };
   requestedAt: number;
   endedAt?: number;
   /** Why it stopped, or why it is partial or failed, in words. */
@@ -260,7 +262,7 @@ export interface RecordingView extends Recording {
 /** Whether a call is being recorded, as everyone in it sees it, without any right on the recording (RTC-037). */
 export interface CallRecordingStatus {
   call: string;
-  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string } };
+  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string }; startedByAgent?: { id: string; name: string; delegation?: string } };
   /** What the caller may do now, and why not. */
   start: { allowed: boolean; reason?: string };
   stop: { allowed: boolean; reason?: string };
@@ -275,9 +277,10 @@ const trackSchema = object({
   segments: array(object({ index: number, startMs: number, endMs: number, state: { enum: ["valid", "interrupted", "invalid"] }, reason: text, object: id }, ["index", "startMs", "endMs", "state"])),
   gaps: array(span2), object: id, reason: text,
 }, ["id", "sourceTrack", "source", "kind", "participant", "user", "endpoint", "mediaEpoch", "state", "segments", "gaps"]);
+const startedByAgentSchema = object({ id, name: text, delegation: id }, ["id", "name"]);
 export const recordingViewSchema = object({
   ...((recordingSchema as { properties: Record<string, JsonSchema> }).properties),
-  workspace: id, origin: object({ type: id, id }), title: text, startedBy: object({ id, name: text }), requestedAt: number, endedAt: number, reason: text,
+  workspace: id, origin: object({ type: id, id }), title: text, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema, requestedAt: number, endedAt: number, reason: text,
   encryption: { const: "transport" }, tracks: array(trackSchema),
   marks: array(object({ atMs: number, kind: { enum: recordingMarkKinds }, track: id, epoch: number, detail: text }, ["atMs", "kind"])),
   objects: array(object({ name: id, track: id, mediaType: id, size: number, sha256: id, durationMs: number }, ["name", "mediaType", "size", "sha256", "durationMs"])),
@@ -287,6 +290,6 @@ export const recordingViewSchema = object({
 }, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);
 const permission = object({ allowed: { type: "boolean" }, reason: text }, ["allowed"]);
 export const callRecordingStatusSchema = object({
-  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }) }, ["id", "state", "mode", "startedBy"]),
+  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema }, ["id", "state", "mode", "startedBy"]),
   start: permission, stop: permission, encryption: { const: "transport" },
 }, ["call", "start", "stop", "encryption"]);

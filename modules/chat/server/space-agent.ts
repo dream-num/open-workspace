@@ -553,7 +553,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const expiresAt = await endOf(context, input.duration, at);
     const delegation = await keeper().appoint(context, {
       place: place(conversation.id), role: ROLE, agent, appointedBy: context.actor.id, ...startingLists(SPACE_ROLE_ACTS), source: "consent", startsAt: at,
-      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Until revoked is asked for in so many words: the keeper reads an absent end as the space's 90 days.
+      expiresAt: expiresAt ?? null,
     });
     // Where the caller's own appointment in force was another agent's, the keeper ended it as replaced. Its end is
     // told to Chat by `onEnd` as well, but that usually lands after this transaction: the record is settled here, so

@@ -357,6 +357,13 @@ test("an appointment lasts 90 days unless its appointer renews it, within the or
   world.settingsValues["identity.grantUntilRevoked"] = true;
   const open = await world.call<Answer>("chat.agent.update", { conversation: space.id, revision: 3, duration: "until_revoked" }, as("ada"));
   assert.deepEqual([open.delegation.expiresAt, open.agent.expiresAt], [undefined, undefined]);
+  // Appointed until revoked, the keeper is asked for no end, not left to its default.
+  const asked: unknown[] = [];
+  const appointKeeper = world.delegations.port.appoint;
+  world.delegations.port.appoint = (context, given) => { asked.push(given.expiresAt); return appointKeeper(context, given); };
+  await world.call("chat.agent.stop", { conversation: space.id }, as("ada"));
+  const lasting = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, duration: "until_revoked" }, as("ada"));
+  assert.deepEqual([asked, lasting.delegation.expiresAt, lasting.agent.expiresAt], [[null], undefined, undefined]);
 });
 
 test("a manager who replaces their agent with another is answered, however late the keeper tells of the end, and nothing is left unrecorded (AGH-025)", async () => {

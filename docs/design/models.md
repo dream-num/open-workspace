@@ -51,7 +51,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 
 Each use needs some capabilities (`minutes.summary` needs structured output; `knowledge.embedding` needs embeddings), and Admin offers only the models that have them.
 
-**Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model. A default is what Admin proposes, by name, when a feature is turned on; the administrator confirms or changes it, and the feature's uses then hold the models confirmed. A default never makes a use work by itself, and changing a default changes no feature that is on. Translation's uses are of the text kinds: the proposal is the translation service where one is configured, else the capable model for `translation.document` and the fast one for `translation.message`.
+**Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model, a model that draws images. A default is what Admin proposes, by name, when a feature is turned on; the administrator confirms or changes it, and the feature's uses then hold the models confirmed. A default never makes a use work by itself, and changing a default changes no feature that is on. Translation's uses are of the text kinds: the proposal is the translation service where one is configured, else the capable model for `translation.document` and the fast one for `translation.message`.
 
 **Features.** A module groups its uses into features in its manifest ([decision 0054](../decisions/0054-ai-features-are-turned-on.md)). A use belongs to exactly one.
 

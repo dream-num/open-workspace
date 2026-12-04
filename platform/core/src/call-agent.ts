@@ -287,14 +287,57 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
 }
 
 /*
+ * What the host chose for the agent beside its lists, which an appointment answers with (MA1). `series`: every
+ * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
+ * are followed by the agent's hearing and voice once those exist (MA2, MA3).
+ */
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean }
+export const callAgentSettingsSchema = {
+  type: "object", description: "What the host chose for the agent beside its lists.",
+  properties: {
+    series: { type: "boolean", description: "Every occurrence of the meeting gets an appointment of its own." }, notes: { type: "boolean" },
+    voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
+  },
+} as const satisfies JsonSchema;
+/**
+ * Why the caller cannot appoint an agent to a call now, as a code a client has a message for (AGH-105): they do not
+ * host the meeting, the call is no meeting's, the organization does not let agents host, the deployment has no media
+ * service or does not keep appointments, they have no agent or paused it, another agent hosts the call, the caller is
+ * itself an agent, or an app acts for the person, who must do this in person (`personInPerson`).
+ */
+export const appointRefusals = ["not_host", "not_meeting", "organization", "no_media", "not_installed", "no_agent", "agent_paused", "another_agent", "agent", "not_in_person"] as const;
+export type AppointRefusal = (typeof appointRefusals)[number];
+export interface MayAppoint { allowed: boolean; reason?: AppointRefusal; message?: string }
+const mayAppointSchema = {
+  type: "object", required: ["allowed"], description: "Whether you can appoint your agent to this call now, and why not.",
+  properties: { allowed: { type: "boolean" }, reason: { enum: [...appointRefusals] }, message: { type: "string", description: "The reason in words, in English." } },
+} as const satisfies JsonSchema;
+
+/*
  * Capabilities (AGH-045). Meet registers them with its implementation: MA1 appoint, get, update, hold, resume and
  * stop; MA2 listening and captions; MA3 say. The ids are the requirements' proposals, with `meet.agent.say` and
  * `meet.captions.list` added.
  */
 
 const all = { channels: ["http", "mcp", "cli", "automation"], openWorld: false, module: "meet", version: 1, execution: "inline" } as const;
+/**
+ * Appointing, changing, holding, resuming and stopping a call's agent are a person's own acts, made in person
+ * (AGH-002, AGH-013): Meet refuses every app, and the command line signs in as an app, so it does not offer them.
+ */
+const inPerson = {
+  channels: ["http", "mcp", "automation"],
+  leftOut: { cli: "An app never appoints, changes, holds, resumes or stops a call's agent, and the command line signs in as an app. A person does it in person, on the page or through a flow." },
+} as const;
+const inPersonSentence = " An app never does it: a person does it in person, on the page or through a flow.";
 const call = { type: "string", minLength: 1, maxLength: 64, description: "The call's id, from meet.session.join, rtc.call.list or an rtc event." } as const;
-const appointment = { type: "object", required: ["delegation"], properties: { delegation: agentDelegationSchema } } as const;
+const meeting = { type: "string", minLength: 1, maxLength: 64, description: "The meeting's id, for an appointment that waits for the meeting's next call." } as const;
+// An appointment made for a meeting waits for its next call and has no delegation until that call starts: `waiting` says so.
+const appointment = {
+  type: "object",
+  properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
+} as const;
+// Said without a top-level `anyOf`, which MCP clients do not take as a tool's input; the capability requires a call or a meeting.
+const either = { type: "object", additionalProperties: false, properties: { call, meeting } } as const;
 const hosts: CapabilityAct[] = [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }];
 const only = { type: "object", required: ["call"], additionalProperties: false, properties: { call } } as const;
 const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
@@ -304,13 +347,13 @@ const noTerminal = "The command line signs in as an app, and captions are for a 
 
 export const callAgentCapabilities = {
   appoint: {
-    ...all, id: "meet.agent.appoint", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    ...all, ...inPerson, id: "meet.agent.appoint", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"], when: "call" }, { act: "host", resource: "meet.meeting", target: "meeting", reaches: ["people"], when: "meeting" }, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints your own Workspace Agent to host a meeting you host: name a running call, or a meeting, whose next call then gets the appointment in your name when it starts, whoever starts it. The agent joins as a co-host marked as an agent and stays when you close the page. It calls the capabilities on its free list without asking, asks you about those on its ask list and never calls those on its never list. Refused for a caller that names an agent, and while another person's agent hosts the call. Answers the appointment; appointing again answers the one in force.",
+    description: "Appoints your own Workspace Agent to host a meeting you host: name a running call, or a meeting, whose next call then gets the appointment in your name when it starts, whoever starts it. The agent joins as a co-host marked as an agent and stays when you close the page. It calls the capabilities on its free list without asking, asks you about those on its ask list and never calls those on its never list. Refused for a caller that names an agent, and while another person's agent hosts the call. Answers the appointment; appointing again answers the one in force." + inPersonSentence,
     input: {
-      type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }],
+      type: "object", additionalProperties: false,
       properties: {
-        call, meeting: { type: "string", minLength: 1, maxLength: 64, description: "The meeting's id, to appoint before its call starts." },
+        call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
@@ -321,13 +364,19 @@ export const callAgentCapabilities = {
   get: {
     ...all, id: "meet.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "rtc.call", target: "call" }],
-    description: "Answers the agent appointed to host a call you take part in or are invited to: the appointment with its lists and its end, the agent's participant, its state and who hears the room. Answers nothing under delegation when no agent is appointed.",
-    input: only,
-    output: { type: "object", properties: { delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema } } },
+    description: "Answers the agent appointed to host a call you take part in or are invited to: the appointment with its lists and its end, the agent's participant, its state and who hears the room. Answers nothing under delegation when no agent is appointed. Name a meeting instead of a call to read an appointment that waits for the meeting's next call. Says whether you can appoint your own agent now, and why not.",
+    input: either,
+    output: {
+      type: "object",
+      properties: {
+        delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema },
+        settings: callAgentSettingsSchema, waiting: appointment.properties.waiting, appoint: mayAppointSchema,
+      },
+    },
   },
   update: {
-    ...all, id: "meet.agent.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Changes the appointed agent's lists, notes, voice, language or whether it speaks only when named, as the one who appointed it. An act is taken on no laxer list than the organization lets it be moved to. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the appointment.",
+    ...all, ...inPerson, id: "meet.agent.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
+    description: "Changes the appointed agent's lists, notes, voice, language or whether it speaks only when named, as the one who appointed it. An act is taken on no laxer list than the organization lets it be moved to. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the appointment." + inPersonSentence,
     input: {
       type: "object", required: ["call", "revision"], additionalProperties: false,
       properties: {
@@ -340,19 +389,19 @@ export const callAgentCapabilities = {
     output: appointment,
   },
   hold: {
-    ...all, id: "meet.agent.hold", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Takes over from the agent appointed to a call, as a host or co-host: within five seconds it stops speaking and acting, what it had queued is dropped, and it goes on hearing and noting. It stays appointed until meet.agent.resume or meet.agent.stop. Answers the agent's state.",
+    ...all, ...inPerson, id: "meet.agent.hold", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
+    description: "Takes over from the agent appointed to a call, as a host or co-host: within five seconds it stops speaking and acting, what it had queued is dropped, and it goes on hearing and noting. It stays appointed until meet.agent.resume or meet.agent.stop. Answers the agent's state." + inPersonSentence,
     input: only, output: { type: "object", required: ["state"], properties: { state: { enum: [...agentStates] } } },
   },
   resume: {
-    ...all, id: "meet.agent.resume", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Lets the agent appointed to a call host again after it was held, as the one who appointed it. Refused for a caller that names an agent. Answers the agent's state.",
+    ...all, ...inPerson, id: "meet.agent.resume", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
+    description: "Lets the agent appointed to a call host again after it was held, as the one who appointed it. Refused for a caller that names an agent. Answers the agent's state." + inPersonSentence,
     input: only, output: { type: "object", required: ["state"], properties: { state: { enum: [...agentStates] } } },
   },
   stop: {
-    ...all, id: "meet.agent.stop", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Answers the ended appointment.",
-    input: only, output: appointment,
+    ...all, ...inPerson, id: "meet.agent.stop", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
+    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Name a meeting instead of a call to take back an appointment that waits for the meeting's next call. Answers the ended appointment." + inPersonSentence,
+    input: either, output: appointment,
   },
   listen: {
     ...all, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },

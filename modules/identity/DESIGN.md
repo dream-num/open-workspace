@@ -194,6 +194,20 @@ ADP-010 and ADP-011 of [requirements-business-plus.md](../../docs/requirements-b
 
 **Recovery.** A recovery code is a second step, once. `identity.secondstep.reset` lets the administrators who may issue a member's recovery link take the member's second step off: the key and codes are forgotten, the member is signed out of each of their organizations with their apps' tokens, as an administrator's sign-out, and `identity.account.secondstep.reset` and `identity.session.ended` are published; the member sets it up again at their next sign-in where it is required. A reset of a member who has no second step changes nothing and signs nobody out. A lost passkey or security key is removed by the same administrators (`identity.member.passkey.remove`, with `identity.member.passkey.list` to see them), with the same sign-out and `identity.account.passkey.removed`; where a key is required, the member adds another at their next sign-in. Before the whole organization must use security keys, the Admin page names the administrators without one and asks again.
 
+## Password policy (BP18)
+
+ADP-020 and ADP-021 of [requirements-business-plus.md](../../docs/requirements-business-plus.md#account-and-data-protection-policies). The code is `server/password-policy.ts` and the routes in `server/own-accounts.ts`; the page's step is `platform/client-core/src/SignInOwed.tsx`, and Admin › Security › Password management is `client/Passwords.tsx`.
+
+**The policy** is seven settings of the organization, after Google's Password management, with Google's defaults: `identity.passwordMinLength` (8 to 100, 8 unless changed), `identity.passwordMaxLength` (8 to 128, 128, the workspace's own greatest), `identity.passwordStrong` (on: a common, trivial or personal password is refused at any length), `identity.passwordReuse` (off), `identity.passwordHistory` (1 to 24, 24), `identity.passwordExpiryDays` (0 to 365, 0 meaning never) and `identity.passwordEnforceNextSignIn` (off). Google publishes no history length; the 24 is Microsoft's "Enforce password history" default. The accounts requirement's proposal of twelve characters (requirements-accounts.md, Open) gives way to Google's 8 as the default an administrator raises.
+
+**Whose policy.** A password is an account's and an account may be in several organizations, so the strictest of its organizations' policies holds when it is chosen and at sign-in: the longest least length, the shortest greatest, strength where any asks it, reuse only where all allow it, the longest history, the soonest expiry, enforcement where any enforces. Lengths that leave no password between them keep the least. Creating an account from an invitation uses the inviting organization's policy. A policy that cannot be read refuses the password (503) and makes a password session count for nothing that call.
+
+**What is kept.** `account_passwords.length` (migration 344), the number of characters, written when a password is chosen and learned at the next sign-in for one chosen before; and `account_password_history`, the hashes a password replaced, the last 24, the most `identity.passwordHistory` allows. Reuse is refused against the current hash and as many before it as make up the history. No password, and nothing that would tell one, is in the report.
+
+**At sign-in.** A session that gave the password (`password`, `code` or `link`) owes `password-change` (`SignInOwed.because` `expired` or `policy`) when the password is older than the expiry, or, where enforcement is on, when its kept length is outside the policy. It is asked after the sign-in requirements and like them it reaches nothing until it is paid: the page's step asks the current password and a new one (`PUT /account/password`), or the new one alone with a recovery link's ticket. A session that signed in with a passkey is not asked.
+
+**The report** (`identity.password.report`) answers the organization's policy and, for each member with an account of the workspace's own, whether they have a password, its length against the organization's policy (`unknown` until a password chosen before migration 344 is used), when it was chosen and whether it has expired, and whether the second step and a security key are on. Guests and the company's provider's people are not listed. It is administrative and audited.
+
 ## Sessions for an app's WebView (K5)
 
 A native app opens documents on the page's mobile editors in a WebView (decision 0013, MOD-02). It holds an OAuth token for its person (K1) and calls `identity.embed.session.create { fileId, access? }` with it. Only an app acting for a person may: a browser session, a service account or an agent is refused. The session is W10's embedded session, kept as the hash of an opaque `owe_` credential in `embed_sessions` (no new table, no migration), with these differences:
@@ -378,6 +392,63 @@ Identity looks `INSIDE_AGENT_FEED` up when a person opens the page (the token is
 
 The page follows the account pages beside it (Connect an AI assistant, Signing in and security): a title, a lead and a column of cards, with two tabs. Its measures are those pages', recorded in [docs/ui/sign-in.md](../../docs/ui/sign-in.md), "My agents"; nothing was measured anew, and it was not compared with Google's page in the batch that built it.
 
+## Agent delegations (AX1)
+
+[The agent as host and manager](../../docs/design/agent-host.md), sections 5 and 6; [decision 0072](../../docs/decisions/0072-the-agent-hosts-and-manages.md), item 2; AGH-001 to AGH-005. Contract: `platform/core/src/agent-delegation.ts`. Ports: `platform/server-core/src/agent-delegations.ts`. Keeper: `server/delegations.ts`. Store: `server/delegations-repository.ts`, both databases held by `server/delegations-testing.ts`.
+
+An appointment is a grant bound to one place, so identity keeps it beside the grants of the apps and My agents lists it. Identity knows no place: Meet appoints for a call and Chat for a space, each after its own check of who may, and each says of its places whether a delegation still holds (`DelegationPlaceRules`).
+
+### Data (migration 335)
+
+| Table | Holds |
+| --- | --- |
+| `agent_delegations` | One row per appointment: the organization, the place by type and id, the role, the agent (kind, id, name, and for a personal agent its person), who appointed, the three lists as JSON arrays of capability ids, the source, the start, the end where it has one, the revision, and once it ended when, why and by whom. A row is ended, never removed: the audit names its id |
+| `agent_delegation_bindings` | A run's or a request's key (`run:<id>` by the run engine's own id, never a chain's `correlationId`; `request:<id>`) and the delegation it belongs to. A key is bound once. A binding stays after its delegation ended, so that an approved act run again from storage is known as that appointment's and refused |
+
+Two partial unique indexes hold what two appointing at once must not break: one delegation that has not ended per place, role and agent, and one per place for the roles one agent holds alone, `host` and `spaceAgent` (AGH-025).
+
+### What the keeper holds, whoever calls it
+
+- **Whose agent, and who appoints.** A personal agent is appointed only in the name of the person it acts for, while its account is active and not paused; an organization's agent is an active service account of the organization. A guest appoints none. Each source has its caller: `consent`, the appointer themselves; `administrator`, an administrator of the organization in someone's name; `policy`, the workspace's own context alone. Appointing, changing and revoking are a person's acts in person (`personInPerson`): never a caller that names an agent, nor an app acting for its person (AGH-002, AGH-013; the review and CA1's review, 2026-12-04).
+- **Lists.** Every id on a delegation's lists is an act registered for its role in `HOST_ACTS`, on a list no laxer than the act's most (`delegationListProblems`). So nothing on a never list goes unruled for want of a registration: a place's module takes a new appointment's lists from `startingLists(HOST_ACTS.of(role))`.
+- **Time.** An appointment starts at most 15 minutes after it is made (`APPOINT_AHEAD_MS`, reasoned: a call about to begin). A call's ends at the latest 24 hours after it was made (`CALL_AGENT_DEFAULTS.hostingMinutes`), whatever end is asked. A space's lasts 90 days (`MANAGED_DEFAULTS.appointmentDays`) when no end is asked; `null` asks for until revoked, which only `identity.grantUntilRevoked` gives; every end is held within `identity.grantMaximum` from the time it is set, so a renewal counts from the renewal.
+- **One agent.** Appointing again by the same appointer answers the delegation in force, or replaces it where the agent differs (`replaced`); while another person's agent holds the role it is refused as a `conflict`. One whose time ran out and was not swept yet holds its place no longer.
+- **Ends.** Stopping and removing are a person's acts in person: the appointer, the agent's person, an administrator, or whom the place lets (`mayStop`). The other reasons, `place_ended`, `appointer_left`, `agent_paused`, `expired` and `replaced`, are said by the workspace's own context alone, which the place's module uses for what it found. Ending twice ends once.
+
+### Ended by events
+
+| What happens | Ends | As |
+| --- | --- | --- |
+| `organization.member.changed` with `removed`, `state: "suspended"` or `role: "guest"` | Every delegation the member appointed, and those of the agent that acts for them | `appointer_left` |
+| `identity.agent.paused` | The agent's | `agent_paused` |
+| An `identity.serviceaccount.*` event after which the account is not active | The organization agent's | `agent_paused` |
+| The place's module calls `end` | That delegation | `place_ended`, `appointer_left`, `removed` |
+| The sweep, every minute on machines that do the workspace's own work | What ran out of time, and what its place's `ended` says no longer holds | `expired`, or the place's reason |
+
+The keeper hears events twice: by `Events.listen`, at once on every machine once the change is committed, and by a subscriber the worker delivers to, which no restart loses. Both end at most once. None of this is needed for the refusal: the pipeline reads the delegation at each call, and one not in force rules nothing. An end publishes `identity.delegation.ended` with `revoked: true`, so the journal outside the machine keeps it and a restore ends the appointment again (`platform/database/src/operations.ts`, [decision 0045](../../docs/decisions/0045-restore-keeps-revocations.md)); `onEnd` tells listeners in the process that ended it before `end` returns, and on other machines by that event.
+
+### The pipeline's rule
+
+`delegationRuling` (`platform/server-core/src/agent-delegations.ts`) is the one place that decides; the keeper hands it its reads and the pipeline calls it through `registerAgentDelegations`. For a capability no role is offered it answers nothing. The run's appointment is its mark, else the binding of the request the call resumes; a binding counts only for the delegation's own agent. No binding is read from the context's chain: `correlationId` is copied onto the events, queued tasks and flow steps a run causes, which are no appointment's run. A run its engine restores from storage is marked again by the engine from `runAppointment`, the binding of its own run id. In an appointment's run the delegation must be in force, of a role offered the capability, for the place the input names, with the capability on a list: otherwise the call is refused as `unappointed`, with why the delegation ended where it did. Outside any appointment only an act that is a role's alone is refused. The answer is held to the act's most and to `DELEGATION_POLICY` at that call.
+
+**What an ended appointment asked is withdrawn** (the lead's reading, 2026-12-04): when a delegation ends, every request bound to it that still waits is taken back by the request service (`Requests.withdraw`) with the reason, so that nobody is left asked about something that can no longer happen. Whoever it waited on, the appointer or the space's managers, and whoever asked are told it is gone, and it leaves their lists. It is done where the end was made and again by the worker's delivery of `identity.delegation.ended`, which is retried until it holds; a request already decided is left as it was, and its approval lets nothing through since the pipeline reads the appointment again. The reason is English text, as a refusal's message is.
+
+**The end it got** (the lead's reading, 2026-12-04): a space's appointment asked for a later end than the organization's longest grant is cut to it, not refused, and `appoint` and `update` answer the delegation as kept, so the place's module tells the appointer the end it got.
+
+In the pipeline a rule that forbids is applied first and is not excepted under an appointment; "free" turns the agent's own rule's "ask first" into allowed, and leaves what a module asks about whatever the rules say; "ask", and what a module asks about whatever the rules say in the appointment's run, make a request of the appointment's own under the rule `workspace.agentAppointment` (the lead's reading, 2026-12-04), keyed by the delegation, for its appointer or for the managers of its place (`managers:<place type>:<place id>`, for which the place's module registers a `ManagersProvider`), which the pipeline binds to the delegation; an approved act is put to `rule` again with its request before it runs. The audit record keeps the delegation's id in `operation.appointment` and as its grant (`audit_log.grant_id`).
+
+### In My agents (AGH-005, AGP-041)
+
+`identity.delegation.list` gives the person the appointments they made and those of their own agent, in force and ended in the last 30 days (reasoned: as long as a month's history reads), the latest first, each with the place's name where its module says the reader may see it (`DelegationPlaceRules.name`), every act on its lists with the first sentence of its capability's description, and the end. `identity.delegation.revoke` ends one as `stopped`. Both are the person's own, in person: an app acting for them and their agent are refused. The page shows them in a card of their own (`client/Appointments.tsx`, docs/ui/sign-in.md, "My agents"). `mayAppoint` answers a place whether the caller may have their agent appointed in a role, by who they are and by the organization's rule, which Copilot keeps (`copilot.agentHosts`, `copilot.agentAttends`, `copilot.agentManagesSpaces`, at decision 0042's levels) and serves as `DELEGATION_POLICY.appointing`; `appoint` refuses the same with the rule and its level (HAT-04).
+
+While the server runs for the tests (`WORKSPACE_TESTING`), `POST /workspace-api/testing/delegations` appoints the caller's own agent, in person, with empty lists, so that the browser scenario reads and revokes an appointment before a place's module makes one.
+
+### Open
+
+- **`registry.agentDecision`** tells a run what its agent's own rule says of a capability before it calls it, and does not know of appointments: it has no input to find the place by. The loop that runs an appointed agent (MA3) should call and read the pipeline's answer instead of asking it first.
+- **A task's step** carries no mark: a host act that runs as a queued task is no appointment's, unless the module that queues it restores the mark from the run it belongs to.
+- **The sweep's period**, one minute, is a constant: an appointment that ran out of time rules nothing from that moment, and the sweep only tells listeners and tidies.
+
 ## Chat targets (BR2)
 
 A target is one place on a chat platform a message can go (decision 0071; BRG-001 to BRG-006), as `platform/core/src/recipient.ts` (BR1) shapes it for people and `platform/core/src/chat-platform-targets.ts` for administrators and connectors. [The service](server/chat-targets.ts) keeps them in `chat_targets` (migration 276, `CHAT_TARGET_REPOSITORY`, both databases held by `server/chat-targets-testing.ts`).
@@ -444,6 +515,7 @@ A target is one place on a chat platform a message can go (decision 0071; BRG-00
 - A list of where a person is signed in, ending one, and telling of a sign-in from a new device (ACC-006). Not built in K7; recovery and a new password end the other sessions
 - Open registration (ACC-004) and joining by a verified address at an organization's domain with an account of the workspace's own both need an address proved by mail. Nothing in the workspace sends mail yet (`OUTBOUND_MAIL` has no provider), so neither is built
 - The commonly used passwords are a short list kept here. A check against a larger list, such as Have I Been Pwned's by k-anonymity, would call outside and is a choice for the owner
+- **Password policy: what differs from Google's.** `identity.passwordHistory` is a setting Google does not have: Google's "Allow password reuse" says nothing of how many it remembers, so Microsoft's default of 24 is taken. "Enforce strong password" is the short list and the trivial and personal checks above, not Google's own measure of strength. The greatest length is 128, the workspace's own, where Google's is 100. The policy is the organization's; Google's is set per organizational unit (BP18).
 - Chrome refuses an IP address as a relying party, so the browser tests, which run at 127.0.0.1, cannot make a passkey; the passkey ceremony is tested over HTTP with a software authenticator
 - Sign-in apps (K8) that cannot send PKCE. OAuth 2.1 lets a confidential OpenID Connect client rely on `nonce` instead; some older tools do. Today every sign-in app must use PKCE (decision 0023); allowing a confidential app without it, by an administrator's choice per app, is the owner's to decide
 - The `groups` claim carries the ids of the organization's groups, as Microsoft Entra's does by default. Their names would need a port from `modules/organization` that answers a group's name, which K8 could not add (the module is outside its parts)

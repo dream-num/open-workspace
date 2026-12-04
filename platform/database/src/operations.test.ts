@@ -85,6 +85,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await browsers.putKey({ id: "grace-laptop", user: "grace", jwk: "{}", hardware: false, name: "Chrome", system: "Linux", createdAt: now, verifiedAt: now });
     await browsers.putApproval({ id: "approval-1", workspace: "default", user: "grace", key: "grace-laptop", place: { type: "drive.file", id: "finance" }, state: "approved", requestedAt: now, decidedBy: "ada", decidedAt: now, expiresAt: now + 86_400_000 });
     assert.equal(await browsers.claim("credential-hash", "dbsc-credential", now + 300_000, now, "grace-laptop"), true);
+    // Ada's agent hosts one call and attends another (AX1): the first appointment is stopped after the backup.
+    const appointment = (id: string, call: string) => ({ id, workspace: "default", place: { type: "rtc.call" as const, id: call }, role: "host" as const, agent: { kind: "personal" as const, id: "agent-ada", name: "Mochi", person: "ada" },
+      appointedBy: "ada", free: [], ask: [], never: [], source: "consent" as const, startsAt: now, expiresAt: now + 86_400_000, revision: 1 });
+    for (const [id, call] of [["hosting", "call-1"], ["standing", "call-2"]]) assert.equal(await database.apps.delegations!.add(appointment(id, call), now), true);
     mkdirSync(join(source.data, "blobs"), { recursive: true });
     writeFileSync(join(source.data, "blobs", "budget"), "Budget: 42");
     const key = journalKey(Buffer.alloc(32, 1));
@@ -106,6 +110,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     journal.observe(envelope("authorization.access.changed", { type: "drive.file", resource: "budget", subject: { kind: "user", id: "grace" }, removed: true }, "after"));
     journal.audited({ id: "audit-after", workspace: "default", at: Date.now(), actor: { id: "ada", name: "Ada", kind: "person" }, channel: "http", capability: "drive.access.revoke", outcome: "done", requestId: "after" });
     journal.observe(envelope("authorization.access.changed", { type: "drive.file", resource: "not-in-backup", subject: { kind: "user", id: "grace" }, removed: true }, "later"));
+    await database.apps.delegations!.end("hosting", { at: Date.now(), reason: "stopped", by: "ada" });
+    journal.observe(envelope("identity.delegation.ended", { delegation: "hosting", place: { type: "rtc.call", id: "call-1" }, role: "host", agent: "agent-ada", reason: "stopped", by: "ada", revoked: true }, "stopped"));
     await journal.flush();
     await database.close();
 
@@ -116,9 +122,9 @@ for (const kind of ["sqlite", "postgres"] as const) {
     });
     assert.equal(report.state, "held");
     assert.deepEqual(report.apart, { address: "https://drill.example.com" });
-    assert.equal(report.journal.read, 3);
+    assert.equal(report.journal.read, 4);
     assert.deepEqual(report.journal.problems, []);
-    assert.deepEqual(report.applied.map((step) => step.type), ["authorization.access.changed", "audit"]);
+    assert.deepEqual(report.applied.map((step) => step.type), ["authorization.access.changed", "audit", "identity.delegation.ended"]);
     assert.deepEqual(report.passedOver.map((step) => [step.type, step.seq]), [["authorization.access.changed", 4]]);
     assert.equal(report.invalidated.sessions, 1);
     assert.deepEqual([report.invalidated.browserApprovals, report.invalidated.browserCredentials], [1, 1]);
@@ -128,6 +134,9 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const restored = await openWorkspaceDatabase(kind, { directory: target.data, ...(target.url ? { url: target.url } : {}) });
     try {
       assert.deepEqual(await restored.access.grants("default", "drive.file", ["budget"]), []);
+      // The appointment stopped after the backup is ended again; the one that stood stands.
+      const hosting = await restored.apps.delegations!.get("hosting");
+      assert.deepEqual([hosting?.ended, hosting?.endedBy, (await restored.apps.delegations!.get("standing"))?.endedAt], ["stopped", "ada", undefined]);
       assert.equal(await restored.accounts.session("a-session", Date.now()), undefined);
       // The browser keeps its key, but asks for approval again; what was bound to its key is gone.
       assert.deepEqual((await restored.accounts.browsers!.approvals({ key: "grace-laptop" })).map((approval) => [approval.state, approval.decidedBy]), [["revoked", "restore"]]);

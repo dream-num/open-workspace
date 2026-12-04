@@ -1,3 +1,4 @@
+import type { DelegationLists } from "@open-workspace/core/agent-delegation";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -60,7 +61,35 @@ export interface MessageRecord {
   at: number;
 }
 
+/**
+ * A host's appointment of their own agent to a meeting (MA1; docs/design/agent-host.md, sections 5 and 8): what Meet
+ * keeps of it. The appointment itself is a delegation, kept beside the grants (AGENT_DELEGATIONS); here is what is the
+ * meeting's: whether it waits for the meeting's next call or is in force for one, whether every occurrence gets one,
+ * and what the host chose for it. One per meeting, since one agent hosts a call.
+ */
+export interface AgentAppointmentRecord {
+  workspace: string;
+  meeting: string;
+  /** Who appointed: the meeting's host then. The appointment ends when they no longer are. */
+  host: string;
+  /** `waiting`: the meeting's next call gets it when it starts. `appointed`: in force for `call`, by `delegation`. */
+  state: "waiting" | "appointed";
+  call?: string;
+  delegation?: string;
+  /** For a recurring meeting: every occurrence's call gets an appointment of its own (AGH-003). */
+  series: boolean;
+  /** What the host chose: the lists, and what the agent's hearing and voice follow once they exist (MA2, MA3). */
+  settings: { lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+  revision: number;
+  updatedAt: number;
+}
+
 export interface MeetRepository {
+  agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
+  /** The appointment in force for a call. */
+  agentAppointmentOfCall(workspace: string, call: string): Promise<AgentAppointmentRecord | undefined>;
+  putAgentAppointment(appointment: AgentAppointmentRecord): Promise<void>;
+  removeAgentAppointment(workspace: string, meeting: string): Promise<void>;
   meeting(workspace: string, id: string): Promise<MeetingRecord | undefined>;
   meetingByCode(code: string): Promise<MeetingRecord | undefined>;
   /** Reserve a new meeting. A collision on its id or public code leaves both existing meetings untouched. */

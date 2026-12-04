@@ -30,6 +30,11 @@ export const SPACE_ROLE_ACTS = [
   { capability: "chat.message.send", starts: "free", most: "free" },
   // The public answer in a thread (CA2, AGH-210): the role's alone, since only an appointed agent answers for the space.
   { capability: "chat.agent.answer", starts: "free", most: "free", only: true },
+  // Summaries (CA5, AGH-241, AGH-242): the digest, posted in managed mode or sent in private, and a thread's conclusion. The role's alone.
+  { capability: "chat.agent.digest", starts: "free", most: "free", only: true },
+  { capability: "chat.agent.conclude", starts: "free", most: "free", only: true },
+  // The decision log (CA5, AGH-243): appending a decision is a proposal to the managers until they set it to "do" (AGH-227).
+  { capability: "chat.agent.decision", starts: "ask", most: "free", only: true },
   { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },
   { capability: "chat.member.add", starts: "ask", most: "ask", guarded: "The person is a member of the organization; a guest is never added by the agent." },
   { capability: "chat.member.remove", starts: "never", most: "never" },

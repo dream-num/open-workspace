@@ -11,6 +11,7 @@ import { administers } from "@open-workspace/core/organization";
 import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
 import { appointmentMark, type AgentDelegations, type DelegationPlaceRules, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccount, type AgentAccounts } from "@open-workspace/server-core/agents";
+import type { ModelService } from "@open-workspace/server-core/models";
 import type { SpaceAgentRuns, SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 
 /*
@@ -117,6 +118,12 @@ export function standInDelegations(options: { now?: () => number; hostActs?: Hos
       const delegation = kept.get(id);
       if (delegation && live(delegation)) bindings.set(appointmentBindingKey(binding), id);
     },
+    async runAppointment(workspace, run) {
+      const id = bindings.get(appointmentBindingKey({ run }));
+      const found = id ? kept.get(id) : undefined;
+      return found?.workspace === workspace ? found.id : undefined;
+    },
+    async mayAppoint() { return { allowed: true as const }; },
     onEnd(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async rule(context, definition, input) {
       if (!namesAgent(context)) return undefined;
@@ -201,4 +208,45 @@ export function standInRuns() {
     async cancel(workspace, delegation, only) { cancelled.push({ workspace, delegation, ...(only ? { only } : {}) }); },
   };
   return { port, wakes, cancelled, state };
+}
+
+/**
+ * The models module as Chat's summaries need it (CA5): a stand-in that quotes each message it was given, naming its
+ * number: a catch-up's point or a digest's item per message (a decision where it says "decide", a question where it
+ * asks), and a conclusion with the decided message and each "I'll" as who does what, so that a test reads exactly
+ * what reached the model and what came back. Each use's availability is the test's to set; each call is kept with its use, its actor and its prompt.
+ */
+export function standInModels() {
+  const calls: { use: string; actor: string; agent?: string; prompt: string; system: string }[] = [];
+  const state: { available: Record<string, Availability>; answer?: (use: string, input: Record<string, unknown>, system: string) => unknown } = { available: {} };
+  const port: ModelService = {
+    async generate(input, context) {
+      await input.authorize?.();
+      const user = input.messages.find((message) => message.role === "user");
+      const system = input.messages.find((message) => message.role === "system");
+      const prompt = typeof user?.content === "string" ? user.content : "";
+      calls.push({ use: input.use, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}), prompt, system: typeof system?.content === "string" ? system.content : "" });
+      const given = JSON.parse(prompt || "{}") as Record<string, unknown>;
+      const said = typeof system?.content === "string" ? system.content : "";
+      const output = state.answer?.(input.use, given, said) ?? (said.includes("digest") ? {
+        items: ((given.messages ?? []) as { number: number; from: string; text: string }[]).map((message) => ({ kind: /decid/i.test(message.text) ? "decision" : /\?$/.test(message.text) ? "question" : "action", text: `${message.from}: ${message.text}`, messages: [message.number] })),
+      } : said.includes("conclusion") ? {
+        outcome: `Settled in ${((given.messages ?? []) as unknown[]).length} messages.`,
+        decision: ((given.messages ?? []) as { text: string }[]).find((message) => /decid/i.test(message.text))?.text ?? "",
+        decidedBy: ((given.messages ?? []) as { from: string; text: string }[]).find((message) => /decid/i.test(message.text))?.from ?? "",
+        actions: ((given.messages ?? []) as { from: string; text: string }[]).filter((message) => /\bI'll\b/i.test(message.text)).map((message) => ({ who: message.from, what: message.text })),
+      } : {
+        points: ((given.messages ?? []) as { number: number; from: string; text: string }[]).map((message) => ({ text: `${message.from}: ${message.text}`, messages: [message.number] })),
+      });
+      return { text: JSON.stringify(output), output, toolCalls: [], finish: "stop", usage: {} };
+    },
+    async embed() { throw new Error("The stand-in embeds nothing."); },
+    async transcribe() { throw new Error("The stand-in transcribes nothing."); },
+    async streamTranscribe() { throw new Error("The stand-in transcribes nothing."); },
+    async speak() { throw new Error("The stand-in speaks nothing."); },
+    async translate() { throw new Error("The stand-in translates nothing."); },
+    async draw() { throw new Error("The stand-in draws nothing."); },
+    async available(use) { return state.available[use] ?? { state: "ready" }; },
+  } as ModelService;
+  return { port, calls, state };
 }

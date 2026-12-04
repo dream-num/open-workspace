@@ -5,7 +5,8 @@ import { routes } from "@open-workspace/core/api";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById } from "@open-workspace/client-core/apps";
+import { appById, kindById } from "@open-workspace/client-core/apps";
+import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
@@ -52,6 +53,32 @@ export function fileLink(message: ChatMessage, file: string) {
   return `#${withReturn(`/file/${encodeURIComponent(file)}`, { route, label: message.thread ? "thread" : "conversation" })}`;
 }
 
+/**
+ * The cover of a document posted into the conversation (the owner's answer of 2026-12-04, item 10): drawn by the server
+ * from its saved content and asked for again each time the conversation is entered, never kept, so that it shows the
+ * document as it is now and only to a reader who may open it. Without a cover, the kind's icon.
+ */
+function SharedCover({ card }: { card: FileCard }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const unit = card.kind ? kindById(card.kind as Kind)?.cover?.unit : undefined;
+    if (!unit) return;
+    let live = true;
+    let made: string | undefined;
+    void (async () => {
+      const content = await fetch(routes.fileContent(card.id), { cache: "no-store" });
+      if (!content.ok || content.status === 204 || content.headers.get("Content-Type")?.includes("json") === false) return;
+      const drawn = await fetch(window.location.origin + routes.cover(unit), { method: "POST", headers: { "Content-Type": "application/json" }, body: await content.text(), cache: "no-store" });
+      if (!drawn.ok) return;
+      made = URL.createObjectURL(await drawn.blob());
+      if (live) setUrl(made);
+      else URL.revokeObjectURL(made);
+    })().catch(() => {});
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [card.id, card.kind]);
+  return url ? <img className="ch-card-cover" src={url} alt="" draggable={false}/> : <span className="ch-card-cover none" aria-hidden><ProductIcon kind={card.kind ?? ""} size={32}/></span>;
+}
+
 export function Card({ card, message }: { card: FileCard; message: ChatMessage }) {
   const t = useT();
   if (card.state !== "ok") {
@@ -62,11 +89,13 @@ export function Card({ card, message }: { card: FileCard; message: ChatMessage }
   const upload = card.kind === "upload";
   const Icon = upload ? uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) : File;
   const image = upload && viewerFor({ name: card.name ?? "", mediaType: card.mediaType }) === "image";
-  return <div className="ch-card" role="group" aria-label={t("chat.fileCard", { name: card.name ?? "" })}>
+  return <div className={`ch-card ${card.shared ? "shared" : ""}`} role="group" aria-label={t("chat.fileCard", { name: card.name ?? "" })}>
+    {card.shared && !upload && <a className="ch-preview" href={fileLink(message, card.id)} tabIndex={-1}><SharedCover card={card}/></a>}
     {image && <a className="ch-preview" href={fileLink(message, card.id)}><img src={routes.fileContent(card.id)} alt={card.name} loading="lazy"/></a>}
     <a className="ch-card-row" href={fileLink(message, card.id)}>
       {upload ? <Icon size={20} className="ch-card-icon"/> : <ProductIcon kind={card.kind ?? ""} size={20}/>}
       <span className="ch-card-name">{card.name}</span>
+      {card.shared && <span className="ch-chip ch-card-shared" title={t("chat.shared.means")}>{t(`chat.shared.${card.shared}`)}</span>}
       <span className="ch-card-open">{t("chat.open")}</span>
     </a>
   </div>;
@@ -341,8 +370,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>}
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {/* The space agent's answer cites its files as cards, each opened under its reader's own access (AGH-210, CHAT-040). */}
-        {(!app || message.agentAnswer) && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
+        {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">

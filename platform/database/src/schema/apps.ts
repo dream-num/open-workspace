@@ -193,6 +193,54 @@ const terminalTrusts = (big: string) => `
   ALTER TABLE oauth_tokens ADD COLUMN trust_id TEXT;
 `;
 
+/*
+ * Agent delegations (AX1; AGH-001 to AGH-005): an agent appointed to one place, a call or a Chat space, in a role and
+ * for a time, with the capabilities it calls there without asking, asks about first and never calls. Kept beside the
+ * grants, since an appointment is a grant bound to one place (decision 0072, item 2), and ended, never removed: the
+ * audit names its id. The indexes hold what two appointing at once must not break: one delegation that has not ended
+ * per place, role and agent, and one agent in a role one agent holds alone (AGH-025). A binding says which run or
+ * request is an appointment's where the run's mark is gone, and outlives the end, so that a late act is refused.
+ */
+const agentDelegations = (big: string) => `
+  CREATE TABLE agent_delegations (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    place_type TEXT NOT NULL,
+    place_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    agent_kind TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    agent_person TEXT,
+    appointed_by TEXT NOT NULL,
+    free TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    never TEXT NOT NULL,
+    source TEXT NOT NULL,
+    starts_at ${big} NOT NULL,
+    expires_at ${big},
+    revision INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    ended_at ${big},
+    ended TEXT,
+    ended_by TEXT
+  );
+  CREATE UNIQUE INDEX agent_delegations_one ON agent_delegations (workspace_id, place_type, place_id, role, agent_id) WHERE ended_at IS NULL;
+  CREATE UNIQUE INDEX agent_delegations_alone ON agent_delegations (workspace_id, place_type, place_id, role) WHERE ended_at IS NULL AND role IN ('host', 'spaceAgent');
+  CREATE INDEX agent_delegations_agent ON agent_delegations (workspace_id, agent_id) WHERE ended_at IS NULL;
+  CREATE INDEX agent_delegations_appointer ON agent_delegations (workspace_id, appointed_by);
+  CREATE INDEX agent_delegations_person ON agent_delegations (workspace_id, agent_person) WHERE agent_person IS NOT NULL;
+  CREATE INDEX agent_delegations_due ON agent_delegations (expires_at) WHERE ended_at IS NULL AND expires_at IS NOT NULL;
+  CREATE TABLE agent_delegation_bindings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    binding TEXT NOT NULL,
+    delegation_id TEXT NOT NULL REFERENCES agent_delegations (id) ON DELETE CASCADE,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, binding)
+  );
+  CREATE INDEX agent_delegation_bindings_of ON agent_delegation_bindings (delegation_id);
+`;
+
 export const appsMigrations: Migration[] = [
   { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // The audit log names the app a call came through (AG-03).
@@ -207,4 +255,5 @@ export const appsMigrations: Migration[] = [
   // sign-in, held by the tokens issued for it and their refreshes, never by the grant's other tokens.
   { id: 262, name: "a terminal its person trusts for a while", sqlite: terminalTrusts("INTEGER"), postgres: terminalTrusts("BIGINT") },
   { id: 305, name: "organization agent profiles", sqlite: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;", postgres: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;" },
+  { id: 335, name: "agents appointed to one place for a time, and the runs and requests bound to them", sqlite: agentDelegations("INTEGER"), postgres: agentDelegations("BIGINT") },
 ];

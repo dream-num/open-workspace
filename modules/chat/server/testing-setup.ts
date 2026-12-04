@@ -18,7 +18,12 @@ import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatCalls } from "./calls.ts";
-import { chatCapabilities } from "./capabilities.ts";
+import { chatAvailability, chatCapabilities } from "./capabilities.ts";
+import { catchUp } from "./catch-up.ts";
+import { createTimeService } from "@open-workspace/intl/time";
+import { DIGEST_TASK, spaceSummaries, type DigestTask, type QuietTask } from "./summaries.ts";
+import { DECISION_TASK, decisionLog, type DecisionTask } from "./decision-log.ts";
+import type { DocumentReview } from "@open-workspace/server-core/document-review";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
@@ -119,6 +124,11 @@ export function fakeDrive() {
       else files.get(resource.id)?.readers.add(subject.id!);
       return { owner: "", grants: [], settings: [] };
     },
+    async revoke(_context: ExecutionContext, resource: { id: string }, subject: { kind: string; id?: string }) {
+      if (subject.kind === "chat.conversation") conversationGrants.get(resource.id)?.delete(subject.id!);
+      else files.get(resource.id)?.readers.delete(subject.id!);
+      return { owner: "", grants: [], settings: [] };
+    },
     register() {},
     registerSubjects() {},
   } as unknown as Authorization;
@@ -153,6 +163,10 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
   /** Knowledge's answers, and the audience service, where a test gives them (CA2). */
   answers?: SharedFileAnswers; audiences?: Audiences;
+  /** The organization's language and time zone, for the digest's time and words (CA5). */
+  localization?: { uiLocale: string; timeZone: string };
+  /** Whether a document's agent changes are held for review, for the decision log (CA5). */
+  review?: DocumentReview;
   /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
   endsLater?: boolean;
 } = {}) {
@@ -189,6 +203,11 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     } } : {}),
   });
   if (options.agents) {
+    registry.registerAgentDelegations({
+      offers: (capability) => delegations.hostActs.act(capability).length > 0,
+      rule: (context, definition, input, resumes) => delegations.port.rule(context, definition, input, resumes),
+      bind: (delegation, binding) => delegations.port.bind(delegation, binding),
+    });
     const named = Object.fromEntries(Object.entries(options.agents).map(([person, agent]) => [person, { ...agent, of: people.find((entry) => entry.id === person)?.name ?? person }]));
     agents = spaceAgents({
       chat, repository, settings, events, documents: drive.documents, memberships, delegations: () => delegations.port, hostActs: () => delegations.hostActs,
@@ -243,9 +262,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
         const now = await mine.source.present(audience.workspace, audience.place.id);
         const same = now?.revision === audience.revision && now.principals.length <= AUDIENCE_DEFAULTS.principals;
         const verdicts: AudienceVerdict[] = [];
-        for (const resource of resources) {
-          let readable = same && audience.principals.length > 0;
-          for (const principal of same ? audience.principals : []) {
+        for (const [index, resource] of resources.entries()) {
+          let readable = same && audience.principals.length > 0 && index < AUDIENCE_DEFAULTS.candidates;
+          for (const principal of readable ? audience.principals : []) {
             if (!readable) break;
             const context = contextOf(audience.workspace, principal);
             readable = resource.type === "drive.file" ? await drive.documents.allowed(callerOf(context), resource.id, "read")
@@ -257,11 +276,30 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       },
     };
   })();
+  /** The digests and quiet threads queued, as the task queue would keep them; a test runs them when it says they are due (CA5). */
+  const queued: { kind: string; task: object; runAfter: number; key: string }[] = [];
+  const decisions = agents && decisionLog({
+    chat, repository, agents, registry: () => registry, documents: drive.documents, review: () => options.review, time: createTimeService(), events,
+    localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" }, ...(options.now ? { now: options.now } : {}),
+    async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+  });
+  if (decisions) registry.register([decisions.capability(chatAvailability(settings))]);
+  const summaries = agents && spaceSummaries({
+    chat, repository, settings, agents, models: () => options.models, audiences: () => audiences, registry: () => registry, time: createTimeService(), events,
+    notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+    localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" },
+    async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+    ...(decisions ? { decided: decisions.decided } : {}),
+  });
+  if (summaries) registry.register(summaries.capabilities(chatAvailability(settings)));
   const answers = agents && spaceAnswers({
     chat, repository, agents, answers: () => options.answers, audiences: () => audiences, documents: drive.documents, events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+    ...(summaries ? { conclusion: summaries.conclusionOf } : {}),
   });
   if (answers) registry.register(answers.capabilities);
+  // A reader's catch-up (CA5), against the models a test gives.
+  if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, served: chatAvailability(settings) }).capability]);
   /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
   const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
   const managed = agents && managedWake({
@@ -283,7 +321,11 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       const event = published[handed++]!;
       if (event.type === "chat.mention.created") await agents?.mentioned(event);
       if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
-      if (event.type === "chat.message.created") await managed?.created(event);
+      if (event.type === "chat.message.created") { await managed?.created(event); await summaries?.replied(event); }
+      if (event.type === "chat.thread.resolved") {
+        const data = event.data as { conversation: string; thread: string };
+        await summaries?.closed(event.workspace, data.conversation, data.thread, { id: event.id, correlationid: event.id });
+      }
       if (event.type === "chat.message.removed" || event.type === "chat.conversation.deleted") {
         const data = event.data as { conversation: string; message?: string };
         await answers?.gone(event.workspace, data.conversation, event.type === "chat.message.removed" ? data.message : undefined);
@@ -293,7 +335,21 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, audienceReads,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, audienceReads, queued, summaries,
+    /** Runs the digests and quiet threads due by a time, in the order they were queued, as the task queue would (CA5). */
+    async summariesDue(at: number) {
+      const ready = queued.filter((entry) => entry.runAfter <= at);
+      for (const entry of ready) queued.splice(queued.indexOf(entry), 1);
+      const results = [];
+      for (const entry of ready) {
+        const cause = { id: entry.key, correlationid: entry.key };
+        results.push(entry.kind === DIGEST_TASK ? await summaries!.due("acme", entry.task as DigestTask, cause)
+          : entry.kind === DECISION_TASK ? await decisions!.due("acme", entry.task as DecisionTask, cause).catch((error: unknown) => ({ added: false, error }))
+          : await summaries!.quiet("acme", entry.task as QuietTask, cause));
+      }
+      await deliver();
+      return results;
+    },
     /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
     async due(at = Infinity, together = false) {
       const ready = waiting.filter((entry) => entry.runAfter <= at);

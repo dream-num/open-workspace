@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { homeApp } from "./apps";
 import { getLocale, localeNames, setLocale, useT } from "./i18n";
 import { interfaceLocales } from "./localization";
@@ -42,10 +42,12 @@ export function SignInField({ label, value, onChange, type = "text", autoComplet
   label: string; value: string; onChange: (value: string) => void; type?: string; autoComplete?: string; autoFocus?: boolean; hint?: string;
   inputMode?: "text" | "numeric" | "email";
 }) {
-  return <label className="sign-in-field">
-    <span>{label}</span>
-    <input type={type} value={value} autoComplete={autoComplete} autoFocus={autoFocus} inputMode={inputMode} spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}/>
-    {hint && <small>{hint}</small>}
-  </label>;
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return <div className="sign-in-field">
+    <label htmlFor={id}>{label}</label>
+    <input id={id} type={type} value={value} autoComplete={autoComplete} autoFocus={autoFocus} inputMode={inputMode} spellCheck={false}
+      aria-describedby={hint ? hintId : undefined} onChange={(event) => onChange(event.target.value)}/>
+    {hint && <small id={hintId}>{hint}</small>}
+  </div>;
 }

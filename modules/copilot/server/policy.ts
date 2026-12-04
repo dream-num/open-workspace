@@ -2,7 +2,7 @@ import type { ConfigLayer, ConfigValue, EffectiveSetting } from "@open-workspace
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  actDecisions, actRuleKeys, agentApps, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, knownEffects, MEMORY_RULE,
+  actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, knownEffects, MEMORY_RULE,
   NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, speakingCapabilities, speakRuleKey, agentRuleKeys,
   type ActDecision, type AgentRule, type Autonomy, type PolicyExplanation, type RuleLevel,
 } from "@open-workspace/copilot-contracts";
@@ -56,6 +56,11 @@ export const policySettings: ServerConfigDefinition[] = [
     key: appRuleKey(app), version: 1, type: "enum", options: [...appAccesses], default: "change", scopes, narrows: true, effect: "live",
     label: `Agent use of ${appNames[app]}`, description: `How far a person's agent may use ${appNames[app]}: off, read only, or may change. It never holds more there than its person does.`,
   })),
+  ...([
+    ["host", "Agents host meetings", "Whether a person's agent may be appointed to host one of their meetings. On unless a level above turns it off; turned off, appointing it is shown disabled with this rule."],
+    ["attendee", "Agents attend meetings for their person", "Whether a person's agent may attend a meeting for them while they are away. On unless a level above turns it off."],
+    ["spaceAgent", "Agents manage spaces", "Whether a person's agent may be appointed to manage a Chat space. On unless a level above turns it off."],
+  ] as const).map(([role, label, description]): ServerConfigDefinition => ({ key: APPOINTMENT_RULES[role], version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live", label, description })),
   {
     key: NAMES_SETTING, version: 1, type: "list", scopes: ["organization"], effect: "live",
     label: "Names offered to agents", description: "The names a new agent is offered, in place of the workspace's lists by language. A member's name is never offered.",
@@ -81,6 +86,8 @@ export interface Policy extends AgentPolicy {
   appLimit(context: ExecutionContext, module: string): Promise<AgentLimit>;
   /** Whether the agent keeps notes for this person now. */
   memory(context: ExecutionContext): Promise<boolean>;
+  /** The rule that forbids this person's agent to be appointed in the role now, with its level, or `undefined` (AGH-030, HAT-04). */
+  appointing(workspace: string, person: string, role: keyof typeof APPOINTMENT_RULES): Promise<{ rule: { key: string; level: RuleLevel }; because: string } | undefined>;
 }
 
 export function createPolicy(configuration: ConfigurationService, effectOf: (capability: string) => Effect | undefined): Policy {
@@ -140,6 +147,9 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
     const channel = speakingCapabilities[capability];
     if (channel) await add(speakRuleKey(channel), (value) => value as ActDecision);
     if (module === "mail" && effect === "external") await add(OUTSIDE_MAIL_RULE, (value) => value as ActDecision);
+    // Appointing the person's agent in a role is forbidden where the role's rule is off (HAT-04).
+    const role = appointingCapabilities[capability];
+    if (role) await add(APPOINTMENT_RULES[role], (value) => value === false ? "forbidden" : "allowed");
     const level = await autonomy(context);
     // What affects others: what leaves the workspace and what speaks for the person. WA3's rules toward others come later.
     const others = effect === "external" || Boolean(channel);
@@ -197,6 +207,14 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
     },
     async memory(context) {
       return (await configuration.value<boolean>(MEMORY_RULE, at(context))) !== false;
+    },
+    async appointing(workspace, person, role) {
+      const key = APPOINTMENT_RULES[role];
+      const effective = await configuration.resolve(key, placesOf(workspace, person));
+      if (effective.value !== false) return undefined;
+      const level = levelOf(effective.source);
+      const groups = effective.source === "group" ? effective.sourceGroups : undefined;
+      return { rule: { key, level }, because: `Agents may not be appointed to this role here: ${key} is off, set by ${levelWords(level, groups)}.` };
     },
   };
   return policy;

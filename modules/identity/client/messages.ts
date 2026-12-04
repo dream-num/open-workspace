@@ -816,7 +816,7 @@ export default {
   "identity.auth.reset": "Turn off 2-Step Verification",
   "identity.auth.pickMember": "Choose a member first.",
   "identity.auth.resetTitle": "Turn off 2-Step Verification for {name}?",
-  "identity.auth.resetNotice": "Their authenticator key and backup codes are forgotten, and they are signed out everywhere. Their passkeys stay. Do this only once you know it is them who asks.",
+  "identity.auth.resetNotice": "Their authenticator key and backup codes are forgotten, and they are signed out everywhere, their apps too. Their passkeys stay. Do this only once you know it is them who asks.",
   "identity.auth.resetDone": "2-Step Verification is off for {name}, and they were signed out.",
-  "identity.auth.resetNone": "{name} had no 2-Step Verification to turn off. They were signed out.",
+  "identity.auth.resetNone": "{name} had no 2-Step Verification to turn off. Nothing was changed.",
 };

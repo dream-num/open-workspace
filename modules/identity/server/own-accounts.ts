@@ -26,6 +26,7 @@ import { hashPassword, passwordProblem, verifyPassword } from "./password.ts";
 import type { AccountsRepository, SessionHolder, SignInWay, StoredLink } from "./repository.ts";
 import { isSecurityKey, type Owed, type OwedAnswer } from "./sign-in-requirements.ts";
 import { noteAudit } from "@open-workspace/server-core/audit";
+import { sessionEvents } from "@open-workspace/core/session-control";
 import { isRecoveryCode, keyUri, matchingStep, newRecoveryCodes, newSecret, recoveryHash } from "./totp.ts";
 import { ALGORITHMS, challengeOf, PasskeyError, verifyAssertion, verifyRegistration } from "./webauthn.ts";
 
@@ -977,9 +978,19 @@ export function ownAccounts(options: OwnAccountsOptions) {
       }
       noteAudit(context, { resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: userId } });
       const reset = await forgetSecondStep(userId);
-      // Whoever was signed in with it signs in again: nothing of the member's goes on under the factor that is gone.
+      if (!reset) return { reset };
+      // Whoever was signed in with it signs in again, their apps too: nothing of the member's goes on under the factor
+      // that is gone. It is a sign-out of each of their organizations, as an administrator's (ADP-003), and told as one here.
+      const now = clock();
+      const sessions = (await repository.sessionsOf(userId, now)).length;
+      for (const organization of theirs) await repository.signOut(organization.id, userId, now);
       await repository.removeSessionsOf(userId);
-      if (reset) await events?.publish(context, accountEvents.secondStepReset.type, { account: userId }, { subject: userId });
+      let ended = 0;
+      for (const { grant } of await options.apps.grantsOf(userId)) {
+        if (grant.revokedAt === undefined && await options.apps.expireTokensOf(grant.id, now)) ended++;
+      }
+      await events?.publish(context, accountEvents.secondStepReset.type, { account: userId }, { subject: userId });
+      await events?.publish(context, sessionEvents.ended.type, { user: userId, sessions, apps: ended, all: true }, { subject: userId });
       return { reset };
     }),
   ];

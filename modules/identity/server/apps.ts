@@ -188,6 +188,11 @@ export interface AppsOptions {
    * session counts where it works, but an app is approved for the organization the request names. Absent: nothing owed.
    */
   owes?(holder: SessionHolder, organization: string): Promise<boolean>;
+  /**
+   * Whether the person's account itself has nothing that meets what `organization` requires, as at a refresh, where no
+   * session is at hand: an app approved before the requirement, or in an enrollment period, stops then (BP18).
+   */
+  accountOwes?(user: string, organization: string): Promise<boolean>;
   /** Where the private halves of the keys that sign ID tokens are sealed (K8). */
   secrets?: SecretStore;
   /** Ends the session of a request's browser, for signing out from a tool, and answers the cookie that forgets it (K8). */
@@ -556,6 +561,10 @@ export function appsServer(options: AppsOptions) {
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
     if (refusal || held.signedInAt === undefined) throw new OAuthError("invalid_grant", refusal ?? "Sign in again.");
+    // The person now owes the organization a second step or a security key their account does not have (ADP-010).
+    if (await options.accountOwes?.(held.grant.userId, held.grant.workspace).catch(() => true)) {
+      throw new OAuthError("invalid_grant", "The organization requires 2-Step Verification or a security key that this account does not have yet. Sign in to the workspace and set it up, then sign this app in again.");
+    }
     await repository.revokeToken(hash(body.refresh_token!), now);
     return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }

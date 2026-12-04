@@ -826,7 +826,7 @@ export default {
   "identity.auth.reset": "关闭两步验证",
   "identity.auth.pickMember": "请先选择成员。",
   "identity.auth.resetTitle": "为 {name} 关闭两步验证？",
-  "identity.auth.resetNotice": "其身份验证器密钥和备用验证码将被清除，并会在所有地方退出登录。其通行密钥保留。请确认是本人提出请求后再执行。",
+  "identity.auth.resetNotice": "其身份验证器密钥和备用验证码将被清除，并会在所有地方退出登录，包括其应用。其通行密钥保留。请确认是本人提出请求后再执行。",
   "identity.auth.resetDone": "已为 {name} 关闭两步验证，并已让其退出登录。",
-  "identity.auth.resetNone": "{name} 没有可关闭的两步验证。已让其退出登录。",
+  "identity.auth.resetNone": "{name} 没有可关闭的两步验证。未做任何更改。",
 };

@@ -81,7 +81,7 @@ import { browserSettings, browsersServer } from "./browsers.ts";
 import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from "./session-control.ts";
 import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
-import { requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
+import { isSecurityKey, requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -502,6 +502,15 @@ export function accounts(config: Config, repository: AccountsRepository, members
     page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf: personOf,
     // What the session owes the organization an app would be approved for, which need not be the one it works in.
     owes: async (holder, organization) => Boolean(await owedBy(holder, Date.now(), organization)),
+    // At a refresh, the strongest way in the account has stands for the sign-in nobody is at hand to give.
+    async accountOwes(user, organization) {
+      if (installation || !own) return false;
+      const accountSince = await repository.ownAccountSince(user);
+      if (accountSince === undefined) return false;
+      const [passkeys, second] = await Promise.all([repository.passkeys(user), repository.secondStep(user)]);
+      const method = passkeys.some(isSecurityKey) ? "key" : second?.confirmedAt !== undefined || passkeys.length ? "code" : "password";
+      return Boolean(await requirements.owed({ method }, { organization, user, accountSince }, Date.now()));
+    },
     secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
     taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).

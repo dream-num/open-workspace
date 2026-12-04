@@ -295,6 +295,48 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(elsewhereAsk.status, 200, JSON.stringify(elsewhereAsk.body));
   });
 
+  test(`ADT-04 on ${where}: an app stops at its refresh once its person owes the step, and an administrator's reset signs them out, apps included`, async (context) => {
+    const { capability, token, app, ada, sessionOf, state, reaches, member, password, enroll, set } = await on(context, engine);
+    const erin = await member("erin@example.com", "Erin Brockovich");
+    // Approved while nothing was required: the app works, and refreshes.
+    const notes = await app("Notes", erin.first, "read write");
+    assert.equal((await capability("drive.file.list", {}, notes.headers)).status, 200);
+    let refresh = notes.tokens.refresh_token as string;
+    const renewed = await token({ grant_type: "refresh_token", refresh_token: refresh, client_id: notes.client });
+    assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
+    refresh = renewed.body.refresh_token as string;
+
+    // Once the organization requires the step and her account has none, the app stops at its next refresh.
+    await set("identity.secondStep", "required");
+    const stopped = await token({ grant_type: "refresh_token", refresh_token: refresh, client_id: notes.client });
+    assert.deepEqual([stopped.status, stopped.body.error], [400, "invalid_grant"]);
+    assert.match(stopped.body.error_description as string, /requires 2-Step Verification/);
+    // She sets it up; an app she signs in again refreshes.
+    await enroll(erin.first);
+    assert.equal(await reaches(erin.first), true);
+    const terminal = await app("Terminal", erin.first, "read write");
+    const fresh = await token({ grant_type: "refresh_token", refresh_token: terminal.tokens.refresh_token as string, client_id: terminal.client });
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+
+    // An administrator takes her second step off: it is a sign-out, her apps' tokens included, and is told as one.
+    const reset = await capability(secondStepReset.id, { userId: erin.id }, ada);
+    assert.deepEqual([reset.status, reset.body], [200, { reset: true }]);
+    assert.equal(await reaches(erin.first), false);
+    assert.equal((await capability("drive.file.list", {}, { authorization: `Bearer ${fresh.body.access_token as string}` })).status, 401);
+    const ended = (await capability("admin.event.list", { type: "identity.session.ended" }, ada)).body as { subject: string; data?: { all: boolean; apps: number } }[];
+    assert.ok(ended.some((event) => event.subject === erin.id), JSON.stringify(ended));
+
+    // Taking off a second step she no longer has changes nothing and signs nobody out.
+    const back = sessionOf(await password(erin.email, erin.password));
+    assert.equal((await state(back)).owed?.next, "enroll");
+    const nothing = await capability(secondStepReset.id, { userId: erin.id }, ada);
+    assert.deepEqual([nothing.status, nothing.body], [200, { reset: false }]);
+    // Her new session, which owes the step again, is still there to set it up.
+    assert.equal((await state(back)).owed?.next, "enroll", "her new session stands");
+    const events = (await capability("admin.event.list", { type: "identity.session.ended" }, ada)).body as { subject: string }[];
+    assert.equal(events.filter((event) => event.subject === erin.id).length, ended.filter((event) => event.subject === erin.id).length);
+  });
+
   test(`ADT-05 on ${where}: a group that must use security keys signs in with one that cannot be synced, and with nothing less`, async (context) => {
     const { call, capability, mcp, app, ada, adaDevice, sessionOf, state, reaches, member, password, enroll, addPasskey, withPasskey, set, group } = await on(context, engine);
     const erin = await member("erin@example.com", "Erin Brockovich");

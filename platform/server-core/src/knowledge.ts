@@ -125,6 +125,16 @@ export interface AudienceAnswers {
   /** The passages that match and that the reader and everyone present in the place may read. No model is called. */
   search(input: KnowledgeSearchInput, reader: ExecutionContext, place: ResourceRef): Promise<AudienceChecked & { passages: KnowledgePassage[] }>;
   answer(input: KnowledgeAnswerInput, reader: ExecutionContext, place: ResourceRef, options?: { signal?: AbortSignal; persona?: AgentPersona }): Promise<AudienceChecked & KnowledgeAnswer>;
+  /**
+   * Passages in the content index that match and that BOTH `reader` (the agent's person) AND `partner` (the asking
+   * participant) may read right now (MA6; AGH-154, HAT-50). Never reads either person's private mail/calendar/memory.
+   */
+  searchBetween?(input: KnowledgeSearchInput, reader: ExecutionContext, partner: ExecutionContext): Promise<{ passages: KnowledgePassage[]; withheld: boolean }>;
+  /**
+   * Answers a private question from what BOTH `reader` and `partner` may read right now, re-checked immediately before
+   * calling the model and before returning (MA6; AGH-154, HAT-50).
+   */
+  answerBetween?(input: KnowledgeAnswerInput, reader: ExecutionContext, partner: ExecutionContext, options?: { signal?: AbortSignal; persona?: AgentPersona }): Promise<KnowledgeAnswer & { withheld: boolean }>;
 }
 export const AUDIENCE_ANSWERS = token<AudienceAnswers>("knowledge.audience-answers", "answer from what everyone present in a shared place may read", "on-use");
 

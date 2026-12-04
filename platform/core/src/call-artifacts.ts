@@ -1,7 +1,7 @@
 import type { JsonSchema } from "./capability.ts";
 import type { ResourceRef } from "./resource.ts";
 import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
-import { liveTranscriptSourceSchema, transcriptSources, type LiveTranscriptSource } from "./call-agent.ts";
+import { callOpenQuestionSchema, liveTranscriptSourceSchema, transcriptSources, type CallOpenQuestion, type LiveTranscriptSource } from "./call-agent.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
 export const recordingTranscriptionStates = ["follows", "not_configured", "not_for_partial", "not_requested", "queue_full"] as const;
@@ -108,6 +108,8 @@ export interface MeetingSummary {
   state: ProcessingState;
   revision: number;
   structuredResult: SummaryItem[];
+  /** Public unanswered questions noted during the call (MA6; AGH-153, HAT-49). Never contains private questions (AGH-154). */
+  openQuestions?: CallOpenQuestion[];
   documentRef?: ResourceRef;
   you?: { edit: boolean; export: boolean; createDocument?: boolean; proposeTodos?: boolean; shareEvidence?: boolean };
 }
@@ -181,6 +183,7 @@ export const summarySchema = object({
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),
+  openQuestions: array(callOpenQuestionSchema),
 }, ["id", "transcriptRef", "sourceRevision", "state", "revision", "structuredResult"]);
 
 /*

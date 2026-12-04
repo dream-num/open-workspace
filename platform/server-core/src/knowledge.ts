@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeFollowThrough, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeFollowThrough, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
@@ -101,6 +101,32 @@ export interface SharedFileAnswers {
   answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal, persona?: AgentPersona, options?: Omit<KnowledgeAnswerInput, "question">): Promise<KnowledgeAnswer>;
 }
 export const SHARED_FILE_ANSWERS = token<SharedFileAnswers>("knowledge.shared-file-answers", "answer from currently shared, readable files", "on-use");
+
+/*
+ * Answers given where others hear or read them (AX2; requirements-agent-host, AGH-010 to AGH-012;
+ * docs/design/agent-host.md, section 9): a call's agent that speaks, a space's agent that posts. The question is
+ * searched as the reader, the agent's person, in the content index alone, never in a person's own mail, calendar,
+ * to-dos or contacts; a candidate that not everyone present in the place may read is dropped before any model sees
+ * it, and the sources are asked about again before the model is sent anything and before the answer is returned.
+ * Whoever then speaks or posts checks once more with `readableNow` and what `checked` holds.
+ */
+export interface AudienceChecked {
+  /** The audience the sources were last checked for, by its revision; absent where the place has no audience. */
+  revision?: string;
+  /** The sources used, as the audience service is asked about them. */
+  checked: ResourceRef[];
+  /**
+   * Something that matched was left out because not everyone present may read it, so the agent says that it cannot
+   * answer that here rather than that it does not know. Never what was left out, how much, or for whom.
+   */
+  withheld: boolean;
+}
+export interface AudienceAnswers {
+  /** The passages that match and that the reader and everyone present in the place may read. No model is called. */
+  search(input: KnowledgeSearchInput, reader: ExecutionContext, place: ResourceRef): Promise<AudienceChecked & { passages: KnowledgePassage[] }>;
+  answer(input: KnowledgeAnswerInput, reader: ExecutionContext, place: ResourceRef, options?: { signal?: AbortSignal; persona?: AgentPersona }): Promise<AudienceChecked & KnowledgeAnswer>;
+}
+export const AUDIENCE_ANSWERS = token<AudienceAnswers>("knowledge.audience-answers", "answer from what everyone present in a shared place may read", "on-use");
 
 export interface IndexingControls {
   modules(context: ExecutionContext): IndexingModule[];

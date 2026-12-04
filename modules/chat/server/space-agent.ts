@@ -554,7 +554,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const runs = deps.runs();
     const able = await runs?.available(workspace, agent.kind) ?? { state: "not_enabled" as const, reason: "No agent can run here." };
     if (able.state !== "ready") throw new WorkspaceError("not_enabled", able.reason ?? "This agent cannot run here now.");
-    const { record: before } = await reconciled(workspace, conversation.id);
+    // `held` is the appointment in force before this call: the keeper may answer it again, and this call did not make it.
+    const { record: before, delegation: held } = await reconciled(workspace, conversation.id);
     // A space has one agent (AGH-025): while another manager's appointment is in force, it is stopped first.
     if (appointed(before) && before.appointedBy !== context.actor.id) {
       throw new WorkspaceError("conflict", `This space has an agent, ${before.agent.name}, appointed by another manager. Stop it before appointing another.`, { hint: "Call chat.agent.stop for this space, then appoint.", hintCapabilities: ["chat.agent.stop"] });
@@ -600,7 +601,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       });
     } catch (error) {
       // An appointment the space does not record would act unseen and could be neither changed nor stopped here: it ends.
-      if (!(appointed(before) && before.delegation === delegation.id)) {
+      // Only a delegation this call made is ended: one the keeper answered again was in force before and is not this call's.
+      if (delegation.id !== held?.id && delegation.id !== before?.delegation) {
         await keeper().end(systemContext(workspace), delegation.id, "replaced").catch((failure) => deps.log?.(failure));
       }
       throw error;

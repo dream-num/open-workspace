@@ -396,6 +396,24 @@ test("a manager who replaces their agent with another is answered, however late 
   assert.equal((await world.read()).agent, undefined, "the helper's end, told late, brings the space in line");
 });
 
+test("a failed appointment ends only the delegation it made, never one in force before it (AGH-004)", async () => {
+  const world = await sales();
+  const { space } = world;
+  const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  // The space loses its record while the keeper still holds the appointment: appointing again is answered with it.
+  await world.repository.atomically("acme", async (store) => {
+    const { delegation: _delegation, agent: _agent, appointedBy: _by, appointedAt: _at, expiresAt: _end, ...rest } = (await store.spaceAgent("acme", space.id))!;
+    await store.putSpaceAgent({ ...rest, revision: rest.revision + 1, changedAt: 1 });
+  });
+  const atomically = world.repository.atomically.bind(world.repository);
+  world.repository.atomically = (() => Promise.reject(new Error("The store is gone."))) as typeof atomically;
+  await assert.rejects(world.call("chat.agent.appoint", { conversation: space.id }, as("ada")), /The store is gone/);
+  world.repository.atomically = atomically;
+  assert.equal(world.delegations.get(first.delegation.id)?.endedAt, undefined, "the appointment in force before the call stands");
+  // Recorded again, it is the space's agent once more.
+  assert.equal((await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"))).delegation.id, first.delegation.id);
+});
+
 test("an end Chat failed to record is tried again, and one it never recorded is recorded at the agent's next use (AGH-004)", async () => {
   const world = await sales();
   const { space } = world;

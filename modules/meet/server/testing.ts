@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* What every store of Meet does, run against each (memory here, both databases in platform/database). */
@@ -50,5 +51,28 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
       throw new Error("refused");
     }));
     assert.equal(await store.meeting("default", "m1"), undefined);
+  });
+
+  test(`${name}: agendas are kept per meeting and per call, and previous call agendas are recalled in recency order (MA5)`, async () => {
+    const store = await make();
+    await store.putMeeting(meeting("m1"));
+    const planned: MeetingAgenda = {
+      workspace: "default", meeting: "m1", goal: "Ship Q4", phase: "planned", autoAdvance: false,
+      items: [{ id: "i1", title: "Status", minutes: 10, status: "upcoming", decisions: [], actions: [] }],
+      parked: [], revision: 1, updatedAt: 100,
+    };
+    const call1: MeetingAgenda = {
+      ...planned, call: "c1", phase: "closed", revision: 2, updatedAt: 200,
+      parked: [{ id: "pk1", text: "Offsite dates", raisedBy: "bob", raisedByName: "Bob", at: 180 }],
+    };
+    const call2: MeetingAgenda = { ...planned, call: "c2", phase: "active", revision: 3, updatedAt: 300 };
+    await store.putAgenda("meeting:m1", planned);
+    await store.putAgenda("call:c1", call1);
+    await store.putAgenda("call:c2", call2);
+    assert.deepEqual(await store.agenda("default", "meeting:m1"), planned);
+    assert.deepEqual(await store.agendaByCall("default", "c1"), call1);
+    assert.equal(await store.agendaByCall("other", "c1"), undefined);
+    assert.deepEqual(await store.previousCallAgenda("default", "m1", "c2"), call1);
+    assert.deepEqual(await store.previousCallAgenda("default", "m1"), call2);
   });
 }

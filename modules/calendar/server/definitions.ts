@@ -1,3 +1,4 @@
+import { calendarEventAgendaSchema, type CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
@@ -48,6 +49,7 @@ export interface EventView {
   location?: string;
   attendees: PersonView[];
   attachments: { type: string; id: string }[];
+  agenda?: CalendarEventAgenda;
   busy: boolean;
   visibility: "default" | "public" | "private";
   /** The settings left to their defaults when it was made: `dst` when the policy for daylight saving time was not chosen. */
@@ -144,7 +146,7 @@ export const eventSchema: JsonSchema = {
     recurrence: { type: "string", description: "An RFC 5545 RRULE, run on the event's own wall clock." },
     exdates: { type: "array", items: { type: "string" }, description: "Occurrences taken out, by recurrenceId." }, rdates: { type: "array", items: { type: "string" } },
     overrides: { type: "array", items: overrideSchema, description: "Occurrences changed or cancelled apart from their series." },
-    title: { type: "string" }, description: { type: "string" }, location: { type: "string" }, attendees: { type: "array", items: person }, attachments: { type: "array", items: resource },
+    title: { type: "string" }, description: { type: "string" }, location: { type: "string" }, attendees: { type: "array", items: person }, attachments: { type: "array", items: resource }, agenda: calendarEventAgendaSchema,
     busy: { type: "boolean", description: "Whether it counts as busy in free and busy." }, visibility: { type: "string", enum: ["default", "public", "private"] },
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },
     version, reminderMinutes, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
@@ -277,7 +279,7 @@ export const eventOperations = {
         reminderMinutes, calendar: { ...calendarId, description: "The calendar to put it in. Left out: the caller's own." }, title: { type: "string", maxLength: 1024 }, time: eventTimeSchema,
         recurrence: { type: "string", maxLength: 1024, description: "An RFC 5545 RRULE, such as FREQ=WEEKLY;BYDAY=MO, run on the event's own wall clock." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
-        attachments: { type: "array", maxItems: 50, items: resource }, busy: { type: "boolean", description: "Left out: busy, and free for an all-day event, as Google Calendar has it." },
+        attachments: { type: "array", maxItems: 50, items: resource }, agenda: calendarEventAgendaSchema, busy: { type: "boolean", description: "Left out: busy, and free for an all-day event, as Google Calendar has it." },
         visibility: { type: "string", enum: ["default", "public", "private"] },
       },
     },
@@ -300,7 +302,7 @@ export const eventOperations = {
         reminderMinutes, calendar: { ...calendarId, description: "Moves the event to another calendar the caller may write to." },
         title: { type: "string", maxLength: 1024 }, time: eventTimeSchema, recurrence: { type: ["string", "null"], maxLength: 1024, description: "A new RRULE, or null for no repetition." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
-        attachments: { type: "array", maxItems: 50, items: resource }, busy: { type: "boolean" }, visibility: { type: "string", enum: ["default", "public", "private"] },
+        attachments: { type: "array", maxItems: 50, items: resource }, agenda: calendarEventAgendaSchema, busy: { type: "boolean" }, visibility: { type: "string", enum: ["default", "public", "private"] },
       },
     },
     output: {

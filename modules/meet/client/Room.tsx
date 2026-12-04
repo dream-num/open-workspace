@@ -23,6 +23,7 @@ import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
 import { AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
+import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
@@ -46,7 +47,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"people" | "chat" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<"people" | "chat" | "agenda" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
   const pending = useRef(false);
   const valid = useRef(true);
@@ -91,6 +92,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   // The agent that hosts the call, where one does (MA1): read again with every change of the call.
   const [revision, setRevision] = useState(0);
   const hosting = useHostingAgent(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
+  const agendaState = useCallAgenda(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
   const refreshHosting = hosting.refresh;
   // Live listening state and agent states pushed over the call's signaling channel, beside the snapshot (MA1, MA2).
   const [liveListening, setLiveListening] = useState<ListeningState[]>();
@@ -213,7 +215,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [silenced, setSilenced] = useState(false);
   const [heard, setHeard] = useState(0);
 
-  const refreshAll = useCallback(() => { refreshHosting(); void refresh(); }, [refreshHosting, refresh]);
+  const refreshAll = useCallback(() => { refreshHosting(); agendaState.refresh(); void refresh(); }, [refreshHosting, agendaState.refresh, refresh]);
   const leave = async (everyone = false) => {
     try {
       if (everyone) await callCapability("rtc.call.end", { call });
@@ -238,7 +240,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
-  const panels = [...(host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const), ...(recording.status ? ["recording"] as const : [])];
+  const panels = [
+    ...(kind === "meeting" ? ["agenda"] as const : []),
+    ...(host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const),
+    ...(recording.status ? ["recording"] as const : []),
+  ];
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const assistant = appById("copilot");
@@ -314,6 +320,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   });
   return <div className="mc">
     <div className="mc-stage-pills">
+      <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
     </div>
@@ -349,6 +356,17 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
+      {panel === "agenda" && kind === "meeting" && (
+        <AgendaPanel
+          call={snapshot.call.id}
+          view={agendaState.view}
+          timekeeping={agendaState.timekeeping}
+          host={host}
+          isAppointer={Boolean(hosting.agent?.delegation && hosting.agent.delegation.appointedBy === account?.principal?.user.id)}
+          hostingActive={Boolean(hosting.agent?.delegation && hosting.agent.state !== "held")}
+          refresh={refreshAll}
+        />
+      )}
       {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState}/>}
       {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}

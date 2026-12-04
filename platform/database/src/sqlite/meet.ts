@@ -1,7 +1,7 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
-  agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
-  type AgentAppointmentRow, type MeetingRow, type MessageRow,
+  agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
+  type AgendaRow, type AgentAppointmentRow, type MeetingRow, type MessageRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -22,11 +22,24 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const putAppointment = sql(`INSERT INTO meet_agent_appointments (${agentAppointmentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, meeting_id) DO UPDATE SET ${agentAppointmentUpdate}`);
   const removeAppointment = sql("DELETE FROM meet_agent_appointments WHERE workspace_id = ? AND meeting_id = ?");
+  const agenda = sql("SELECT * FROM meet_agendas WHERE workspace_id = ? AND scope_key = ?");
+  const agendaByCall = sql("SELECT * FROM meet_agendas WHERE workspace_id = ? AND call_id = ?");
+  const prevAgenda = sql("SELECT * FROM meet_agendas WHERE workspace_id = ? AND meeting_id = ? AND call_id IS NOT NULL ORDER BY updated_at DESC, revision DESC LIMIT 1");
+  const prevAgendaExcl = sql("SELECT * FROM meet_agendas WHERE workspace_id = ? AND meeting_id = ? AND call_id IS NOT NULL AND call_id <> ? ORDER BY updated_at DESC, revision DESC LIMIT 1");
+  const putAgenda = sql(`INSERT INTO meet_agendas (${agendaColumns}) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, scope_key) DO UPDATE SET ${agendaUpdate}`);
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     putAgentAppointment: (entry) => void putAppointment.run(...agentAppointmentValues(entry)),
     removeAgentAppointment: (workspace, id) => void removeAppointment.run(workspace, id),
+    agenda: (workspace, scopeKey) => { const row = agenda.get(workspace, scopeKey) as AgendaRow | undefined; return row && agendaRow(row); },
+    agendaByCall: (workspace, call) => { const row = agendaByCall.get(workspace, call) as AgendaRow | undefined; return row && agendaRow(row); },
+    previousCallAgenda: (workspace, meetingId, excludeCall) => {
+      const row = (excludeCall !== undefined ? prevAgendaExcl.get(workspace, meetingId, excludeCall) : prevAgenda.get(workspace, meetingId)) as AgendaRow | undefined;
+      return row && agendaRow(row);
+    },
+    putAgenda: (scopeKey, entry) => void putAgenda.run(...agendaValues(scopeKey, entry)),
     meeting: (workspace, id) => { const row = meeting.get(workspace, id) as MeetingRow | undefined; return row && meetingRow(row); },
     meetingByCode: (code) => { const row = byCode.get(code) as MeetingRow | undefined; return row && meetingRow(row); },
     insertMeeting: entry => reserve.run(...meetingValues(entry)).changes > 0,

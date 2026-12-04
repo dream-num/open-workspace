@@ -1,6 +1,7 @@
 import type { JsonSchema } from "./capability.ts";
 import type { ResourceRef } from "./resource.ts";
 import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
+import { parkedItemSchema, type ParkedItem } from "./call-agenda.ts";
 import { liveTranscriptSourceSchema, transcriptSources, type LiveTranscriptSource } from "./call-agent.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
@@ -98,6 +99,8 @@ export interface SummaryItem {
   todo?: string;
   /** A deadline quoted from a cited passage. Only an editor can set the confirmed dueDate. */
   suggestedDue?: { phrase: string; segmentId: string; date?: string };
+  /** True when stated aloud and confirmed during the meeting (AGH-146). */
+  confirmedInMeeting?: boolean;
   edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
@@ -108,6 +111,8 @@ export interface MeetingSummary {
   state: ProcessingState;
   revision: number;
   structuredResult: SummaryItem[];
+  /** Off-topic points parked during the meeting, with who raised them (AGH-145, HAT-45). */
+  parkedItems?: ParkedItem[];
   documentRef?: ResourceRef;
   you?: { edit: boolean; export: boolean; createDocument?: boolean; proposeTodos?: boolean; shareEvidence?: boolean };
 }
@@ -178,9 +183,11 @@ export const summarySchema = object({
     suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), ownerCleared: { type: "boolean" }, dueCleared: { type: "boolean" }, todo: id,
     actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
+    confirmedInMeeting: { type: "boolean" },
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),
+  parkedItems: array(parkedItemSchema),
 }, ["id", "transcriptRef", "sourceRevision", "state", "revision", "structuredResult"]);
 
 /*

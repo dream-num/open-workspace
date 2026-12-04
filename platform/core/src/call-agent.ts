@@ -42,6 +42,11 @@ export const CALL_ROLE_ACTS = {
     { capability: "rtc.participant.restrict", starts: "free", most: "free" },
     { capability: "rtc.hand.lower", starts: "free", most: "free" },
     { capability: "meet.message.post", starts: "free", most: "free" },
+    { capability: "meet.agenda.update", starts: "free", most: "free" },
+    { capability: "meet.agenda.advance", starts: "free", most: "free" },
+    { capability: "meet.agenda.park", starts: "free", most: "free" },
+    { capability: "meet.agenda.decide", starts: "free", most: "free" },
+    { capability: "meet.hand.next", starts: "free", most: "free" },
     { capability: "rtc.participant.admit", starts: "ask", most: "free", guarded: "The host's admission rule names the person; anyone else stays waiting and the host is told (AGH-172)." },
     { capability: "rtc.participant.remove", starts: "ask", most: "free" },
     { capability: "rtc.call.end", starts: "ask", most: "free" },
@@ -51,13 +56,14 @@ export const CALL_ROLE_ACTS = {
     { capability: "meet.agent.appoint", starts: "never", most: "never" },
     { capability: "meet.agent.update", starts: "never", most: "never" },
     { capability: "meet.agent.resume", starts: "never", most: "never" },
+    { capability: "meet.agent.instruct", starts: "never", most: "never" },
     { capability: "meet.listening.set", starts: "never", most: "never" },
   ],
   attendee: [],
 } as const satisfies Partial<Record<DelegationRole, readonly DelegatedAct[]>>;
 
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */
-export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.listening.set"] as const;
+export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.agent.instruct", "meet.listening.set"] as const;
 /** Capabilities only a person calls for themselves, signed in to the page or an app's own session (`personInPerson`): no agent and no app reads the room through captions. */
 export const CALL_PERSON_ONLY = ["meet.captions.set", "meet.captions.list"] as const;
 

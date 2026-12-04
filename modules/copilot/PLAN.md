@@ -255,3 +255,7 @@ The Docs panel's Sources control includes other readable Docs and Smart Docs fil
 
 - [x] Pure turn-taking rules, wake-name matching (`@open-workspace/core/wake-name`), first-speech AI introduction, and speaking-share tracking (`server/call-turn.ts`, [`server/call-turn.test.ts`](server/call-turn.test.ts)).
 - [x] Call hosting loop (`server/call-loop.ts`) registered on `CALL_VOICE_SESSIONS`, `BackgroundTask.use` and `systemExtra` (`server/runs.ts`), model uses `copilot.callHost` and `copilot.callTurn`, AI feature `copilot.callHosting`, and settings `copilot.callTurnPauseMs`, `copilot.callBargeInMs` and `copilot.callSpeakingShare` documented in `skills/admin-copilot/SKILL.md`. Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts) on SQLite and PostgreSQL and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).
+
+## MA5: Agenda-driven hosting loop
+
+- [x] Wired `watchPrompts` in `server/call-loop.ts` to consume `CALL_VOICE_SESSIONS.prompts()`, enrich `systemExtra` from `meet.agenda.get`, and track off-topic discussion via `isUtteranceOffTopic`. Verified on SQLite and PostgreSQL over HTTP and MCP in [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts).

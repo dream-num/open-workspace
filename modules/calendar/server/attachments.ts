@@ -62,5 +62,27 @@ export function originEvents(options: { repository: CalendarRepository; events: 
       }
       return attached;
     },
+    async agenda(workspace, organizer, origin, at) {
+      const calendars = (await repository.calendars(workspace, organizer)).map((calendar) => calendar.id);
+      if (!calendars.length) return undefined;
+      const pivot = at ?? options.now();
+      const windowFrom = pivot - 30 * DAY;
+      const windowTo = pivot + 30 * DAY;
+      const candidates = (await repository.events(workspace, calendars, windowFrom, windowTo))
+        .filter((record) => links(record, origin) && record.visibility !== "private");
+      if (!candidates.length) return undefined;
+      const active = candidates.find((record) => under(record, pivot)) ?? candidates[0];
+      const occs = around(active, pivot);
+      const occ = occs.find((entry) => epochMilliseconds(entry.start) <= pivot && pivot < epochMilliseconds(entry.end)) ?? occs[0];
+      return {
+        calendar: active.calendar,
+        event: active.id,
+        title: active.title,
+        ...(active.description ? { description: active.description } : {}),
+        ...(active.agenda ? { agenda: active.agenda } : {}),
+        ...(occ ? { start: epochMilliseconds(occ.start), end: epochMilliseconds(occ.end) } : {}),
+        attendees: active.attendees,
+      };
+    },
   };
 }

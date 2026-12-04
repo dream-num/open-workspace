@@ -1,5 +1,9 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
-import { agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues, type AgentAppointmentRow, meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues, type MeetingRow, type MessageRow } from "../schema/meet.ts";
+import {
+  agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
+  type AgendaRow, type AgentAppointmentRow, type MeetingRow, type MessageRow,
+} from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
@@ -30,6 +34,24 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     },
     async removeAgentAppointment(on, workspace, id) {
       await on.query("DELETE FROM meet_agent_appointments WHERE workspace_id = $1 AND meeting_id = $2", [workspace, id]);
+    },
+    agenda: async (on, workspace, scopeKey) => {
+      const row = (await on.query<AgendaRow>("SELECT * FROM meet_agendas WHERE workspace_id = $1 AND scope_key = $2", [workspace, scopeKey])).rows[0];
+      return row && agendaRow(row);
+    },
+    agendaByCall: async (on, workspace, call) => {
+      const row = (await on.query<AgendaRow>("SELECT * FROM meet_agendas WHERE workspace_id = $1 AND call_id = $2", [workspace, call])).rows[0];
+      return row && agendaRow(row);
+    },
+    previousCallAgenda: async (on, workspace, meetingId, excludeCall) => {
+      const row = excludeCall !== undefined
+        ? (await on.query<AgendaRow>("SELECT * FROM meet_agendas WHERE workspace_id = $1 AND meeting_id = $2 AND call_id IS NOT NULL AND call_id <> $3 ORDER BY updated_at DESC, revision DESC LIMIT 1", [workspace, meetingId, excludeCall])).rows[0]
+        : (await on.query<AgendaRow>("SELECT * FROM meet_agendas WHERE workspace_id = $1 AND meeting_id = $2 AND call_id IS NOT NULL ORDER BY updated_at DESC, revision DESC LIMIT 1", [workspace, meetingId])).rows[0];
+      return row && agendaRow(row);
+    },
+    async putAgenda(on, scopeKey, entry) {
+      await on.query(`INSERT INTO meet_agendas (${agendaColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (workspace_id, scope_key) DO UPDATE SET ${agendaUpdate}`, agendaValues(scopeKey, entry));
     },
     async putMessage(on, entry) {
       await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));

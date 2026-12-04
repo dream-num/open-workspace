@@ -22,6 +22,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
     "meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post",
     "meet.agenda.update", "meet.agenda.advance", "meet.agenda.park", "meet.agenda.decide", "meet.hand.next",
     "meet.openquestion.add",
+    "meet.present.view", "meet.present.stop", "meet.present.narrate",
     "meet.attendance.set", "meet.attendance.get",
   ]);
   for (const ask of ["rtc.participant.remove", "rtc.call.end", "recording.recording.start"]) assert.ok(host.ask.includes(ask), ask);
@@ -33,7 +34,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
 
 test("admitting and stopping a recording are asked about until a guard has seen whom and whose (AGH-171, AGH-172)", () => {
   const guarded = CALL_ROLE_ACTS.host.filter((act) => "guarded" in act).map((act) => act.capability);
-  assert.deepEqual(guarded, ["rtc.participant.admit", "recording.recording.stop"]);
+  assert.deepEqual(guarded, ["meet.present.start", "rtc.participant.admit", "recording.recording.stop"]);
   for (const id of guarded) assert.ok(host.ask.includes(id), id);
 });
 

@@ -109,7 +109,8 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", variable
   }
   const snapshot = (call: string, headers: Headers) => http<CallSnapshot>("rtc.call.get", { call }, headers);
   const agentOf = (view: Pick<CallSnapshot, "participants">) => view.participants.filter((participant) => participant.kind === "agent");
-  const events = async (type: string) => (await app.database.work.outbox.list({ workspace: "default", type, limit: 200 })) as unknown as { data: Record<string, unknown> }[];
+  /** The events of a type, in the order they were published: the outbox lists the newest first. */
+  const events = async (type: string) => ((await app.database.work.outbox.list({ workspace: "default", type, limit: 200 })) as unknown as { data: Record<string, unknown> }[]).reverse();
   /** A device's signaling connection, with the live messages it was sent. */
   async function connect(headers: Headers, joined: JoinAnswer) {
     assert.equal(joined.media.state, "ready", JSON.stringify(joined.media));

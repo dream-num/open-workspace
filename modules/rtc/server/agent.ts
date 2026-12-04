@@ -63,7 +63,17 @@ export function createCallAgents(options: {
   const emit = (workspace: string, type: string, call: string, data: Record<string, unknown>) =>
     events.publish(system(workspace), type, { call, ...data }, { subject: call });
 
-  async function left(workspace: string, call: string, delegation: string) {
+  // Leaving twice leaves once, and whoever asks second waits for the first: a stop has answered only once the endpoint
+  // was closed at the media service, also when a notice of the same end made this process begin a moment earlier.
+  const leaving = new Map<string, Promise<CallAgentRecord | undefined>>();
+  function left(workspace: string, call: string, delegation: string) {
+    const key = JSON.stringify([workspace, call, delegation]), running = leaving.get(key);
+    if (running) return running.then(() => undefined);
+    const work = leave(workspace, call, delegation).finally(() => leaving.delete(key));
+    leaving.set(key, work);
+    return work;
+  }
+  async function leave(workspace: string, call: string, delegation: string) {
     const ended = await repository.atomically(async (store) => {
       const agent = await store.callAgent(workspace, call, delegation);
       if (!agent || agent.leftAt !== undefined) return undefined;

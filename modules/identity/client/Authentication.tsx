@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { secondStepReset } from "@open-workspace/core/accounts";
+import { secondStepReset, signInRequirementKeys } from "@open-workspace/core/accounts";
 import "./apps.css";
 
 /*
@@ -19,9 +19,7 @@ interface Setting { key: string; effective: { value?: unknown; source?: string; 
 interface Group { id: string; name: string }
 interface Member { userId: string; name: string; email?: string; state?: string }
 
-export const authenticationKeys = {
-  secondStep: "identity.secondStep", from: "identity.secondStepFrom", enrollmentDays: "identity.secondStepEnrollmentDays", securityKey: "identity.securityKey",
-} as const;
+export const authenticationKeys = signInRequirementKeys;
 /** Google's "New user enrollment period": none, a day, a week, two weeks, one, three and six months. */
 const enrollmentChoices = [0, 1, 7, 14, 30, 90, 180];
 

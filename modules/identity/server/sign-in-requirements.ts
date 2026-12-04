@@ -1,4 +1,5 @@
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { signInRequirementKeys } from "@open-workspace/core/accounts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { SignInWay, StoredPasskey } from "./repository.ts";
 
@@ -16,12 +17,7 @@ import type { SignInWay, StoredPasskey } from "./repository.ts";
  * authenticator's word and not a manufacturer's certificate (../DESIGN.md, Open).
  */
 
-export const requirementKeys = {
-  secondStep: "identity.secondStep",
-  from: "identity.secondStepFrom",
-  enrollmentDays: "identity.secondStepEnrollmentDays",
-  securityKey: "identity.securityKey",
-} as const;
+export const requirementKeys = signInRequirementKeys;
 
 const DAY = 24 * 60 * 60 * 1000;
 

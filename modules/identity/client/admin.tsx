@@ -1,5 +1,7 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
+import { signInRequirementKeys } from "@open-workspace/core/accounts";
+import { sessionSettingKeys } from "@open-workspace/core/session-control";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -16,9 +18,9 @@ export const identityPages: AdminPage[] = [
   // Security › Authentication, for Google's 2-Step Verification and security-key policy (BP18); it takes the console's
   // placeholder of the same id.
   { id: "identity.authentication", section: "security", name: "Authentication", messages: "identity", order: 10, Page: lazy(() => import("./Authentication")),
-    managedSettings: ["identity.secondStep", "identity.secondStepFrom", "identity.secondStepEnrollmentDays", "identity.securityKey"] },
+    managedSettings: Object.values(signInRequirementKeys) },
   { id: "identity.sessions", section: "security", name: "Session control", messages: "identity", order: 25, Page: lazy(() => import("./SessionControl")),
-    managedSettings: ["identity.sessionMaxHours", "identity.appSessionMaxHours", "identity.appSessionScope", "identity.appSessionTrustedExempt"] },
+    managedSettings: Object.values(sessionSettingKeys) },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },

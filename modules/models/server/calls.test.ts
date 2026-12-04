@@ -5,8 +5,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { OPUS_SILENCE } from "@open-workspace/core/call-voice-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { writeOggOpus } from "@open-workspace/core/ogg-opus";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
@@ -616,6 +618,42 @@ test("a speech use says how it takes speech before any is sent: as a stream wher
   assert.deepEqual(await service.hearing!(use, context), { streams: true, concurrency: 6 });
   await assert.rejects(service.hearing!("minutes.summary", context), { code: "invalid_input" }, "a use that is no speech use is not asked how it hears");
   assert.deepEqual(await asked("gpt-realtime-whisper"), [], "asking how a use hears asks its model nothing");
+});
+
+test("a live utterance goes to the speech model as the Ogg Opus it is, at once and outside any task, and is not sent once its call stopped being heard (AGH-111, AGH-112)", async () => {
+  const { service, calls, repository } = await setUp();
+  const model = "whisper-1", use = "transcription.speech";
+  await repository.putModel({ connection: "c1", model, name: "Live speech", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model: { connection: "c1", model }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  // 1.5 seconds as a call carries them: packets of 20 ms, written into pages without an encoder.
+  const { bytes, durationMs } = writeOggOpus(Array.from({ length: 75 }, () => new Uint8Array(OPUS_SILENCE)));
+  let authorized = 0;
+  const audio = { bytes, mediaType: "audio/ogg" as const, live: true as const, durationMs, authorize: async () => { authorized++; } };
+
+  // What is not one whole stream of the duration said is refused before anything is asked: the duration is what is metered.
+  for (const wrong of [
+    { ...audio, durationMs: durationMs - 20 }, { ...audio, bytes: bytes.subarray(0, bytes.byteLength - 1) }, { ...audio, bytes: Buffer.concat([bytes, bytes]) },
+    { ...audio, mediaType: "audio/flac" as never }, { ...audio, live: false as never }, { ...audio, authorize: undefined as never },
+  ]) await assert.rejects(service.transcribe({ use, audio: wrong }, context), { code: "invalid_input" });
+  await assert.rejects(calls.recording({ use, audio }, context, 10, () => {}), { code: "invalid_input" }, "a person's upload is never a live utterance");
+  assert.equal(authorized, 0);
+  assert.deepEqual(await asked(model), []);
+
+  // Hearing was turned off while the utterance waited: its words reach no model, and nothing is metered as heard.
+  await assert.rejects(service.transcribe({ use, audio: { ...audio, authorize: async () => { throw new WorkspaceError("forbidden", "The call is no longer heard."); } } }, context), { code: "forbidden" });
+  assert.deepEqual(await asked(model), []);
+
+  const answer = await service.transcribe({ use, audio, language: "en" }, context);
+  assert.equal(answer.text, "A short meeting.");
+  assert.equal(answer.seconds, 1.5);
+  assert.equal(authorized, 1);
+  const requests = await control("requests") as { model: string; file: string; digest: string }[];
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].digest, createHash("sha256").update(bytes).digest("hex"), "the engine got the bytes as they were");
+  assert.match(requests[0].file, /\.ogg$/);
+  const [usage] = await repository.usage("default", { limit: 1 });
+  assert.deepEqual([usage.use, usage.outcome, usage.audioSeconds], [use, "done", 1.5]);
+  assert.doesNotMatch(JSON.stringify(usage), /short meeting/, "usage keeps no word of what was said");
 });
 
 test("OpenRouter recording transcripts keep sparse provider timestamps and only reported speakers", async () => {

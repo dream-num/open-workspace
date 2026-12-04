@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { readOggOpus } from "@open-workspace/core/ogg-opus";
 import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -670,6 +671,22 @@ export function createCalls(options: CallsOptions): Calls {
   async function recording(input: TranscribeInput, context: ExecutionContext, maxSeconds = Infinity, selected?: (candidate: Candidate) => void) {
     requireTranscription(input.use);
     if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
+    /*
+     * An utterance heard in a call (MA2; docs/design/agent-host.md, section 3): Opus in Ogg pages as the call carried
+     * it, in memory and kept nowhere. Nothing here decodes it. The pages are read to see that it is one whole stream
+     * whose packets last as long as its caller says, since that duration is what is metered; the engine that takes a
+     * recorder's file takes it as it is, at once, and the caller's `authorize` runs immediately before it is sent,
+     * so that an utterance that waited for a slot is not sent after the call stopped being heard.
+     */
+    if ("live" in input.audio) {
+      const { bytes, durationMs, authorize } = input.audio;
+      const read = input.audio.live === true && input.audio.mediaType === "audio/ogg" && maxSeconds === Infinity ? readOggOpus(bytes) : undefined;
+      if (!read || "problem" in read || typeof authorize !== "function" || read.durationMs !== durationMs) {
+        throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
+      }
+      return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize,
+        language: input.language, hints: input.hints, priority: "interactive", signal: input.signal }, selected) as TranscriptResult;
+    }
     // A recorder job supplies measured, stored Opus audio. Public voice uploads still require decoded PCM within their limit.
     if ((input.audio.mediaType === "audio/ogg" || input.audio.mediaType === "audio/flac") && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
       const { bytes, durationMs } = input.audio;

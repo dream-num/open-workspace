@@ -382,9 +382,17 @@ scenario("B1 security: UnitEmbedded download, sign-url and upload fail closed ac
   const tryUpload = async (who: Headers, assign: string) => {
     const form = new FormData();
     form.set("file", new Blob([Buffer.from(preview.image.data, "base64")], { type: "image/png" }), "inject.png");
-    return fetch(`${baseUrl}/universer-api/stream/file/upload?source=${FileSource.UnitEmbedded}&assign=${encodeURIComponent(assign)}`, {
-      method: "POST", headers: { ...who, connection: "close" }, body: form,
+    // Materialize the small multipart body into one Buffer with Content-Length so undici does not race
+    // writeIterable against an immediate 403 socket close on Linux (write EPIPE).
+    const encoded = new Response(form);
+    const body = Buffer.from(await encoded.arrayBuffer());
+    const response = await fetch(`${baseUrl}/universer-api/stream/file/upload?source=${FileSource.UnitEmbedded}&assign=${encodeURIComponent(assign)}`, {
+      method: "POST",
+      headers: { ...who, "content-type": encoded.headers.get("content-type")!, connection: "close" },
+      body,
     });
+    await response.arrayBuffer();
+    return response;
   };
   assert.equal((await tryUpload(bob, deckId)).status, 403);
   assert.equal((await tryUpload(eve, deckId)).status, 403);

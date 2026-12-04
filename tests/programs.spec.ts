@@ -166,6 +166,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
+    // In-call interaction (MA7): polls, quick quizzes, Q&A queue, emoji reactions and breakout rooms (no model required).
+    "meet_poll_create", "meet_poll_vote", "meet_poll_close", "meet_poll_get",
+    "meet_question_submit", "meet_question_list", "meet_question_vote", "meet_question_answer", "meet_question_hide",
+    "meet_reaction_send", "meet_reaction_set", "meet_reaction_summary",
+    "meet_breakout_create", "meet_breakout_assign", "meet_breakout_open", "meet_breakout_broadcast", "meet_breakout_help", "meet_breakout_close", "meet_breakout_get",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.

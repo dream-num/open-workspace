@@ -163,7 +163,7 @@ describe("call turn-taking rules", () => {
 
     await loop.run(session);
 
-    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get");
+    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get" && entry.capability !== "meet.agenda.get");
     assert.deepEqual(commands, [
       { capability: "workspace.request.decide", input: { id: "req-1", decision: "approve" }, actorId: "ada" },
       { capability: "meet.agent.hold", input: { call: "call-1" }, actorId: "bob" },
@@ -226,7 +226,7 @@ describe("call turn-taking rules", () => {
 
     await loop.run(session);
 
-    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get");
+    const commands = executed.filter((entry) => entry.capability !== "meet.agent.get" && entry.capability !== "meet.agenda.get");
     assert.deepEqual(commands, [], "neither non-admitted co-hosts nor ambiguous multi-pending approvals execute");
   });
 });

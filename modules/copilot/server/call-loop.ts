@@ -479,7 +479,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const acting = await session.acting().catch(() => undefined);
         if (!acting) return;
         const view = await currentAgendaView(acting);
-        if (!view || view.agenda.phase !== "active") return;
+        if (!view?.agenda || view.agenda.phase !== "active") return;
         const current = view.agenda.items.find((item) => item.id === view.agenda.currentItemId && item.status === "current");
         if (!current) return;
         const off = isUtteranceOffTopic(caption.text, current, view.agenda.goal);
@@ -589,7 +589,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           }
           // Spoken host commands and confirmations run immediately without waiting for pause or LLM (AGH-171, AGH-175, AGH-302).
           if (await handleSpokenHostCommand(caption)) continue;
-          void trackOffTopic(caption);
+          void trackOffTopic(caption).catch(() => undefined);
           pending = { caption, receivedAt: performance.now() };
           if (activeSpeakers.size === 0) void scheduleTurn();
         }

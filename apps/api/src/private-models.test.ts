@@ -247,6 +247,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(keylessAnswer.summary, "Keyless qwen2.5:7b: No auth needed");
     assert.equal(keyless.seen[0].auth, undefined);
 
+    // 10b. Malformed initial model ids and fixed-address presets with initial models are refused with 400 invalid_input.
+    for (const bad of ["bad model", "bad\nmodel", "org/../secret", "model?x=1", "a\\b"]) {
+      const rejected = await app.capability(
+        "models.connection.create",
+        { preset: "self-hosted", address: keyless.url, models: [bad] },
+        olga,
+      );
+      assert.deepEqual([rejected.status, rejected.body.code], [400, "invalid_input"], `expected invalid_input for ${JSON.stringify(bad)}`);
+    }
+    for (const fixedPreset of ["google", "deepl"] as const) {
+      const rejected = await app.capability(
+        "models.connection.create",
+        { preset: fixedPreset, key: "fake-key-for-validation", models: ["custom-model"] },
+        olga,
+      );
+      assert.deepEqual([rejected.status, rejected.body.code], [400, "invalid_input"], `expected invalid_input for fixed preset ${fixedPreset}`);
+    }
+
     // 11. Setup connect with `self-hosted` marks the connection private and greets through services/llm.
     const connected = await http<{ connection: { id: string; models: number }; greeting: string; proposal: { main?: { model: string } } }>(
       "models.setup.connect",

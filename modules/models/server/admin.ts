@@ -106,6 +106,7 @@ const administering = (context: ExecutionContext) => {
   if (!administers(context.role) && !context.scopes.includes("admin")) throw forbidden("Only the organization's administrators manage its AI models.");
 };
 const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+const MODEL_ID = /^[^\s\x00-\x1f\x7f?#\\]+$/;
 
 // Earlier versions persisted arbitrary provider error text. Only reconstruct public diagnostics from known forms.
 function publicFailure(message: string, connectionName: string | undefined): string {
@@ -256,7 +257,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           region: { type: "string", maxLength: 80, description: "Where the provider keeps and processes the data." },
           private: { type: "boolean", description: "It runs on the company's own machines." }, limits: limitsSchema,
           models: {
-            type: "array", items: { type: "string", minLength: 1, maxLength: 160 }, maxItems: 100, uniqueItems: true,
+            type: "array", items: { type: "string", minLength: 1, maxLength: 160, pattern: "^[^\\s\\x00-\\x1f\\x7f?#\\\\]+$" }, maxItems: 100, uniqueItems: true,
             description: "Optional model ids offered by a model server of the company's own, for servers that do not publish /v1/models or before testing.",
           },
         },
@@ -272,11 +273,16 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       if (preset.key === "required" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
       const initialModels: string[] = [];
       if (input.models?.length) {
+        if (preset.address) {
+          throw new WorkspaceError("invalid_input", `Initial model ids are only supported for custom-address presets, not ${preset.name}.`);
+        }
+        if (input.models.length > 100) throw new WorkspaceError("invalid_input", "At most 100 initial model ids may be specified.");
         const seen = new Set<string>();
         for (const raw of input.models) {
-          const trimmed = raw.trim();
-          if (!trimmed) throw new WorkspaceError("invalid_input", "Each model id must be non-empty.");
-          if (!seen.has(trimmed)) { seen.add(trimmed); initialModels.push(trimmed); }
+          if (typeof raw !== "string" || raw.length < 1 || raw.length > 160 || !MODEL_ID.test(raw) || raw.split("/").includes("..")) {
+            throw new WorkspaceError("invalid_input", "Each model id must be 1 to 160 characters without whitespace, control characters, query/fragment delimiters, backslashes or '..' path segments.");
+          }
+          if (!seen.has(raw)) { seen.add(raw); initialModels.push(raw); }
         }
       }
       const at = now();

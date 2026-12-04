@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest } from "node:http";
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { AddressInfo } from "node:net";
 import {
-  ALLOWED_MODEL_LICENSES, assertCommercialCatalog, catalog, fetchCatalogModels,
-  PROVENANCE_FILE, readProvenance, type CatalogEntry,
+  ALLOWED_MODEL_LICENSES, assertCommercialCatalog, assertSafeCatalogUrl, catalog, fetchCatalogModels,
+  installedModels, PROVENANCE_FILE, readProvenance, recordProvenance, type CatalogEntry,
 } from "./catalog.ts";
 import { functions, history, schema } from "./chat.ts";
 import type { LocalModels } from "./runtime.ts";
@@ -178,29 +178,86 @@ test("the catalog allows only commercial-use licenses and records source, versio
   const goodBytes = Buffer.from("gguf-payload");
   const badBytes = Buffer.from("wrong-payload");
   let requests = 0;
-  const mirror = createServer((req, res) => {
-    requests++;
-    if (req.url === "/good") { res.writeHead(200); res.end(goodBytes); return; }
-    if (req.url === "/corrupt") { res.writeHead(200); res.end(badBytes); return; }
-    res.writeHead(404); res.end();
+  let cancelledBodies = 0;
+  const trackedStream = (payload: Buffer) => new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(payload)); controller.close(); },
+    cancel() { cancelledBodies++; },
   });
-  mirror.listen(0, "127.0.0.1");
-  await once(mirror, "listening");
-  t.after(() => new Promise<void>(resolve => mirror.close(() => resolve())));
-  const mirrorBase = `http://127.0.0.1:${(mirror.address() as AddressInfo).port}`;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, "manual", "catalog fetch must handle redirects manually");
+    requests++;
+    const target = String(input);
+    if (target === "https://models.example.test/redirect-good") {
+      return new Response(trackedStream(Buffer.from("redir")), { status: 302, headers: { location: "https://cdn.example.test/good" } });
+    }
+    if (target === "https://cdn.example.test/good") {
+      return new Response(trackedStream(goodBytes), { status: 200, headers: { "content-length": String(goodBytes.length) } });
+    }
+    if (target === "https://models.example.test/bad-length") {
+      return new Response(trackedStream(goodBytes), { status: 200, headers: { "content-length": String(goodBytes.length + 10) } });
+    }
+    if (target === "https://models.example.test/corrupt") {
+      return new Response(trackedStream(badBytes), { status: 200 });
+    }
+    if (target === "https://models.example.test/downgrade") {
+      return new Response(trackedStream(Buffer.from("redir")), { status: 302, headers: { location: "http://cdn.example.test/good" } });
+    }
+    if (target === "https://models.example.test/to-loopback") {
+      return new Response(trackedStream(Buffer.from("redir")), { status: 302, headers: { location: "https://127.0.0.1/good" } });
+    }
+    if (target === "https://models.example.test/to-metadata") {
+      return new Response(trackedStream(Buffer.from("redir")), { status: 302, headers: { location: "https://169.254.169.254/latest" } });
+    }
+    if (target === "https://models.example.test/to-private") {
+      return new Response(trackedStream(Buffer.from("redir")), { status: 302, headers: { location: "https://10.0.0.5/good" } });
+    }
+    if (target.startsWith("https://models.example.test/loop/")) {
+      const step = Number(target.split("/").at(-1));
+      return new Response(trackedStream(Buffer.from("loop")), { status: 302, headers: { location: `https://models.example.test/loop/${step + 1}` } });
+    }
+    return new Response(trackedStream(Buffer.from("missing")), { status: 404 });
+  };
 
   const dir = await mkdtemp(join(tmpdir(), "ows-llm-fetch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
+  // Unsafe URLs (HTTP, credentials, localhost, loopback/private/link-local/IPv4-mapped IPv6) are rejected.
+  for (const unsafe of [
+    "http://models.example.test/m.gguf",
+    "https://user:pass@models.example.test/m.gguf",
+    "https://localhost/m.gguf",
+    "https://127.0.0.1/m.gguf",
+    "https://10.0.0.1/m.gguf",
+    "https://169.254.169.254/latest",
+    "https://[::1]/m.gguf",
+    "https://[::ffff:127.0.0.1]/m.gguf",
+    "https://[::ffff:169.254.169.254]/m.gguf",
+  ]) {
+    assert.throws(() => assertSafeCatalogUrl(unsafe), /HTTPS|credentials|localhost|IP address/, unsafe);
+  }
+
+  // HTTP initial URL, HTTPS->HTTP downgrade, local/private redirect targets, redirect loops and bad Content-Length are rejected.
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "http://models.example.test/good", fetchImpl }), /HTTPS/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/downgrade", fetchImpl }), /HTTPS/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/to-loopback", fetchImpl }), /IP address/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/to-metadata", fetchImpl }), /IP address/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/to-private", fetchImpl }), /IP address/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/loop/0", fetchImpl }), /Too many redirects/);
+  const cancelledBeforeLength = cancelledBodies;
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/bad-length", fetchImpl }), /Incorrect model file size/);
+  assert.ok(cancelledBodies > cancelledBeforeLength, "mismatched Content-Length must cancel response body");
+
   // Corrupted weight is refused and leaves no file behind.
   await assert.rejects(
-    fetchCatalogModels(dir, { entries: [base], sourceUrl: () => `${mirrorBase}/corrupt` }),
+    fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/corrupt", fetchImpl }),
     /Incorrect model file size|Incorrect model checksum/,
   );
   assert.deepEqual(await readdir(dir), []);
 
-  // Verified fetch installs the file and writes provenance recording source, version and license.
-  const fetched = await fetchCatalogModels(dir, { entries: [base], sourceUrl: () => `${mirrorBase}/good`, now: () => 1_700_000_000_000 });
+  // Verified HTTPS fetch across a safe HTTPS redirect installs the file and writes provenance recording source, version and license.
+  const fetched = await fetchCatalogModels(dir, {
+    entries: [base], sourceUrl: () => "https://models.example.test/redirect-good", fetchImpl, now: () => 1_700_000_000_000,
+  });
   assert.equal(fetched.schemaVersion, 1);
   assert.deepEqual(fetched.models, [{
     id: base.id, kind: base.kind, publisher: base.publisher, version: base.version, license: "MIT",
@@ -213,17 +270,44 @@ test("the catalog allows only commercial-use licenses and records source, versio
 
   // A second fetch reuses the already verified file without hitting the network again.
   const countBefore = requests;
-  await fetchCatalogModels(dir, { entries: [base], sourceUrl: () => `${mirrorBase}/good`, now: () => 1_700_000_000_100 });
+  await fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/redirect-good", fetchImpl, now: () => 1_700_000_000_100 });
   assert.equal(requests, countBefore);
 
   // Unknown model id is rejected; a pre-existing corrupted file is rejected.
-  await assert.rejects(fetchCatalogModels(dir, { entries: [base], ids: ["missing-model"] }), /Unknown catalog model/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], ids: ["missing-model"], fetchImpl }), /Unknown catalog model/);
   await writeFile(join(dir, base.file), "tampered");
-  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => `${mirrorBase}/good` }), /Incorrect model file size/);
+  await assert.rejects(fetchCatalogModels(dir, { entries: [base], sourceUrl: () => "https://models.example.test/redirect-good", fetchImpl }), /Incorrect model file size/);
+
+  // Symlink escape attempts for model weights and provenance files are rejected.
+  const symlinkDir = await mkdtemp(join(tmpdir(), "ows-llm-symlink-"));
+  const outsideFile = join(tmpdir(), `ows-llm-outside-${randomBytes(4).toString("hex")}.gguf`);
+  t.after(() => Promise.all([rm(symlinkDir, { recursive: true, force: true }), rm(outsideFile, { force: true })]));
+  await writeFile(outsideFile, goodBytes);
+  await symlink(outsideFile, join(symlinkDir, base.file));
+  await assert.rejects(installedModels(symlinkDir, [base]), /symlink/);
+  await assert.rejects(fetchCatalogModels(symlinkDir, { entries: [base], sourceUrl: () => "https://cdn.example.test/good", fetchImpl }), /symlink/);
+  await rm(join(symlinkDir, base.file));
+  await symlink(outsideFile, join(symlinkDir, PROVENANCE_FILE));
+  await assert.rejects(readProvenance(symlinkDir), /symlink/);
+  await assert.rejects(recordProvenance(symlinkDir, [base]), /symlink/);
 
   // CLI --catalog prints the commercial-use catalog without requiring secrets or weights.
-  const { stdout } = await execute(process.execPath, [new URL("./main.ts", import.meta.url).pathname, "--catalog"]);
+  const mainPath = new URL("./main.ts", import.meta.url).pathname;
+  const { stdout } = await execute(process.execPath, [mainPath, "--catalog"]);
   const printed = JSON.parse(stdout) as { object: string; data: CatalogEntry[] };
   assert.equal(printed.object, "list");
   assert.deepEqual(printed.data.map(entry => entry.id), catalog.map(entry => entry.id));
+
+  // Malformed --directory arguments on --fetch fail clearly instead of silently falling back or taking another flag as a path.
+  for (const badArgs of [
+    ["--fetch", "--directory"],
+    ["--fetch", "--directory", "--other"],
+    ["--fetch", "--directory", dir, "--directory", dir],
+  ]) {
+    await assert.rejects(
+      execute(process.execPath, [mainPath, ...badArgs], { env: { ...process.env, WORKSPACE_LLM_DIRECTORY: dir } }),
+      /requires a directory path|Duplicate --directory/,
+      `expected failure for args: ${badArgs.join(" ")}`,
+    );
+  }
 });

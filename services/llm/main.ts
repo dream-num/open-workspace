@@ -7,17 +7,24 @@ const args = process.argv.slice(2);
 if (args.includes("--catalog")) {
   console.log(JSON.stringify({ object: "list", data: catalog }, null, 2));
 } else if (args.includes("--fetch")) {
-  const dirFlag = args.indexOf("--directory");
-  const directory = (dirFlag >= 0 ? args[dirFlag + 1] : undefined)?.trim() || process.env.WORKSPACE_LLM_DIRECTORY?.trim();
-  if (!directory) throw new Error("Set the private model directory with --directory or WORKSPACE_LLM_DIRECTORY.");
+  let directoryArg: string | undefined;
   const ids: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--fetch") continue;
-    if (arg === "--directory") { index++; continue; }
-    if (arg.startsWith("--")) throw new Error("Unknown option: " + arg);
+    if (arg === "--directory" || arg.startsWith("--directory=")) {
+      if (directoryArg !== undefined) throw new Error("Duplicate --directory option.");
+      const raw = arg === "--directory" ? args[++index] : arg.slice("--directory=".length);
+      if (!raw || raw.startsWith("-")) throw new Error("Option --directory requires a directory path.");
+      if (raw.includes("\0") || !raw.trim()) throw new Error("Invalid --directory path.");
+      directoryArg = raw.trim();
+      continue;
+    }
+    if (arg.startsWith("-")) throw new Error("Unknown option: " + arg);
     ids.push(arg);
   }
+  const directory = directoryArg ?? process.env.WORKSPACE_LLM_DIRECTORY?.trim();
+  if (!directory || directory.includes("\0")) throw new Error("Set the private model directory with --directory or WORKSPACE_LLM_DIRECTORY.");
   const provenance = await fetchCatalogModels(directory, ids.length ? { ids } : {});
   console.log(JSON.stringify(provenance, null, 2));
 } else {

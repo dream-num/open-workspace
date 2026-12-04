@@ -1,13 +1,85 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { BlockList, isIP } from "node:net";
+import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
 
 /** Only commercial-use permissive licenses may enter the local model catalog (decision 0019). */
 export const ALLOWED_MODEL_LICENSES = ["Apache-2.0", "MIT"] as const;
 export type AllowedModelLicense = (typeof ALLOWED_MODEL_LICENSES)[number];
+
+const MAX_REDIRECTS = 5;
+
+const blockedAddresses = new BlockList();
+blockedAddresses.addSubnet("0.0.0.0", 8, "ipv4");
+blockedAddresses.addSubnet("10.0.0.0", 8, "ipv4");
+blockedAddresses.addSubnet("100.64.0.0", 10, "ipv4");
+blockedAddresses.addSubnet("127.0.0.0", 8, "ipv4");
+blockedAddresses.addSubnet("169.254.0.0", 16, "ipv4");
+blockedAddresses.addSubnet("172.16.0.0", 12, "ipv4");
+blockedAddresses.addSubnet("192.168.0.0", 16, "ipv4");
+blockedAddresses.addSubnet("224.0.0.0", 4, "ipv4");
+blockedAddresses.addSubnet("240.0.0.0", 4, "ipv4");
+blockedAddresses.addAddress("::", "ipv6");
+blockedAddresses.addAddress("::1", "ipv6");
+blockedAddresses.addSubnet("fc00::", 7, "ipv6");
+blockedAddresses.addSubnet("fe80::", 10, "ipv6");
+blockedAddresses.addSubnet("ff00::", 8, "ipv6");
+blockedAddresses.addSubnet("64:ff9b::", 96, "ipv6");
+
+/** Extracts the embedded IPv4 address from an IPv4-mapped IPv6 literal (`::ffff:x.x.x.x` or `::ffff:hhhh:hhhh`). */
+function mappedIpv4(host: string): string | undefined {
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(host);
+  if (dotted && isIP(dotted[1]) === 4) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (!hex) return undefined;
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
+/** Validates that a catalog download or redirect URL is HTTPS without credentials and does not target local/private IPs. */
+export function assertSafeCatalogUrl(rawUrl: string): URL {
+  let url: URL;
+  try { url = new URL(rawUrl); } catch { throw new Error("Invalid catalog URL."); }
+  if (url.protocol !== "https:") throw new Error("Catalog URL must use HTTPS.");
+  if (url.username || url.password) throw new Error("Catalog URL must not include credentials.");
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const normalizedHost = host.replace(/\.+$/, "");
+  if (!normalizedHost || normalizedHost === "localhost" || normalizedHost.endsWith(".localhost")) {
+    throw new Error("Catalog URL must not target localhost.");
+  }
+  const family = isIP(host);
+  if (family === 4) {
+    if (blockedAddresses.check(host, "ipv4")) throw new Error("Catalog URL must not target a private, loopback, link-local or unspecified IP address.");
+  } else if (family === 6) {
+    if (blockedAddresses.check(host, "ipv6")) throw new Error("Catalog URL must not target a private, loopback, link-local or unspecified IP address.");
+    const embedded = mappedIpv4(host);
+    if (embedded && blockedAddresses.check(embedded, "ipv4")) {
+      throw new Error("Catalog URL must not target a private, loopback, link-local or unspecified IP address.");
+    }
+  }
+  return url;
+}
+
+function assertSafeDirectory(directory: string): void {
+  if (!directory.trim() || directory.includes("\0")) throw new Error("Invalid model directory path.");
+}
+
+async function resolveContainedFile(directory: string, filename: string): Promise<{ dirReal: string; target: string }> {
+  assertSafeDirectory(directory);
+  if (!filename || filename.includes("\0") || filename.includes("/") || filename.includes("\\") || filename === "." || filename === "..") {
+    throw new Error("Invalid catalog filename.");
+  }
+  const dirReal = await realpath(directory);
+  const target = join(dirReal, filename);
+  if (dirname(target) !== dirReal || relative(dirReal, target) !== filename) {
+    throw new Error("Model file path escapes the configured directory.");
+  }
+  return { dirReal, target };
+}
 
 export interface CatalogEntry {
   readonly id: string;
@@ -84,9 +156,7 @@ export function assertCommercialCatalog(entries: readonly CatalogEntry[]): void 
       throw new Error(`Model ${entry.id} has license "${entry.license}", which is not in the commercial-use allowlist (${ALLOWED_MODEL_LICENSES.join(", ")}).`);
     }
     if (!entry.version.trim() || !entry.publisher.trim()) throw new Error("Catalog model lacks version or publisher: " + entry.id);
-    let url: URL;
-    try { url = new URL(entry.source); } catch { throw new Error("Invalid catalog source URL for " + entry.id); }
-    if (url.protocol !== "https:") throw new Error("Catalog source URL must use HTTPS for " + entry.id);
+    assertSafeCatalogUrl(entry.source);
     if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 1) throw new Error("Invalid catalog byte count for " + entry.id);
     if (!/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error("Invalid catalog SHA-256 for " + entry.id);
     if (!Number.isSafeInteger(entry.contextLength) || entry.contextLength < 1) throw new Error("Invalid context length for " + entry.id);
@@ -104,42 +174,60 @@ async function sha256Of(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function verifyExistingFile(path: string, entry: CatalogEntry): Promise<"verified" | "missing"> {
-  const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+async function verifyExistingFile(directory: string, entry: CatalogEntry): Promise<{ state: "verified"; path: string } | { state: "missing"; path: string }> {
+  const { dirReal, target } = await resolveContainedFile(directory, entry.file);
+  const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return undefined;
   });
-  if (!info) return "missing";
-  if (!info.isFile() || info.size !== entry.bytes) throw new Error("Incorrect model file size for " + entry.id);
-  if (await sha256Of(path) !== entry.sha256) throw new Error("Incorrect model checksum for " + entry.id);
-  return "verified";
+  if (!info) return { state: "missing", path: target };
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error("Refusing symlink or non-regular model file for " + entry.id);
+  if (await realpath(target) !== join(dirReal, entry.file)) throw new Error("Model file escapes the configured directory for " + entry.id);
+  if (info.size !== entry.bytes) throw new Error("Incorrect model file size for " + entry.id);
+  if (await sha256Of(target) !== entry.sha256) throw new Error("Incorrect model checksum for " + entry.id);
+  return { state: "verified", path: target };
 }
 
 export async function installedModels(directory: string, entries: readonly CatalogEntry[] = catalog) {
+  assertSafeDirectory(directory);
   assertCommercialCatalog(entries);
   const installed = [];
   for (const entry of entries) {
-    const path = join(directory, entry.file);
-    if (await verifyExistingFile(path, entry) === "missing") continue;
-    installed.push({ ...entry, path });
+    const checked = await verifyExistingFile(directory, entry);
+    if (checked.state === "missing") continue;
+    installed.push({ ...entry, path: checked.path });
   }
   if (!installed.length) throw new Error("Place a supported GGUF model from the catalog in the models directory.");
   return installed;
 }
 
 export async function readProvenance(directory: string): Promise<ProvenanceDocument | undefined> {
-  const raw = await readFile(join(directory, PROVENANCE_FILE), "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
+  assertSafeDirectory(directory);
+  const { dirReal, target } = await resolveContainedFile(directory, PROVENANCE_FILE);
+  const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
-  if (raw === undefined) return undefined;
+  if (!info) return undefined;
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error("Refusing symlink or non-regular provenance file.");
+  if (await realpath(target) !== join(dirReal, PROVENANCE_FILE)) throw new Error("Provenance file escapes the configured directory.");
+  const raw = await readFile(target, "utf8");
   return JSON.parse(raw) as ProvenanceDocument;
 }
 
 export async function recordProvenance(directory: string, entries: readonly CatalogEntry[], now: () => number = Date.now): Promise<ProvenanceDocument> {
+  assertSafeDirectory(directory);
   assertCommercialCatalog(entries);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const existing = await readProvenance(directory).catch(() => undefined);
+  const { dirReal, target } = await resolveContainedFile(directory, PROVENANCE_FILE);
+  const existingInfo = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (existingInfo && (existingInfo.isSymbolicLink() || !existingInfo.isFile())) {
+    throw new Error("Refusing symlink or non-regular provenance file.");
+  }
+  const existing = existingInfo ? await readProvenance(directory).catch(() => undefined) : undefined;
   const byId = new Map<string, ModelProvenance>((existing?.models ?? []).map((entry) => [entry.id, entry]));
   const at = now();
   for (const entry of entries) {
@@ -161,9 +249,14 @@ export async function recordProvenance(directory: string, entries: readonly Cata
     schemaVersion: 1,
     models: [...byId.values()].sort((left, right) => left.id.localeCompare(right.id)),
   };
-  const temp = join(directory, `.${PROVENANCE_FILE}.${process.pid}.${Date.now()}.tmp`);
-  await writeFile(temp, JSON.stringify(document, null, 2) + "\n", { mode: 0o600 });
-  await rename(temp, join(directory, PROVENANCE_FILE));
+  const temp = join(dirReal, `.${PROVENANCE_FILE}.${randomBytes(8).toString("hex")}.tmp`);
+  try {
+    await writeFile(temp, JSON.stringify(document, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    await rename(temp, target);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return document;
 }
 
@@ -175,11 +268,38 @@ export interface FetchCatalogOptions {
   now?: () => number;
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+async function fetchWithSafeRedirects(initialUrl: string, entryId: string, fetcher: typeof fetch): Promise<Response> {
+  let current = assertSafeCatalogUrl(initialUrl).toString();
+  for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+    const response = await fetcher(current, { redirect: "manual" });
+    if (REDIRECT_STATUSES.has(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      if (hops === MAX_REDIRECTS) throw new Error("Too many redirects while fetching model " + entryId);
+      const location = response.headers.get("location");
+      if (!location) throw new Error(`Redirect without Location header while fetching model ${entryId}.`);
+      let nextUrl: string;
+      try { nextUrl = new URL(location, current).toString(); } catch { throw new Error("Invalid redirect URL while fetching model " + entryId); }
+      current = assertSafeCatalogUrl(nextUrl).toString();
+      continue;
+    }
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Failed to fetch model ${entryId} (${response.status}).`);
+    }
+    return response;
+  }
+  throw new Error("Too many redirects while fetching model " + entryId);
+}
+
 /**
- * Fetches chosen catalog models into `directory`, verifies each file's byte count and SHA-256 checksum
- * before moving it into place, and records source, version and commercial-use license in `catalog-provenance.json`.
+ * Fetches chosen catalog models into `directory`, enforces HTTPS + safe manual redirects + byte count +
+ * SHA-256 verification before moving each file into place, and records source, version and commercial-use
+ * license in `catalog-provenance.json`.
  */
 export async function fetchCatalogModels(directory: string, options: FetchCatalogOptions = {}): Promise<ProvenanceDocument> {
+  assertSafeDirectory(directory);
   const entries = options.entries ?? catalog;
   assertCommercialCatalog(entries);
   const selected = options.ids?.length
@@ -194,18 +314,21 @@ export async function fetchCatalogModels(directory: string, options: FetchCatalo
   const fetcher = options.fetchImpl ?? fetch;
 
   for (const entry of selected) {
-    const target = join(directory, entry.file);
-    const existing = await verifyExistingFile(target, entry).catch((error) => {
-      throw error;
-    });
-    if (existing === "verified") continue;
+    const existing = await verifyExistingFile(directory, entry);
+    if (existing.state === "verified") continue;
 
+    const { dirReal, target } = await resolveContainedFile(directory, entry.file);
     const url = options.sourceUrl ? options.sourceUrl(entry) : entry.source;
-    const response = await fetcher(url);
-    if (!response.ok || !response.body) {
-      throw new Error(`Failed to fetch model ${entry.id} (${response.status}).`);
+    const response = await fetchWithSafeRedirects(url, entry.id, fetcher);
+    const rawLength = response.headers.get("content-length");
+    if (rawLength !== null) {
+      const trimmed = rawLength.trim();
+      if (!/^\d+$/.test(trimmed) || Number(trimmed) !== entry.bytes) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error("Incorrect model file size for " + entry.id);
+      }
     }
-    const temp = join(directory, `.${entry.file}.${process.pid}.${Date.now()}.tmp`);
+    const temp = join(dirReal, `.${entry.file}.${randomBytes(8).toString("hex")}.tmp`);
     const hash = createHash("sha256");
     let received = 0;
     const meter = new Transform({
@@ -220,7 +343,7 @@ export async function fetchCatalogModels(directory: string, options: FetchCatalo
       },
     });
     try {
-      await pipeline(Readable.fromWeb(response.body as never), meter, createWriteStream(temp, { mode: 0o600 }));
+      await pipeline(Readable.fromWeb(response.body as never), meter, createWriteStream(temp, { mode: 0o600, flags: "wx" }));
       if (received !== entry.bytes) throw new Error("Incorrect model file size for " + entry.id);
       if (hash.digest("hex") !== entry.sha256) throw new Error("Incorrect model checksum for " + entry.id);
       await rename(temp, target);

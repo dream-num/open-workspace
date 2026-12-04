@@ -7,7 +7,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
 import { capability, command, id, present, query } from "../tools/define.ts";
 import { initialContent } from "../tools/initial-content.ts";
 import type { ToolKit } from "../tools/kit.ts";
@@ -22,6 +22,10 @@ import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
 import { docBlockSchema, docBlocksText, docDraftMessages, docDraftSchema, draftedDocument, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
+import {
+  allowedImageTypes, BRIEF_PROMPT_THRESHOLD, buildIllustrationPrompt, defaultShape, ILLUSTRATION_FEATURE, ILLUSTRATION_USE,
+  MAX_IMAGE_ALT, MAX_IMAGE_PROMPT, MAX_IMAGE_STYLE, sanitizeAlt, validateImageBytes,
+} from "./illustration.ts";
 import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 
 /*
@@ -38,10 +42,16 @@ import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 export const generationUses: ModelUseDeclaration[] = [{
   id: DRAFT_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Generated presentations", sends: ["typed", "documents"],
   description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, drafts or changes one slide at a time, and drafts a document from instructions, sources and an optional sample document's style.",
+}, {
+  id: ILLUSTRATION_USE, kind: "image", priority: "interactive", label: "Illustrations and images", sends: ["typed", "documents"],
+  description: "Draws an illustration for a slide or an image for a document from a person's description and optional context from the open slide or document.",
 }];
 export const generationFeatures: ModelFeatureDeclaration[] = [{
   id: "office.generation", name: "Generated presentations", uses: [DRAFT_USE], runs: "asked",
   description: "Makes a presentation from instructions in Slides, drafts or changes one slide, and drafts a document in Docs from instructions, source documents and an optional sample document's style, shown before anything changes. It sends the instructions, the open document or presentation context, the sample document and the source documents the person names.",
+}, {
+  id: ILLUSTRATION_FEATURE, name: "Illustrations and images", uses: [ILLUSTRATION_USE], runs: "asked",
+  description: "Creates illustrations in Slides and images in Docs from a person's description, shown before anything is inserted. It sends the description and optional context from the open slide or document.",
 }];
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
@@ -375,6 +385,179 @@ export function generationTools(options: GenerationOptions): Capability[] {
     };
   });
 
+  const generatedImageView = {
+    type: "object", required: ["data", "mediaType", "width", "height", "shape", "alt"],
+    properties: {
+      data: { type: "string", description: "Base64-encoded PNG, JPEG or WebP image bytes for preview and placement." },
+      mediaType: { type: "string", enum: [...allowedImageTypes], description: "Verified image media type." },
+      width: { type: "integer", minimum: 1, description: "Intrinsic width of the generated picture in pixels." },
+      height: { type: "integer", minimum: 1, description: "Intrinsic height of the generated picture in pixels." },
+      shape: { type: "string", enum: [...imageShapes], description: "The aspect shape requested." },
+      alt: { type: "string", maxLength: MAX_IMAGE_ALT, description: "Sanitized plain-text description for alt text." },
+    },
+  } as const;
+
+  const slideIllustrate = capability<{ prompt: string; style?: string; shape?: ImageShape; id?: string; slideId?: string; expectedRevision?: number; useSlideContext?: boolean }>({
+    ...query, id: "office.slide.illustrate", openWorld: true,
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
+    description: "Draws an illustration for a slide from a description, with the organization's chosen image model. It changes nothing: a person previews the picture, and office.slide.image.place inserts it onto the slide at expectedRevision. Optionally names a presentation and slide to verify access, check revision and enrich a brief prompt with the slide's text; unreadable or protected presentations are refused before any model is called.",
+    input: {
+      type: "object", required: ["prompt"], additionalProperties: false,
+      properties: {
+        prompt: { type: "string", minLength: 1, maxLength: MAX_IMAGE_PROMPT, description: "What the illustration should show, in the person's own words." },
+        style: { type: "string", maxLength: MAX_IMAGE_STYLE, description: "Optional visual style, such as flat illustration, watercolor or photorealistic." },
+        shape: { type: "string", enum: [...imageShapes], description: "Aspect shape: landscape (default for slides), square or portrait." },
+        id: { ...id, description: "Optional presentation ID this illustration is for." },
+        slideId: { type: "string", minLength: 1, description: "With id: native ID of the target slide, from office.slide.read." },
+        expectedRevision: { type: "integer", minimum: 0, description: "With id: exact saved revision of the presentation." },
+        useSlideContext: { type: "boolean", description: "With id and slideId: include the slide's text as context for the illustration." },
+      },
+    },
+    output: {
+      type: "object", required: ["image"],
+      properties: {
+        image: generatedImageView,
+        slideId: { type: "string", description: "The target slide ID when one was named." },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    if (input.id === undefined && (input.slideId !== undefined || input.expectedRevision !== undefined || input.useSlideContext !== undefined)) {
+      throw new WorkspaceError("invalid_input", "slideId, expectedRevision and useSlideContext belong to a presentation named by id.");
+    }
+    if (input.useSlideContext && !input.slideId) {
+      throw new WorkspaceError("invalid_input", "useSlideContext requires slideId.");
+    }
+    const shape = input.shape ?? defaultShape("slide");
+    const owner = callerOf(context);
+    let target: Awaited<ReturnType<typeof kit.fileOf>> | undefined;
+    let slideContext: string | undefined;
+    if (input.id !== undefined) {
+      target = await kit.fileOf(context, input.id, "slide");
+      if (target.protected) {
+        throw new WorkspaceError("forbidden", `${target.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      const deck = await kit.read(context, target, presentations, (_api, presentation) => readPresentation(presentation), input.expectedRevision);
+      if (input.slideId !== undefined) {
+        const chosen = deck.slides.find((slide) => slide.id === input.slideId);
+        if (!chosen) throw new WorkspaceError("invalid_input", "The selected slide is no longer available.");
+        const shouldUseContext = input.useSlideContext === true
+          || (input.useSlideContext !== false && input.prompt.trim().length < BRIEF_PROMPT_THRESHOLD);
+        if (shouldUseContext) {
+          const text = [...chosen.elements.map((el) => el.text ?? ""), chosen.notes ?? ""].filter(Boolean).join(" ").trim();
+          if (text) slideContext = text;
+        }
+      }
+    }
+    const fullPrompt = buildIllustrationPrompt({ kind: "slide", prompt: input.prompt, style: input.style, context: slideContext });
+    const drawn = await models.draw({
+      use: ILLUSTRATION_USE,
+      prompt: fullPrompt,
+      shape,
+      ...(target ? {
+        async authorize() {
+          const now = await documents.find(owner, target!.id);
+          if (!now) throw new WorkspaceError("forbidden", "The presentation can no longer be read. Nothing was sent to a model.");
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        },
+      } : {}),
+    }, context);
+    const valid = validateImageBytes(drawn.bytes, drawn.mediaType, "unavailable");
+    const alt = sanitizeAlt(input.prompt, "Slide illustration");
+    return {
+      image: {
+        data: Buffer.from(valid.bytes).toString("base64"),
+        mediaType: valid.mediaType,
+        width: valid.width,
+        height: valid.height,
+        shape,
+        alt,
+      },
+      ...(input.slideId ? { slideId: input.slideId } : {}),
+      ...together(drawn.notices),
+    };
+  });
+
+  const docIllustrate = capability<{ prompt: string; style?: string; shape?: ImageShape; id?: string; expectedRevision?: number; useDocContext?: boolean }>({
+    ...query, id: "office.doc.illustrate", openWorld: true,
+    acts: [
+      { act: "read", resource: "drive.file", target: "id", when: "id" },
+      { act: "read", resource: "drive.file", unless: "id" },
+    ],
+    description: "Draws an image for a document or smart document from a description, with the organization's chosen image model. It changes nothing: a person previews the image, and office.doc.image.place inserts it into the document at expectedRevision. Optionally names a document to verify access, check revision and enrich a brief prompt with a bounded excerpt; unreadable or protected documents are refused before any model is called.",
+    input: {
+      type: "object", required: ["prompt"], additionalProperties: false,
+      properties: {
+        prompt: { type: "string", minLength: 1, maxLength: MAX_IMAGE_PROMPT, description: "What the image should show, in the person's own words." },
+        style: { type: "string", maxLength: MAX_IMAGE_STYLE, description: "Optional visual style, such as diagram, watercolor or photorealistic." },
+        shape: { type: "string", enum: [...imageShapes], description: "Aspect shape: square (default for documents), landscape or portrait." },
+        id: { ...id, description: "Optional doc or smart doc ID this image is for." },
+        expectedRevision: { type: "integer", minimum: 0, description: "With id: exact saved revision of the document." },
+        useDocContext: { type: "boolean", description: "With id: include a bounded excerpt of the document as context." },
+      },
+    },
+    output: {
+      type: "object", required: ["image"],
+      properties: {
+        image: generatedImageView,
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    if (input.id === undefined && (input.expectedRevision !== undefined || input.useDocContext !== undefined)) {
+      throw new WorkspaceError("invalid_input", "expectedRevision and useDocContext belong to a document named by id.");
+    }
+    const shape = input.shape ?? defaultShape("doc");
+    const owner = callerOf(context);
+    let target: Awaited<ReturnType<typeof kit.fileOf>> | undefined;
+    let docContext: string | undefined;
+    if (input.id !== undefined) {
+      target = await kit.fileOf(context, input.id, "doc", "smartdoc");
+      if (target.protected) {
+        throw new WorkspaceError("forbidden", `${target.name} is protected: its content opens only in an approved browser and is never sent to a model. Nothing was sent to a model.`, { detail: { protected: true } });
+      }
+      const { snapshot, revision } = await options.snapshots.read(owner, target.id);
+      if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+        throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new image.");
+      }
+      const shouldUseContext = input.useDocContext === true
+        || (input.useDocContext !== false && input.prompt.trim().length < BRIEF_PROMPT_THRESHOLD);
+      if (shouldUseContext && snapshot !== undefined) {
+        const text = options.textOf(snapshot).trim();
+        if (text) docContext = text;
+      }
+    }
+    const fullPrompt = buildIllustrationPrompt({ kind: "doc", prompt: input.prompt, style: input.style, context: docContext });
+    const drawn = await models.draw({
+      use: ILLUSTRATION_USE,
+      prompt: fullPrompt,
+      shape,
+      ...(target ? {
+        async authorize() {
+          const now = await documents.find(owner, target!.id);
+          if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
+          if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
+        },
+      } : {}),
+    }, context);
+    const valid = validateImageBytes(drawn.bytes, drawn.mediaType, "unavailable");
+    const alt = sanitizeAlt(input.prompt, "Document image");
+    return {
+      image: {
+        data: Buffer.from(valid.bytes).toString("base64"),
+        mediaType: valid.mediaType,
+        width: valid.width,
+        height: valid.height,
+        shape,
+        alt,
+      },
+      ...together(drawn.notices),
+    };
+  });
+
   // Offered where a model serves the use for the caller's organization, beside the packages that work on documents.
   for (const tool of [outline, generate, draft, docDraft]) {
     const headless = tool.availability!;
@@ -383,5 +566,12 @@ export function generationTools(options: GenerationOptions): Capability[] {
       return ready.state === "ready" ? models.available(DRAFT_USE, context) : ready;
     };
   }
-  return [outline, generate, draft, docDraft];
+  for (const tool of [slideIllustrate, docIllustrate]) {
+    const headless = tool.availability!;
+    tool.availability = async (context): Promise<Availability> => {
+      const ready = await headless(context);
+      return ready.state === "ready" ? models.available(ILLUSTRATION_USE, context) : ready;
+    };
+  }
+  return [outline, generate, draft, docDraft, slideIllustrate, docIllustrate];
 }

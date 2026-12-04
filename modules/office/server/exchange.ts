@@ -15,7 +15,7 @@ import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-end
 import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
-import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+import { FileError, FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, importBuffer } from "@univerjs-pro/exchange-node";
@@ -28,7 +28,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
-import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
@@ -49,6 +49,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
+import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
@@ -82,7 +83,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
 export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB], configuration: settings,
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -124,6 +125,35 @@ export const exchange: ServerModule = {
       database: storage.files,
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
       blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
+    });
+    // Embedded unit assets (such as generated slide illustrations and document images) are readable only by those who
+    // may read the Drive file they belong to, or view it during an active call presentation.
+    const checkEmbeddedRead = async (ctx: { customData: Record<string, unknown>; record: { source: number; assign: string } }, next: () => Promise<void>) => {
+      if (ctx.record.source === FileSource.UnitEmbedded && documents) {
+        const context = ctx.customData.context as ExecutionContext | undefined;
+        if (!context) throw new FileError("UNAUTHENTICATED", "Sign in to access this file.");
+        const unitId = ctx.record.assign;
+        if (unitId && await documents.entry(context.workspace, unitId)) {
+          const allowed = await documents.allowed(callerOf(context), unitId, "read")
+            || Boolean(await services.find(CALL_PRESENTATIONS)?.mayViewPresented(context, unitId));
+          if (!allowed) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+        }
+      }
+      await next();
+    };
+    fileService.use("signUrl", checkEmbeddedRead);
+    fileService.use("download", checkEmbeddedRead);
+    services.provide(EMBEDDED_FILES, {
+      async save({ unitId, userId, name, contentType, bytes }) {
+        const record = await fileService.createFile({
+          name, contentType, source: FileSource.UnitEmbedded, assign: unitId,
+          content: (async function* () { yield bytes; })(),
+        }, { userID: userId });
+        return { fileId: record.fileID };
+      },
+      async remove(fileId, userId) {
+        await fileService.deleteFile(fileId, { userID: userId }).catch(() => undefined);
+      },
     });
     // Versions and comments: names and pictures come from the organization the request works in.
     const userProvider = {

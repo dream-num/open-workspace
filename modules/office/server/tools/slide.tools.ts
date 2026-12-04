@@ -1,9 +1,12 @@
+import { ImageSourceType } from "@univerjs/core";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { EmbeddedImageStore } from "../embedded-files.ts";
+import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
 import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
 import { reviewSlideWording } from "./slide-wording.ts";
-import { addSlides, changeSlide, layouts, openPresentation, placeSlide, previewOf, readPresentation, reviewSlideTitle, SlideError, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
+import { addSlides, changeSlide, layouts, openPresentation, placeSlide, placeSlideImage, previewOf, readPresentation, reviewSlideTitle, SlideError, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
 
 /* The tools for presentations (T1): what a person does in Slides' filmstrip and on a slide's placeholders. */
 
@@ -65,7 +68,7 @@ const slide = { type: ["integer", "string"], description: "Use a slide ID from o
 const paragraphs = { type: "array", items: { type: "array", items: { type: "string" } }, description: "The paragraphs and their formatted text spans, in their existing order." };
 const secondVersion = { type: "object", required: ["element", "paragraphs"], properties: { element: { type: "string", description: "The id of the text box added below the original." }, paragraphs } };
 
-export function slideTools(kit: ToolKit): Capability[] {
+export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capability[] {
   return [
     capability<{ id: string; slideId?: string; titleRevision?: number; element?: string; expectedRevision?: number }>({
       ...query, id: "office.slide.read",
@@ -118,6 +121,92 @@ export function slideTools(kit: ToolKit): Capability[] {
     }, async ({ id: given, slide: wanted, mode, slideId, expectedRevision }, context) => {
       const file = await kit.fileOf(context, given, "slide");
       return kit.change(context, "office.slide.place", file, presentations, (api, deck) => placeSlide(api, deck, wanted, mode, slideId), expectedRevision);
+    }),
+    capability<{ id: string; slideId?: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; left?: number; top?: number; width?: number; height?: number }>({
+      ...command, id: "office.slide.image.place", idempotent: false,
+      acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      description: "Inserts a reviewed PNG, JPEG or WebP illustration onto a slide as one change at expectedRevision, positioned cleanly inside the slide canvas without overflowing. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the presentation moved on from expectedRevision or is protected. office.slide.illustrate draws such an illustration.",
+      input: {
+        type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
+        properties: {
+          id,
+          slideId: { type: "string", minLength: 1, description: "Native ID of the target slide, from office.slide.read. Omit for the first slide." },
+          expectedRevision: revision,
+          data: { type: "string", minLength: 1, description: "Base64-encoded PNG, JPEG or WebP image bytes." },
+          mediaType: { type: "string", enum: [...allowedImageTypes], description: "Image media type matching the bytes." },
+          alt: { type: "string", maxLength: MAX_IMAGE_ALT, description: "Optional sanitized alt text / element name." },
+          left: { type: "number", minimum: 0, description: "Optional left position in slide points." },
+          top: { type: "number", minimum: 0, description: "Optional top position in slide points." },
+          width: { type: "number", minimum: 24, description: "Optional width in slide points." },
+          height: { type: "number", minimum: 24, description: "Optional height in slide points." },
+        },
+      },
+      output: {
+        type: "object", required: ["slide", "element"],
+        properties: {
+          slide: slideView,
+          element: {
+            type: "object", required: ["id", "type", "left", "top", "width", "height", "alt", "sourceType"],
+            properties: {
+              id: { type: "string" }, type: { type: "string" },
+              left: box, top: box, width: box, height: box,
+              alt: { type: "string" }, sourceType: { type: "string" },
+              fileId: { type: "string" },
+            },
+          },
+        },
+      },
+    }, async ({ id: given, slideId, expectedRevision, data, mediaType, alt, left, top, width, height }, context) => {
+      const valid = decodeImageInput(data, mediaType);
+      const cleanAlt = sanitizeAlt(alt, "Slide illustration");
+      const file = await kit.fileOf(context, given, "slide");
+      let storedFileId: string | undefined;
+      try {
+        return await kit.change(context, "office.slide.image.place", file, presentations, async (_api, deck) => {
+          const slides = deck.getSlides();
+          if (!slides.length) throw new SlideError("This presentation has no slides.");
+          if (slideId !== undefined && !slides.some((s) => s.getId() === slideId)) {
+            throw new SlideError("The selected slide is no longer available.");
+          }
+          let source: string;
+          let sourceType: ImageSourceType;
+          if (embedded) {
+            const saved = await embedded.save({
+              unitId: file.id,
+              userId: context.actor.id,
+              name: safeImageFilename(cleanAlt, valid.mediaType, "slide-illustration"),
+              contentType: valid.mediaType,
+              bytes: valid.bytes,
+            });
+            storedFileId = saved.fileId;
+            source = saved.fileId;
+            sourceType = ImageSourceType.UUID;
+          } else {
+            source = `data:${valid.mediaType};base64,${Buffer.from(valid.bytes).toString("base64")}`;
+            sourceType = ImageSourceType.BASE64;
+          }
+          const placed = placeSlideImage(deck, {
+            slideId,
+            source,
+            sourceType,
+            intrinsic: { width: valid.width, height: valid.height },
+            alt: cleanAlt,
+            box: {
+              ...(left !== undefined ? { left } : {}),
+              ...(top !== undefined ? { top } : {}),
+              ...(width !== undefined ? { width } : {}),
+              ...(height !== undefined ? { height } : {}),
+            },
+          });
+          return {
+            slide: placed.slide,
+            element: { ...placed.element, ...(storedFileId ? { fileId: storedFileId } : {}) },
+          };
+        }, expectedRevision);
+      } catch (error) {
+        if (storedFileId) await embedded?.remove?.(storedFileId, context.actor.id);
+        throw error;
+      }
     }),
     capability<{ id: string; change: SlideChange; slide: string | number; expectedRevision?: number; element?: string; text?: string; paragraphs?: string[][]; to?: number; bullets?: boolean; placement?: "replace" | "below" }>({
       ...command, id: "office.slide.change", idempotent: false,

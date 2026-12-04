@@ -65,7 +65,8 @@ export interface SignInAttempt {
   createdAt: number;
 }
 
-export interface StoredPassword { hash: string; changedAt: number }
+/** `length` in characters, kept since BP18 and at the next sign-in for an older password: what the policy and its report compare. */
+export interface StoredPassword { hash: string; changedAt: number; length?: number }
 export interface StoredPasskey {
   /** The credential's id, base64url. */
   id: string;
@@ -187,7 +188,15 @@ export interface AccountsRepository {
   removeSessionsOf(userId: string, except?: string): Promise<void>;
 
   password(userId: string): Promise<StoredPassword | undefined>;
-  putPassword(userId: string, hash: string, now: number): Promise<void>;
+  /**
+   * Keeps a password's hash, set at `now`, with its length when known. A password that replaces another of a different
+   * time sends the one before into the history; a rehash of the same password, given its own time, does not.
+   */
+  putPassword(userId: string, hash: string, now: number, length?: number): Promise<void>;
+  /** Keeps the length of the password a person just signed in with, for one set before lengths were kept. */
+  notePasswordLength(userId: string, length: number): Promise<void>;
+  /** The hashes of the passwords a person used before, the latest first, at most as many as the policy compares. */
+  passwordHistory(userId: string): Promise<string[]>;
   removePassword(userId: string): Promise<void>;
 
   passkeys(userId: string): Promise<StoredPasskey[]>;

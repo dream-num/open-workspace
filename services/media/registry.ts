@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { kindOfSource, trackSources, type TrackSource } from "@open-workspace/core/call";
+import { CALL_AGENT_BOUNDS } from "@open-workspace/core/call-agent";
 import {
   DEFAULT_EXIT_ADDRESSES, MEDIA_LEASE_LIMIT, MEDIA_RPC, exitAddressAllowed, loopbackAddress, mediaRpcMethods, mediaSrtpSuites,
   type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
@@ -24,6 +25,9 @@ import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProduce
  *   transport, then as long as `lease.renew` names it. When it runs out, everything of the endpoint is closed and
  *   each of its transports reported closed with `lease_expired`, whether or not the workspace is there to say so:
  *   a revocation that never arrived, or a workspace that went away, stops the media within the lease.
+ * - An agent's endpoint (AGH-104, AGH-302) is leased in every room, with or without a room's lease, and for three
+ *   seconds at most whatever a renewal asks: once `lease.renew` named it under `agents`, no renewal makes it longer.
+ *   A stop that reached nobody still ends the agent's media within that lease and the check after it.
  * - An exit (R5; RTC-038) sends one producer to a recorder. It belongs to the recorder session named as its
  *   endpoint, is leased as an endpoint is, closes with its producer, and goes only to an address the deployment
  *   allows (`exitAddresses`): a request naming any other is `forbidden`, and one that leaves the host without SRTP too.
@@ -53,6 +57,8 @@ interface Room {
   leaseMs?: number;
   /** By endpoint: until when its media may go on. */
   leases: Map<string, number>;
+  /** The endpoints the workspace said are agents': their lease is never longer than the agent's bound. */
+  agents: Set<string>;
 }
 interface Operation { method: MediaRpcMethod; fingerprint: string; state: "running" | "done" | "failed"; at: number; running?: Promise<unknown>; response?: unknown; error?: MediaRpcErrorBody["error"] }
 
@@ -127,6 +133,12 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     events.push({ sequence: ++sequence, at: now(), ...event } as MediaEvent);
     if (events.length > KEPT_EVENTS) events.shift();
     for (const wake of [...waiting]) wake();
+  }
+
+  /** An endpoint's lease from its first object: the room's, or an agent's bound for an endpoint named an agent's. */
+  function startLease(room: Room, endpointId: string) {
+    const ms = room.agents.has(endpointId) ? CALL_AGENT_BOUNDS.agentMediaLeaseSeconds * 1000 : room.leaseMs;
+    if (ms && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + ms);
   }
 
   /** Takes an object and what hangs on it out of the registry, then closes it in the engine. Answers how many. */
@@ -218,7 +230,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         // The least loaded worker takes the room, unless every worker is as full as one may get.
         const worker = leastLoaded(false);
         const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, receivers: 0, objects: new Map(), engine: undefined as unknown as EngineRoom,
-          leases: new Map(), ...(leaseSeconds ? { leaseMs: leaseSeconds * 1000 } : {}) };
+          leases: new Map(), agents: new Set(), ...(leaseSeconds ? { leaseMs: leaseSeconds * 1000 } : {}) };
         room.engine = await ofEngine(() => engine.createRoom(worker, (reason) => {
           if (rooms.get(callId) !== room) return;
           dropRoom(room);
@@ -283,8 +295,9 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already has that transport.");
         }
         room.objects.set(entry.handle, entry);
-        // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking.
-        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
+        // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking. An agent's
+        // takes the agent's bound, never the room's lease, which may be minutes.
+        startLease(room, endpointId);
         return { transportHandle: entry.handle, iceParameters: entry.engine.iceParameters, iceCandidates: entry.engine.iceCandidates, dtlsParameters: entry.engine.dtlsParameters };
       });
     },
@@ -405,7 +418,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         }
         room.objects.set(made.id, { kind: "exit", handle: made.id, endpointId, release, producer: producer.handle, engine: made });
         // A recorder session is leased from its first exit, as a device from its first transport.
-        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
+        startLease(room, endpointId);
         return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
       });
     },
@@ -420,23 +433,32 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
       let count = 0;
       for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) count += drop(room, entry);
       room.leases.delete(endpointId);
+      room.agents.delete(endpointId);
       return { closed: count };
     },
     async "lease.renew"(request) {
       const seconds = whole(request.seconds, "seconds");
       if (seconds < 1 || seconds > MEDIA_LEASE_LIMIT) throw invalid(`seconds is from 1 to ${MEDIA_LEASE_LIMIT}.`);
       if (!Array.isArray(request.rooms) || request.rooms.length > 10_000) throw invalid("rooms is a list of at most 10000 rooms.");
-      const until = now() + seconds * 1000;
+      const until = now() + seconds * 1000, agentUntil = now() + Math.min(seconds, CALL_AGENT_BOUNDS.agentMediaLeaseSeconds) * 1000;
       let renewed = 0;
       const missingRooms: { callId: string; epoch: number }[] = [];
       for (const value of request.rooms) {
         const lease = record(value, "A room's lease");
         const callId = text(lease.callId, "callId"), epoch = whole(lease.epoch, "epoch");
         if (!Array.isArray(lease.endpoints)) throw invalid("endpoints is a list.");
+        if (lease.agents !== undefined && !Array.isArray(lease.agents)) throw invalid("agents is a list.");
         const room = rooms.get(callId);
         if (!room || room.epoch !== epoch) { missingRooms.push({ callId, epoch }); continue; }
-        if (!room.leaseMs) continue;
-        for (const endpoint of lease.endpoints) { room.leases.set(text(endpoint, "endpoint"), until); renewed++; }
+        // An agent's endpoint is leased in every room and never for longer than its bound, whichever list names it.
+        for (const endpoint of (lease.agents ?? []) as unknown[]) { const id = text(endpoint, "agent"); room.agents.add(id); room.leases.set(id, agentUntil); renewed++; }
+        for (const endpoint of lease.endpoints) {
+          const id = text(endpoint, "endpoint");
+          if (room.agents.has(id)) room.leases.set(id, agentUntil);
+          else if (room.leaseMs) room.leases.set(id, until);
+          else continue;
+          renewed++;
+        }
       }
       return { renewed, missing: missingRooms };
     },
@@ -462,7 +484,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     let ended = 0;
     const at = now();
     for (const room of [...rooms.values()]) {
-      if (!room.leaseMs) continue;
+      // A room made without a lease holds leases of agents' endpoints alone.
       for (const [endpointId, until] of [...room.leases]) {
         if (until > at) continue;
         room.leases.delete(endpointId);
@@ -497,7 +519,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     },
     expire,
     /** What the registry holds, for the service's own tests and its status: nothing leaves the process through it. */
-    inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker, leases: Object.fromEntries(room.leases),
+    inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker, leases: Object.fromEntries(room.leases), agents: [...room.agents],
       objects: [...room.objects.values()].map(({ kind, handle, endpointId }) => ({ kind, handle, endpointId })) })),
     async close() {
       closed = true;

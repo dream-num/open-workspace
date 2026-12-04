@@ -42,6 +42,12 @@ export interface CallAgents {
    * waits for no worker. Leaving twice leaves once.
    */
   leave(workspace: string, call: string, delegation: string): Promise<void>;
+  /**
+   * The agent's place in a call by its delegation, or nothing once it left: its participant, what it does now and
+   * whether a host took over. What `meet.agent.get` answers beside the appointment, and what tells Meet that a hold or
+   * a resume changes anything.
+   */
+  get(workspace: string, call: string, delegation: string): Promise<CallAgentPlace | undefined>;
   /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared from the calling process (`voice.clear` with `hold`) and the service plays nothing of it until resumed. */
   hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
   /**
@@ -70,6 +76,9 @@ export interface CallAgents {
    */
   captionsAfter(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
 }
+
+/** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */
+export interface CallAgentPlace { participant: ParticipantView; state: AgentState; held: boolean; blocked?: AgentBlock }
 
 /** How an utterance ended: played to its end, or cut by a person's voice, a hold or a stop, with how much was heard. */
 export interface Spoken { utterance: string; playedMs: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }
@@ -152,7 +161,36 @@ export interface CallPromptSource {
   prompts(session: Pick<CallAgentSession, "workspace" | "call" | "delegation">, signal: AbortSignal): AsyncIterable<{ id: string; prompt: string }>;
 }
 
+/**
+ * Something that needs a call's voice session besides the agents in the call, as captions turned on by a person do
+ * (MA2, AGH-113): the design keeps one session per call, whoever needs it. RTC's own agents are one such need.
+ */
+export interface CallVoiceNeed {
+  /** Unique among needs, starting with its module's id. */
+  name: string;
+  /**
+   * Whether the call needs its session now. Asked outside any transaction, when the session might end: at each
+   * renewal of its holder's lease, when an agent leaves and on the sweep. The session ends once no need says yes.
+   * A need that throws or gives no answer within a second is taken as saying yes, so that a failing reader ends
+   * nothing; but failing needs alone keep a session for a minute at most.
+   */
+  wanted(workspace: string, call: string): Promise<boolean>;
+  /**
+   * Whether the module that registered the need is on for the organization: its own context's `isOn`. A need of a
+   * module that is off is not asked, and keeps no session. Absent, the need is always asked.
+   */
+  on?(workspace: string): Promise<boolean>;
+}
+
 export interface CallVoiceSessions {
+  /** Registers a need. A second of the same name is refused. */
+  need(need: CallVoiceNeed): void;
+  /**
+   * Asks for a call's session because a need of it just became true: one that ended is wanted again, and a worker
+   * holds it within a renewal. Asking for one that is wanted already changes nothing. Refused for a call that is over.
+   * Call it after the need's own change is committed, so that a session ending at the same moment sees it.
+   */
+  wake(workspace: string, call: string): Promise<void>;
   /** The one part that recognizes what is heard. A second registration is refused. */
   hearing(part: CallHearing): void;
   /** The one loop agents are run by. A second registration is refused. */

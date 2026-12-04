@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+  StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback,
 } from "./repository.ts";
 
 /*
@@ -24,6 +25,11 @@ interface Tables {
   streams: Map<string, string>;
   folders: Map<string, string>;
   counters: Map<string, number>;
+  spaceAgents: Map<string, StoredSpaceAgent>;
+  unprompted: Map<string, UnpromptedMessage>;
+  resolutions: Map<string, ThreadResolution>;
+  faqs: Map<string, StoredFaq>;
+  feedback: Map<string, AnswerFeedback>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -42,7 +48,7 @@ export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
-    notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(),
+    notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -57,8 +63,47 @@ export function memoryChat(): ChatRepository {
     const mentionsOf = (message: StoredMessage, user: string) => message.mentions.includes(user) || message.everyone;
     const unreadFor = (message: StoredMessage, user: string, read: number) =>
       message.position > read && (message.app !== undefined || message.sender !== user) && !message.removedAt && !message.notice;
+    const agentsOf = (workspace: string) => [...t().spaceAgents.values()].filter((entry) => entry.workspace === workspace);
     const repository: ChatRepository = {
       atomically: async (_organization, change) => change(repository),
+      resolution: async (workspace, thread) => copy(t().resolutions.get(key(workspace, thread))),
+      async putResolution(entry) { t().resolutions.set(key(entry.workspace, entry.thread), copy(entry)); },
+      faqs: async (workspace, conversation) => copy([...t().faqs.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => left.at - right.at || (left.id < right.id ? -1 : 1))),
+      faq: async (workspace, id) => copy(t().faqs.get(key(workspace, id))),
+      async putFaq(entry) { t().faqs.set(key(entry.workspace, entry.id), copy(entry)); },
+      async removeFaq(workspace, id) { t().faqs.delete(key(workspace, id)); },
+      feedback: async (workspace, messages) => copy([...t().feedback.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
+        .sort((left, right) => left.at - right.at || (left.user < right.user ? -1 : 1))),
+      async putFeedback(entry) { t().feedback.set(key(entry.workspace, entry.message, entry.user), copy(entry)); },
+      async forgetAnswerRecords(workspace, conversation, messages) {
+        const of = (entry: { workspace: string; conversation: string }, id: string) => entry.workspace === workspace && entry.conversation === conversation && (!messages || messages.includes(id));
+        for (const [name, entry] of t().resolutions) if (of(entry, entry.thread)) t().resolutions.delete(name);
+        for (const [name, entry] of t().feedback) if (of(entry, entry.message)) t().feedback.delete(name);
+        const removed: string[] = [];
+        for (const [name, entry] of t().faqs) if (of(entry, entry.thread)) { t().faqs.delete(name); removed.push(entry.id); }
+        return removed.sort();
+      },
+      spaceAgent: async (workspace, conversation) => copy(t().spaceAgents.get(key(workspace, conversation))),
+      spaceAgents: async (workspace, conversations) => copy(agentsOf(workspace).filter((entry) => conversations.includes(entry.conversation))
+        .sort((left, right) => left.conversation < right.conversation ? -1 : 1)),
+      spaceAgentByDelegation: async (workspace, delegation) => copy(agentsOf(workspace).find((entry) => entry.delegation === delegation)),
+      spaceAgentsAppointedBy: async (workspace, user) => copy(agentsOf(workspace).filter((entry) => entry.delegation !== undefined && entry.appointedBy === user)
+        .sort((left, right) => left.conversation < right.conversation ? -1 : 1)),
+      async putSpaceAgent(entry) { t().spaceAgents.set(key(entry.workspace, entry.conversation), copy(entry)); },
+      async putUnprompted(entry) {
+        const id = key(entry.workspace, entry.message);
+        if (!t().unprompted.has(id)) t().unprompted.set(id, copy(entry));
+      },
+      unprompted: async (workspace, conversation, since) => copy([...t().unprompted.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.at >= since)
+        .sort((left, right) => left.at - right.at || (left.message < right.message ? -1 : 1))),
+      async releaseUnprompted(workspace, message) { t().unprompted.delete(key(workspace, message)); },
+      async forgetUnprompted(workspace, before) {
+        let forgotten = 0;
+        for (const [id, entry] of t().unprompted) if (entry.workspace === workspace && entry.at < before) { t().unprompted.delete(id); forgotten += 1; }
+        return forgotten;
+      },
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
       conversationByRoom: async (workspace, room) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.room === room)),
       direct: async (workspace, directKey) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.directKey === directKey)),
@@ -137,6 +182,9 @@ export function memoryChat(): ChatRepository {
           t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+          t().resolutions.delete(key(workspace, id));
+          for (const [name, entry] of t().faqs) if (entry.workspace === workspace && entry.thread === id) t().faqs.delete(name);
+          for (const [name, entry] of t().feedback) if (entry.workspace === workspace && entry.message === id) t().feedback.delete(name);
         }
         return copy(deleted);
       },

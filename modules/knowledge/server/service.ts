@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import { confirmedSpeechType, knowledgeEmbeddingUse, speakerRelation, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { entityOf, relationId } from "./ontology.ts";
@@ -11,6 +12,9 @@ import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-cor
 import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
+
+/** The most index batches a shared answer reads before it answers with what passed. */
+const SHARED_BATCHES = 5;
 
 export function indexWords(text: string, language: string) {
   let segmenter: Intl.Segmenter;
@@ -184,6 +188,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     let narrowed: ResourceRef[] | undefined;
     const batchSize = shared ? 100 : Math.min(100, 2 * (limit + 1));
+    // A shared answer weighs a bounded number of candidates (design agent-host, section 9): passages of at most 40
+    // sources are checked for everyone present, however many passages each has, and at most five batches are read,
+    // so a place where nothing passes does not scan the index.
+    const weighed = new Set<string>();
+    let batches = 0;
     for (;;) {
       const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity,
         field: input.field, person: input.person, from: input.from, to: input.to, resources: narrowed ?? shared?.resources, includePlace: shared?.passages, after, limit: batchSize };
@@ -198,7 +207,14 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       const allowed = await visible(context, batch.map(c => c.passage), shared?.passages, mode);
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
-        if (shared && !await shared.readable(hit.passage.resource)) continue;
+        if (shared) {
+          const source = `${hit.passage.resource.type}\u0000${hit.passage.resource.id}`;
+          if (!weighed.has(source)) {
+            if (weighed.size === AUDIENCE_DEFAULTS.candidates) return page();
+            weighed.add(source);
+          }
+          if (!await shared.readable(hit.passage.resource)) continue;
+        }
         if (kept.length === limit) {
           const payload = Buffer.from(JSON.stringify({ ...kept[kept.length - 1].cursor, model })).toString("base64url");
           return page(payload + "." + signature(queryKey, payload).toString("base64url"));
@@ -208,6 +224,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         if (shared && kept.length === limit) return page();
       }
       if (batch.length < batchSize) return page();
+      if (shared && ++batches === SHARED_BATCHES) return page();
       after = batch[batch.length - 1].cursor;
       if (!ranked && !vector && !shared && !narrowed && allowed.size === 0 && store.lexicalResources) {
         narrowed = [];

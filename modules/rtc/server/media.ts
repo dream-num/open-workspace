@@ -8,6 +8,7 @@ import {
   CALL_CODECS, SIGNALING_ROUTE, supportedCodecs,
   type ConsumerDescription, type OwnMedia, type SignalingChange, type SignalingError, type SignalingRefusal, type SignalingSnapshot, type TransportDescription,
 } from "@open-workspace/core/call-signaling";
+import { CALL_AGENT_BOUNDS, type AgentBlock, type AgentState } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { MEDIA_RPC, type MediaConsumer, type MediaLease, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
@@ -73,6 +74,8 @@ export interface MediaSession {
 }
 /** What a watcher of a call compares its sessions with, read in one go. */
 export interface CallMediaState {
+  /** The agents in the call now, each with what its tile shows and the revision of that (AGH-101). */
+  agents: { delegation: string; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock; revision: number }[];
   over: boolean;
   /** The epoch the call's media is at, and whether its room is placed there: a session negotiates once it is. */
   ready: boolean;
@@ -90,6 +93,8 @@ const live = (endpoint: EndpointRecord | undefined): endpoint is EndpointRecord 
 const producerView = (object: MediaObjectRecord): ProducerView => ({
   id: object.id, participant: object.participant, endpoint: object.endpoint, source: object.source!, kind: kindOfSource(object.source!), paused: object.state === "paused",
 });
+/** How long a request about an agent's endpoint waits for the media service: a stop lands within five seconds, and a renewal every second. */
+const AGENT_REQUEST_MS = 1000;
 /** How long an intent may wait for its confirmation before `reconcile` takes it for abandoned, in milliseconds. */
 const PENDING_MS = 30_000;
 
@@ -707,7 +712,11 @@ export function createCallMedia({ repository, configuration, permissions, events
       return repository.atomically(async (store) => {
         const call = await store.call(workspace, callId), binding = await store.binding(workspace, callId);
         const endpoints = new Map((await store.endpoints(workspace, callId)).filter(live).map((endpoint) => [endpoint.id, endpoint.connectionEpoch]));
-        return { over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
+        // A held agent shows as held whatever it was doing: it hears and notes, and neither speaks nor acts (AGH-175).
+        const agents = (await store.callAgents(workspace, callId)).filter((agent) => agent.leftAt === undefined).map((agent) => ({
+          delegation: agent.delegation, participant: agent.participant, state: agent.held && agent.state !== "blocked" ? "held" as const : agent.state, revision: agent.revision,
+          ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) }));
+        return { agents, over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
       });
     },
     changesAfter: (workspace: string, call: string, oldest: number, state: CallMediaState) =>
@@ -862,7 +871,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       for (const binding of await repository.bindings(["ready"], 1000)) {
         try {
           const endpoints = authorized ? await authorized(binding.workspace, binding.call)
-            : (await repository.endpoints(binding.workspace, binding.call)).filter(live).map((endpoint) => endpoint.id);
+            : (await repository.endpoints(binding.workspace, binding.call)).filter((endpoint) => live(endpoint) && endpoint.clientKind !== "agent").map((endpoint) => endpoint.id);
           leases.push({ callId: binding.call, epoch: binding.mediaEpoch, endpoints });
           bound.set(keyOf(binding.call, binding.mediaEpoch), binding);
         } catch (error) {
@@ -886,6 +895,46 @@ export function createCallMedia({ repository, configuration, permissions, events
         if (binding) await place(binding.workspace, binding.call, { lostEpoch: binding.mediaEpoch, reason: "room_lost" }).catch((error) => log(error, "Placing a call's media again failed"));
       }
       return answer.renewed;
+    },
+
+    /** Tells this process's signaling sessions of a call to look at it now: for a change that is no media object's. */
+    poke,
+    /** Whether this deployment has a media service: an agent joins no call without one (AGH-105). */
+    async configured() { return !!await service(); },
+    /**
+     * Closes everything an endpoint the server holds has at the media service, in the calling process and at once
+     * (AGH-004, AGH-302): a stop waits for no worker. A service out of reach is not waited for either: the endpoint's
+     * own short lease ends it there. Answers whether the service was told.
+     */
+    async closeEndpoint(workspace: string, callId: string, endpoint: string): Promise<boolean> {
+      const client = await service(), binding = await repository.binding(workspace, callId);
+      if (!client || binding?.state !== "ready") return false;
+      try {
+        // A time limit of its own, well inside the stop's five seconds, whatever rtc.mediaTimeoutSeconds says.
+        await client.call("endpoint.close", { callId, epoch: binding.mediaEpoch, endpointId: endpoint }, { timeoutMs: AGENT_REQUEST_MS });
+        return true;
+      } catch (error) {
+        if (!(error instanceof MediaServiceError)) throw error;
+        if (error.code !== "not_found" && error.code !== "stale_epoch") log(error, "Closing an agent's endpoint at the media service failed; its lease ends it");
+        return false;
+      }
+    },
+    /**
+     * Renews the lease of agents' endpoints in one call, which the media service holds to three seconds whatever is
+     * asked (AGH-302). Whoever holds the call's voice session calls it every second; a call without a room is skipped.
+     */
+    async renewAgents(workspace: string, callId: string, endpoints: string[]): Promise<boolean> {
+      const client = await service(), binding = await repository.binding(workspace, callId);
+      if (!client || binding?.state !== "ready" || !endpoints.length) return false;
+      try {
+        // Renewed every second for three: a renewal that waits longer than a second is of no use.
+        const answer = await client.call("lease.renew", { seconds: CALL_AGENT_BOUNDS.agentMediaLeaseSeconds, rooms: [{ callId, epoch: binding.mediaEpoch, endpoints: [], agents: endpoints }] },
+          { timeoutMs: AGENT_REQUEST_MS });
+        return answer.missing.length === 0;
+      } catch (error) {
+        if (!(error instanceof MediaServiceError)) throw error;
+        return false;
+      }
     },
 
     /** Reconciles the calls that have media and places again the ones whose room is gone (RTC-019). */

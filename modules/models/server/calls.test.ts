@@ -5,8 +5,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { OPUS_SILENCE } from "@open-workspace/core/call-voice-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { writeOggOpus } from "@open-workspace/core/ogg-opus";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
@@ -47,7 +49,7 @@ const uses = new Map([
   declared({ id: "office.illustration", kind: "image", label: "Illustrations", description: "Draws a picture for a slide." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor" | "liveMaxSeconds">> = {}) {
   const repository = options.repository ?? memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -557,6 +559,45 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   assert.equal(requests[0].digest, createHash("sha256").update(bytes).digest("hex"));
   assert.deepEqual(requests[0].granularity, ["segment"]);
   assert.match(requests[0].file, /\.ogg$/);
+});
+
+test("a live utterance goes to the speech model as the Ogg Opus it is, at once and outside any task, and is not sent once its call stopped being heard (AGH-111, AGH-112)", async () => {
+  const { service, calls, repository } = await setUp();
+  const model = "whisper-1", use = "transcription.speech";
+  await repository.putModel({ connection: "c1", model, name: "Live speech", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model: { connection: "c1", model }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  // 1.5 seconds as a call carries them: packets of 20 ms, written into pages without an encoder.
+  const { bytes, durationMs } = writeOggOpus(Array.from({ length: 75 }, () => new Uint8Array(OPUS_SILENCE)));
+  let authorized = 0;
+  const audio = { bytes, mediaType: "audio/ogg" as const, live: true as const, durationMs, authorize: async () => { authorized++; } };
+
+  // What is not one whole stream of the duration said is refused before anything is asked: the duration is what is metered.
+  for (const wrong of [
+    { ...audio, durationMs: durationMs - 20 }, { ...audio, bytes: bytes.subarray(0, bytes.byteLength - 1) }, { ...audio, bytes: Buffer.concat([bytes, bytes]) },
+    { ...audio, mediaType: "audio/flac" as never }, { ...audio, live: false as never }, { ...audio, authorize: undefined as never },
+  ]) await assert.rejects(service.transcribe({ use, audio: wrong }, context), { code: "invalid_input" });
+  await assert.rejects(calls.recording({ use, audio }, context, 10, () => {}), { code: "invalid_input" }, "a person's upload is never a live utterance");
+  // Longer than the deployment takes: refused before it is read to its end.
+  const { calls: bounded } = await setUp(undefined, undefined, { liveMaxSeconds: async () => 1 });
+  await assert.rejects(bounded.service.transcribe({ use, audio }, context), (error: WorkspaceError) => error.code === "invalid_input" && /longer than 1 second\./.test(error.message));
+  assert.equal(authorized, 0);
+  assert.deepEqual(await asked(model), []);
+
+  // Hearing was turned off while the utterance waited: its words reach no model, and nothing is metered as heard.
+  await assert.rejects(service.transcribe({ use, audio: { ...audio, authorize: async () => { throw new WorkspaceError("forbidden", "The call is no longer heard."); } } }, context), { code: "forbidden" });
+  assert.deepEqual(await asked(model), []);
+
+  const answer = await service.transcribe({ use, audio, language: "en" }, context);
+  assert.equal(answer.text, "A short meeting.");
+  assert.equal(answer.seconds, 1.5);
+  assert.equal(authorized, 1);
+  const requests = await control("requests") as { model: string; file: string; digest: string }[];
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].digest, createHash("sha256").update(bytes).digest("hex"), "the engine got the bytes as they were");
+  assert.match(requests[0].file, /\.ogg$/);
+  const [usage] = await repository.usage("default", { limit: 1 });
+  assert.deepEqual([usage.use, usage.outcome, usage.audioSeconds], [use, "done", 1.5]);
+  assert.doesNotMatch(JSON.stringify(usage), /short meeting/, "usage keeps no word of what was said");
 });
 
 test("a picture is drawn through a use of the kind image: the description and the shape go to the model, a failing model gives way to the next, and usage keeps each attempt and no word (GEN-AT-01)", async () => {

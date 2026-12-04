@@ -28,6 +28,8 @@ import type { EventDefinition } from "./event.ts";
  */
 export const SPACE_ROLE_ACTS = [
   { capability: "chat.message.send", starts: "free", most: "free" },
+  // The public answer in a thread (CA2, AGH-210): the role's alone, since only an appointed agent answers for the space.
+  { capability: "chat.agent.answer", starts: "free", most: "free", only: true },
   { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },
   { capability: "chat.member.add", starts: "ask", most: "ask", guarded: "The person is a member of the organization; a guest is never added by the agent." },
   { capability: "chat.member.remove", starts: "never", most: "never" },
@@ -66,6 +68,9 @@ export interface SpaceAgentSource {
   unreadableBy?: number;
 }
 
+/** A person the managers name for a topic, by user id: the agent hands a question on that topic over to them once (AGH-213). */
+export interface SpaceAgentContact { topic: string; person: string }
+
 export interface SpaceAgentView {
   conversation: string;
   /** The appointing manager's own agent, by its agent account, or the organization's, by its service account. */
@@ -76,6 +81,8 @@ export interface SpaceAgentView {
   sources: SpaceAgentSource[];
   /** The tone it writes in, in the managers' words. */
   tone?: string;
+  /** Who answers what, kept by the managers: whom the agent names when its sources do not answer (AGH-213). */
+  contacts?: SpaceAgentContact[];
   appointedBy: string;
   appointedAt: number;
   /** When the appointment ends unless renewed, in milliseconds since 1970; absent for one that lasts until revoked. */
@@ -159,6 +166,10 @@ const source = {
 } as const;
 const sources = { type: "array", maxItems: 50, items: source, description: "What it may use besides the space's own messages and files." } as const;
 const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
+const contacts = {
+  type: "array", maxItems: 50, description: "Who answers what: the person the agent names, once, for a question on the topic that its sources do not answer.",
+  items: { type: "object", required: ["topic", "person"], additionalProperties: false, properties: { topic: { type: "string", minLength: 1, maxLength: 100 }, person: { ...id, description: "A member of the space, by user id." } } },
+} as const;
 
 export const spaceAgentViewSchema = {
   type: "object", required: ["conversation", "agent", "mode", "duties", "sources", "appointedBy", "appointedAt", "revision"], additionalProperties: false,
@@ -169,9 +180,28 @@ export const spaceAgentViewSchema = {
       properties: { kind: { enum: ["personal", "organization"], description: "personal: the appointing manager's own agent; organization: the organization's agent." }, id, name: id, person: id, face: agentFaceSchema },
     },
     mode: { enum: [...spaceAgentModes], description: "mentioned: it acts only when mentioned. managed: it also answers and does its duties by itself." },
-    duties, sources, tone,
+    duties, sources, tone, contacts,
     appointedBy: { ...id, description: "The manager who appointed it, by user id." },
     appointedAt: { type: "integer", minimum: 0 }, expiresAt: { type: "integer", minimum: 0 }, revision: { type: "integer", minimum: 1 },
+  },
+} as const satisfies JsonSchema;
+
+/**
+ * The agents a space can be given, told to a manager who may appoint (AGH-002): their own Workspace Agent where they
+ * have one, and the organization's agents its administrators gave this space. Nobody else is told, and no other
+ * account is ever named.
+ */
+export interface SpaceAgentOffers {
+  own?: { id: string; name: string; face?: AgentFace };
+  organization: { id: string; name: string; face?: AgentFace }[];
+}
+const offeredAgent = { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: id, face: agentFaceSchema } } as const;
+export const spaceAgentOffersSchema = {
+  type: "object", required: ["organization"], additionalProperties: false,
+  description: "For a manager who may appoint: the agents this space can be given. Absent for everyone else.",
+  properties: {
+    own: { ...offeredAgent, description: "Your own Workspace Agent, where you have one that is not paused." },
+    organization: { type: "array", items: offeredAgent, description: "The organization's agents its administrators gave this space, each by its service account id." },
   },
 } as const satisfies JsonSchema;
 
@@ -190,7 +220,7 @@ export const spaceAgentCapabilities = {
       properties: {
         conversation, agent: { ...id, description: "The organization's agent, by its service account id; your own agent when left out." },
         duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
-        duties, sources, tone,
+        duties, sources, tone, contacts,
       },
     },
     output: answer,
@@ -198,16 +228,16 @@ export const spaceAgentCapabilities = {
   get: {
     ...all, id: "chat.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
-    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none.",
+    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none. A manager who may appoint is also told, under offers, which agents the space can be given.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
-    output: { type: "object", properties: { agent: spaceAgentViewSchema } },
+    output: { type: "object", properties: { agent: spaceAgentViewSchema, offers: spaceAgentOffersSchema } },
   },
   update: {
     ...all, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
     description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent.",
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
-      properties: { conversation, revision, duties, sources, tone, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
+      properties: { conversation, revision, duties, sources, tone, contacts, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
     },
     output: answer,
   },

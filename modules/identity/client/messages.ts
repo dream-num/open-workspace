@@ -894,4 +894,10 @@ export default {
   "identity.transport.via.none": "Not encrypted (plain HTTP)",
   "identity.transport.proxies": "Trusted proxies",
   "identity.transport.noProxies": "None configured — X-Forwarded-Proto headers are not trusted.",
+  "identity.agents.place": "Place",
+  "identity.agents.appointedBy": "Appointed by",
+  "identity.agents.delegationId": "Delegation ID",
+  "identity.agents.filterPlace": "Filter activity by place",
+  "identity.agents.filterAll": "All activity",
+  "identity.agents.filterPlaces": "Meetings & spaces",
 };

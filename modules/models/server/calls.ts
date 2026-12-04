@@ -6,6 +6,7 @@ import { readOggOpus } from "@open-workspace/core/ogg-opus";
 import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { appointmentPlace } from "@open-workspace/server-core/agent-delegations";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import {
   spokenFormats, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
@@ -23,7 +24,7 @@ import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
-import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
+import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsagePlace, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
  * One call (docs/design/models.md, section 4). A use is served only while its feature is on for the caller's
@@ -71,6 +72,10 @@ export interface DeclaredUse { declaration: ModelUseDeclaration; module: string;
  * else is a workspace service, whoever asked: a person, a flow, an outside app.
  */
 export function meterOf(use: Pick<DeclaredUse, "meter">, context: Pick<ExecutionContext, "actor">): ModelMeter {
+  const place = appointmentPlace(context as ExecutionContext);
+  if (place?.type === "rtc.call") return "meetingHost";
+  if (place?.type === "chat.conversation") return "spaceAgent";
+  if (use.meter === "meetingHost" || use.meter === "spaceAgent") return use.meter;
   const { actor } = context;
   if (actor.agent) return actor.kind === "service" ? "organizationAgent" : actor.agent.onItsOwn ? "onItsOwn" : "conversation";
   if (!use.meter) return "service";
@@ -101,7 +106,7 @@ export interface CallsOptions {
   liveMaxSeconds?(): Promise<number>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
-  budgetLimits?(context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch"): Promise<ModelBudgetLimits | undefined>;
+  budgetLimits?(context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch", place?: UsagePlace): Promise<ModelBudgetLimits | undefined>;
   /**
    * Why the use's feature does not serve the organization now: off, or not offered by the deployment (decision 0054).
    * Asked before anything else; without it, every use is served as far as its own switch and model allow.
@@ -337,7 +342,8 @@ export function createCalls(options: CallsOptions): Calls {
       throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${last}`, { detail: { state: "policy" } });
     }
     const meter = meterOf(use, context);
-    const spent = await options.policy.spent(use.declaration, context, how.priority, meter);
+    const atPlace = appointmentPlace(context);
+    const spent = await options.policy.spent(use.declaration, context, how.priority, meter, atPlace);
     // Whether the budget holds depends on how a call is made, batch or interactive: asked without a call, the use
     // stays offered and says where the budget stands; the call itself is refused, and recorded.
     if (spent && how.asking) notices.push(spent);
@@ -345,7 +351,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (how.check) await refusal(context, use, "rate_limited", "budget");
       throw budgetRefused(`${use.declaration.label} is not available: ${spent}`, false);
     }
-    const warning = await options.policy.warns?.(use.declaration, context, how.priority, meter);
+    const warning = await options.policy.warns?.(use.declaration, context, how.priority, meter, atPlace);
     if (warning) notices.push(warning);
     return { use, list: allowed, notices, kept };
   }
@@ -353,11 +359,12 @@ export function createCalls(options: CallsOptions): Calls {
   /** A call the policy or the budget refused, in the audit log beside the capability that asked: which use, and why. */
   async function refusal(context: ExecutionContext, use: DeclaredUse, outcome: "forbidden" | "rate_limited", why: "policy" | "budget") {
     if (!options.audit) return;
+    const atPlace = appointmentPlace(context);
     await options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: CALL_AUDIT, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
       ...(context.delegation ? { delegation: context.delegation } : {}),
-      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOf(use, context) },
+      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOf(use, context), ...(atPlace ? { place: atPlace } : {}) },
     // The call is refused either way; a record that cannot be written does not let it through.
     }).catch(() => undefined);
   }
@@ -365,10 +372,11 @@ export function createCalls(options: CallsOptions): Calls {
   async function record(call: Pick<Call, "context" | "use" | "operation">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
     tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false) {
     const { connection, model } = candidate;
+    const atPlace = appointmentPlace(call.context);
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
-      meter: meterOf(call.use, call.context), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
+      meter: meterOf(call.use, call.context), ...(atPlace ? { place: atPlace } : {}), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
       ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" || call.operation === "translate" ? outcome : detail } : {}),
     };
@@ -381,8 +389,9 @@ export function createCalls(options: CallsOptions): Calls {
 
   async function budgetFor(call: Pick<Call, "context" | "use" | "priority">, model: ModelEntry, at: number, onDispatch?: () => void) {
     const meter = meterOf(call.use, call.context);
-    const limits = await options.budgetLimits?.(call.context, meter, call.priority);
-    return limits && createAttemptBudget(repository, call.context, meter, model, limits, at, onDispatch);
+    const atPlace = appointmentPlace(call.context);
+    const limits = await options.budgetLimits?.(call.context, meter, call.priority, atPlace);
+    return limits && createAttemptBudget(repository, call.context, meter, model, limits, at, onDispatch, atPlace);
   }
 
   /** Makes the call on the provider, in the slot the queue gave it. */
@@ -855,8 +864,8 @@ export function createCalls(options: CallsOptions): Calls {
         }
         return { format: stream.format, ...(stream.sampleRate !== undefined ? { sampleRate: stream.sampleRate } : {}), audio: audio(), done };
       } catch (error) {
-        if (error instanceof WorkspaceError) { held.release(); throw error; }
         if (budgetDenied(error)) { held.release(); budgetRefusal = error; continue; }
+        if (error instanceof WorkspaceError) { held.release(); throw error; }
         const failure = failureOf(error, signal);
         held.release(failure.kind === "aborted" ? undefined : failure.message);
         if (failure.kind === "rate_limited") {

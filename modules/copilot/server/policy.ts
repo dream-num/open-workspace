@@ -2,10 +2,12 @@ import type { ConfigLayer, ConfigValue, EffectiveSetting } from "@open-workspace
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, knownEffects, MEMORY_RULE,
-  NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, speakingCapabilities, speakRuleKey, agentRuleKeys,
-  type ActDecision, type AgentRule, type Autonomy, type PolicyExplanation, type RuleLevel,
+  actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY,
+  delegationRulings, HOST_ACT_RULES, knownEffects, MEETING_POLICY_RULES, MEMORY_RULE, NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, SPACE_ACT_RULES, SPACE_POLICY_RULES,
+  speakingCapabilities, speakRuleKey, agentRuleKeys,
+  type ActDecision, type AgentRule, type Autonomy, type DelegationPolicyRuling, type PolicyExplanation, type RuleLevel,
 } from "@open-workspace/copilot-contracts";
+import type { DelegationRole, ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { AgentLimit, AgentPolicy } from "@open-workspace/server-core/agents";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -23,6 +25,9 @@ type Effect = PolicyExplanation["effect"];
 const scopes = ["organization", "group", "user"] as ServerConfigDefinition["scopes"];
 const act = (key: string, label: string, description: string, fallback: ActDecision): ServerConfigDefinition => ({
   key, version: 1, type: "enum", options: [...actDecisions], label, description, default: fallback, scopes, narrows: true, effect: "live",
+});
+const roleAct = (key: string, label: string, description: string, fallback: DelegationPolicyRuling = "free"): ServerConfigDefinition => ({
+  key, version: 1, type: "enum", options: [...delegationRulings], label, description, default: fallback, scopes, narrows: true, effect: "live",
 });
 const appNames: Record<string, string> = {
   drive: "Drive", office: "Docs, Sheets and Slides", chat: "Chat", mail: "Mail", calendar: "Calendar", contacts: "Contacts", meet: "Meet",
@@ -61,6 +66,29 @@ export const policySettings: ServerConfigDefinition[] = [
     ["attendee", "Agents attend meetings for their person", "Whether a person's agent may attend a meeting for them while they are away. On unless a level above turns it off."],
     ["spaceAgent", "Agents manage spaces", "Whether a person's agent may be appointed to manage a Chat space. On unless a level above turns it off."],
   ] as const).map(([role, label, description]): ServerConfigDefinition => ({ key: APPOINTMENT_RULES[role], version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live", label, description })),
+  // Meeting hosting & hearing rules at four narrowing levels (AGH-030, HAT-16, decision 0042).
+  { key: MEETING_POLICY_RULES.hear, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Agents hear meetings (rule)", description: "Whether an appointed agent may hear a live call. On unless a level above turns it off." },
+  { key: MEETING_POLICY_RULES.hearWithGuests, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Agents hear meetings with guests (rule)", description: "Whether an appointed agent may hear a live call while a guest is present. Turned off, hearing refuses guests and stops if a guest joins." },
+  roleAct(MEETING_POLICY_RULES.removeParticipant, "Hosting agent: remove participant", "The most a hosting agent may do for removing a participant from a call: never, ask the host first, or free (if the host allows)."),
+  roleAct(MEETING_POLICY_RULES.endCall, "Hosting agent: end call", "The most a hosting agent may do for ending a call: never, ask the host first, or free (if the host allows)."),
+  roleAct(MEETING_POLICY_RULES.record, "Hosting agent: start or stop recording", "The most a hosting agent may do for starting or stopping a meeting recording: never, ask the host first, or free."),
+  roleAct(MEETING_POLICY_RULES.admit, "Hosting agent: admit from waiting room", "The most a hosting agent may do for admitting participants from the waiting room: never, ask the host first, or free."),
+  roleAct(MEETING_POLICY_RULES.mute, "Hosting agent: mute and manage hands", "The most a hosting agent may do for muting participants and lowering raised hands: never, ask the host first, or free."),
+  roleAct(MEETING_POLICY_RULES.message, "Hosting agent: speak and post in call chat", "The most a hosting agent may do for speaking aloud and posting messages in the call chat: never, ask first, or free."),
+  roleAct(MEETING_POLICY_RULES.agenda, "Hosting agent: manage agenda and notes", "The most a hosting agent may do for advancing the agenda, parking topics, recording decisions and open questions: never, ask first, or free."),
+  // Space managing rules at four narrowing levels (AGH-030, HAT-16, decision 0042).
+  { key: SPACE_POLICY_RULES.managedMode, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Space agents: managed mode", description: "Whether a space manager may turn managed mode on so the space's agent acts without being mentioned. Turned off, space agents act only when mentioned." },
+  { key: SPACE_POLICY_RULES.organizationAgent, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Space agents: organization agents in spaces", description: "Whether a space manager may appoint the organization's agent to a space it was given. Turned off, only personal agents may be appointed." },
+  roleAct(SPACE_POLICY_RULES.pin, "Space agent: pin and unpin messages", "The most a space agent may do for pinning or unpinning messages: never, ask a manager first, or free."),
+  roleAct(SPACE_POLICY_RULES.decisionLog, "Space agent: write to decision log", "The most a space agent may do for recording decisions into the space's decision log: never, ask a manager first, or free."),
+  roleAct(SPACE_POLICY_RULES.admit, "Space agent: admit join requests and propose members", "The most a space agent may do for admitting join requests or proposing members: never, ask a manager first, or free (within the space's admission rules)."),
+  roleAct(SPACE_POLICY_RULES.todos, "Space agent: propose and remind to-dos", "The most a space agent may do for proposing personal to-dos and posting reminders: never, ask first, or free."),
+  roleAct(SPACE_POLICY_RULES.summaries, "Space agent: post digests and conclusions", "The most a space agent may do for posting space digests and thread conclusions: never, ask first, or free."),
+  roleAct(SPACE_POLICY_RULES.answer, "Space agent: answer questions and welcome members", "The most a space agent may do for answering questions and welcoming new members in a space: never, ask first, or free."),
   {
     key: NAMES_SETTING, version: 1, type: "list", scopes: ["organization"], effect: "live",
     label: "Names offered to agents", description: "The names a new agent is offered, in place of the workspace's lists by language. A member's name is never offered.",
@@ -88,6 +116,12 @@ export interface Policy extends AgentPolicy {
   memory(context: ExecutionContext): Promise<boolean>;
   /** The rule that forbids this person's agent to be appointed in the role now, with its level, or `undefined` (AGH-030, HAT-04). */
   appointing(workspace: string, person: string, role: keyof typeof APPOINTMENT_RULES): Promise<{ rule: { key: string; level: RuleLevel }; because: string } | undefined>;
+  /** The most an appointed agent in this role may do for one capability at four levels (AGH-030, HAT-16). */
+  delegationMost(workspace: string, person: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: RuleLevel }; locked?: { level: RuleLevel; reason: string } } | undefined>;
+  /** Four-level room hearing policy for a person's hosted meeting (AGH-030). */
+  hearing(workspace: string, person: string): Promise<{ allowed: boolean; withGuests: boolean; rule?: { key: string; level: RuleLevel }; because?: string; guestsRule?: { key: string; level: RuleLevel }; guestsBecause?: string }>;
+  /** Four-level space agent policy for a manager (AGH-030). */
+  space(workspace: string, person: string): Promise<{ managedMode: boolean; organizationAgent: boolean; managedModeRule?: { key: string; level: RuleLevel }; managedBecause?: string; organizationAgentRule?: { key: string; level: RuleLevel }; organizationBecause?: string }>;
 }
 
 export function createPolicy(configuration: ConfigurationService, effectOf: (capability: string) => Effect | undefined): Policy {
@@ -150,6 +184,14 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
     // Appointing the person's agent in a role is forbidden where the role's rule is off (HAT-04).
     const role = appointingCapabilities[capability];
     if (role) await add(APPOINTMENT_RULES[role], (value) => value === false ? "forbidden" : "allowed");
+    // Meeting hosting, room hearing, and space managing 4-level rules (AGH-030, HAT-16).
+    const rulingToDecision = (value: string | boolean): ActDecision => value === "never" ? "forbidden" : value === "ask" ? "ask" : "allowed";
+    if (capability === "meet.listening.set") await add(MEETING_POLICY_RULES.hear, (value) => value === false ? "forbidden" : "allowed");
+    if (capability === "chat.agent.mode.set") await add(SPACE_POLICY_RULES.managedMode, (value) => value === false ? "forbidden" : "allowed");
+    const hostRule = HOST_ACT_RULES[capability];
+    if (hostRule) await add(hostRule, rulingToDecision);
+    const spaceRule = capability !== "chat.message.send" && capability !== "chat.message.remove" ? SPACE_ACT_RULES[capability] : undefined;
+    if (spaceRule) await add(spaceRule, rulingToDecision);
     const level = await autonomy(context);
     // What affects others: what leaves the workspace and what speaks for the person. WA3's rules toward others come later.
     const others = effect === "external" || Boolean(channel);
@@ -215,6 +257,49 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
       const level = levelOf(effective.source);
       const groups = effective.source === "group" ? effective.sourceGroups : undefined;
       return { rule: { key, level }, because: `Agents may not be appointed to this role here: ${key} is off, set by ${levelWords(level, groups)}.` };
+    },
+    async delegationMost(workspace, person, role, capability) {
+      const key = role === "host" ? HOST_ACT_RULES[capability] : role === "spaceAgent" ? SPACE_ACT_RULES[capability] : undefined;
+      if (!key) return undefined;
+      const effective = await configuration.resolve(key, placesOf(workspace, person));
+      const ruling = (effective.value as ListedRuling | undefined) ?? "free";
+      const level = levelOf(effective.source);
+      const locked = lockOf(effective);
+      return { ruling, rule: { key, level }, ...(locked ? { locked } : {}) };
+    },
+    async hearing(workspace, person) {
+      const atPerson = placesOf(workspace, person);
+      const [hear, guests] = await Promise.all([
+        configuration.resolve(MEETING_POLICY_RULES.hear, atPerson),
+        configuration.resolve(MEETING_POLICY_RULES.hearWithGuests, atPerson),
+      ]);
+      const hearLevel = levelOf(hear.source);
+      const hearGroups = hear.source === "group" ? hear.sourceGroups : undefined;
+      const guestsLevel = levelOf(guests.source);
+      const guestsGroups = guests.source === "group" ? guests.sourceGroups : undefined;
+      return {
+        allowed: hear.value !== false,
+        withGuests: guests.value !== false,
+        ...(hear.value === false ? { rule: { key: MEETING_POLICY_RULES.hear, level: hearLevel }, because: `Agents may not hear meetings here: ${MEETING_POLICY_RULES.hear} is off, set by ${levelWords(hearLevel, hearGroups)}.` } : {}),
+        ...(guests.value === false ? { guestsRule: { key: MEETING_POLICY_RULES.hearWithGuests, level: guestsLevel }, guestsBecause: `Agents may not hear meetings while guests are present: ${MEETING_POLICY_RULES.hearWithGuests} is off, set by ${levelWords(guestsLevel, guestsGroups)}.` } : {}),
+      };
+    },
+    async space(workspace, person) {
+      const atPerson = placesOf(workspace, person);
+      const [managed, orgAgent] = await Promise.all([
+        configuration.resolve(SPACE_POLICY_RULES.managedMode, atPerson),
+        configuration.resolve(SPACE_POLICY_RULES.organizationAgent, atPerson),
+      ]);
+      const managedLevel = levelOf(managed.source);
+      const managedGroups = managed.source === "group" ? managed.sourceGroups : undefined;
+      const orgLevel = levelOf(orgAgent.source);
+      const orgGroups = orgAgent.source === "group" ? orgAgent.sourceGroups : undefined;
+      return {
+        managedMode: managed.value !== false,
+        organizationAgent: orgAgent.value !== false,
+        ...(managed.value === false ? { managedModeRule: { key: SPACE_POLICY_RULES.managedMode, level: managedLevel }, managedBecause: `Space agents may not run in managed mode here: ${SPACE_POLICY_RULES.managedMode} is off, set by ${levelWords(managedLevel, managedGroups)}.` } : {}),
+        ...(orgAgent.value === false ? { organizationAgentRule: { key: SPACE_POLICY_RULES.organizationAgent, level: orgLevel }, organizationBecause: `Organization agents may not be appointed to spaces here: ${SPACE_POLICY_RULES.organizationAgent} is off, set by ${levelWords(orgLevel, orgGroups)}.` } : {}),
+      };
     },
   };
   return policy;

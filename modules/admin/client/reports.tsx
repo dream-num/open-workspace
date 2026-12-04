@@ -16,8 +16,8 @@ interface AuditRecord {
   task?: string; operationId?: string;
   /** The app the person acted through, with the grant it acted under. */
   delegation?: { client: string; name: string; grant?: string };
-  /** The file or other resource the record is about. */
-  operation?: { resource?: { type: string; id: string } };
+  /** The file or other resource the record is about, and appointment attribution when delegated. */
+  operation?: { resource?: { type: string; id: string }; appointment?: string; undoes?: string };
 }
 interface QueueStats { queue: { name: string; concurrency: number; maxWaiting: number; organizationShare: number }; counts: Record<string, number>; runningHere: number; restingUntil?: number }
 
@@ -31,13 +31,17 @@ function useWhen() {
  * written from the module's name because they are capability ids, which the page's check of messages would otherwise
  * take for message ids, as it does not for a capability named to `capability(...)`.
  */
-const drive = (rest: string) => `drive.${rest}`;
+const prefix = (mod: string, rest: string) => `${mod}.${rest}`;
 const KINDS = [
-  [drive(""), "admin.audit.kind.files"],
-  [drive("file.download"), "admin.audit.kind.downloads"],
-  [drive("access."), "admin.audit.kind.sharing"],
-  [drive("admin."), "admin.audit.kind.administration"],
-  ["identity.", "admin.audit.kind.signIn"],
+  [prefix("drive", ""), "admin.audit.kind.files"],
+  [prefix("drive", "file.download"), "admin.audit.kind.downloads"],
+  [prefix("drive", "access."), "admin.audit.kind.sharing"],
+  [prefix("drive", "admin."), "admin.audit.kind.administration"],
+  [prefix("identity", ""), "admin.audit.kind.signIn"],
+  [prefix("meet", "agent."), "admin.audit.kind.meetingAgents"],
+  [prefix("chat", "agent."), "admin.audit.kind.spaceAgents"],
+  [prefix("identity", "delegation."), "admin.audit.kind.appointments"],
+  [prefix("identity", "activity."), "admin.audit.kind.agentUndo"],
 ] as const;
 
 /** A day of the date field as the start of that day where the administrator is, in milliseconds. */
@@ -140,7 +144,10 @@ export function Audit() {
         <td className="ad-audit-ids">
           {record.task && <button type="button" className="ad-link" aria-label={t("admin.audit.taskOf", { id: record.task })} title={t("admin.audit.taskOf", { id: record.task })} onClick={() => setTask(record.task!)}><code className="ad-code">{record.task}</code></button>}
           {record.operationId && <button type="button" className="ad-link" aria-label={t("admin.audit.operationOf", { id: record.operationId })} title={t("admin.audit.operationOf", { id: record.operationId })} onClick={() => setOperation(record.operationId!)}><code className="ad-code">{record.operationId}</code></button>}
-          {record.delegation?.grant && <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: record.delegation.grant })} title={t("admin.audit.grantOf", { id: record.delegation.grant })} onClick={() => setGrant(record.delegation!.grant!)}><code className="ad-code">{record.delegation.grant}</code></button>}
+          {(record.delegation?.grant ?? record.operation?.appointment) && (() => {
+            const grantId = (record.delegation?.grant ?? record.operation?.appointment)!;
+            return <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: grantId })} title={t("admin.audit.grantOf", { id: grantId })} onClick={() => setGrant(grantId)}><code className="ad-code">{grantId}</code></button>;
+          })()}
         </td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>

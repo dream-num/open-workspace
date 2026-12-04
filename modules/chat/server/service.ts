@@ -1535,27 +1535,38 @@ export function createChat(deps: ChatDeps) {
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
-    async removeMessage(context: ExecutionContext, input: { conversation: string; message: string }, asAdministrator = false) {
+    async removeMessage(context: ExecutionContext, input: { conversation?: string; message: string }, asAdministrator = false) {
       let conversation: StoredConversation;
       let by: Removal;
       let stored: StoredMessage;
+      const conversationId = input.conversation ?? (await repository.message(context.workspace, input.message))?.conversation;
+      if (!conversationId) throw messageNotFound();
       if (asAdministrator) {
-        const found = await repository.conversation(context.workspace, input.conversation);
+        const found = await repository.conversation(context.workspace, conversationId);
         const message = found && await repository.message(context.workspace, input.message);
         if (!found || !message || message.conversation !== found.id) throw messageNotFound();
         conversation = found;
         stored = message;
         by = "administrator";
       } else {
-        const found = await within(context, input.conversation);
-        conversation = found.conversation;
-        stored = await oneMessage(context, conversation, found.member, input.message);
-        const own = !stored.app && stored.sender === context.actor.id;
-        // The author removes their own; a space's managers remove anyone's (CHAT-003, CHAT-012).
-        if (!own && !(conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest")) {
-          throw new WorkspaceError("forbidden", "Only its author, or a manager of the space, removes a message.");
+        const isAdminPerson = context.actor.kind === "person" && !context.actor.agent && !context.delegation && (context.role === "owner" || context.role === "admin");
+        const direct = await repository.message(context.workspace, input.message);
+        const directConv = direct && direct.conversation === conversationId ? await repository.conversation(context.workspace, conversationId) : undefined;
+        if (isAdminPerson && direct && directConv && !directConv.deletedAt && (direct.app?.personalFace || direct.app?.organizationAgent)) {
+          conversation = directConv;
+          stored = direct;
+          by = "administrator";
+        } else {
+          const found = await within(context, conversationId);
+          conversation = found.conversation;
+          stored = await oneMessage(context, conversation, found.member, input.message);
+          const own = !stored.app && stored.sender === context.actor.id;
+          // The author removes their own; a space's managers remove anyone's (CHAT-003, CHAT-012).
+          if (!own && !(conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest")) {
+            throw new WorkspaceError("forbidden", "Only its author, or a manager of the space, removes a message.");
+          }
+          by = own ? "author" : "manager";
         }
-        by = own ? "author" : "manager";
       }
       if (stored.notice) throw new WorkspaceError("invalid_input", "A notice of the conversation is not a message.");
       if (stored.removedAt) return { conversation: conversation.id, message: stored.id, removed: true };

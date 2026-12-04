@@ -7,7 +7,7 @@ import { dataKinds, PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-works
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
 import { presetOf } from "./presets.ts";
-import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository } from "./repository.ts";
+import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsagePlace } from "./repository.ts";
 
 /*
  * What an organization allows of a call, asked before it is made (docs/design/models.md, section 4, step 2; A2):
@@ -28,9 +28,9 @@ export interface ModelPolicy {
    */
   refuses(candidate: { connection: ModelConnection; model: ModelEntry }, use: ModelUseDeclaration, context: ExecutionContext, options?: { check?: boolean }): Promise<string | undefined>;
   /** Why the budget does not hold another call of this priority, or `undefined` when it does. */
-  spent(use: ModelUseDeclaration, context: ExecutionContext, priority?: "interactive" | "batch", meter?: ModelMeter): Promise<string | undefined>;
+  spent(use: ModelUseDeclaration, context: ExecutionContext, priority?: "interactive" | "batch", meter?: ModelMeter, place?: UsagePlace): Promise<string | undefined>;
   /** What to tell the person though the call goes on: a budget nearly used, or used up where interactive work only warns. */
-  warns?(use: ModelUseDeclaration, context: ExecutionContext, priority?: "interactive" | "batch", meter?: ModelMeter): Promise<string | undefined>;
+  warns?(use: ModelUseDeclaration, context: ExecutionContext, priority?: "interactive" | "batch", meter?: ModelMeter, place?: UsagePlace): Promise<string | undefined>;
 }
 
 /** Add a use's own organization data-location switch to the policy checked for every candidate. */
@@ -54,13 +54,13 @@ export function combinedPolicy(...policies: ModelPolicy[]): ModelPolicy {
       for (const policy of policies) { const reason = await policy.refuses(candidate, use, context, options); if (reason) return reason; }
       return undefined;
     },
-    async spent(use, context, priority, meter) {
-      for (const policy of policies) { const reason = await policy.spent(use, context, priority, meter); if (reason) return reason; }
+    async spent(use, context, priority, meter, place) {
+      for (const policy of policies) { const reason = await policy.spent(use, context, priority, meter, place); if (reason) return reason; }
       return undefined;
     },
-    async warns(use, context, priority, meter) {
+    async warns(use, context, priority, meter, place) {
       const told = [];
-      for (const policy of policies) { const warning = await policy.warns?.(use, context, priority, meter); if (warning) told.push(warning); }
+      for (const policy of policies) { const warning = await policy.warns?.(use, context, priority, meter, place); if (warning) told.push(warning); }
       return told.length ? told.join(" ") : undefined;
     },
   };
@@ -70,13 +70,15 @@ export const policyKeys = {
   allowedModels: "models.policy.allowedModels", personalChoice: "models.policy.personalChoice", privateData: PRIVATE_DATA_SETTING,
   monthlyLimit: "models.budget.monthlyLimit", personMonthlyLimit: "models.budget.personMonthlyLimit", warnPercent: "models.budget.warnPercent",
   ownWorkMonthlyLimit: "models.budget.ownWorkMonthlyLimit", conversationMonthlyLimit: "models.budget.conversationMonthlyLimit",
+  meetingLimit: "models.budget.meetingLimit", spaceMonthlyLimit: "models.budget.spaceMonthlyLimit",
   interactive: "models.budget.interactive", personalModel: "models.personal.model",
 } as const;
 
 /** The keys an administrator changes on the Policies page, in the order it shows them. */
 export const organizationPolicyKeys = [
   policyKeys.allowedModels, policyKeys.personalChoice, policyKeys.privateData, policyKeys.monthlyLimit, policyKeys.personMonthlyLimit,
-  policyKeys.ownWorkMonthlyLimit, policyKeys.conversationMonthlyLimit, policyKeys.warnPercent, policyKeys.interactive,
+  policyKeys.ownWorkMonthlyLimit, policyKeys.conversationMonthlyLimit, policyKeys.meetingLimit, policyKeys.spaceMonthlyLimit,
+  policyKeys.warnPercent, policyKeys.interactive,
 ] as const;
 
 /** A model as a setting names it: its connection's id, a slash, and its id there, which may hold slashes itself. */
@@ -132,6 +134,14 @@ export const policySettings: ServerConfigDefinition[] = [{
   description: "Hard monthly limit on each person's conversations with their agent, including tools called during the conversation. Unset leaves this line unlimited.",
   scopes: ["organization"], narrows: true, effect: "live",
 }, {
+  key: policyKeys.meetingLimit, version: 1, type: "number", minimum: 0, label: "AI models: budget per meeting (US dollars)",
+  description: "Hard limit on what a hosting agent may spend in one meeting (models, live transcription and voice). Unset, the appointer's agent budget applies.",
+  scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: policyKeys.spaceMonthlyLimit, version: 1, type: "number", minimum: 0, label: "AI models: monthly budget per space (US dollars)",
+  description: "Hard monthly limit on what a managing agent may spend in one space. Unset, the appointer's agent budget applies.",
+  scopes: ["organization"], narrows: true, effect: "live",
+}, {
   key: policyKeys.warnPercent, version: 1, type: "integer", minimum: 1, maximum: 100, label: "AI models: warn at (per cent of the budget)",
   description: "The soft limit: from this share of a budget or quota on, calls go on and the people making them are told. 90 is the last threshold Google Cloud Billing proposes before a budget is reached.",
   default: 90, scopes: ["organization"], effect: "live",
@@ -153,25 +163,35 @@ export const policySettings: ServerConfigDefinition[] = [{
 export const monthStart = (at: number) => { const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1); };
 const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`;
 
-async function monthlyLimits(configuration: ConfigurationService, workspace: string, meter?: ModelMeter) {
+async function monthlyLimits(configuration: ConfigurationService, workspace: string, meter?: ModelMeter, place?: UsagePlace) {
   const at = placesOf(workspace);
-  const key = meter === "onItsOwn" ? policyKeys.ownWorkMonthlyLimit : meter === "conversation" ? policyKeys.conversationMonthlyLimit : undefined;
   const micros = async (key: string) => {
     const usd = await configuration.value<number>(key, at);
     return usd === undefined ? undefined : Math.round(usd * 1e6);
   };
-  const [organization, person, line, interactive] = await Promise.all([
-    micros(policyKeys.monthlyLimit), micros(policyKeys.personMonthlyLimit), key ? micros(key) : undefined,
+  const [organization, person, ownWork, conversation, meeting, space, interactive] = await Promise.all([
+    micros(policyKeys.monthlyLimit), micros(policyKeys.personMonthlyLimit),
+    meter === "onItsOwn" || meter === "meetingHost" || meter === "spaceAgent" ? micros(policyKeys.ownWorkMonthlyLimit) : undefined,
+    meter === "conversation" ? micros(policyKeys.conversationMonthlyLimit) : undefined,
+    meter === "meetingHost" ? micros(policyKeys.meetingLimit) : undefined,
+    meter === "spaceAgent" ? micros(policyKeys.spaceMonthlyLimit) : undefined,
     configuration.value<"refuse" | "warn">(policyKeys.interactive, at),
   ]);
-  return { organization, person, line, interactive: interactive ?? "warn" };
+  const placeLimit = meter === "meetingHost" && place?.type === "rtc.call" ? meeting
+    : meter === "spaceAgent" && place?.type === "chat.conversation" ? space : undefined;
+  // AGH-031: a budget on the meeting or space limits its agent there; unset, the appointer's agent budget applies.
+  const line = meter === "onItsOwn" ? ownWork
+    : meter === "conversation" ? conversation
+    : meter === "meetingHost" ? (placeLimit !== undefined ? undefined : ownWork)
+    : meter === "spaceAgent" ? (placeLimit !== undefined ? undefined : ownWork) : undefined;
+  return { organization, person, line, place: placeLimit, interactive: interactive ?? "warn" };
 }
 
 /** A warning-only interactive call still reserves its share of the shared budget while batch work is running. */
-export async function limitsForCall(configuration: ConfigurationService, context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch"): Promise<ModelBudgetLimits | undefined> {
-  const { organization, person, line, interactive } = await monthlyLimits(configuration, context.workspace, meter);
-  if (organization === undefined && person === undefined && line === undefined) return;
-  return priority === "interactive" && interactive === "warn" ? { line } : { organization, person, line };
+export async function limitsForCall(configuration: ConfigurationService, context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch", place?: UsagePlace): Promise<ModelBudgetLimits | undefined> {
+  const { organization, person, line, place: placeLimit, interactive } = await monthlyLimits(configuration, context.workspace, meter, place);
+  if (organization === undefined && person === undefined && line === undefined && placeLimit === undefined) return;
+  return priority === "interactive" && interactive === "warn" ? { line, place: placeLimit } : { organization, person, line, place: placeLimit };
 }
 
 /** Where a budget stands for one caller: the organization's, then the person's quota. */
@@ -179,33 +199,41 @@ export interface BudgetState {
   /** `ok`, past the soft limit, or reached. */
   state: "ok" | "warning" | "reached";
   /** Whose limit decided it. */
-  of?: "organization" | "person" | "onItsOwn" | "conversation";
+  of?: "organization" | "person" | "onItsOwn" | "conversation" | "meetingHost" | "spaceAgent";
   spentMicros: number;
   limitMicros?: number;
   personSpentMicros?: number;
   personLimitMicros?: number;
   lineSpentMicros?: number;
   lineLimitMicros?: number;
+  placeSpentMicros?: number;
+  placeLimitMicros?: number;
   interactive: "refuse" | "warn";
   warnPercent: number;
 }
 
-export async function budgetOf(configuration: ConfigurationService, repository: ModelsRepository, context: Pick<ExecutionContext, "workspace" | "actor">, now: number, meter?: ModelMeter): Promise<BudgetState> {
-  const [{ organization, person, line, interactive }, warnPercent] = await Promise.all([
-    monthlyLimits(configuration, context.workspace, meter), configuration.value<number>(policyKeys.warnPercent, placesOf(context.workspace)),
+export async function budgetOf(configuration: ConfigurationService, repository: ModelsRepository, context: Pick<ExecutionContext, "workspace" | "actor">, now: number, meter?: ModelMeter, place?: UsagePlace): Promise<BudgetState> {
+  const [{ organization, person, line, place: placeLimit, interactive }, warnPercent] = await Promise.all([
+    monthlyLimits(configuration, context.workspace, meter, place), configuration.value<number>(policyKeys.warnPercent, placesOf(context.workspace)),
   ]);
   const since = monthStart(now);
   const spentMicros = await repository.spent(context.workspace, since);
   const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id) : undefined;
   const lineSpentMicros = line !== undefined ? await repository.spent(context.workspace, since, context.actor.id, meter) : undefined;
+  const placeSpentMicros = placeLimit !== undefined && place ? await repository.spent(context.workspace, since, undefined, meter, place) : undefined;
   const state: BudgetState = {
     state: "ok", spentMicros, interactive, warnPercent: warnPercent ?? 90,
     ...(organization !== undefined ? { limitMicros: organization } : {}),
     ...(person !== undefined ? { personSpentMicros, personLimitMicros: person } : {}),
     ...(line !== undefined ? { lineSpentMicros, lineLimitMicros: line } : {}),
+    ...(placeLimit !== undefined ? { placeSpentMicros, placeLimitMicros: placeLimit } : {}),
   };
   const lines: [NonNullable<BudgetState["of"]>, number | undefined, number | undefined][] = [["organization", spentMicros, organization], ["person", personSpentMicros, person]];
   if (meter === "onItsOwn" || meter === "conversation") lines.unshift([meter, lineSpentMicros, line]);
+  else if (meter === "meetingHost" || meter === "spaceAgent") {
+    if (placeLimit !== undefined) lines.unshift([meter, placeSpentMicros, placeLimit]);
+    else if (line !== undefined) lines.unshift([meter, lineSpentMicros, line]);
+  }
   for (const [of, spent, cap] of lines) {
     if (cap === undefined || spent === undefined) continue;
     if (spent >= cap) return { ...state, state: "reached", of };
@@ -216,6 +244,14 @@ export async function budgetOf(configuration: ConfigurationService, repository: 
 
 /** The sentence a caller is told about a budget, by whose it is. */
 function budgetWords(budget: BudgetState) {
+  if (budget.of === "meetingHost" || budget.of === "spaceAgent") {
+    if (budget.placeLimitMicros !== undefined) {
+      const whose = budget.of === "meetingHost" ? "this meeting's agent budget" : "this space's monthly agent budget";
+      return { whose, amounts: `${dollars(budget.placeSpentMicros ?? 0)} of ${dollars(budget.placeLimitMicros)}` };
+    }
+    const name = budget.of === "meetingHost" ? "meeting hosting" : "space managing";
+    return { whose: `your monthly agent budget for ${name}`, amounts: `${dollars(budget.lineSpentMicros ?? 0)} of ${dollars(budget.lineLimitMicros ?? 0)}` };
+  }
   if (budget.of === "onItsOwn" || budget.of === "conversation") {
     const name = budget.of === "onItsOwn" ? "autonomous work" : "conversations";
     return { whose: `your monthly budget for ${name}`, amounts: `${dollars(budget.lineSpentMicros ?? 0)} of ${dollars(budget.lineLimitMicros ?? 0)}` };
@@ -271,13 +307,17 @@ export function organizationPolicy(options: {
     return residency(context, "process", target, check);
   }
 
-  async function budget(use: ModelUseDeclaration, context: ExecutionContext, priority: "interactive" | "batch" | undefined, meter?: ModelMeter) {
-    const state = await budgetOf(configuration, repository, context, now(), meter);
+  async function budget(use: ModelUseDeclaration, context: ExecutionContext, priority: "interactive" | "batch" | undefined, meter?: ModelMeter, place?: UsagePlace) {
+    const state = await budgetOf(configuration, repository, context, now(), meter, place);
     const effective = priority ?? use.priority ?? "interactive";
     if (state.state === "ok") return {};
     const { whose, amounts } = budgetWords(state);
     if (state.state === "warning") return { warn: `${whose[0].toUpperCase()}${whose.slice(1)} is ${state.warnPercent}% used or more (${amounts}).` };
-    if (state.of === "onItsOwn" || state.of === "conversation") return { refuse: `${whose} is used up (${amounts}). This line becomes available again next month or when its limit is raised.` };
+    if (state.of === "meetingHost" && state.placeLimitMicros !== undefined) return { refuse: `${whose} is used up (${amounts}). The agent stopped model calls for this meeting until an administrator raises the meeting budget.` };
+    if (state.of === "spaceAgent" && state.placeLimitMicros !== undefined) return { refuse: `${whose} is used up (${amounts}). The agent paused model calls for this space until next month or until an administrator raises the space budget.` };
+    if (state.of === "onItsOwn" || state.of === "conversation" || state.of === "meetingHost" || state.of === "spaceAgent") {
+      return { refuse: `${whose} is used up (${amounts}). This line becomes available again next month or when its limit is raised.` };
+    }
     if (effective === "batch" || state.interactive === "refuse") {
       return { refuse: `${whose} is used up (${amounts}). ${effective === "batch" ? "Background work" : "AI features"} start again next month, or once an administrator raises the budget in Admin › Apps › AI models › Policies.` };
     }
@@ -295,7 +335,7 @@ export function organizationPolicy(options: {
       if (kept) return kept;
       return whereRefuses(connection, context, options?.check ?? false);
     },
-    async spent(use, context, priority, meter) { return (await budget(use, context, priority, meter)).refuse; },
-    async warns(use, context, priority, meter) { return (await budget(use, context, priority, meter)).warn; },
+    async spent(use, context, priority, meter, place) { return (await budget(use, context, priority, meter, place)).refuse; },
+    async warns(use, context, priority, meter, place) { return (await budget(use, context, priority, meter, place)).warn; },
   };
 }

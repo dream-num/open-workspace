@@ -92,7 +92,8 @@ const usageSchema: JsonSchema = {
     costMicros: { type: "integer", description: "The estimated cost, in millionths of a US dollar." }, durationMs: { type: "integer" },
     outcome: { enum: ["done", "failed", "rate_limited", "timeout", "waited", "cancelled"] }, detail: { type: "string" }, requestId: { type: "string" },
     attempt: { type: "integer", description: "0 for the use's first model, then its fallbacks in order." },
-    meter: { enum: [...modelMeters], description: "Whose cost it is (AGP-073): a person's `conversation` with their Workspace Agent, the agent working `onItsOwn`, the `organizationAgent`, or a workspace `service` a person, a program or a flow called." },
+    meter: { enum: [...modelMeters], description: "Whose cost it is (AGP-073, AGH-031): a person's `conversation` with their Workspace Agent, the agent working `onItsOwn`, a `meetingHost` agent in a call, a `spaceAgent` managing a space, the `organizationAgent`, or a workspace `service` a person, a program or a flow called." },
+    place: { type: "object", required: ["type", "id"], properties: { type: { enum: ["rtc.call", "chat.conversation"] }, id: { type: "string" } }, description: "The meeting or space whose appointed agent made this call (AGH-031)." },
     app: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } }, description: "The outside app the call came through, by the grant its person gave it: a workspace service it called. Its own model is its owner's cost and is never here." },
   },
 };
@@ -527,23 +528,27 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return shownUse(context, declared);
     }),
 
-    capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; meter?: ModelMeter; before?: number; beforeId?: string; limit?: number }>({
+    capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; meter?: ModelMeter; placeType?: "rtc.call" | "chat.conversation"; placeId?: string; before?: number; beforeId?: string; limit?: number }>({
       ...look, id: "models.usage.list", acts: [{ act: "read", resource: "models.usage" }],
-      description: "The organization's calls of models, newest first: who, for which module and use, whose cost it is (a person's conversations with their agent, the agent on its own, the organization's agent, or a workspace service) and the outside app it came through, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. Usage stores no prompts, answers, audio or transcripts. Filter by `use`, `outcome` or `meter`. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
+      description: "The organization's calls of models, newest first: who, for which module and use, whose cost it is (a person's conversations with their agent, the agent on its own, a meeting host, a space agent, the organization's agent, or a workspace service), the meeting or space it served, and the outside app it came through, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. Usage stores no prompts, answers, audio or transcripts. Filter by `use`, `outcome`, `meter`, or `placeType`/`placeId`. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
           use: { type: "string" }, outcome: { enum: ["done", "failed", "rate_limited", "timeout", "waited", "cancelled"] }, meter: { enum: [...modelMeters] },
+          placeType: { enum: ["rtc.call", "chat.conversation"] }, placeId: { type: "string", minLength: 1 },
           before: { type: "number" }, beforeId: { type: "string", minLength: 1 }, limit: { type: "integer", minimum: 1, maximum: 200 },
         },
       },
       output: { type: "array", items: usageSchema },
-    }, async ({ use, outcome, meter, before: at, beforeId, limit = 50 }, context) => {
+    }, async ({ use, outcome, meter, placeType, placeId, before: at, beforeId, limit = 50 }, context) => {
       administering(context);
       if (beforeId !== undefined && at === undefined) throw new WorkspaceError("invalid_input", "A usage cursor id needs its timestamp.");
       const before = at !== undefined && beforeId !== undefined ? { at, id: beforeId } : at;
       const names = new Map((await repository.connections()).map((connection) => [connection.id, connection.name]));
-      return (await repository.usage(context.workspace, { ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(meter ? { meter } : {}), ...(before !== undefined ? { before } : {}), limit }))
+      return (await repository.usage(context.workspace, {
+        ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(meter ? { meter } : {}),
+        ...(placeType ? { placeType } : {}), ...(placeId ? { placeId } : {}), ...(before !== undefined ? { before } : {}), limit,
+      }))
         .map(({ workspace: _workspace, ...record }) => {
           const connectionName = names.get(record.connection);
           const detail = record.outcome === "failed" && record.detail ? publicFailure(record.detail, connectionName) : record.detail;

@@ -123,6 +123,12 @@ function Task({ task, undo, busy, onUndo }: { task: ActivityTask; undo: boolean;
         <dt>{t("identity.agents.doneBy")}</dt><dd><UserText>{task.agent.name}</UserText></dd>
         <dt>{t("identity.agents.for")}</dt><dd>{t(`identity.agents.for.${task.for}`)}</dd>
         <dt>{t("identity.agents.from")}</dt><dd>{from}</dd>
+        {task.place && <>
+          <dt>{t("identity.agents.place")}</dt>
+          <dd><UserText>{task.place.name ?? task.place.id}</UserText></dd>
+          {task.place.appointedBy && <><dt>{t("identity.agents.appointedBy")}</dt><dd><UserText>{task.place.appointedBy.name}</UserText></dd></>}
+          {task.place.delegation && <><dt>{t("identity.agents.delegationId")}</dt><dd><code>{task.place.delegation}</code></dd></>}
+        </>}
         <dt>{t("identity.agents.taskId")}</dt><dd><code>{task.id}</code></dd>
       </dl>
       <ol className="ma-steps" aria-label={t("identity.agents.steps")}>
@@ -144,6 +150,7 @@ export function ActivityList({ read, undo, empty, label }: { read: ReadTasks; un
   const [next, setNext] = useState<string>();
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  const [placeFilter, setPlaceFilter] = useState<"all" | "places">("all");
   const load = useCallback((before?: string) => {
     read(before ? { before } : {}).then((found) => {
       setTasks((shown) => before ? [...shown ?? [], ...found.tasks.filter((task) => !shown?.some((each) => each.id === task.id))] : found.tasks);
@@ -163,12 +170,18 @@ export function ActivityList({ read, undo, empty, label }: { read: ReadTasks; un
     } catch (error) { setFailure(errorText(error)); }
     setBusy(false);
   }
+  const hasPlaces = Boolean(tasks?.some((task) => task.place));
+  const visible = tasks && placeFilter === "places" ? tasks.filter((task) => Boolean(task.place)) : tasks;
   return <>
     {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
     {!tasks && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
-    {tasks && !tasks.length && <p className="ca-row">{empty}</p>}
-    {tasks && tasks.length > 0 && <ul className="ma-tasks" aria-label={label}>
-      {tasks.map((task) => <Task key={task.id} task={task} undo={undo} busy={busy} onUndo={(step) => void undoStep(task, step)}/>)}
+    {hasPlaces && <div className="ca-row" role="group" aria-label={t("identity.agents.filterPlace")}>
+      <button type="button" className={placeFilter === "all" ? "primary" : "secondary"} onClick={() => setPlaceFilter("all")}>{t("identity.agents.filterAll")}</button>
+      <button type="button" className={placeFilter === "places" ? "primary" : "secondary"} onClick={() => setPlaceFilter("places")}>{t("identity.agents.filterPlaces")}</button>
+    </div>}
+    {visible && !visible.length && <p className="ca-row">{empty}</p>}
+    {visible && visible.length > 0 && <ul className="ma-tasks" aria-label={label}>
+      {visible.map((task) => <Task key={task.id} task={task} undo={undo} busy={busy} onUndo={(step) => void undoStep(task, step)}/>)}
     </ul>}
     {next && <div className="ca-row"><button type="button" className="text-button" onClick={() => load(next)}>{t("identity.agents.activity.more")}</button></div>}
   </>;

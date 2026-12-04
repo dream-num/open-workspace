@@ -1,7 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
-import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
@@ -94,7 +94,7 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -131,10 +131,10 @@ export const chat: ServerModule = {
       id: "chat.catchUp", name: "Catch-up in Chat", uses: [CHAT_CATCH_UP_USE], runs: "asked",
       description: "In a space whose agent makes summaries, summarizes a reader's unread messages for them alone when they ask, sending those messages to a chat model.",
     }, {
-      id: "chat.spaceSummaries", name: "Space agent summaries", uses: [CHAT_SPACE_SUMMARIES_USE], runs: "itself", meter: "onItsOwn",
+      id: "chat.spaceSummaries", name: "Space agent summaries", uses: [CHAT_SPACE_SUMMARIES_USE], runs: "itself", meter: "spaceAgent",
       description: "A space's agent writes its daily or weekly digest and a resolved thread's conclusion by itself, sending the space's messages to a chat model; metered on its appointer's agent.",
     }, {
-      id: "chat.spaceTodos", name: "Space agent to-dos", uses: [CHAT_SPACE_TODOS_USE], runs: "itself", meter: "onItsOwn",
+      id: "chat.spaceTodos", name: "Space agent to-dos", uses: [CHAT_SPACE_TODOS_USE], runs: "itself", meter: "spaceAgent",
       description: "A space's agent spots commitments in messages and proposes pending to-dos to their owners for confirmation; metered on its appointer's agent.",
     }],
   },
@@ -197,7 +197,7 @@ export const chat: ServerModule = {
     const log = (error: unknown) => app.log.error(error);
     agents = spaceAgents({
       chat: service, repository, settings, events, log,
-      delegations: () => services.find(AGENT_DELEGATIONS), hostActs: () => services.find(HOST_ACTS),
+      delegations: () => services.find(AGENT_DELEGATIONS), delegationPolicy: () => services.find(DELEGATION_POLICY), hostActs: () => services.find(HOST_ACTS),
       accounts: () => services.find(AGENT_ACCOUNTS), faces: () => services.find(INSIDE_AGENT_FEED), runs: () => services.find(SPACE_AGENT_RUNS),
       serviceAccounts: services.find(SERVICE_ACCOUNTS), given: announcements.given,
       // The organization's agents that already serve this space: those with a home in it and those its goal flows name.
@@ -239,7 +239,7 @@ export const chat: ServerModule = {
     const queue = services.find(TASKS);
     queue?.defineQueue({ name: "chat.agents", concurrency: 2, timeoutMs: 120_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });
     const managed = managedWake({
-      chat: service, repository, settings, agents: spaceAgent, notifications: services.find(NOTIFICATIONS), log,
+      chat: service, repository, settings, agents: spaceAgent, events, notifications: services.find(NOTIFICATIONS), log,
       async schedule(task, runAfter, key, cause) {
         await queue?.enqueue(MANAGED_TASK, task, systemContext(cause.workspace, cause.id), { runAfter, idempotencyKey: key });
       },

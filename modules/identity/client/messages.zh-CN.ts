@@ -906,4 +906,10 @@ export default {
   "identity.transport.via.none": "未加密（纯 HTTP）",
   "identity.transport.proxies": "受信任的代理",
   "identity.transport.noProxies": "未配置——不会信任任何 X-Forwarded-Proto 标头。",
+  "identity.agents.place": "场所",
+  "identity.agents.appointedBy": "委任者",
+  "identity.agents.delegationId": "委任 ID",
+  "identity.agents.filterPlace": "按场所筛选活动",
+  "identity.agents.filterAll": "全部活动",
+  "identity.agents.filterPlaces": "会议与空间",
 };

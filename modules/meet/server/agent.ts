@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { delegationListProblems, namesAgent, personInPerson, startingLists, type AgentDelegation, type DelegationLists } from "@open-workspace/core/agent-delegation";
+import { delegationListProblems, namesAgent, personInPerson, RULING_ORDER, startingLists, type AgentDelegation, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE, callOver, hosts, type CallView, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallAgentSettings, type MayAppoint } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentState, type AppointRefusal, type CallActPolicy, type CallAgentSettings, type MayAppoint } from "@open-workspace/core/call-agent";
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import type { AgentDelegations, DelegationPolicy } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
@@ -60,6 +60,7 @@ export interface MeetAgentOptions {
   /** Looked up when used: RTC provides the agent's place, the delegations are kept beside the grants, Copilot knows the face. */
   agents(): CallAgents | undefined;
   delegations(): AgentDelegations | undefined;
+  delegationPolicy?(): DelegationPolicy | undefined;
   accounts(): AgentAccounts | undefined;
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
@@ -80,6 +81,7 @@ interface Answer {
   settings?: CallAgentSettings;
   waiting?: boolean;
   appoint?: MayAppoint;
+  actPolicies?: CallActPolicy[];
 }
 type Which = { call?: string; meeting?: string };
 type Appoint = Which & { series?: boolean; hear?: boolean; notes?: boolean; lists?: DelegationLists };
@@ -135,7 +137,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const agents = options.agents(), delegations = options.delegations();
     if (!agents || !delegations) return no("not_installed");
     const allowedByPolicy = await delegations.mayAppoint?.(context, "host");
-    if (allowedByPolicy && !allowedByPolicy.allowed) return { allowed: false, reason: "organization", message: allowedByPolicy.because };
+    if (allowedByPolicy && !allowedByPolicy.allowed) return { allowed: false, reason: "organization", message: allowedByPolicy.because, ...(allowedByPolicy.rule ? { rule: allowedByPolicy.rule } : {}) };
     const ready = await agents.ready(context.workspace);
     if (!ready.ready) return { allowed: false, reason: "no_media", message: ready.reason };
     const account = await ownAgent(context.workspace, context.actor.id);
@@ -152,11 +154,55 @@ export function meetAgent(options: MeetAgentOptions) {
     return delegation && { row, delegation };
   }
 
+  /** Clamps default starting lists to the 4-level policy ceiling so appointing succeeds even when specific acts are tightened (AGH-030). */
+  async function clampedStartingLists(workspace: string, person: string): Promise<DelegationLists> {
+    const base = startingLists(offer);
+    const policy = options.delegationPolicy?.();
+    if (!policy) return base;
+    const clamped: DelegationLists = { free: [], ask: [], never: [] };
+    for (const [ruling, caps] of [["free", base.free], ["ask", base.ask], ["never", base.never]] as const) {
+      for (const capability of caps) {
+        const held = await policy.most(workspace, person, "host", capability);
+        const effective: ListedRuling = held && RULING_ORDER[held.ruling] < RULING_ORDER[ruling] ? held.ruling : ruling;
+        clamped[effective].push(capability);
+      }
+    }
+    return clamped;
+  }
+
+  /** Effective policy ceilings for every host act, for the UI and callers (AGH-030, HAT-16). */
+  async function actPoliciesOf(workspace: string, person: string): Promise<CallActPolicy[]> {
+    const policy = options.delegationPolicy?.();
+    return Promise.all(offer.map(async (act) => {
+      const held = await policy?.most(workspace, person, "host", act.capability);
+      const most: ListedRuling = held && RULING_ORDER[held.ruling] < RULING_ORDER[act.most] ? held.ruling : act.most;
+      return {
+        capability: act.capability,
+        most,
+        ...(held && (RULING_ORDER[held.ruling] < RULING_ORDER[act.most] || held.locked)
+          ? { policy: { key: held.rule.key, level: held.rule.level, ...(held.locked ? { locked: held.locked } : {}) } }
+          : {}),
+      };
+    }));
+  }
+
+  /** Combines organization Meet hearing settings with Copilot's 4-level hearing policy (strictest wins, AGH-030). */
+  async function effectiveHearing(workspace: string, person: string) {
+    const org = await options.policy(workspace);
+    const four = await options.delegationPolicy?.()?.hearing?.(workspace, person);
+    return {
+      hosting: org.hosting,
+      hearing: org.hearing !== false && four?.allowed !== false,
+      hearingReason: org.hearing === false ? hearingForbidden : four?.because ?? hearingForbidden,
+      withGuests: org.hearingWithGuests !== false && four?.withGuests !== false,
+    };
+  }
+
   /** Whether room hearing by an appointed agent is available for this caller's organization now (AGH-105, AGH-110). */
   async function hearingAvailability(context: ExecutionContext): Promise<Availability> {
-    const policy = await options.policy(context.workspace);
-    if (!policy.hosting) return { state: "not_enabled", reason: refusals.organization };
-    if (policy.hearing === false) return { state: "not_enabled", reason: hearingForbidden };
+    const effective = await effectiveHearing(context.workspace, context.actor.id);
+    if (!effective.hosting) return { state: "not_enabled", reason: refusals.organization };
+    if (!effective.hearing) return { state: "not_enabled", reason: effective.hearingReason };
     const agents = options.agents();
     if (!agents) return { state: "not_configured", reason: "Calls are not installed, so nothing in a call can be heard." };
     const hearing = await agents.hearingAvailable?.(context);
@@ -207,7 +253,7 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!ready.ready) throw refused("no_media", ready.reason);
     const account = await ownAgent(as.workspace, meeting.host);
     if (typeof account === "string") throw refused(account);
-    const lists = chosen.settings.lists ?? startingLists(offer);
+    const lists = chosen.settings.lists ?? await clampedStartingLists(as.workspace, meeting.host);
     const { minutes } = await options.policy(as.workspace);
     const before = await repository.agentAppointmentOfCall(as.workspace, call.id);
     const delegation = await delegations.appoint(as, { place: { type: CALL_RESOURCE, id: call.id }, role: "host", appointedBy: meeting.host, source, ...lists,
@@ -258,10 +304,10 @@ export function meetAgent(options: MeetAgentOptions) {
       const delegation = await appointTo(context, meeting, call, { series, settings }, "consent");
       if (input.hear) {
         try {
-          const policy = await options.policy(context.workspace);
+          const hearing = await effectiveHearing(context.workspace, meeting.host);
           const agents = needs(options.agents());
           const there = await agents.get(context.workspace, call.id, delegation.id);
-          await agents.listening(context, call.id, delegation.id, true, Boolean(settings.notes), { allowGuests: policy.hearingWithGuests !== false });
+          await agents.listening(context, call.id, delegation.id, true, Boolean(settings.notes), { allowGuests: hearing.withGuests });
           if (there) await publish(context, "meet.listening.changed", call.id, { on: true, participant: there.participant.id, by: context.actor.id, notes: Boolean(settings.notes) });
         } catch (error) {
           if (before?.delegation !== delegation.id) {
@@ -288,10 +334,11 @@ export function meetAgent(options: MeetAgentOptions) {
     const row = await repository.agentAppointment(context.workspace, meeting.id);
     const current = call && !callOver(call.state) ? await inForce(context.workspace, call.id) : undefined;
     const there = current && await options.agents()?.get(context.workspace, call!.id, current.delegation.id);
+    const actPolicies = await actPoliciesOf(context.workspace, current?.delegation.appointedBy ?? meeting.host);
     return {
       ...(current && { delegation: current.delegation }), ...(there && { participant: there.participant, state: there.state }), listening: call?.listening ?? [],
       // What the host chose is the host's and the co-hosts' to read; everyone reads who hosts and how it stands.
-      ...(row && (meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id)) && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint,
+      ...(row && (meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id)) && { settings: settingsOf(row) }), waiting: row?.state === "waiting", appoint, actPolicies,
     };
   }
 
@@ -341,8 +388,8 @@ export function meetAgent(options: MeetAgentOptions) {
       const agents = options.agents();
       const there = await agents?.get(context.workspace, input.call, delegation.id);
       if (agents && there && call.listening?.some((entry) => entry.participant === there.participant.id)) {
-        const policy = await options.policy(context.workspace);
-        await agents.listening(context, input.call, delegation.id, true, input.notes, { allowGuests: policy.hearingWithGuests !== false });
+        const hearing = await effectiveHearing(context.workspace, current.delegation.appointedBy);
+        await agents.listening(context, input.call, delegation.id, true, input.notes, { allowGuests: hearing.withGuests });
         await publish(context, "meet.listening.changed", input.call, { on: true, participant: there.participant.id, by: context.actor.id, notes: input.notes });
       }
     }
@@ -362,10 +409,10 @@ export function meetAgent(options: MeetAgentOptions) {
     const agents = needs(options.agents());
     const there = await agents.get(context.workspace, callId, current.delegation.id);
     if (!there) throw none();
-    const policy = await options.policy(context.workspace);
+    const hearing = await effectiveHearing(context.workspace, meeting.host);
     if (on) await requireHearing(context);
     const notes = on && Boolean(current.row.settings.notes);
-    const listening = await agents.listening(context, callId, current.delegation.id, on, notes, { allowGuests: policy.hearingWithGuests !== false });
+    const listening = await agents.listening(context, callId, current.delegation.id, on, notes, { allowGuests: hearing.withGuests });
     await publish(context, "meet.listening.changed", callId, { on, participant: there.participant.id, by: context.actor.id, notes });
     return { listening };
   }
@@ -435,12 +482,12 @@ export function meetAgent(options: MeetAgentOptions) {
     const delegation = await appointTo(sys, meeting, view, { series: row.series, settings: row.settings }, "policy");
     if (row.settings.hear) {
       try {
-        const policy = await options.policy(workspace);
-        if ((await hearingAvailability(sys)).state === "ready") {
+        const hearing = await effectiveHearing(workspace, meeting.host);
+        if (hearing.hearing && (await hearingAvailability(sys)).state === "ready") {
           const agents = options.agents();
           const there = await agents?.get(workspace, call, delegation.id);
           if (agents && there) {
-            await agents.listening(sys, call, delegation.id, true, Boolean(row.settings.notes), { allowGuests: policy.hearingWithGuests !== false });
+            await agents.listening(sys, call, delegation.id, true, Boolean(row.settings.notes), { allowGuests: hearing.withGuests });
             await publish(sys, "meet.listening.changed", call, { on: true, participant: there.participant.id, by: meeting.host, notes: Boolean(row.settings.notes) });
           }
         }
@@ -457,12 +504,12 @@ export function meetAgent(options: MeetAgentOptions) {
     await finished(ended);
   }
 
-  /** Turns hearing off when a guest joins a call whose organization forbids hearing with guests present (AGH-030, AGH-110). */
+  /** Turns hearing off when a guest joins a call whose organization or 4-level policy forbids hearing with guests present (AGH-030, AGH-110). */
   async function guestJoined(workspace: string, callId: string) {
-    const policy = await options.policy(workspace);
-    if (policy.hearingWithGuests !== false) return;
     const current = await inForce(workspace, callId);
     if (!current) return;
+    const hearing = await effectiveHearing(workspace, current.delegation.appointedBy);
+    if (hearing.withGuests) return;
     const agents = options.agents();
     const there = await agents?.get(workspace, callId, current.delegation.id);
     if (!agents || !there) return;

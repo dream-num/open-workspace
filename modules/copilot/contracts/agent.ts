@@ -69,6 +69,9 @@ export const DEFAULT_AUTONOMY: Autonomy = "forMe";
 /** A rule about an act, strictest first. */
 export const actDecisions = ["forbidden", "ask", "allowed"] as const;
 export type ActDecision = (typeof actDecisions)[number];
+/** The most an appointed agent may do for one role act, strictest first (AGH-030). */
+export const delegationRulings = ["never", "ask", "free"] as const;
+export type DelegationPolicyRuling = (typeof delegationRulings)[number];
 /** How far the agent may use an app, strictest first. */
 export const appAccesses = ["off", "read", "change"] as const;
 
@@ -123,10 +126,73 @@ export const APPOINTMENT_RULES = { host: "copilot.agentHosts", attendee: "copilo
 /** The capabilities that appoint a person's agent in a role, so that explaining one names the role's rule. */
 export const appointingCapabilities: Record<string, keyof typeof APPOINTMENT_RULES> = { "meet.agent.appoint": "host", "chat.agent.appoint": "spaceAgent" };
 
+/** Four-level rules for meeting hosting & hearing (AGH-030, decision 0042). */
+export const MEETING_POLICY_RULES = {
+  hear: "copilot.agentHearsMeetings",
+  hearWithGuests: "copilot.agentHearsWithGuests",
+  removeParticipant: "copilot.agentHostRemoveParticipant",
+  endCall: "copilot.agentHostEndCall",
+  record: "copilot.agentHostRecord",
+  admit: "copilot.agentHostAdmit",
+  mute: "copilot.agentHostMute",
+  message: "copilot.agentHostMessage",
+  agenda: "copilot.agentHostAgenda",
+} as const;
+
+/** Four-level rules for space managing agents (AGH-030, decision 0042). */
+export const SPACE_POLICY_RULES = {
+  managedMode: "copilot.agentSpaceManagedMode",
+  organizationAgent: "copilot.agentOrganizationAgentSpaces",
+  pin: "copilot.agentSpacePin",
+  decisionLog: "copilot.agentSpaceDecisionLog",
+  admit: "copilot.agentSpaceAdmit",
+  todos: "copilot.agentSpaceTodos",
+  summaries: "copilot.agentSpaceSummaries",
+  answer: "copilot.agentSpaceAnswer",
+} as const;
+
+/** Which 4-level policy rule governs each meeting host act (AGH-030, HAT-16). */
+export const HOST_ACT_RULES: Readonly<Record<string, string>> = {
+  "rtc.participant.remove": MEETING_POLICY_RULES.removeParticipant,
+  "rtc.call.end": MEETING_POLICY_RULES.endCall,
+  "recording.recording.start": MEETING_POLICY_RULES.record,
+  "recording.recording.stop": MEETING_POLICY_RULES.record,
+  "rtc.participant.admit": MEETING_POLICY_RULES.admit,
+  "rtc.participant.restrict": MEETING_POLICY_RULES.mute,
+  "rtc.hand.lower": MEETING_POLICY_RULES.mute,
+  "meet.hand.next": MEETING_POLICY_RULES.mute,
+  "meet.message.post": MEETING_POLICY_RULES.message,
+  "meet.agent.say": MEETING_POLICY_RULES.message,
+  "meet.agenda.update": MEETING_POLICY_RULES.agenda,
+  "meet.agenda.advance": MEETING_POLICY_RULES.agenda,
+  "meet.agenda.park": MEETING_POLICY_RULES.agenda,
+  "meet.agenda.decide": MEETING_POLICY_RULES.agenda,
+  "meet.openquestion.add": MEETING_POLICY_RULES.agenda,
+};
+
+/** Which 4-level policy rule governs each space managing act (AGH-030, HAT-16). */
+export const SPACE_ACT_RULES: Readonly<Record<string, string>> = {
+  "chat.message.pin": SPACE_POLICY_RULES.pin,
+  "chat.message.unpin": SPACE_POLICY_RULES.pin,
+  "chat.agent.decision": SPACE_POLICY_RULES.decisionLog,
+  "chat.join.admit": SPACE_POLICY_RULES.admit,
+  "chat.member.add": SPACE_POLICY_RULES.admit,
+  "chat.agent.todos.propose": SPACE_POLICY_RULES.todos,
+  "chat.agent.todos.remind": SPACE_POLICY_RULES.todos,
+  "chat.agent.todos.weekly": SPACE_POLICY_RULES.todos,
+  "chat.agent.digest": SPACE_POLICY_RULES.summaries,
+  "chat.agent.conclude": SPACE_POLICY_RULES.summaries,
+  "chat.agent.answer": SPACE_POLICY_RULES.answer,
+  "chat.agent.welcome": SPACE_POLICY_RULES.answer,
+  "chat.message.send": SPACE_POLICY_RULES.answer,
+  "chat.message.remove": SPACE_POLICY_RULES.answer,
+};
+
 /** Every rule's setting, in the order the settings show them. */
 export const agentRuleKeys = [
   AUTONOMY_RULE, PROACTIVE_RULE, MEMORY_RULE, ...Object.values(actRuleKeys), OUTSIDE_MAIL_RULE,
   ...agentChannels.map(speakRuleKey), ...agentApps.map(appRuleKey), ...Object.values(APPOINTMENT_RULES),
+  ...Object.values(MEETING_POLICY_RULES), ...Object.values(SPACE_POLICY_RULES),
 ];
 
 /** Who set a rule: the deployment, the organization, the person's groups or the person; `default` when nobody did. */

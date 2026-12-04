@@ -207,6 +207,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         running.capabilities = [...running.capabilities ?? [], ...myAgents({
           registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
           tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), configuration: services.find(CONFIGURATION),
+          ...(kept.delegations ? { delegations: kept.delegations } : {}),
         }).capabilities];
       }
       const platforms = services.find(CHAT_PLATFORMS);
@@ -284,7 +285,16 @@ const DELEGATION_SWEEP_MS = 60_000;
  * ends an appointment: at once on the machine where it was committed, and again by the worker's delivery, which no
  * restart loses. Answers what stops it.
  */
-function keepDelegations(context: ServerContext, services: Services, own: { apps?: AppsRepository; agents: AgentAccounts; serviceAccounts: ServiceAccounts }): { close(): void; capabilities: Capability[] } {
+function keepDelegations(context: ServerContext, services: Services, own: { apps?: AppsRepository; agents: AgentAccounts; serviceAccounts: ServiceAccounts }): {
+  close(): void;
+  capabilities: Capability[];
+  delegations?: {
+    get: ReturnType<typeof agentDelegations>["port"]["get"];
+    atPlace: ReturnType<typeof agentDelegations>["atPlace"];
+    placeName: ReturnType<typeof agentDelegations>["placeName"];
+    mayReadPlace: ReturnType<typeof agentDelegations>["mayReadPlace"];
+  };
+} {
   const acts = hostActs();
   services.provide(HOST_ACTS, acts);
   const store = own.apps?.delegations;
@@ -325,7 +335,11 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   }
   const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);
   sweeping?.unref();
-  return { capabilities, close: () => { stopListening?.(); if (sweeping) clearInterval(sweeping); } };
+  return {
+    capabilities,
+    delegations: { get: port.get, atPlace: keeper.atPlace, placeName: keeper.placeName, mayReadPlace: keeper.mayReadPlace },
+    close: () => { stopListening?.(); if (sweeping) clearInterval(sweeping); },
+  };
 }
 
 export const identity = accountModule();

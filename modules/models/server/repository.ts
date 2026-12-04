@@ -27,10 +27,13 @@ export type ModelCapability = (typeof modelCapabilities)[number];
 export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
 export type ModelMeter = (typeof modelMeters)[number];
 
+export interface UsagePlace { type: "rtc.call" | "chat.conversation"; id: string }
+
 export interface ModelBudgetReservation {
   id: string; workspace: string; actor: string; meter: ModelMeter; month: number; at: number; expiresAt: number; estimateMicros: number;
+  place?: UsagePlace;
 }
-export interface ModelBudgetLimits { organization?: number; person?: number; line?: number }
+export interface ModelBudgetLimits { organization?: number; person?: number; line?: number; place?: number }
 export type ModelBudgetLimit = keyof ModelBudgetLimits;
 export type ModelBudgetTotals = Record<ModelBudgetLimit, number>;
 
@@ -177,6 +180,8 @@ export interface UsageRecord {
    * agent, or a workspace service someone called. Fixed when the call is made, by its feature and its actor.
    */
   meter: ModelMeter;
+  /** The meeting or Chat space this call was metered for under an appointment (AGH-031). */
+  place?: UsagePlace;
   /** The outside app the call was made through, by the grant its person gave it: a workspace service it called. */
   app?: { id: string; name: string };
 }
@@ -185,6 +190,8 @@ export interface UsageFilter {
   use?: string;
   outcome?: UsageOutcome;
   meter?: ModelMeter;
+  placeType?: UsagePlace["type"];
+  placeId?: string;
   /** An earlier time, or the row after which the next page starts. */
   before?: number | { at: number; id: string };
   limit: number;
@@ -234,7 +241,7 @@ export interface ModelsRepository {
    * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
    * when `actor` names them: what its budgets are held against (A2).
    */
-  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter): Promise<number>;
+  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter, place?: UsagePlace): Promise<number>;
   reserveBudget(hold: ModelBudgetReservation, limits: ModelBudgetLimits): Promise<ModelBudgetLimit | undefined>;
   settleBudget(id: string, usage: UsageRecord): Promise<void>;
   /** The same, by meter: what each line cost since a time. A line with no call is left out. */
@@ -294,15 +301,16 @@ export function modelsWithBudgets(store: ModelStore): ModelsRepository {
         const existing = await inside.hold(hold, hold.id);
         if (existing) {
           if (existing.workspace !== hold.workspace || existing.actor !== hold.actor || existing.meter !== hold.meter || existing.at !== hold.at
-            || existing.month !== hold.month || existing.expiresAt !== hold.expiresAt || existing.estimateMicros !== hold.estimateMicros) {
+            || existing.month !== hold.month || existing.expiresAt !== hold.expiresAt || existing.estimateMicros !== hold.estimateMicros
+            || existing.place?.type !== hold.place?.type || existing.place?.id !== hold.place?.id) {
             conflict("This reservation identifier belongs to a different model attempt.");
           }
           return;
         }
         if (await inside.receipt(hold, hold.id)) conflict("This model attempt is already settled.");
-        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined) {
+        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined) {
           const totals = await inside.totals(hold);
-          for (const line of ["organization", "person", "line"] as const) {
+          for (const line of ["organization", "person", "line", "place"] as const) {
             const limit = limits[line];
             if (limit !== undefined && (totals[line] >= limit || hold.estimateMicros > limit - totals[line])) return line;
           }

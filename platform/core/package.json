@@ -61,6 +61,7 @@
     "./session-control": "./src/session-control.ts",
     "./skills": "./src/skills.ts",
     "./sign-in-service": "./src/sign-in-service.ts",
+    "./sso": "./src/sso.ts",
     "./subscription": "./src/subscription.ts",
     "./surface": "./src/surface.ts",
     "./mention-task": "./src/mention-task.ts",

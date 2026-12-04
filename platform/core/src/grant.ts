@@ -190,6 +190,7 @@ const resourceKindFlags = {
   "identity.browser": true, // A browser registered for access from an approved device.
   "identity.app": true, // An app connected by a person or governed by an organization's trust policy.
   "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
+  "identity.ssoprovider": true, // An external OIDC or SAML 2.0 identity provider configured for an organization.
   "identity.serviceaccount": true, // A service account with its own identity and credentials.
   "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
   "identity.grant": true, // A person's delegation to a specific app in an organization.

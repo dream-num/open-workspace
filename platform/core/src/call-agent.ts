@@ -426,12 +426,14 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
  * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
  * are followed by the agent's hearing and voice once those exist (MA2, MA3).
  */
-export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean }
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor" }
 export const callAgentSettingsSchema = {
   type: "object", description: "What the host chose for the agent beside its lists.",
   properties: {
     series: { type: "boolean", description: "Every occurrence of the meeting gets an appointment of its own." }, notes: { type: "boolean" },
     voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
+    reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation (AGH-180)." },
+    minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
   },
 } as const satisfies JsonSchema;
 /**
@@ -491,6 +493,8 @@ export const callAgentCapabilities = {
         call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
+        reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
+        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
       },
     },
@@ -519,6 +523,8 @@ export const callAgentCapabilities = {
         voice: { type: "string", minLength: 1, maxLength: 100, description: "A voice of the organization's speech model, by its name." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The language it speaks, as a tag; the meeting's when left out." },
         quiet: { type: "boolean", description: "True to have it speak only when named." },
+        reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
+        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
       },
     },
     output: appointment,

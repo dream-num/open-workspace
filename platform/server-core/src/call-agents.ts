@@ -307,3 +307,20 @@ export interface CallOpenQuestions {
 }
 
 export const CALL_OPEN_QUESTIONS = token<CallOpenQuestions>("meet.open-questions", "public open questions noted in a call for its meeting minutes", "on-use");
+
+/**
+ * Meeting roster and posted minutes document info for a call (MA9; AGH-181), provided by Meet and consumed optionally
+ * by Copilot so absent invitees' own agents can prepare private recaps from the ONE set of minutes without Copilot
+ * importing Meet. Never exposes private answers (AGH-154).
+ */
+export interface CallMeetingInfo {
+  forCall(workspace: string, call: string): Promise<{
+    meeting: string;
+    title?: string;
+    host: string;
+    invitees: string[];
+    conversation?: { id: string; thread?: string };
+    minutesFile?: string;
+  } | undefined>;
+}
+export const CALL_MEETING_INFO = token<CallMeetingInfo>("meet.call-meeting-info", "meeting roster and linked minutes document for absent-invitee recaps", "on-use");

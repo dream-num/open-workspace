@@ -101,6 +101,8 @@ export interface SummaryItem {
   suggestedDue?: { phrase: string; segmentId: string; date?: string };
   /** True when stated aloud and confirmed during the meeting (AGH-146). */
   confirmedInMeeting?: boolean;
+  /** True when the owner accepted this action item aloud in the meeting; still waits for confirmation (AGH-182). */
+  acceptedInMeeting?: boolean;
   edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
@@ -186,6 +188,7 @@ export const summarySchema = object({
     actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     confirmedInMeeting: { type: "boolean" },
+    acceptedInMeeting: { type: "boolean" },
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),

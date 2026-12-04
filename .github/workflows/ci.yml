@@ -175,6 +175,8 @@ jobs:
           # The Opus addon comes prebuilt and must load: without it the tests on libopus would be skipped unseen.
           node -e "const { OpusEncoder } = require('@discordjs/opus'); new OpusEncoder(16000, 1)"
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test
+          # Its own lockfile is outside pnpm check's install: decision 0019's rule is applied to it here (item 7).
+          node ../../scripts/licenses.mjs --service services/call-voice
       - if: needs.changes.outputs.full == 'true'
         run: pnpm build:client
       - if: needs.changes.outputs.full == 'true'

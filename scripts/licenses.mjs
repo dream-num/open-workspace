@@ -5,6 +5,8 @@
 //
 //   node scripts/licenses.mjs                      checks every package installed, development tools included
 //   node scripts/licenses.mjs --notices <file>     also writes the notices of the packages a deployment runs with
+//   node scripts/licenses.mjs --service <folder>   checks what an optional service under services/ installs on its own,
+//                                                  from its own lockfile, after its `pnpm install --ignore-workspace`
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -127,6 +129,17 @@ export function notices(listing) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = fileURLToPath(new URL("..", import.meta.url));
+  const service = process.argv.indexOf("--service");
+  if (service > 0) {
+    const folder = resolve(root, process.argv[service + 1] ?? "");
+    const refused = audit(list(folder, false, true));
+    if (refused.length) {
+      console.error(`Licenses of ${process.argv[service + 1]} not allowed by decision 0019 (docs/decisions/0019-licenses.md):\n  ${refused.join("\n  ")}`);
+      process.exit(1);
+    }
+    console.log(`Every package ${process.argv[service + 1]} installs has an allowed license.`);
+    process.exit(0);
+  }
   const refused = audit(list(root, false));
   if (refused.length) {
     console.error(`Licenses not allowed by decision 0019 (docs/decisions/0019-licenses.md):\n  ${refused.join("\n  ")}`);

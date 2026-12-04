@@ -73,7 +73,7 @@ A request is signed with HMAC-SHA-256 over `open-workspace-call-voice-rpc-v1`, t
 node --experimental-strip-types --test
 ```
 
-`service.test.ts` runs the registry and the signed endpoint with a stand-in for each side: the workspace as a signed client and a WebSocket, a media service's exit as a UDP socket sending Opus made in code (20 ms of silence is three fixed bytes, and a "voiced" packet differs only in the level its header extension carries), and a codec that decodes nothing. `rtp.test.ts` reads and writes packets and orders them. `srtp.test.ts` opens and seals libsrtp's own reference packets, the library mediasoup's worker is built on. `opus.test.ts` runs the service on libopus itself and is skipped where the addon was not built. `check-opus.test.mjs` tests the image's check of the addon. None of them starts a media service: no packet of a real call passes in them.
+`service.test.ts` runs the registry and the signed endpoint with a stand-in for each side: the workspace as a signed client and a WebSocket, a media service's exit as a UDP socket sending Opus made in code (20 ms of silence is three fixed bytes, and a "voiced" packet differs only in the level its header extension carries), and a codec that decodes nothing. `rtp.test.ts` reads and writes packets and orders them. `srtp.test.ts` opens and seals libsrtp's own reference packets, the library mediasoup's worker is built on. `opus.test.ts` runs the service on libopus itself and is skipped where the addon was not built. `check-opus.test.mjs` tests the image's check of the addon. CI also checks the licenses of what the service installs: `node scripts/licenses.mjs --service services/call-voice`. None of them starts a media service: no packet of a real call passes in them.
 
 ## Not here yet
 

@@ -26,7 +26,10 @@ const forPerson = (context: ExecutionContext) => {
 
 export function captionCapabilities(agents: () => CallAgents | undefined, models: () => ModelService | undefined): Capability[] {
   async function availability(context: ExecutionContext): Promise<Availability> {
-    if (!agents()) return { state: "not_configured", reason: "Calls are not installed, so a call has nothing to caption." };
+    const current = agents();
+    if (!current) return { state: "not_configured", reason: "Calls are not installed, so a call has nothing to caption." };
+    const hearing = await current.hearingAvailable?.(context);
+    if (hearing && hearing.state !== "ready") return hearing;
     const service = models();
     if (!service) return { state: "not_configured", reason: "Live captions need the models module." };
     return service.available(LIVE_CAPTIONS_USE, context);

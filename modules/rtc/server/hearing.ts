@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { callOver } from "@open-workspace/core/call";
 import type { Caption } from "@open-workspace/core/call-agent";
 import type { CallVoiceNode, VoiceFormat } from "@open-workspace/core/call-voice-service";
+import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { exitAddressAllowed, loopbackAddress, type MediaSrtpParameters } from "@open-workspace/core/media-service";
@@ -48,6 +49,8 @@ export interface HearingOptions {
   captions: Captions;
   /** The part that recognizes speech, where a module registered one. */
   part(): CallHearing | undefined;
+  /** Whether the deployment has a media service to send microphones from. */
+  mediaConfigured?(): Promise<boolean>;
   /** Told when a call's media may have changed, so that a track is followed at once. */
   onChange(listener: (workspace: string, call: string) => void): () => void;
   log(error: unknown, message: string): void;
@@ -68,7 +71,7 @@ interface Track {
 
 const idOf = (...parts: string[]) => createHash("sha256").update(parts.join("\n")).digest("base64url").slice(0, 32);
 
-export function createHearing({ repository, exits, configuration, captions, part, onChange, log, now = Date.now }: HearingOptions) {
+export function createHearing({ repository, exits, configuration, captions, part, mediaConfigured, onChange, log, now = Date.now }: HearingOptions) {
   async function client(): Promise<CallVoiceClient | undefined> {
     const url = await configuration.value<string>("rtc.callVoiceUrl");
     const secret = await configuration.secret("rtc.callVoiceSecret");
@@ -95,6 +98,17 @@ export function createHearing({ repository, exits, configuration, captions, part
   async function microphones(workspace: string, call: string, tracks: CallTrack[]) {
     const agents = new Set((await repository.participants(workspace, call)).filter((participant) => participant.kind === "agent").map((participant) => participant.id));
     return tracks.filter((track) => track.source === "microphone" && track.kind === "audio" && !agents.has(track.participant));
+  }
+
+  /**
+   * Whether this deployment can hear a call at all (AGH-105): a recognition part is registered, a call voice service
+   * is configured (`rtc.callVoiceUrl` and `rtc.callVoiceSecret`), and a media service is configured.
+   */
+  async function available(): Promise<Availability> {
+    if (!part()) return { state: "not_configured", reason: "Live captions need the transcription module, which this workspace does not run." };
+    if (!await client()) return { state: "not_configured", reason: "This workspace has no call voice service, so nothing in a call can be heard. An administrator sets its address and secret." };
+    if (mediaConfigured && !await mediaConfigured()) return { state: "not_configured", reason: "This workspace has no media service, so a call has no audio to hear." };
+    return { state: "ready" };
   }
 
   /**
@@ -338,6 +352,6 @@ export function createHearing({ repository, exits, configuration, captions, part
     }
   }
 
-  return { needed, admit, carry, listeningAgents };
+  return { available, needed, admit, carry, listeningAgents };
 }
 export type Hearing = ReturnType<typeof createHearing>;

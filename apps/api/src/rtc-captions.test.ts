@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import type { Caption, SignalingLive } from "@open-workspace/core/call-agent";
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CALLS, type Calls } from "@open-workspace/server-core/calls";
@@ -106,7 +107,12 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", options:
     }
   }
   const captions = (id: string, call: string, on: boolean) => as(id)("meet.captions.set", { call, on });
-  return { app, media, voice, who, as, start, join, eventually, captions };
+  const catalogEntry = async (id: string, capability: string) => {
+    const response = await app.call("GET", "/workspace-api/capabilities", undefined, who[id]);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return (response.body as CatalogEntry[]).find((entry) => entry.id === capability);
+  };
+  return { app, media, voice, who, as, start, join, eventually, captions, catalogEntry };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -123,6 +129,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await sentToSpeech(), []);
 
     // Bob turns captions on for himself, over HTTP: nobody else is told (AGH-113).
+    const offered = await ws.catalogEntry("bob", "meet.captions.set");
+    assert.deepEqual(offered?.availability, { state: "ready" });
     const on = await ws.captions("bob", call, true);
     assert.equal(on.status, 200, JSON.stringify(on.body));
     assert.deepEqual(on.body, { on: true });
@@ -255,6 +263,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   test(`${engine}: AGH-105: without a call voice service captions are offered disabled with the reason`, async (t) => {
     const ws = await workspace(t, engine, { voice: false });
+    const entry = await ws.catalogEntry("bob", "meet.captions.set");
+    assert.equal(entry?.availability.state, "not_configured", JSON.stringify(entry));
+    assert.match(entry?.availability.reason ?? "", /no call voice service/);
     const call = (await ws.start(["ada", "bob"])).id;
     await ws.join("ada", call);
     await ws.join("bob", call);

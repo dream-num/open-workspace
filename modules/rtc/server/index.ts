@@ -84,11 +84,13 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The agent in a call (MA1): its participant and endpoint, and the call's voice session a worker holds by a lease
       // of its own length. A stop is done by the process asked; the holder and every process's sweep are the net beneath.
       const log = (error: unknown, message: string) => app.log.error(error, message);
+      const available = async (ctx: ExecutionContext): Promise<Availability> =>
+        await server.isOn(ctx.workspace) ? { state: "ready" } : { state: "not_enabled", reason: callsTurnedOff };
       // Hearing a call (MA2): captions people read and agents that hear, carried by the call's voice session while
       // anything needs it. Each is told of the other late, since each needs the other's answer.
       const captions = createCaptions({ repository, bus: services.find(BUS), log, admit: (ctx, id) => hearing.admit(ctx, id), heard: (store, ws, id) => hearing.needed(store, ws, id),
         wake: (ws, id) => voice.registry.wake(ws, id) });
-      const hearing = createHearing({ repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, onChange: running.onChange, log });
+      const hearing = createHearing({ repository, exits: running.exits, configuration, captions, part: () => voice.parts().hearing, mediaConfigured: () => running.configured(), onChange: running.onChange, log });
       // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
       const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call) });
       const keeper = services.find(KEPT_CONNECTIONS);
@@ -100,6 +102,10 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       keeper?.add(voice.source);
       services.provide(CALL_AGENTS, {
         ...agents,
+        hearingAvailable: async (ctx) => {
+          const callsReady = await available(ctx);
+          return callsReady.state === "ready" ? hearing.available() : callsReady;
+        },
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
       });
@@ -158,8 +164,6 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // What the modules that start calls reach (RTC-001, RTC-006). Starting, joining and answering are refused where the
       // organization turned calls off, though Chat and Meet reach them through this port and not through rtc's own
       // capabilities, which the registry refuses by itself. A new call takes the organization's defaults (RTC-049).
-      const available = async (ctx: ExecutionContext): Promise<Availability> =>
-        await server.isOn(ctx.workspace) ? { state: "ready" } : { state: "not_enabled", reason: callsTurnedOff };
       const enabled = async (ctx: ExecutionContext) => {
         if ((await available(ctx)).state !== "ready") throw new WorkspaceError("not_enabled", callsTurnedOff);
       };

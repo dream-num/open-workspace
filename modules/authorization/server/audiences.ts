@@ -3,6 +3,7 @@ import { AUDIENCE_DEFAULTS, type Audience, type AudiencePlaceType, type Audience
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
+import { groupAdminEvents } from "@open-workspace/core/group-administration";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AudienceReader, Audiences, AudienceSource } from "@open-workspace/server-core/audiences";
@@ -36,8 +37,9 @@ import type { AudienceReads } from "./service.ts";
  *   is present to someone without the deployment's key.
  * - What was found for an audience is used again for at most five seconds while its revision stays, so the check
  *   immediately before an answer is given costs one reading of who is present. It is forgotten in this process when
- *   it hears that access, a file, a message or a membership changed, and a check that was running then keeps nothing
- *   of what it found; on other machines the five seconds bound it.
+ *   it hears that access, a file, a shared drive, a message, a membership, a group's administrators or what is indexed
+ *   changed, and everywhere when the bus resumes after missing events; a check that was running then keeps nothing of
+ *   what it found. On other machines the five seconds bound it.
  */
 
 export interface AudienceLimits {
@@ -58,6 +60,8 @@ export interface AudiencesOptions {
   key?(): Buffer;
   /** Where the changes that make kept verdicts wrong are heard, in this process. */
   listen?(listener: (event: EventEnvelope) => void): () => void;
+  /** Told when events committed on other machines may not have been heard: everything kept is then forgotten. */
+  missed?(listener: (since: number) => void): () => void;
   now?(): number;
 }
 
@@ -68,7 +72,10 @@ export const AUDIENCE_REUSE_SECONDS = 5;
 export const audienceChanges = [
   "authorization.access.changed", "authorization.protection.changed",
   "files.file.changed", "files.file.deleted", "files.file.transferred",
+  "drive.drive.changed", "drive.drive.member.removed",
   "chat.message.removed", "chat.member.added", "chat.member.changed", "chat.member.removed", "chat.conversation.changed", "chat.conversation.deleted",
+  "organization.member.changed", ...Object.values(groupAdminEvents).map((event) => event.type),
+  "knowledge.indexing.changed",
 ] as const;
 
 /** What the service knows of an audience it handed out: its own copy, never the caller's object. */
@@ -105,11 +112,19 @@ export function createAudiences(options: AudiencesOptions): Audiences & { close(
    * found, which may be from before the change: it captures the count when it starts and keeps nothing if it moved.
    */
   const heard = new Map<string, number>();
+  /** Moved when the bus resumed after missing events, for every organization at once. */
+  let epoch = 0;
   const forget = (workspace: string) => {
     kept.delete(workspace);
     heard.set(workspace, (heard.get(workspace) ?? 0) + 1);
   };
   const stop = options.listen?.((event) => { if (changes.has(event.type)) forget(event.workspace); });
+  // Where the bus was down, any change on another machine may have gone unheard: nothing kept is trusted, and every
+  // check running then keeps nothing.
+  const stopMissed = options.missed?.(() => {
+    for (const workspace of new Set([...kept.keys(), ...heard.keys()])) forget(workspace);
+    epoch++;
+  });
 
   /** The context one person present is checked as. It leaves this file only as an argument of a check. */
   const contextOf = (workspace: string, principal: AudiencePrincipal): ExecutionContext => ({
@@ -243,7 +258,7 @@ export function createAudiences(options: AudiencesOptions): Audiences & { close(
     async readable(audience, resources, mode) {
       const held = read.get(audience);
       // Captured before anything is read, so that a change heard while this check runs keeps its answers from being kept.
-      const before = held ? heard.get(held.place.workspace) ?? 0 : 0;
+      const before = held ? heard.get(held.place.workspace) ?? 0 : 0, since = epoch;
       if (!held) throw new Error("An audience is read with `of` before sources are checked for it: one made elsewhere, copied or kept from a list is not checked.");
       const refuse = (reason: AudienceReason) => resources.map((resource): AudienceVerdict => ({ resource, readable: false, reason }));
       // Who is present is read again for every check: the people the caller's answer was made for must be those present now.
@@ -279,7 +294,7 @@ export function createAudiences(options: AudiencesOptions): Audiences & { close(
           const reason = answers.get(keyOf(resource));
           const verdict: Kept = reason ? { readable: false, reason, at } : { readable: true, at };
           verdicts.set(keyOf(resource), verdict);
-          if (limit.seconds > 0 && (heard.get(workspace) ?? 0) === before) remember(workspace, prefix + keyOf(resource), verdict);
+          if (limit.seconds > 0 && (heard.get(workspace) ?? 0) === before && epoch === since) remember(workspace, prefix + keyOf(resource), verdict);
         }
       }
       return resources.map((resource): AudienceVerdict => {
@@ -287,6 +302,6 @@ export function createAudiences(options: AudiencesOptions): Audiences & { close(
         return { resource, readable: verdict.readable, ...(verdict.reason ? { reason: verdict.reason } : {}) };
       });
     },
-    close() { stop?.(); },
+    close() { stop?.(); stopMissed?.(); },
   };
 }

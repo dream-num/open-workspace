@@ -163,6 +163,7 @@ export const authorization: ServerModule = {
       // The revision is keyed with the deployment's secret, so it is the same on every machine and confirms no guess of who is present.
       key: () => secretKey(context.config.secretKey, join(context.config.data, "secret.key")),
       ...(events ? { listen: (listener: Parameters<typeof events.listen>[0]) => events.listen(listener) } : {}),
+      ...(events?.missed ? { missed: (listener: (since: number) => void) => events.missed!(listener) } : {}),
       ...(memberships?.roles ? { roles: (workspace: string, users: string[]) => memberships.roles!(workspace, users) } : {}),
       limits: async (workspace) => ({
         candidates: await setting(workspace, "authorization.audienceCandidates", AUDIENCE_DEFAULTS.candidates),

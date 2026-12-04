@@ -39,6 +39,7 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
   const listeners: ((event: EventEnvelope) => void)[] = [];
   /** Run after a person's reading was decided and before the check goes on: where a test makes a change mid-check. */
   const hooks: { afterRead?: (person: string) => Promise<void> } = {};
+  const resumed: ((since: number) => void)[] = [];
   const audiences = createAudiences({
     authorization: {
       resolves: authorization.resolves, placementsOf: authorization.placementsOf,
@@ -53,6 +54,7 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
     roles: async (_workspace, users) => new Map(users.filter((user) => roles.has(user)).map((user) => [user, roles.get(user)!])),
     limits: async () => ({ candidates: 40, seconds: 5, principals: 500, ...limits }), now: () => clock,
     listen: (listener) => { listeners.push(listener); return () => undefined; },
+    missed: (listener) => { resumed.push(listener); return () => undefined; },
   });
 
   // The stand-in call: whoever a test admitted, people only. Its own revision counts joins and leaves.
@@ -82,6 +84,8 @@ async function setup(limits: Partial<AudienceLimits> = {}) {
     pass(ms: number) { clock += ms; },
     /** An event published in this process, as the events port tells its listeners. */
     heard(type: string, workspace = WORKSPACE) { for (const listener of listeners) listener({ type, workspace } as EventEnvelope); },
+    /** The bus came back after being down: events of other machines may not have been heard. */
+    resumed() { for (const listener of resumed) listener(0); },
     async now(place: ResourceRef) { const audience = await audiences.of(place); assert.ok(audience); return audience; },
   };
 }
@@ -384,4 +388,20 @@ test("a change heard while a check is running keeps that check's answers from be
   const asked = world.asked.length;
   assert.equal((await world.audiences.readable(await world.now(call()), [file("figures")]))[0].readable, false);
   assert.ok(world.asked.length > asked);
+});
+
+test("what is kept is forgotten on every change that moves who reads what, and when the bus resumes after missing events", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  world.join("ada"); world.join("bob");
+  const check = async () => { const asked = world.asked.length; await world.audiences.readable(await world.now(call()), [file("figures")]); return world.asked.length > asked; };
+  assert.equal(await check(), true);
+  assert.equal(await check(), false, "kept");
+  for (const type of ["drive.drive.changed", "drive.drive.member.removed", "organization.member.changed", "organization.group.admin.added", "organization.group.admin.removed", "knowledge.indexing.changed"]) {
+    world.heard(type);
+    assert.equal(await check(), true, type);
+    assert.equal(await check(), false, type + ", then kept again");
+  }
+  world.resumed();
+  assert.equal(await check(), true, "after the bus resumed");
 });

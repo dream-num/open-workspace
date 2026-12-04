@@ -72,6 +72,7 @@ function SharedCover({ card }: { card: FileCard }) {
       if (!drawn.ok) return;
       made = URL.createObjectURL(await drawn.blob());
       if (live) setUrl(made);
+      else URL.revokeObjectURL(made);
     })().catch(() => {});
     return () => { live = false; if (made) URL.revokeObjectURL(made); };
   }, [card.id, card.kind]);

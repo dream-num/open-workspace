@@ -611,13 +611,11 @@ export function createChat(deps: ChatDeps) {
   }
 
   /**
-   * Gives the conversation's members a role on files through Drive, as a post that shares them does (CHAT-041; the
-   * owner's answer of 2026-12-04, item 10): a document posted into a conversation is a card sent as "can view" or "can
-   * edit", and access then follows the conversation's membership. Whoever shares must be able to share each file, read
-   * as `sharer`; Drive's rules and the guest policy decide the rest. Made before the post, so that its card opens for
-   * everyone at once.
+   * Checks that a post may share its files with the conversation before sending (CHAT-041; the owner's answer of
+   * 2026-12-04, item 10): whoever shares must be able to share each file, read as `sharer`. No Drive grant is written
+   * here so a rejected `authorize()` or failed provider send leaves no committed grant behind.
    */
-  async function shareFiles(context: ExecutionContext, sharer: ExecutionContext, conversation: StoredConversation, files: string[], role: SharedRole) {
+  async function checkShare(sharer: ExecutionContext, files: string[], role: SharedRole) {
     if (!files.length) throw new WorkspaceError("invalid_input", "Name the files to share with the conversation.");
     if (!["viewer", "editor"].includes(role)) throw new WorkspaceError("invalid_input", "Share as viewer or editor.");
     if (!authorization || !documents) throw new WorkspaceError("unsupported", "Sharing needs Drive and the authorization service, which this server does not run.");
@@ -626,8 +624,57 @@ export function createChat(deps: ChatDeps) {
       const card = cards.get(file);
       if (card?.state !== "ok" || !card.canShare) throw new WorkspaceError("forbidden", "You cannot share one of these files. Send it without sharing, or ask its owner.");
     }
-    for (const file of files) await authorization.grant(context, { workspace: context.workspace, type: "drive.file", id: file }, { kind: CONVERSATION_SUBJECT, id: conversation.id } as never, role);
-    return Object.fromEntries(files.map((file) => [file, role])) as Record<string, SharedRole>;
+  }
+
+  /**
+   * Sends a message that shares its files with the conversation (CHAT-041; the owner's answer of 2026-12-04, item 10):
+   * `authorize()` runs first inside the provider's send, then the Drive grants are written immediately before the room
+   * takes the message so cards open for everyone at once; if granting or sending fails, every grant this call changed
+   * is rolled back so a failed send or revoked appointment never leaves a committed Drive grant behind.
+   */
+  async function sendWithShare<T>(
+    context: ExecutionContext,
+    conversation: StoredConversation,
+    files: string[],
+    share: SharedRole | undefined,
+    authorize: (() => Promise<void>) | undefined,
+    send: (check?: () => Promise<void>) => Promise<T>,
+  ): Promise<{ sent: T; shared?: Record<string, SharedRole> }> {
+    if (!share) return { sent: await send(authorize) };
+    const subject = { kind: CONVERSATION_SUBJECT, id: conversation.id } as never;
+    const prior = new Map<string, Role | undefined>();
+    const granted: string[] = [];
+    let shared: Record<string, SharedRole> | undefined;
+    const grantOnce = async () => {
+      await authorize?.();
+      if (shared) return;
+      // Record any existing direct grant on each file so a failed send only rolls back what this call changed.
+      for (const file of files) {
+        const existing = await authorization!.access?.(context, { workspace: context.workspace, type: "drive.file", id: file }).catch(() => undefined);
+        const direct = existing?.grants.find((entry) => !entry.inherited && entry.subject.kind === CONVERSATION_SUBJECT && entry.subject.id === conversation.id);
+        prior.set(file, direct?.role);
+      }
+      for (const file of files) {
+        await authorization!.grant(context, { workspace: context.workspace, type: "drive.file", id: file }, subject, share);
+        granted.push(file);
+      }
+      shared = Object.fromEntries(files.map((file) => [file, share])) as Record<string, SharedRole>;
+    };
+    const rollback = async () => {
+      for (const file of [...granted].reverse()) {
+        const before = prior.get(file);
+        const resource = { workspace: context.workspace, type: "drive.file", id: file };
+        if (before) await authorization!.grant(context, resource, subject, before).catch((failure: unknown) => deps.log?.(failure));
+        else await authorization!.revoke?.(context, resource, subject).catch((failure: unknown) => deps.log?.(failure));
+      }
+    };
+    try {
+      const sent = await send(grantOnce);
+      return { sent, shared };
+    } catch (error) {
+      await rollback();
+      throw error;
+    }
   }
   /** Keeps on a message what its posting gave the conversation, once it is in the store. */
   async function markShared(workspace: string, id: string, shared: Record<string, SharedRole> | undefined) {
@@ -1290,8 +1337,12 @@ export function createChat(deps: ChatDeps) {
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       const message: ProviderMessage = { id, ...draft, ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
-      const shared = input.share ? await shareFiles(context, context, conversation, draft.files, input.share) : undefined;
-      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
+      if (input.share) await checkShare(context, draft.files, input.share);
+      const { sent, shared } = await sendWithShare(context, conversation, draft.files, input.share, authorize, async (check) => {
+        const written = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, check);
+        if (written.message.id !== id || written.message.app || written.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        return written;
+      });
       await projectOwn(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent);
       // Where the room's stream projected it first, the sharing is kept now.
       await markShared(context.workspace, id, shared);
@@ -1345,10 +1396,14 @@ export function createChat(deps: ChatDeps) {
         app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
-      // and 12): what its person may share, as the run's own act. Checked once more right before the provider takes it.
-      const shared = input.share ? await shareFiles(context, context, conversation, files, input.share) : undefined;
-      const sent = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, authorize);
-      if (sent.message.id !== id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
+      // and 12): checked as the run's own context (never as agent.reader), granted only after authorize() passes and
+      // rolled back if the provider's send fails so a revoked appointment or failed send leaves no Drive grant behind.
+      if (input.share) await checkShare(context, files, input.share);
+      const { sent, shared } = await sendWithShare(context, conversation, files, input.share, authorize, async (check) => {
+        const written = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, check);
+        if (written.message.id !== id || written.message.app?.connector !== agent.id || written.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
+        return written;
+      });
       const stored = await projectSent(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent) ?? await repository.message(context.workspace, id);
       if (!stored || stored.eventId !== sent.eventId || stored.sender !== agent.id) {
         if (stored?.eventId !== sent.eventId) await provider.redact(context.workspace, room(conversation), sent.eventId, "The message id was already in use.");

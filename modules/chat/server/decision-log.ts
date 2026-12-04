@@ -132,7 +132,7 @@ export function decisionLog(deps: DecisionLogDeps) {
     // The log, made the first time and posted as a card that shares it with the conversation (items 10 and 12).
     let file = record.decisionLog?.file;
     let card: string | undefined;
-    if (!file || !await deps.documents?.find(callerOf(owner), file).catch(() => undefined)) {
+    if (!file || (deps.documents && !await deps.documents.find(callerOf(owner), file).catch(() => undefined))) {
       const made = await registry.execute("office.document.create", { kind: "doc", name: words.title(space.name).slice(0, 200) }, callIn(context)) as { id: string };
       file = made.id;
       const posted = await deps.agents.post(context, { conversation: id, text: words.card, files: [file], share: "editor", id: "agent-decision-log-" + createHash("sha256").update(file).digest("hex").slice(0, 40) }, under);

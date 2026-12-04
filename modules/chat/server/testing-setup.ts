@@ -124,6 +124,11 @@ export function fakeDrive() {
       else files.get(resource.id)?.readers.add(subject.id!);
       return { owner: "", grants: [], settings: [] };
     },
+    async revoke(_context: ExecutionContext, resource: { id: string }, subject: { kind: string; id?: string }) {
+      if (subject.kind === "chat.conversation") conversationGrants.get(resource.id)?.delete(subject.id!);
+      else files.get(resource.id)?.readers.delete(subject.id!);
+      return { owner: "", grants: [], settings: [] };
+    },
     register() {},
     registerSubjects() {},
   } as unknown as Authorization;

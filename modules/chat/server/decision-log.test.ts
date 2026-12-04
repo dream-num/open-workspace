@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { standInModels } from "./space-agent.testing.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 
@@ -135,4 +136,94 @@ test("a person shares a post's files with the conversation as they send it, only
   // Bob may open it but not share it: sending it shared is refused, and nothing is posted.
   await assert.rejects(world.call("chat.message.send", { conversation: sales.id, text: "Again", files: ["f-plan"], share: "editor" }, as("bob")), /cannot share/);
   assert.equal((await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.files.length).length, 1);
+});
+
+test("the decision log pointer survives stopping and re-appointing the space agent", async () => {
+  const models = standInModels();
+  const docs = office();
+  const world = chatFor(homeserver.url, {}, { agents: { ada: { id: "agent-ada", name: "Mochi" } }, models: models.port, review: docs.review });
+  world.registry.register(docs.capabilities(world) as never);
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  const appointAndFree = async () => {
+    const { delegation } = await world.call<{ delegation: { id: string; revision: number; free: string[]; ask: string[] } }>("chat.agent.appoint", { conversation: sales.id, duties: ["summaries"] }, as("ada"));
+    await world.call("chat.agent.mode.set", { conversation: sales.id, mode: "managed" }, as("ada"));
+    await world.delegations.port.update(as("ada"), delegation.id, delegation.revision,
+      { free: [...delegation.free, "chat.agent.decision"], ask: delegation.ask.filter((each) => each !== "chat.agent.decision") });
+  };
+  await appointAndFree();
+  const root1 = await world.call<ChatMessage>("chat.message.send", { conversation: sales.id, text: "First question?" }, as("grace"));
+  await world.call("chat.message.send", { conversation: sales.id, thread: root1.id, text: "We decided on option A" }, as("ada"));
+  await world.call("chat.thread.resolve", { conversation: sales.id, thread: root1.id }, as("grace"));
+  await world.deliver();
+  await world.summariesDue(Infinity);
+  assert.equal(docs.docs.size, 1);
+  const [firstFile] = [...docs.docs.keys()];
+
+  // Stop and re-appoint the agent: the space keeps its decision log pointer and appends to the same document.
+  await world.call("chat.agent.stop", { conversation: sales.id }, as("ada"));
+  await appointAndFree();
+  assert.equal((await world.repository.spaceAgent("acme", sales.id))?.decisionLog?.file, firstFile);
+  const root2 = await world.call<ChatMessage>("chat.message.send", { conversation: sales.id, text: "Second question?" }, as("grace"));
+  await world.call("chat.message.send", { conversation: sales.id, thread: root2.id, text: "We decided on option B" }, as("bob"));
+  await world.call("chat.thread.resolve", { conversation: sales.id, thread: root2.id }, as("grace"));
+  await world.deliver();
+  await world.summariesDue(Infinity);
+  assert.equal(docs.docs.size, 1, "re-appointing the agent must not lose the decision log pointer and create a second file");
+  assert.equal(docs.docs.get(firstFile)!.lines.length, 2);
+});
+
+test("a rejected authorize or failed send leaves no Drive grant, and sendAsAgent checks share as the run context", async () => {
+  const world = chatFor(homeserver.url);
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  world.drive.add("f-person", "grace", "Grace Plan");
+  world.drive.add("f-agent", "ada", "Ada Log");
+
+  // Person send whose authorize() rejects must leave no Drive grant on f-person.
+  await assert.rejects(
+    world.chat.send(as("grace"), { conversation: sales.id, text: "Sharing", files: ["f-person"], share: "viewer" }, undefined, async () => {
+      throw new WorkspaceError("forbidden", "Refused before send.");
+    }),
+    (error: WorkspaceError) => error.code === "forbidden",
+  );
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-person", "read"), false);
+
+  // Agent send whose authorize() rejects (e.g. revoked appointment) must leave no Drive grant on f-agent.
+  const personalRun: ExecutionContext = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "agent-ada", name: "Mochi", onItsOwn: true } }, channel: "automation" };
+  await assert.rejects(
+    world.chat.sendAsAgent(personalRun, { conversation: sales.id, text: "Decision log", files: ["f-agent"], share: "editor" },
+      { id: "agent-ada", name: "Mochi", reader: "ada" }, async () => {
+        throw new WorkspaceError("forbidden", "The agent's appointment ended.");
+      }),
+    (error: WorkspaceError) => error.code === "forbidden",
+  );
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-agent", "read"), false);
+
+  // Without cardsAsReader, sendAsAgent checks files and sharing as the run context (svc-helper), never as agent.reader (ada).
+  const orgRun: ExecutionContext = { workspace: "acme", actor: { id: "svc-helper", name: "Helper", kind: "service" }, scopes: ["read", "write"], channel: "automation", requestId: "r-org" };
+  await assert.rejects(
+    world.chat.sendAsAgent(orgRun, { conversation: sales.id, text: "Ada's file", files: ["f-agent"], share: "editor" },
+      { id: "svc-helper", name: "Helper", reader: "ada", organization: true }, async () => {}),
+    (error: WorkspaceError) => error.code === "forbidden",
+  );
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-agent", "read"), false);
+
+  // If the provider fails after authorize() succeeded, any newly created Drive grant is rolled back.
+  let sawGrantDuringSend = false;
+  const realSend = world.provider.send;
+  world.provider.send = async (...args) => {
+    await args[5]?.();
+    sawGrantDuringSend = await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-agent", "read");
+    throw new WorkspaceError("unavailable", "Homeserver unreachable.");
+  };
+  try {
+    await assert.rejects(
+      world.chat.sendAsAgent(personalRun, { conversation: sales.id, text: "Decision log", files: ["f-agent"], share: "editor" },
+        { id: "agent-ada", name: "Mochi", reader: "ada" }, async () => {}),
+      (error: WorkspaceError) => error.code === "unavailable",
+    );
+  } finally {
+    world.provider.send = realSend;
+  }
+  assert.equal(sawGrantDuringSend, true);
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-agent", "read"), false);
 });

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { ssoAppCapabilities } from "@open-workspace/core/sign-in-service";
-import { accountRoutes, secondStepReset, type PasskeyCreation, type PasskeyRequest, type SignInOwed } from "@open-workspace/core/accounts";
+import { accountRoutes, memberPasskeys, secondStepReset, type PasskeyCreation, type PasskeyRequest, type SignInOwed } from "@open-workspace/core/accounts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator, type SoftwareAuthenticator } from "@open-workspace/identity-server/authenticator";
 import { codeAt, stepAt } from "@open-workspace/identity-server/totp";
@@ -378,12 +378,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await mcp("tools/list", {}, notes.headers)).status, 200);
     await assert.rejects(app("Other", weak, "read write"));
 
+    // She loses the key. Her password and code ask her to sign in with it, which she cannot: an administrator removes it.
+    const viaCode = async (code: string) => sessionOf(await call("POST", accountRoutes.code, { ticket: (await password(erin.email, erin.password)).body.ticket, code }, page));
+    assert.equal((await state(await viaCode(erins.codes[1]))).owed!.next, "sign-in");
+    const listed = await capability(memberPasskeys.list.id, { userId: erin.id }, ada);
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    const keys = listed.body.passkeys as { id: string; securityKey: boolean }[];
+    assert.deepEqual(keys.map((entry) => entry.securityKey).sort(), [false, true]);
+    assert.ok(!JSON.stringify(listed.body).includes("publicKey"), "no key is answered");
+    assert.equal((await capability(memberPasskeys.list.id, { userId: erin.id }, frank.first)).status, 403);
+    const lostKey = keys.find((entry) => entry.securityKey)!.id;
+    assert.equal((await capability(memberPasskeys.remove.id, { userId: erin.id, id: lostKey }, frank.first)).status, 403);
+    const removed = await capability(memberPasskeys.remove.id, { userId: erin.id, id: lostKey }, ada);
+    assert.deepEqual([removed.status, removed.body], [200, { removed: true }]);
+    // It signs in no more, and whatever was signed in signs in again, her app included.
+    assert.equal(await reaches(sessionOf(keyed)), false);
+    assert.notEqual((await withPasskey(key)).status, 200);
+    assert.equal((await capability("drive.file.list", {}, notes.headers)).status, 401);
+    const told = (await capability("admin.event.list", { type: "identity.account.passkey.removed" }, ada)).body as { subject: string }[];
+    assert.deepEqual(told.map((entry) => entry.subject), [erin.id]);
+    const audited = (await capability("admin.audit.list", { capability: memberPasskeys.remove.id }, ada)).body as { outcome: string }[];
+    assert.deepEqual(audited.map((entry) => entry.outcome).sort(), ["done", "forbidden"]);
+    // Removing it again removes nothing.
+    assert.deepEqual((await capability(memberPasskeys.remove.id, { userId: erin.id, id: lostKey }, ada)).body, { removed: false });
+    // Her password and code now lead to adding another key.
+    const again = await viaCode(erins.codes[2]);
+    assert.equal((await state(again)).owed!.next, "enroll");
+    const replacement = softwareAuthenticator("EdDSA");
+    assert.equal((await addPasskey(again, replacement, true)).status, 200);
+    assert.equal(await reaches(again), true);
+    const rekeyed = await withPasskey(replacement);
+
     // Ada administers with a synced passkey and is not in the group: she is not asked. In the group, she would be.
     assert.equal(await reaches(ada), true);
     await set("identity.securityKey", "required");
     assert.equal(await reaches(ada), false);
     assert.equal((await state(ada)).owed!.next, "enroll");
     assert.equal(await reaches(sessionOf(await withPasskey(adaDevice))), false);
-    assert.equal(await reaches(sessionOf(keyed)), true);
+    assert.equal(await reaches(sessionOf(rekeyed)), true);
   });
 }

@@ -236,6 +236,7 @@ export const admin: ServerModule = {
       tasks: services.find(TASKS),
       blobs: services.find(BLOB_STORAGE)?.area(DATA_EXPORT_AREA),
       configuration,
+      memberships: services.find(MEMBERSHIPS),
       audit: services.find(AUDIT_LOG),
       events: services.find(EVENTS),
       isOn: async (workspace, moduleId) => {

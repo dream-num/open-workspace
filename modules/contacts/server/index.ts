@@ -198,6 +198,7 @@ export const contacts: ServerModule = {
         const owners = request.users ? [...request.users] : (await memberships.memberIds?.(request.workspace)) ?? [];
         const entries = [];
         for (const owner of owners) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           const list = await contactsRepository.list(request.workspace, owner);
           for (const contact of list) entries.push({ owner, ...contact });
         }

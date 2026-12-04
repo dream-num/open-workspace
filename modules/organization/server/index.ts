@@ -811,8 +811,10 @@ export const organization: ServerModule = {
         writer.addJson("domains.json", {
           workspace: request.workspace,
           domains: allDomains.map((entry) => ({
-            domain: entry.domain, verification: entry.verification,
-            ...(entry.verifiedAt !== undefined ? { verifiedAt: entry.verifiedAt } : {}), addedAt: entry.addedAt,
+            domain: entry.domain,
+            verified: entry.verifiedAt !== undefined,
+            ...(entry.verifiedAt !== undefined ? { verifiedAt: entry.verifiedAt } : {}),
+            addedAt: entry.addedAt,
           })),
         });
         writer.addJson("trusted-domains.json", {
@@ -821,9 +823,15 @@ export const organization: ServerModule = {
             domain: entry.domain, ...(entry.note ? { note: entry.note } : {}), addedBy: entry.addedBy, addedAt: entry.addedAt,
           })),
         });
+        const scopedEmails = userFilter
+          ? new Set(members.map((entry) => entry.email?.toLowerCase()).filter((email): email is string => Boolean(email)))
+          : undefined;
+        const filteredInvitations = userFilter
+          ? allInvitations.filter((entry) => userFilter.has(entry.invitedBy) || scopedEmails!.has(entry.email.toLowerCase()))
+          : allInvitations;
         writer.addJson("invitations.json", {
           workspace: request.workspace,
-          invitations: allInvitations.map((entry) => ({
+          invitations: filteredInvitations.map((entry) => ({
             id: entry.id, email: entry.email, role: entry.role, invitedBy: entry.invitedBy,
             createdAt: entry.createdAt, expiresAt: entry.expiresAt,
           })),

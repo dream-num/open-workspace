@@ -178,9 +178,9 @@ export const dataExportCapabilities = {
     output: { type: "array", items: sourceSchema },
   },
   create: {
-    ...common, id: "admin.export.create", kind: "command", effect: "write", idempotent: false, audited: true, requires: { scopes: ["write"] },
+    ...common, id: "admin.export.create", kind: "command", effect: "external", openWorld: true, idempotent: false, audited: true, requires: { scopes: ["write"] },
     acts: [{ act: "export", resource: DATA_EXPORT_RESOURCE }],
-    description: "Starts a queued organization data export job on the worker for the selected apps (or all enabled registered apps when `apps` is omitted), optionally narrowed to specific member user ids. Produces a portable ZIP archive with a SHA-256 manifest in organization storage and never includes secrets, password hashes, OAuth secrets, TOTP secrets, session tokens or private keys. For the organization's administrators.",
+    description: "Starts a queued organization data export job on the worker for the selected apps (or all enabled registered apps when `apps` is omitted), optionally narrowed to specific member user ids. Produces a portable ZIP archive with a SHA-256 manifest in organization storage and never includes secrets, password hashes, OAuth secrets, TOTP secrets, session tokens or private keys. Delegated apps and agents must confirm before starting an export; archives can only be downloaded in person by a signed-in administrator. For the organization's administrators.",
     input: {
       type: "object", additionalProperties: false,
       properties: {

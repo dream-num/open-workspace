@@ -950,6 +950,7 @@ export const files: ServerModule = {
         const exportedFiles = allFiles.filter((file) => !userFilter || userFilter.has(file.owner));
         const catalogRows = [];
         for (const file of exportedFiles) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           let contentPath: string | undefined;
           let contentSkipped: string | undefined;
           if (file.kind !== "folder" && file.kind !== "project") {
@@ -965,7 +966,20 @@ export const files: ServerModule = {
               if (key && info && info.size <= MAX_EXPORT_FILE_BYTES) {
                 const stream = await blobs.read(key);
                 const chunks: Buffer[] = [];
-                for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+                let readBytes = 0;
+                for await (const chunk of stream) {
+                  if (request.signal?.aborted) {
+                    stream.destroy();
+                    throw new WorkspaceError("conflict", "Export was cancelled.");
+                  }
+                  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+                  readBytes += buf.length;
+                  if (readBytes > MAX_EXPORT_FILE_BYTES) {
+                    stream.destroy();
+                    throw new WorkspaceError("invalid_input", `File "${file.name}" exceeds single-file export limit (${MAX_EXPORT_FILE_BYTES} bytes).`);
+                  }
+                  chunks.push(buf);
+                }
                 const rel = `files/${file.id}-${safeName}`;
                 writer.add(rel, Buffer.concat(chunks), content.mediaType ?? file.mediaType ?? "application/octet-stream");
                 contentPath = `drive/${rel}`;

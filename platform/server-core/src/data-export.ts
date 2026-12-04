@@ -80,12 +80,17 @@ export interface StoredDataExport extends Omit<DataExportJob, "downloadUrl"> {
 
 export type DataExportPatch = Partial<Omit<StoredDataExport, "id" | "workspace" | "createdAt" | "requestedBy">>;
 
+export interface DataExportUpdateOptions {
+  /** Conditional status guard (CAS): only updates when the stored status matches. */
+  expectedStatus?: DataExportStatus | readonly DataExportStatus[];
+}
+
 /** Database repository for organization data export jobs (migration 346). */
 export interface DataExportRepository {
   create(entry: StoredDataExport): Promise<void>;
   get(workspace: string, id: string): Promise<StoredDataExport | undefined>;
   list(workspace: string, options?: { status?: DataExportStatus; limit?: number }): Promise<StoredDataExport[]>;
-  update(workspace: string, id: string, patch: DataExportPatch): Promise<StoredDataExport | undefined>;
+  update(workspace: string, id: string, patch: DataExportPatch, options?: DataExportUpdateOptions): Promise<StoredDataExport | undefined>;
   remove(workspace: string, id: string): Promise<boolean>;
   /** Finds ready export jobs across all workspaces whose expiresAt <= now, oldest expiry first. */
   expired(now: number, limit: number): Promise<StoredDataExport[]>;
@@ -117,13 +122,19 @@ export function memoryDataExports(): DataExportRepository {
         .slice(0, limit)
         .map(clone);
     },
-    async update(workspace, id, patch) {
+    async update(workspace, id, patch, options) {
       const k = key(workspace, id);
       const existing = rows.get(k);
       if (!existing) return undefined;
-      const updated: StoredDataExport = { ...existing, ...clone(patch) };
+      if (options?.expectedStatus !== undefined) {
+        const allowed = typeof options.expectedStatus === "string" ? [options.expectedStatus] : options.expectedStatus;
+        if (!allowed.includes(existing.status)) return undefined;
+      }
+      const updated: StoredDataExport = { ...existing };
       for (const [field, value] of Object.entries(patch)) {
+        if (!Object.hasOwn(patch, field)) continue;
         if (value === undefined) delete (updated as unknown as Record<string, unknown>)[field];
+        else (updated as unknown as Record<string, unknown>)[field] = clone(value);
       }
       rows.set(k, updated);
       return clone(updated);
@@ -146,10 +157,16 @@ export async function purgeExpiredExports(repository: DataExportRepository, blob
   const due = await repository.expired(now, limit);
   let purged = 0;
   for (const entry of due) {
+    const transitioned = await repository.update(
+      entry.workspace,
+      entry.id,
+      { status: "expired", archiveKey: undefined },
+      { expectedStatus: "ready" },
+    );
+    if (!transitioned) continue;
     if (entry.archiveKey && blobs) {
       await blobs.remove(entry.archiveKey).catch(() => undefined);
     }
-    await repository.update(entry.workspace, entry.id, { status: "expired", archiveKey: undefined });
     purged++;
   }
   return purged;
@@ -161,9 +178,9 @@ export async function purgeExpiredExports(repository: DataExportRepository, blob
  */
 const FORBIDDEN_SECRET_KEYS = new Set([
   "password", "passwordhash", "secrethash", "totpsecret", "otpsecret", "sessiontoken", "refreshtoken",
-  "accesstoken", "privatekey", "clientsecret", "managehash", "linkhash", "sealedsecret", "jwtkey",
-  "recoverycode", "recoverycodes", "backupcode", "backupcodes", "signingkey", "webhooksecret",
-  "apikey", "secretkey", "secretvalue", "passphrase", "credentialsecret",
+  "accesstoken", "privatekey", "privatekeypem", "clientsecret", "clientsecrethash", "managehash", "linkhash",
+  "tokenhash", "keyhash", "sealedsecret", "jwtkey", "recoverycode", "recoverycodes", "backupcode", "backupcodes",
+  "signingkey", "webhooksecret", "apikey", "secretkey", "secretvalue", "passphrase", "credentialsecret",
 ]);
 
 export function assertNoSensitiveFields(value: unknown, location: string): void {
@@ -208,6 +225,11 @@ export interface ZipEntryInput {
   mtime?: Date;
 }
 
+/** ZIP32 format header limits (without ZIP64 extensions). */
+export const ZIP32_MAX_ENTRIES = 0xffff;
+export const ZIP32_MAX_NAME_BYTES = 0xffff;
+export const ZIP32_MAX_UINT32 = 0xffffffff;
+
 function dosTimestamp(date: Date): { time: number; date: number } {
   const year = Math.max(1980, Math.min(2107, date.getUTCFullYear()));
   const dosDate = ((year - 1980) << 9) | ((date.getUTCMonth() + 1) << 5) | date.getUTCDate();
@@ -217,9 +239,12 @@ function dosTimestamp(date: Date): { time: number; date: number } {
 
 /**
  * Creates a portable, standard ZIP archive (UTF-8 filenames, CRC-32, deflate compression where smaller)
- * using only Node's built-in `node:zlib`.
+ * using only Node's built-in `node:zlib`. Enforces ZIP32 header bounds explicitly.
  */
 export function createZipArchive(entries: readonly ZipEntryInput[]): Buffer {
+  if (entries.length > ZIP32_MAX_ENTRIES) {
+    throw new Error(`ZIP32 archive entry limit exceeded (${entries.length} > ${ZIP32_MAX_ENTRIES}).`);
+  }
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   const seen = new Set<string>();
@@ -231,12 +256,24 @@ export function createZipArchive(entries: readonly ZipEntryInput[]): Buffer {
     seen.add(path);
 
     const nameBytes = Buffer.from(path, "utf8");
+    if (nameBytes.length > ZIP32_MAX_NAME_BYTES) {
+      throw new Error(`ZIP32 filename length limit exceeded for "${path.slice(0, 48)}..." (${nameBytes.length} > ${ZIP32_MAX_NAME_BYTES} bytes).`);
+    }
     const raw = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
+    if (raw.length > ZIP32_MAX_UINT32) {
+      throw new Error(`ZIP32 entry size limit exceeded for "${path}" (${raw.length} > ${ZIP32_MAX_UINT32} bytes).`);
+    }
     const checksum = crc32(raw) >>> 0;
     const deflated = raw.length > 0 ? deflateRawSync(raw) : raw;
     const useDeflate = raw.length > 0 && deflated.length < raw.length;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? deflated : raw;
+    if (payload.length > ZIP32_MAX_UINT32) {
+      throw new Error(`ZIP32 compressed entry size limit exceeded for "${path}".`);
+    }
+    if (offset > ZIP32_MAX_UINT32) {
+      throw new Error(`ZIP32 archive offset limit exceeded (${offset} > ${ZIP32_MAX_UINT32} bytes).`);
+    }
     const stamp = dosTimestamp(entry.mtime ?? new Date(0));
 
     // Local file header (30 bytes + filename).
@@ -279,6 +316,9 @@ export function createZipArchive(entries: readonly ZipEntryInput[]): Buffer {
   }
 
   const centralBuffer = Buffer.concat(centralParts);
+  if (offset > ZIP32_MAX_UINT32 || centralBuffer.length > ZIP32_MAX_UINT32) {
+    throw new Error("ZIP32 archive size limit exceeded (max 4 GiB).");
+  }
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4); // disk number
@@ -391,11 +431,26 @@ export function dataExportRepositoryContract(name: string, open: () => Promise<D
     assert.deepEqual(await repo.expired(4999, 10), []);
     assert.deepEqual((await repo.expired(5000, 10)).map((entry) => entry.id), ["exp-1"]);
 
-    // Clearing archiveKey when transitioning to expired.
-    const expired = await repo.update("org-a", "exp-1", { status: "expired", archiveKey: undefined });
+    // Clearing archiveKey when transitioning to expired with status CAS guard.
+    assert.equal(await repo.update("org-a", "exp-1", { status: "expired" }, { expectedStatus: "running" }), undefined);
+    const expired = await repo.update("org-a", "exp-1", { status: "expired", archiveKey: undefined }, { expectedStatus: "ready" });
     assert.equal(expired?.status, "expired");
     assert.equal(expired?.archiveKey, undefined);
     assert.deepEqual(await repo.expired(9999, 10), []);
+
+    // Partial update must NOT clobber untouched columns, and CAS prevents overwriting a concurrent cancel.
+    const started = await repo.update("org-a", "exp-2", { status: "running", startedAt: 1600 }, { expectedStatus: "queued" });
+    assert.equal(started?.status, "running");
+    assert.equal(started?.taskId, "task-2");
+    assert.deepEqual(started?.users, ["u-ada"]);
+    const cancelled = await repo.update("org-a", "exp-2", { status: "cancelled", completedAt: 1700 }, { expectedStatus: ["queued", "running"] });
+    assert.equal(cancelled?.status, "cancelled");
+    assert.equal(cancelled?.startedAt, 1600);
+    // Worker trying to transition running -> ready after cancel fails cleanly.
+    const lateReady = await repo.update("org-a", "exp-2", { status: "ready", archiveKey: "late.zip" }, { expectedStatus: "running" });
+    assert.equal(lateReady, undefined);
+    assert.equal((await repo.get("org-a", "exp-2"))?.status, "cancelled");
+    assert.equal((await repo.get("org-a", "exp-2"))?.archiveKey, undefined);
 
     // Removal is workspace-scoped.
     assert.equal(await repo.remove("org-b", "exp-1"), false);

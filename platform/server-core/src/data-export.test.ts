@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   assertNoSensitiveFields, createZipArchive, dataExportRepositoryContract, dataExporters, memoryDataExports,
-  normalizeArchivePath, purgeExpiredExports, readZipArchive,
+  normalizeArchivePath, purgeExpiredExports, readZipArchive, ZIP32_MAX_ENTRIES, ZIP32_MAX_NAME_BYTES,
 } from "./data-export.ts";
 import { memoryBlobStores } from "./storage.memory.ts";
 
@@ -61,11 +61,23 @@ test("assertNoSensitiveFields refuses password hashes, secrets and tokens anywhe
     { oauth: { client_secret: "shh" } },
     { sessionToken: "tok" },
     { privateKey: "-----BEGIN PRIVATE KEY-----" },
+    { privateKeyPem: "-----BEGIN PRIVATE KEY-----" },
+    { clientSecretHash: "deadbeef" },
+    { tokenHash: "deadbeef" },
+    { keyHash: "deadbeef" },
     { linkHash: "abc" },
     { manageHash: "xyz" },
   ]) {
     assert.throws(() => assertNoSensitiveFields(forbidden, "test"), /Refused to export sensitive field/);
   }
+});
+
+test("createZipArchive rejects ZIP32 entry count and filename length overflows cleanly", () => {
+  const tooMany = Array.from({ length: ZIP32_MAX_ENTRIES + 1 }, () => ({ path: "a", data: Buffer.alloc(0) }));
+  assert.throws(() => createZipArchive(tooMany), /ZIP32 archive entry limit exceeded/);
+
+  const longName = "a".repeat(ZIP32_MAX_NAME_BYTES + 1);
+  assert.throws(() => createZipArchive([{ path: longName, data: Buffer.alloc(0) }]), /ZIP32 filename length limit exceeded/);
 });
 
 test("purgeExpiredExports removes expired blobs and transitions jobs to expired", async () => {

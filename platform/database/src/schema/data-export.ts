@@ -1,5 +1,5 @@
 import type { DataExportManifest, DataExportStatus } from "@open-workspace/core/data-export";
-import type { StoredDataExport } from "@open-workspace/server-core/data-export";
+import type { DataExportPatch, DataExportUpdateOptions, StoredDataExport } from "@open-workspace/server-core/data-export";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -88,12 +88,6 @@ export const insertDataExport = `INSERT INTO data_exports (
   file_count, manifest, error
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-export const updateDataExport = `UPDATE data_exports SET
-  status = ?, apps = ?, users = ?, task_id = ?, started_at = ?, completed_at = ?,
-  expires_at = ?, archive_key = ?, archive_size = ?, archive_sha256 = ?,
-  file_count = ?, manifest = ?, error = ?
-WHERE workspace_id = ? AND id = ?`;
-
 export function insertDataExportValues(entry: StoredDataExport) {
   return [
     entry.workspace, entry.id, entry.status, JSON.stringify(entry.apps),
@@ -105,13 +99,35 @@ export function insertDataExportValues(entry: StoredDataExport) {
   ];
 }
 
-export function updateDataExportValues(entry: StoredDataExport) {
-  return [
-    entry.status, JSON.stringify(entry.apps), entry.users ? JSON.stringify(entry.users) : null,
-    entry.taskId ?? null, entry.startedAt ?? null, entry.completedAt ?? null,
-    entry.expiresAt ?? null, entry.archiveKey ?? null, entry.archiveSize ?? null,
-    entry.archiveSha256 ?? null, entry.fileCount ?? null,
-    entry.manifest ? JSON.stringify(entry.manifest) : null, entry.error ?? null,
-    entry.workspace, entry.id,
-  ];
+const patchColumns: readonly { field: keyof DataExportPatch; column: string; encode: (value: unknown) => unknown }[] = [
+  { field: "status", column: "status", encode: (value) => value },
+  { field: "apps", column: "apps", encode: (value) => JSON.stringify(value) },
+  { field: "users", column: "users", encode: (value) => value === undefined ? null : JSON.stringify(value) },
+  { field: "taskId", column: "task_id", encode: (value) => value ?? null },
+  { field: "startedAt", column: "started_at", encode: (value) => value ?? null },
+  { field: "completedAt", column: "completed_at", encode: (value) => value ?? null },
+  { field: "expiresAt", column: "expires_at", encode: (value) => value ?? null },
+  { field: "archiveKey", column: "archive_key", encode: (value) => value ?? null },
+  { field: "archiveSize", column: "archive_size", encode: (value) => value ?? null },
+  { field: "archiveSha256", column: "archive_sha256", encode: (value) => value ?? null },
+  { field: "fileCount", column: "file_count", encode: (value) => value ?? null },
+  { field: "manifest", column: "manifest", encode: (value) => value === undefined ? null : JSON.stringify(value) },
+  { field: "error", column: "error", encode: (value) => value ?? null },
+];
+
+/** Builds column assignments for ONLY the keys explicitly present in `patch` (atomic partial SQL UPDATE). */
+export function buildDataExportPatch(patch: DataExportPatch): { columns: string[]; values: unknown[] } {
+  const columns: string[] = [];
+  const values: unknown[] = [];
+  for (const spec of patchColumns) {
+    if (!Object.hasOwn(patch, spec.field)) continue;
+    columns.push(spec.column);
+    values.push(spec.encode(patch[spec.field]));
+  }
+  return { columns, values };
+}
+
+export function expectedStatusesOf(options?: DataExportUpdateOptions): readonly DataExportStatus[] | undefined {
+  if (options?.expectedStatus === undefined) return undefined;
+  return typeof options.expectedStatus === "string" ? [options.expectedStatus] : options.expectedStatus;
 }

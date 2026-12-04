@@ -9,6 +9,7 @@ import {
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { AUDIT_LOG, noteAudit, recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import {
@@ -16,6 +17,7 @@ import {
   type DataExportRepository, type DataExportWriter, type StoredDataExport, type ZipEntryInput,
 } from "@open-workspace/server-core/data-export";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { Tasks } from "@open-workspace/server-core/tasks";
@@ -29,6 +31,10 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AUDIT_EXPORT_LIMIT = 10_000;
+/** Default uncompressed byte cap per organization export archive (256 MiB). */
+export const DEFAULT_MAX_EXPORT_BYTES = 256 * 1024 * 1024;
+/** Default entry count cap per organization export archive (well below ZIP32's 65,535 limit). */
+export const DEFAULT_MAX_EXPORT_ENTRIES = 50_000;
 
 export const DATA_EXPORT_QUEUE = "exports";
 export const DATA_EXPORT_TASK = "admin.data_export.run";
@@ -78,14 +84,19 @@ export interface DataExportServiceOptions {
   tasks?: Tasks;
   blobs?: BlobStorage;
   configuration: ConfigurationService;
+  memberships?: Pick<Memberships, "memberIds">;
   audit?: AuditRepository;
   events?: Events;
   isOn?: (workspace: string, moduleId: string) => Promise<boolean>;
+  maxBytes?: number;
+  maxEntries?: number;
   now?: () => number;
 }
 
 export function dataExportService(options: DataExportServiceOptions) {
-  const { repository, exporters, tasks, blobs, configuration, audit, events } = options;
+  const { repository, exporters, tasks, blobs, configuration, memberships, audit, events } = options;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_EXPORT_BYTES;
+  const maxEntries = options.maxEntries ?? DEFAULT_MAX_EXPORT_ENTRIES;
   const clock = options.now ?? Date.now;
   const moduleEnabled = options.isOn ?? (async () => true);
 
@@ -121,6 +132,7 @@ export function dataExportService(options: DataExportServiceOptions) {
           const records = [];
           let before: string | undefined;
           while (records.length < AUDIT_EXPORT_LIMIT) {
+            if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             const page = await audit.list({ workspace: request.workspace, ...(before ? { before } : {}), limit: 500 });
             for (const record of page) {
               if (!userFilter || userFilter.has(record.actor.id)) records.push(record);
@@ -146,11 +158,16 @@ export function dataExportService(options: DataExportServiceOptions) {
   /** Lazily expires a ready export if its retention window has passed, removing its blob from storage. */
   async function settleExpiry(entry: StoredDataExport): Promise<StoredDataExport> {
     if (entry.status !== "ready" || entry.expiresAt === undefined || entry.expiresAt > clock()) return entry;
-    if (entry.archiveKey && blobs) {
+    const updated = await repository?.update(
+      entry.workspace,
+      entry.id,
+      { status: "expired", archiveKey: undefined },
+      { expectedStatus: "ready" },
+    );
+    if (updated && entry.archiveKey && blobs) {
       await blobs.remove(entry.archiveKey).catch(() => undefined);
     }
-    const updated = await repository?.update(entry.workspace, entry.id, { status: "expired", archiveKey: undefined });
-    return updated ?? { ...entry, status: "expired", archiveKey: undefined };
+    return updated ?? (await repository?.get(entry.workspace, entry.id)) ?? { ...entry, status: "expired", archiveKey: undefined };
   }
 
   async function recordAudit(context: ExecutionContext, capability: string, exportId: string, outcome: "done" | "internal" = "done") {
@@ -179,11 +196,10 @@ export function dataExportService(options: DataExportServiceOptions) {
     const ready = requireConfigured();
     const { context, signal } = run;
     const workspace = context.workspace;
-    const job = await ready.repository.get(workspace, input.exportId);
-    if (!job || job.status !== "queued") return { exportId: input.exportId, skipped: true };
-
+    // Atomically claim queued -> running (CAS) so cancelled or already-started jobs are skipped cleanly.
     const startedAt = clock();
-    await ready.repository.update(workspace, job.id, { status: "running", startedAt });
+    const job = await ready.repository.update(workspace, input.exportId, { status: "running", startedAt }, { expectedStatus: "queued" });
+    if (!job) return { exportId: input.exportId, skipped: true };
 
     const rawEntries: ZipEntryInput[] = [];
     const manifestEntries: DataExportManifestEntry[] = [];
@@ -195,7 +211,7 @@ export function dataExportService(options: DataExportServiceOptions) {
       for (const appId of job.apps) {
         if (signal.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
         const current = await ready.repository.get(workspace, job.id);
-        if (!current || current.status === "cancelled") return { exportId: job.id, cancelled: true };
+        if (!current || current.status !== "running") return { exportId: job.id, cancelled: true };
 
         const exporter = ready.exporters.get(appId);
         if (!exporter) {
@@ -210,9 +226,16 @@ export function dataExportService(options: DataExportServiceOptions) {
 
         const writer: DataExportWriter = {
           add(relativePath, data, mediaType = "application/octet-stream") {
+            if (signal.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             const fullPath = normalizeArchivePath(`${appId}/${relativePath}`);
             if (usedPaths.has(fullPath)) throw new Error(`Duplicate export entry "${fullPath}".`);
+            if (rawEntries.length + 1 > maxEntries) {
+              throw new WorkspaceError("invalid_input", `Data export exceeds maximum entry limit (${maxEntries} files). Narrow the export by selecting fewer apps or users.`);
+            }
             const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
+            if (totalBytes + bytes.length > maxBytes) {
+              throw new WorkspaceError("invalid_input", `Data export exceeds maximum uncompressed size limit (${maxBytes} bytes). Narrow the export by selecting fewer apps or users.`);
+            }
             const sha256 = createHash("sha256").update(bytes).digest("hex");
             usedPaths.add(fullPath);
             rawEntries.push({ path: fullPath, data: bytes, mtime: new Date(clock()) });
@@ -220,6 +243,7 @@ export function dataExportService(options: DataExportServiceOptions) {
             totalBytes += bytes.length;
           },
           addJson(relativePath, value) {
+            if (signal.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             assertNoSensitiveFields(value, `${appId}/${relativePath}`);
             writer.add(relativePath, `${JSON.stringify(value, null, 2)}\n`, "application/json");
           },
@@ -267,14 +291,8 @@ export function dataExportService(options: DataExportServiceOptions) {
         throw error;
       }
 
-      // Re-check cancellation right before marking ready so a cancelled job never leaves an orphan blob.
-      const beforeCommit = await ready.repository.get(workspace, job.id);
-      if (!beforeCommit || beforeCommit.status === "cancelled") {
-        await ready.blobs.remove(archiveKey).catch(() => undefined);
-        return { exportId: job.id, cancelled: true };
-      }
-
-      await ready.repository.update(workspace, job.id, {
+      // Atomic CAS transition running -> ready: if cancelled or deleted concurrently, delete the orphan blob cleanly.
+      const finalized = await ready.repository.update(workspace, job.id, {
         status: "ready",
         completedAt,
         expiresAt,
@@ -284,7 +302,11 @@ export function dataExportService(options: DataExportServiceOptions) {
         fileCount: manifestEntries.length,
         manifest,
         error: undefined,
-      });
+      }, { expectedStatus: "running" });
+      if (!finalized) {
+        await ready.blobs.remove(archiveKey).catch(() => undefined);
+        return { exportId: job.id, cancelled: true };
+      }
 
       await recordAudit(context, "admin.export.complete", job.id, "done");
       await events?.publish(context, dataExportEvents.completed.type, {
@@ -298,12 +320,18 @@ export function dataExportService(options: DataExportServiceOptions) {
 
       return { exportId: job.id, status: "ready", archiveSize: archiveBytes.length, archiveSha256, fileCount: manifestEntries.length };
     } catch (error) {
-      const current = await ready.repository.get(workspace, job.id).catch(() => undefined);
-      if (current?.status === "cancelled" || signal.aborted) {
+      if (signal.aborted) {
         return { exportId: job.id, cancelled: true };
       }
       const message = error instanceof Error ? error.message.slice(0, 500) : "The data export failed.";
-      await ready.repository.update(workspace, job.id, { status: "failed", completedAt: clock(), error: message }).catch(() => undefined);
+      // Atomic CAS transition running -> failed so a concurrent cancel is never overwritten.
+      const failed = await ready.repository.update(
+        workspace,
+        job.id,
+        { status: "failed", completedAt: clock(), error: message },
+        { expectedStatus: "running" },
+      ).catch(() => undefined);
+      if (!failed) return { exportId: job.id, cancelled: true };
       await recordAudit(context, "admin.export.complete", job.id, "internal");
       await events?.publish(context, dataExportEvents.failed.type, {
         id: job.id, status: "failed", error: message,
@@ -385,6 +413,13 @@ export function dataExportService(options: DataExportServiceOptions) {
         if (users && (!cleanedUsers || cleanedUsers.length === 0)) {
           throw new WorkspaceError("invalid_input", "Provide at least one valid member user id, or omit users to export the entire organization.");
         }
+        if (cleanedUsers && memberships?.memberIds) {
+          const orgMembers = new Set(await memberships.memberIds(context.workspace));
+          const unknown = cleanedUsers.filter((id) => !orgMembers.has(id));
+          if (unknown.length > 0) {
+            throw new WorkspaceError("invalid_input", `Unknown or non-member user ids for this organization: ${unknown.join(", ")}.`);
+          }
+        }
 
         const configuredDays = Number(await configuration.value<number>(dataExportSettingKeys.retentionDays, { organization: context.workspace }) ?? DATA_EXPORT_DEFAULT_RETENTION_DAYS);
         const retentionDays = Math.max(1, Math.min(DATA_EXPORT_MAX_RETENTION_DAYS, Math.floor(askedDays ?? configuredDays)));
@@ -457,17 +492,19 @@ export function dataExportService(options: DataExportServiceOptions) {
         const found = await ready.repository.get(context.workspace, id);
         if (!found) throw new WorkspaceError("not_found", "There is no such data export in this organization.");
         if (found.status === "cancelled") return publicJob(found);
-        if (found.status !== "queued" && found.status !== "running") {
+        const updated = await ready.repository.update(context.workspace, id, {
+          status: "cancelled",
+          completedAt: clock(),
+          archiveKey: undefined,
+        }, { expectedStatus: ["queued", "running"] });
+        if (!updated) {
+          const latest = await ready.repository.get(context.workspace, id);
+          if (latest?.status === "cancelled") return publicJob(latest);
           throw new WorkspaceError("conflict", "Only queued or running data exports can be cancelled.");
         }
         if (found.archiveKey) {
           await ready.blobs.remove(found.archiveKey).catch(() => undefined);
         }
-        const updated = (await ready.repository.update(context.workspace, id, {
-          status: "cancelled",
-          completedAt: clock(),
-          archiveKey: undefined,
-        })) ?? { ...found, status: "cancelled" as const };
         if (found.taskId) {
           await ready.tasks.cancel(found.taskId).catch(() => undefined);
         }
@@ -507,12 +544,11 @@ export function dataExportService(options: DataExportServiceOptions) {
 
   function serve(serverContext: Pick<ServerContext, "app" | "allow">) {
     serverContext.app.get<{ Params: { id: string } }>(dataExportRoutes.downloadPattern, {
-      preHandler: serverContext.allow("read", {
-        capability: "admin.export.get",
-        input: (request) => ({ id: (request.params as { id: string }).id }),
-      }),
+      // Plain page-session guard (no capability delegation): delegated OAuth apps, service accounts and agents
+      // must never silently download full-organization Takeout archives.
+      preHandler: serverContext.allow("read"),
       schema: {
-        summary: "Download an organization data export ZIP archive",
+        summary: "Download an organization data export ZIP archive (signed-in administrator in person)",
         tags: ["admin"],
         params: { type: "object", required: ["id"], properties: { id: { type: "string", pattern: DATA_EXPORT_ID.source } } },
       },
@@ -522,8 +558,15 @@ export function dataExportService(options: DataExportServiceOptions) {
       if (!principal || !workspace) {
         return reply.code(401).send({ code: "unauthenticated", message: "Sign in to download an organization data export." });
       }
+      if (principal.kind !== "person" || principal.via) {
+        return reply.code(403).send({ code: "forbidden", message: "Organization data export archives can only be downloaded by a signed-in administrator in person." });
+      }
       if (!administers(principal.workspace?.role) && !principal.scopes.includes("admin")) {
         return reply.code(403).send({ code: "forbidden", message: "Only the organization's owners and administrators can download organization data exports." });
+      }
+      const execContext = contextFor(principal, "http", request.id);
+      if (agentCall(execContext)) {
+        return reply.code(403).send({ code: "forbidden", message: "Organization data export archives can only be downloaded by a signed-in administrator in person." });
       }
       if (!repository || !blobs) {
         return reply.code(503).send({ code: "not_configured", message: "Organization data export storage is not configured on this server." });
@@ -549,7 +592,6 @@ export function dataExportService(options: DataExportServiceOptions) {
         return reply.code(404).send({ code: "not_found", message: "This data export archive is no longer present in storage." });
       }
 
-      const execContext = contextFor(principal, "http", request.id);
       if (audit) {
         const record = {
           id: randomUUID(),

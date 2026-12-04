@@ -497,6 +497,7 @@ export const chat: ServerModule = {
         const conversations = [];
         let after: string | undefined;
         for (;;) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           const page = await repository.allConversations(request.workspace, 500, after);
           conversations.push(...page);
           if (page.length < 500) break;
@@ -505,6 +506,7 @@ export const chat: ServerModule = {
         const exportedConversations = [];
         const exportedMessages = [];
         for (const conv of conversations) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           const members = await repository.members(request.workspace, conv.id);
           if (userFilter && !members.some((entry) => userFilter.has(entry.user))) continue;
           exportedConversations.push({
@@ -519,6 +521,7 @@ export const chat: ServerModule = {
           });
           let position = 0;
           for (;;) {
+            if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
             if (batch.length === 0) break;
             position = batch[batch.length - 1].position;

@@ -422,16 +422,25 @@ export const calendar: ServerModule = {
       description: "Organization calendars, events and business calendars (excluding guest management tokens).",
       moduleId: "calendar",
       async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
         const owners = request.users ? [...request.users] : (await memberships?.memberIds?.(request.workspace)) ?? [];
         const calendars = [];
         for (const owner of owners) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           calendars.push(...await repository.calendars(request.workspace, owner));
         }
         const calendarIds = calendars.map((entry) => entry.id);
-        const events = calendarIds.length > 0
-          ? await repository.events(request.workspace, calendarIds, -8_640_000_000_000_000, 8_640_000_000_000_000)
-          : [];
-        const business = await repository.businessCalendars(request.workspace);
+        const events = [];
+        for (let start = 0; start < calendarIds.length; start += 500) {
+          if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          const chunk = calendarIds.slice(start, start + 500);
+          events.push(...await repository.events(request.workspace, chunk, -8_640_000_000_000_000, 8_640_000_000_000_000));
+        }
+        const allBusiness = await repository.businessCalendars(request.workspace);
+        // When scoped to specific users, omit org-wide/resource business calendars and keep only those owned by scoped users.
+        const business = userFilter
+          ? allBusiness.filter((entry) => entry.owner.kind === "person" && userFilter.has(entry.owner.id))
+          : allBusiness;
         writer.addJson("calendars.json", {
           workspace: request.workspace,
           count: calendars.length,

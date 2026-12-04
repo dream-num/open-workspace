@@ -144,10 +144,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: ADT-09 organization data export over HTTP and MCP verifies archive, audit, zero secrets, authz and expiry`, async (context) => {
     const {
       server, call, capability, tool, exportRepo,
-      ada, adaId, adaSessionToken,
+      ada, adaSessionToken,
       grace, graceId, gracePassword, graceSessionToken, totpSecret,
       adminApp, memberApp, sessionOf, tokenIn,
     } = await on(context, engine);
+
+    // Keep the default organization invite-only so accounts created for other organizations stay strictly outside it.
+    assert.equal((await capability("organization.organization.update", { joinPolicy: "invitation" }, ada)).status, 200);
 
     // Seed Drive: folder, Office sheet, uploaded binary file (Ada) + private file (Grace).
     const folder = await capability("drive.folder.create", { name: "Finance" }, ada);
@@ -181,10 +184,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const sent = await capability("chat.message.send", { conversation: spaceId, text: "Launch checklist approved for Q4" }, ada);
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
-    // Seed Organization group + trusted domain, Calendar event, and Contacts entry.
+    // Seed Organization group + unverified domain + trusted domain + unrelated pending invitation, Calendar + org business calendar, and Contacts entry.
     const group = await capability("organization.group.save", { name: "Leadership" }, ada);
     assert.equal(group.status, 200, JSON.stringify(group.body));
+    const addedDomain = await capability("organization.domain.add", { domain: "unverified-export.example" }, ada);
+    assert.equal(addedDomain.status, 200, JSON.stringify(addedDomain.body));
+    const domainVerificationToken = (addedDomain.body as { verification?: string }).verification;
+    assert.ok(domainVerificationToken, "unverified domain has a verification token");
     assert.equal((await capability("organization.trusteddomain.add", { domain: "partner.example", note: "Partner" }, ada)).status, 200);
+    const extraInvite = await capability("organization.invitation.create", { email: "outsider-invitee@partner.example", role: "member" }, ada);
+    assert.equal(extraInvite.status, 200, JSON.stringify(extraInvite.body));
     const cal = await capability("calendar.calendar.create", { name: "Team Releases" }, ada);
     assert.equal(cal.status, 200, JSON.stringify(cal.body));
     const contact = await capability("contacts.contact.create", {
@@ -264,13 +273,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(auditCaps.includes("admin.export.complete:done"), `expected complete in ${auditCaps.join(",")}`);
     assert.ok(auditCaps.includes("admin.export.download:done"), `expected download in ${auditCaps.join(",")}`);
 
-    // 4. Member is refused on download.
+    // 4. Member AND administering OAuth app are both refused on download (human admin page session only, B1).
     const memberDownload = await server.server.app.inject({
       method: "GET",
       url: dataExportRoutes.download(exportId),
       headers: grace,
     });
     assert.equal(memberDownload.statusCode, 403);
+    const appDownload = await server.server.app.inject({
+      method: "GET",
+      url: dataExportRoutes.download(exportId),
+      headers: adminApp.headers,
+    });
+    assert.equal(appDownload.statusCode, 403, appDownload.body);
 
     // 5. Cross-organization refusal: another org's admin cannot read, list, cancel, delete or download Org A's export.
     const secondOrg = await capability("organization.organization.create", { name: "Other Org" }, ada);
@@ -282,6 +297,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const createdBob = await call("POST", accountRoutes.create, { token: tokenIn(inviteBob.body.link as string), name: "Bob Other", password: madePassword() }, page);
     assert.equal(createdBob.status, 200);
     const bob = sessionOf(createdBob).headers;
+    const bobId = ((await call("GET", "/workspace-api/session", undefined, bob)).body as { principal: { user: { id: string } } }).principal.user.id;
     assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: "default" }, ada)).status, 200);
 
     assert.equal((await capability(dataExportCapabilities.list.id, {}, bob)).body.length, 0);
@@ -294,7 +310,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     });
     assert.equal(crossOrgDownload.statusCode, 404);
 
-    // 6. Full organization export via MCP + ZERO secret/hash/token leakage check across ALL entries!
+    // 6. Full organization export via MCP requires confirmation (effect: external, B1) + ZERO secret/hash/token leakage check!
+    const firstMcpCreate = await tool(dataExportCapabilities.create.id, {}, adminApp.headers);
+    assert.equal(firstMcpCreate.refused, true, "delegated admin.export.create must ask for confirmation first");
+    assert.equal(await server.confirm(firstMcpCreate.body, ada), true, "administrator confirms delegated export");
     const mcpCreated = await tool(dataExportCapabilities.create.id, {}, adminApp.headers);
     assert.equal(mcpCreated.refused, false, JSON.stringify(mcpCreated.body));
     const fullId = (mcpCreated.body as DataExportJob).id;
@@ -314,6 +333,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const fullFiles = readZipArchive(fullZipRes.rawPayload);
     assert.ok(fullFiles.has("organization/members.json"));
     assert.ok(fullFiles.has("organization/groups.json"));
+    assert.ok(fullFiles.has("organization/domains.json"));
     assert.ok(fullFiles.has("organization/trusted-domains.json"));
     assert.ok(fullFiles.has("calendar/calendars.json"));
     assert.ok(fullFiles.has("contacts/contacts.json"));
@@ -330,6 +350,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       memberApp.tokens.refresh_token as string,
       MATRIX_KEY,
       MAIL_SECRET,
+      domainVerificationToken,
       ...(totpSecret ? [totpSecret] : []),
       "scrypt$",
       "passwordHash",
@@ -346,17 +367,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
     }
 
-    // 7. User-scoped export only exports the selected member's files & contacts.
-    const scopedCreated = await capability(dataExportCapabilities.create.id, { apps: ["drive", "organization"], users: [adaId] }, ada);
-    assert.equal(scopedCreated.status, 200);
+    // 7. User-scoped export validates users belong to this org (B4) and filters scoped org/calendar/drive data cleanly.
+    const unknownUserRes = await capability(dataExportCapabilities.create.id, { apps: ["drive"], users: ["u-does-not-exist"] }, ada);
+    assert.equal(unknownUserRes.status, 400);
+    const crossOrgUserRes = await capability(dataExportCapabilities.create.id, { apps: ["drive"], users: [bobId] }, ada);
+    assert.equal(crossOrgUserRes.status, 400);
+
+    const scopedCreated = await capability(dataExportCapabilities.create.id, { apps: ["drive", "organization", "calendar"], users: [graceId] }, ada);
+    assert.equal(scopedCreated.status, 200, JSON.stringify(scopedCreated.body));
     const scopedReady = await waitForReady(async () => (await capability(dataExportCapabilities.get.id, { id: (scopedCreated.body as DataExportJob).id }, ada)).body as DataExportJob);
     assert.equal(scopedReady.status, "ready");
     const scopedZip = readZipArchive((await server.server.app.inject({ method: "GET", url: dataExportRoutes.download(scopedReady.id), headers: ada })).rawPayload);
     const scopedCatalog = JSON.parse(scopedZip.get("drive/catalog.json")!.toString("utf8")) as { files: { name: string }[] };
-    assert.equal(scopedCatalog.files.some((entry) => entry.name === "Grace Private Folder"), false);
-    assert.equal(scopedCatalog.files.some((entry) => entry.name === "Finance"), true);
+    assert.equal(scopedCatalog.files.some((entry) => entry.name === "Grace Private Folder"), true);
+    assert.equal(scopedCatalog.files.some((entry) => entry.name === "Finance"), false);
     const scopedMembers = JSON.parse(scopedZip.get("organization/members.json")!.toString("utf8")) as { members: { userId: string }[] };
-    assert.deepEqual(scopedMembers.members.map((entry) => entry.userId), [adaId]);
+    assert.deepEqual(scopedMembers.members.map((entry) => entry.userId), [graceId]);
+    const scopedInvitations = JSON.parse(scopedZip.get("organization/invitations.json")!.toString("utf8")) as { invitations: { email: string }[] };
+    assert.equal(scopedInvitations.invitations.some((entry) => entry.email === "outsider-invitee@partner.example"), false);
+    const scopedBusiness = JSON.parse(scopedZip.get("calendar/business-calendars.json")!.toString("utf8")) as { businessCalendars: { owner: { kind: string } }[] };
+    assert.equal(scopedBusiness.businessCalendars.some((entry) => entry.owner.kind === "organization"), false);
 
     // 8. Expiry enforcement: once past expiresAt, download is refused (410) and status transitions to expired.
     await exportRepo.update("default", exportId, { expiresAt: Date.now() - 1000 });

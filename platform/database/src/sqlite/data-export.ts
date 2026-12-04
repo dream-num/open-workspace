@@ -1,24 +1,15 @@
-import type { DataExportPatch, DataExportRepository, StoredDataExport } from "@open-workspace/server-core/data-export";
+import type { DataExportRepository } from "@open-workspace/server-core/data-export";
 import {
-  dataExportOf, insertDataExport, insertDataExportValues, updateDataExport, updateDataExportValues,
+  buildDataExportPatch, dataExportOf, expectedStatusesOf, insertDataExport, insertDataExportValues,
   type DataExportRow,
 } from "../schema/data-export.ts";
 import type { SqliteDatabase } from "./database.ts";
-
-function applyPatch(existing: StoredDataExport, patch: DataExportPatch): StoredDataExport {
-  const next: StoredDataExport = { ...existing, ...patch };
-  for (const [field, value] of Object.entries(patch)) {
-    if (value === undefined) delete (next as unknown as Record<string, unknown>)[field];
-  }
-  return next;
-}
 
 export function sqliteDataExports(database: SqliteDatabase): DataExportRepository {
   const insert = database.prepare(insertDataExport);
   const selectOne = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND id = ?");
   const selectAll = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? ORDER BY created_at DESC, id ASC LIMIT ?");
   const selectByStatus = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC, id ASC LIMIT ?");
-  const update = database.prepare(updateDataExport);
   const remove = database.prepare("DELETE FROM data_exports WHERE workspace_id = ? AND id = ?");
   const selectExpired = database.prepare("SELECT * FROM data_exports WHERE status = 'ready' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at ASC, id ASC LIMIT ?");
 
@@ -37,12 +28,22 @@ export function sqliteDataExports(database: SqliteDatabase): DataExportRepositor
         : selectAll.all(workspace, limit)) as DataExportRow[];
       return rows.map(dataExportOf);
     },
-    async update(workspace, id, patch) {
-      const row = selectOne.get(workspace, id) as DataExportRow | undefined;
-      if (!row) return undefined;
-      const updated = applyPatch(dataExportOf(row), patch);
-      update.run(...updateDataExportValues(updated));
-      return updated;
+    async update(workspace, id, patch, options) {
+      const { columns, values } = buildDataExportPatch(patch);
+      const expected = expectedStatusesOf(options);
+      if (columns.length === 0) {
+        const row = selectOne.get(workspace, id) as DataExportRow | undefined;
+        if (!row) return undefined;
+        const found = dataExportOf(row);
+        return expected && !expected.includes(found.status) ? undefined : found;
+      }
+      const setSql = columns.map((column) => `${column} = ?`).join(", ");
+      const statusGuard = expected && expected.length > 0
+        ? ` AND status IN (${expected.map(() => "?").join(", ")})`
+        : "";
+      const params = [...values, workspace, id, ...(expected ?? [])];
+      const row = database.prepare(`UPDATE data_exports SET ${setSql} WHERE workspace_id = ? AND id = ?${statusGuard} RETURNING *`).get(...params) as DataExportRow | undefined;
+      return row ? dataExportOf(row) : undefined;
     },
     async remove(workspace, id) {
       return remove.run(workspace, id).changes > 0;

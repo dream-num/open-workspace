@@ -25,7 +25,8 @@ async function standIn() {
 async function signIn(page: Page, link: string) {
   await page.goto(link);
   await makeAdministrator(page);
-  await page.getByRole("button", { name: "Open the workspace" }).click();
+  // Signed in either way: with the models module installed, the first run goes on to setting up a model.
+  await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible({ timeout: 60_000 });
 }
 
 async function call<T = any>(page: Page, origin: string, id: string, input: object): Promise<T> {

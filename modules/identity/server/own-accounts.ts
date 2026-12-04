@@ -23,7 +23,7 @@ import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { AppsRepository } from "./apps-repository.ts";
 import { addressKey, attemptLimits, Blocked } from "./attempts.ts";
 import { hashPassword, verifyPassword } from "./password.ts";
-import type { AccountsRepository, SessionHolder, SignInWay, StoredLink } from "./repository.ts";
+import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredLink } from "./repository.ts";
 import { isSecurityKey, type Owed, type OwedAnswer } from "./sign-in-requirements.ts";
 import { DEFAULT_POLICY, expired, lengthAgainst, passwordPolicies } from "./password-policy.ts";
 import { noteAudit } from "@open-workspace/server-core/audit";
@@ -207,12 +207,22 @@ export function ownAccounts(options: OwnAccountsOptions) {
     return { step: "done", reset: ticket };
   }
 
-  /** The attempt a ticket or a challenge names, taken once, if it is of this kind and has not run out. */
-  async function ceremony(key: string | undefined, method: string, now: number): Promise<Record<string, unknown> | undefined> {
-    if (!key || key.length > 256) return undefined;
-    const attempt = await repository.takeAttempt(sha256(key));
+  /** The attempt a ticket or a challenge names, parsed if it is of this kind and has not run out. */
+  const ceremonyMemo = (attempt: SignInAttempt | undefined, method: string, now: number): Record<string, unknown> | undefined => {
     if (!attempt || attempt.method !== method || now - attempt.createdAt > CEREMONY_LIFE) return undefined;
     try { return JSON.parse(attempt.memo) as Record<string, unknown>; } catch { return undefined; }
+  };
+
+  /** The attempt a ticket or a challenge names, taken once, if it is of this kind and has not run out. */
+  async function ceremony(key: string | undefined, method: string, now: number, store = repository): Promise<Record<string, unknown> | undefined> {
+    if (!key || key.length > 256) return undefined;
+    return ceremonyMemo(await store.takeAttempt(sha256(key)), method, now);
+  }
+
+  /** The attempt a ticket names, checked without taking it yet: so a refusal afterwards does not burn a one-time ticket. */
+  async function peekCeremony(key: string | undefined, method: string, now: number): Promise<Record<string, unknown> | undefined> {
+    if (!key || key.length > 256) return undefined;
+    return ceremonyMemo(await repository.attempt(sha256(key)), method, now);
   }
 
   /** The link a token is, without using it. */
@@ -757,34 +767,52 @@ export function ownAccounts(options: OwnAccountsOptions) {
         // A recovery link's session may owe its organization a second step and still has to choose a password first:
         // it is let through here alone, and only with the ticket that link gave, which is checked below.
         // A session that owes a new password under its organization's policy changes it here, with its current one.
-        const holder = typeof request.body?.reset === "string" ? await recoveringHolder(request) : await changingHolder(request);
+        const resetTicket = typeof request.body?.reset === "string" ? request.body.reset : undefined;
+        const holder = resetTicket !== undefined ? await recoveringHolder(request) : await changingHolder(request);
         await canAddWayIn(holder, repository, now);
         const email = (await repository.ownAccountOf(holder.user.id))!;
+        const stored = await repository.password(holder.user.id);
+        const named = personKey(email);
+        // Authenticate and rate-limit before checking password policy or history, so neither leaks past passwords nor burns scrypt work.
+        let usingReset = false;
+        if (stored || holder.owing) {
+          await admit([named, addressKey(request.ip)], now);
+          if (resetTicket !== undefined) {
+            // The ticket a recovery link gave works for twice a ceremony's life: time to read the page and choose.
+            // Checked without taking it yet so a password refused by policy does not burn the one-time ticket.
+            const reset = await peekCeremony(resetTicket, "reset", now - CEREMONY_LIFE);
+            usingReset = reset?.user === holder.user.id;
+          }
+          // An owing session has no other way through this route than that ticket, whether or not a password is kept.
+          if (holder.owing && !usingReset) {
+            await limits.fail(named, request.ip, now);
+            throw new Refusal(401, { message: "Sign in to use the workspace." });
+          }
+          if (stored && !usingReset) {
+            const current = typeof request.body?.current === "string" && request.body.current.length <= 1024 ? request.body.current : "";
+            if (!(await verifyPassword(current, stored.hash)).ok) {
+              await limits.fail(named, request.ip, now);
+              throw new Refusal(401, { message: "Your current password is not right.", reason: "wrong" });
+            }
+            await limits.clear(named);
+          }
+        }
         const next = typeof request.body?.password === "string" ? request.body.password : "";
         // The strictest policy of the person's organizations, read afresh: one that cannot be read takes no password.
         const policy = await policyOf(holder.user.id).catch(() => undefined);
         if (!policy) throw new Refusal(503, { message: "The organization's password policy could not be read now. Try again." });
         const problem = await policies.problem(next, policy, { userId: holder.user.id, email, name: holder.user.name });
         if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
-        const stored = await repository.password(holder.user.id);
-        // The ticket a recovery link gave works for twice a ceremony's life: time to read the page and choose.
-        const reset = typeof request.body?.reset === "string" && (stored || holder.owing) ? await ceremony(request.body.reset, "reset", now - CEREMONY_LIFE) : undefined;
-        // An owing session has no other way through this route than that ticket, whether or not a password is kept.
-        if (holder.owing && reset?.user !== holder.user.id) throw new Refusal(401, { message: "Sign in to use the workspace." });
-        if (stored && reset?.user !== holder.user.id) {
-          const named = personKey(email);
-          await admit([named, addressKey(request.ip)], now);
-          const current = typeof request.body?.current === "string" && request.body.current.length <= 1024 ? request.body.current : "";
-          if (!(await verifyPassword(current, stored.hash)).ok) {
-            await limits.fail(named, request.ip, now);
-            throw new Refusal(401, { message: "Your current password is not right.", reason: "wrong" });
-          }
-        }
         const hash = await hashPassword(next);
         await saveWayIn(holder, async (store) => {
+          if (usingReset) {
+            const taken = await ceremony(resetTicket, "reset", now - CEREMONY_LIFE, store);
+            if (taken?.user !== holder.user.id) throw new Refusal(401, { message: "Sign in to use the workspace." });
+          }
           await store.putPassword(holder.user.id, hash, now, [...next].length);
           await store.removeSessionsOf(holder.user.id, options.sessionId(holder.token));
         });
+        if (usingReset) await limits.clear(named);
         await changed(await ownContext(holder), holder.user.id, "password.set");
         return waysIn(holder.user.id);
       });

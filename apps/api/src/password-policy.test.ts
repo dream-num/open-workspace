@@ -70,7 +70,7 @@ async function on(context: TestContext, engine: Engine) {
   }
   const signIn = (email: string, secret: string) => call("POST", accountRoutes.password, { email, password: secret }, page);
   const choose = (who: Headers, password: string, current?: string) => call("PUT", accountRoutes.setPassword, { password, ...(current === undefined ? {} : { current }) }, who);
-  async function set(key: string, value: number | boolean) {
+  async function set(key: string, value: number | boolean | string) {
     const listed = (await capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; own?: { version: number } }[];
     const changed = await capability("admin.setting.change", { key, value, expectedVersion: listed.find((entry) => entry.key === key)?.own?.version ?? 0 }, ada);
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
@@ -90,7 +90,7 @@ async function on(context: TestContext, engine: Engine) {
     try { body = JSON.parse(text); } catch { /* A refusal may be plain text. */ }
     return { refused: Boolean(result.isError), body: result.structuredContent ?? body };
   };
-  return { ...server, ada, sessionOf, state, reaches, attempt, join, signIn, choose, set, age, tool };
+  return { ...server, ada, sessionOf, tokenIn, state, reaches, attempt, join, signIn, choose, set, age, tool };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -176,5 +176,62 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const reusedAfterRemove = await choose(ada, firstPassword);
     assert.deepEqual([reusedAfterRemove.status, (reusedAfterRemove.body as { reason?: string }).reason], [400, "reused"]);
     assert.equal((await choose(ada, madePassword(20))).status, 200);
+  });
+
+  test(`password change on ${where}: authenticates and rate-limits before policy checks, and keeps a reset ticket until a password passes`, async (context) => {
+    const { call, capability, ada, sessionOf, tokenIn, state, join, signIn, choose, set } = await on(context, engine);
+    await set("identity.passwordMinLength", 16);
+
+    // (a) Wrong or empty `current` with a reused password is refused as 401 (never 400 "reused"), and rate-limited.
+    const dave = await join("dave@example.com", "Dave Clark", madePassword(20));
+    const daveSecond = madePassword(20);
+    assert.equal((await choose(dave.first, daveSecond, dave.password)).status, 200);
+    const emptyCurrent = await choose(dave.first, dave.password);
+    assert.deepEqual([emptyCurrent.status, (emptyCurrent.body as { reason?: string }).reason], [401, "wrong"]);
+    const wrongCurrent = await choose(dave.first, dave.password, "not-his-current-password");
+    assert.deepEqual([wrongCurrent.status, (wrongCurrent.body as { reason?: string }).reason], [401, "wrong"]);
+    // Repeated wrong attempts hit the account's attempt limit (10 failures by default -> 11th returns 429).
+    let limited = false;
+    for (let attemptIndex = 0; attemptIndex < 10; attemptIndex++) {
+      const response = await choose(dave.first, dave.password, "still-wrong-password");
+      if (response.status === 429) {
+        assert.equal((response.body as { reason?: string }).reason, "slow-down");
+        limited = true;
+        break;
+      }
+      assert.equal(response.status, 401);
+    }
+    assert.equal(limited, true, "repeated wrong current passwords must be rate-limited");
+
+    // (b) A 2FA-owing session sending a bogus reset ticket with a reused password gets 401, never 400 "reused".
+    const erin = await join("erin@example.com", "Erin Chen", madePassword(20));
+    const erinSecond = madePassword(20);
+    assert.equal((await choose(erin.first, erinSecond, erin.password)).status, 200);
+    await set("identity.secondStep", "required");
+    const erinOwing = sessionOf(await signIn(erin.email, erinSecond));
+    assert.equal((await state(erinOwing)).owed?.requirement, "second-step");
+    const bogusReset = await call("PUT", accountRoutes.setPassword, { reset: "bogus", password: erin.password }, erinOwing);
+    assert.equal(bogusReset.status, 401, JSON.stringify(bogusReset.body));
+    assert.notEqual((bogusReset.body as { reason?: string }).reason, "reused");
+
+    // (c) A valid reset ticket is not burned when the proposed password fails policy (short or reused), and succeeds on retry.
+    const link = await capability("identity.account.recoverylink", { userId: erin.id }, ada);
+    assert.equal(link.status, 200, JSON.stringify(link.body));
+    const linked = await call("POST", accountRoutes.linkSignIn, { token: tokenIn(link.body.link as string, "recover") }, page);
+    assert.equal(linked.status, 200, JSON.stringify(linked.body));
+    const resetTicket = (linked.body as { reset?: string }).reset!;
+    assert.ok(resetTicket);
+    const recovered = sessionOf(linked);
+
+    const tooShort = await call("PUT", accountRoutes.setPassword, { reset: resetTicket, password: madePassword(10) }, recovered);
+    assert.deepEqual([tooShort.status, (tooShort.body as { reason?: string }).reason], [400, "short"]);
+    const reused = await call("PUT", accountRoutes.setPassword, { reset: resetTicket, password: erin.password }, recovered);
+    assert.deepEqual([reused.status, (reused.body as { reason?: string }).reason], [400, "reused"]);
+    const erinThird = madePassword(24);
+    const accepted = await call("PUT", accountRoutes.setPassword, { reset: resetTicket, password: erinThird }, recovered);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    // Once accepted, the one-time reset ticket is consumed and cannot be used again.
+    const replayed = await call("PUT", accountRoutes.setPassword, { reset: resetTicket, password: madePassword(24) }, recovered);
+    assert.equal(replayed.status, 401, JSON.stringify(replayed.body));
   });
 }

@@ -159,6 +159,11 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("INSERT INTO sign_in_attempts (state, method, memo, return_to, created_at) VALUES ($1, $2, $3, $4, $5)",
         [entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt]);
     },
+    async attempt(on, state) {
+      const [row] = (await on.query<{ state: string; method: string; memo: string; return_to: string; created_at: number }>(
+        "SELECT state, method, memo, return_to, created_at FROM sign_in_attempts WHERE state = $1", [state])).rows;
+      return row && { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at };
+    },
     // Read and removed in one statement, so the attempt cannot be handed out a second time.
     async takeAttempt(on, state) {
       const [row] = (await on.query<{ state: string; method: string; memo: string; return_to: string; created_at: number }>(

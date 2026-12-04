@@ -245,8 +245,10 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     const attempt = { state: "st", method: "oidc", memo: "{\"verifier\":\"v\"}", returnTo: "#/doc", createdAt: 5 };
     await store.putAttempt(attempt);
     await store.putAttempt({ ...attempt, state: "old", createdAt: 1 });
+    assert.deepEqual(await store.attempt("st"), attempt);
     const [first, second] = await Promise.all([store.takeAttempt("st"), store.takeAttempt("st")]);
     assert.deepEqual([first, second].filter(Boolean), [attempt]);
+    assert.equal(await store.attempt("st"), undefined);
     await store.putUser(ada, 1);
     await store.putSession("ended", ada.id, 1, 10);
     await store.putSession("live", ada.id, 1, 100);

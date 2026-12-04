@@ -207,6 +207,10 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),
     putAttempt: (entry) => void putAttempt.run(entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt),
+    attempt(state) {
+      const row = attempt.get(state) as { state: string; method: string; memo: string; return_to: string; created_at: number } | undefined;
+      return row && { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at } satisfies SignInAttempt;
+    },
     // Read and removed within one turn, so the attempt cannot be handed out a second time in between.
     takeAttempt(state) {
       const row = attempt.get(state) as { state: string; method: string; memo: string; return_to: string; created_at: number } | undefined;

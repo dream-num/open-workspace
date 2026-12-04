@@ -151,6 +151,8 @@ export interface AccountsRepository {
   removeSession(id: string): Promise<void>;
 
   putAttempt(attempt: SignInAttempt): Promise<void>;
+  /** Reads an attempt without removing it: for checking a one-time ticket before rejecting on input validation. */
+  attempt(state: string): Promise<SignInAttempt | undefined>;
   /** Hands an attempt out once: it is gone afterwards. */
   takeAttempt(state: string): Promise<SignInAttempt | undefined>;
 

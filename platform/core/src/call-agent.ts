@@ -1,5 +1,6 @@
 import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type DelegationRole } from "./agent-delegation.ts";
 import { listeningStateSchema, participantViewSchema, type CallOrigin, type ListeningState, type Transitions } from "./call.ts";
+import { callReactionSchema, type CallReaction } from "./call-interaction.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { resourceRefSchema } from "./resource.ts";
@@ -205,7 +206,11 @@ export type CallLiveMessage =
   | { type: "listening"; listening: ListeningState[] }
   /** Sent only to the endpoints of those who turned captions on. */
   | { type: "caption"; caption: Caption }
-  | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock };
+  | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock }
+  /** Ephemeral emoji reaction shown briefly to everyone in the call; stays off the business bus (AGH-046, AGH-163). */
+  | { type: "reaction"; reaction: CallReaction }
+  /** Whether the host allows emoji reactions in the call (AGH-163). */
+  | { type: "reactions.state"; enabled: boolean };
 
 /** Server to client: live messages of one call, in order. A client ignores a `type` it does not know. */
 export interface SignalingLive { version: number; event: "live"; callId: string; messages: CallLiveMessage[] }
@@ -244,6 +249,8 @@ export const callLiveMessageSchema = {
       type: "object", required: ["type", "participant", "state"], additionalProperties: false,
       properties: { type: { const: "agent.state" }, participant: id, state: { enum: [...agentStates] }, utterance: id, blocked: { enum: [...agentBlocks] } },
     },
+    { type: "object", required: ["type", "reaction"], additionalProperties: false, properties: { type: { const: "reaction" }, reaction: callReactionSchema } },
+    { type: "object", required: ["type", "enabled"], additionalProperties: false, properties: { type: { const: "reactions.state" }, enabled: { type: "boolean" } } },
   ],
 } as const satisfies JsonSchema;
 

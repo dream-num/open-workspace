@@ -1,6 +1,7 @@
 import type {
   AdmissionDecision, CallMode, CallOrigin, CallPolicy, CallView, InvitationView, JoinAnswer, ParticipantView,
 } from "@open-workspace/core/call";
+import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
 import type { Availability } from "@open-workspace/core/capability";
@@ -65,6 +66,12 @@ export interface Calls {
   originOf?(workspace: string, call: string): Promise<CallOrigin | undefined>;
   /** Who the context is in a call, or `undefined` when they are not in it. */
   participant(context: ExecutionContext, call: string): Promise<ParticipantView | undefined>;
+  /** Admitted participants of a call, as visible to the caller (MA7 breakout assignment & validation). */
+  participants?(context: ExecutionContext, call: string): Promise<ParticipantView[]>;
+  /** Ends a call cleanly as the system (MA7 closing breakout room calls when the host closes breakouts or the main call ends). */
+  closeCall?(workspace: string, call: string, reason?: string): Promise<void>;
+  /** Broadcasts an ephemeral live message (such as an emoji reaction) to connected signaling sessions of a call, off the business bus (AGH-046). */
+  broadcastLive?(workspace: string, call: string, message: CallLiveMessage): Promise<void>;
   /** The invitations of a call, as its participants see them. */
   invitations(context: ExecutionContext, call: string): Promise<InvitationView[]>;
   /**

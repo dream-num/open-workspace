@@ -299,6 +299,7 @@ export function createWork(options: WorkOptions) {
     transcribe: (input, context) => models.transcribe(input, context),
     streamTranscribe: (input, context) => models.streamTranscribe(input, context),
     speak: (input, context) => models.speak(input, context),
+    draw: (input, context) => models.draw(input, context),
     translate: (input, context) => models.translate(input, context),
     available: (use, context) => models.available(use, context),
   };

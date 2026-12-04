@@ -15,8 +15,11 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { TEXT_TRANSLATOR, type TextTranslator } from "@open-workspace/server-core/translation";
 import { automaticSettings, automaticTranslations } from "./automatic.ts";
+import { baseOf, detectLanguage } from "./detect.ts";
 import { messageTranslator } from "./messages.ts";
+import { hasWords } from "./protect.ts";
 import { TRANSLATION_REPOSITORY } from "./repository.ts";
 import { translateSnapshot } from "./snapshots.ts";
 
@@ -43,7 +46,7 @@ const outdating = ["chat.message.edited", "chat.message.removed", "chat.message.
 export const translation: ServerModule = {
   manifest: {
     id: "translation", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY, SERVER_SKILLS],
+    requires: [CAPABILITIES, EVENTS, TASKS], provides: [TEXT_TRANSLATOR], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY, SERVER_SKILLS],
     events: [translatedDocumentCreated, automaticTranslationChanged],
     configuration: automaticSettings,
     models: [
@@ -71,6 +74,44 @@ export const translation: ServerModule = {
     const repository = services.find(TRANSLATION_REPOSITORY);
     const automatic = automaticTranslations(services.find(CONFIGURATION), events);
     const chatPresent = () => registry.definitions().some(definition => definition.id === "chat.message.get");
+
+    // Live text translation port (MA11; AGH-195, CHAT-016, decision 0053): uses the organization's translator
+    // (`translation.message`) so Meet live captions share the same configured translator without importing Chat.
+    const textTranslator: TextTranslator = {
+      available: (context) => models?.available(translationUses.message, context) ?? Promise.resolve(unavailable(noModels)),
+      async translate(input, context) {
+        if (!models) throw new WorkspaceError("not_configured", noModels);
+        const to = canonicalize(input.to);
+        const from = input.from === undefined ? undefined : canonicalize(input.from);
+        if (!to || (input.from !== undefined && !from)) {
+          throw new WorkspaceError("invalid_input", "Supply well-formed source and target language tags.");
+        }
+        const trimmed = input.text.trim();
+        const detected = from ?? detectLanguage(trimmed);
+        if (!trimmed || !hasWords(trimmed)) {
+          return { text: input.text, ...(detected ? { from: detected } : {}), sameLanguage: true };
+        }
+        if (detected && baseOf(detected) === baseOf(to)) {
+          return { text: input.text, from: detected, sameLanguage: true };
+        }
+        const [translated] = await models.translate({
+          use: translationUses.message,
+          ...(detected ? { from: detected } : {}),
+          to,
+          texts: [input.text],
+          priority: "interactive",
+          ...(input.authorize ? { authorize: input.authorize } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        }, context);
+        const result = translated ?? input.text;
+        return {
+          text: result,
+          ...(detected ? { from: detected } : {}),
+          ...(result.trim() === trimmed ? { sameLanguage: true } : {}),
+        };
+      },
+    };
+    services.provide(TEXT_TRANSLATOR, textTranslator);
 
     const document: Capability<TranslateDocumentInput & Record<string, unknown>> = {
       definition: translationCapabilities.document,

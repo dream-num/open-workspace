@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
-import type { CallLiveMessage, SignalingLive } from "@open-workspace/core/call-agent";
+import type { CallLiveMessage, Caption, SignalingLive } from "@open-workspace/core/call-agent";
+import type { CallCaptionTranslator } from "@open-workspace/server-core/call-agents";
 import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { Ajv, type ValidateFunction } from "ajv";
@@ -15,6 +16,7 @@ import type { ServerContext } from "@open-workspace/server-core/module";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 import { SignalingFailure, type CallMedia, type CallMediaState, type MediaSession } from "./media.ts";
 import type { Captions } from "./captions.ts";
+import type { CaptionPreferenceRecord } from "./repository.ts";
 
 /*
  * The signaling gateway (R3; platform/core/src/call-signaling.ts; RTC-021, RTC-023, RTC-029, RTC-030, RTC-034): the
@@ -53,6 +55,8 @@ interface Watch {
   workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
   /** The participants who read captions, as the last look read them (MA2): only their sessions are sent captions. */
   readers?: Set<string>;
+  /** Admitted participants' live translation and spoken interpretation preferences (MA11). */
+  preferences?: Map<string, CaptionPreferenceRecord>;
 }
 
 export interface SignalingOptions {
@@ -62,8 +66,10 @@ export interface SignalingOptions {
   watchMs?: number;
   /** A session's connection dropped without `session.leave`, while this server goes on running. */
   dropped?(session: MediaSession): Promise<void>;
-  /** Captions (MA2): who reads them in a call, and each caption and change of readers from every machine. */
-  captions?: Pick<Captions, "readers" | "listen">;
+  /** Captions (MA2, MA11): who reads them, each participant's translation preference, and live caption events. */
+  captions?: Pick<Captions, "readers" | "preferences" | "listen">;
+  /** Optional live caption translator and spoken interpreter registered by Meet (MA11). */
+  translator?(): CallCaptionTranslator | undefined;
 }
 export function serveSignaling(server: ServerContext, options: SignalingOptions) {
   const { app, http, config, identify, isOn } = server;
@@ -94,7 +100,10 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     let state: CallMediaState;
     try { state = await media.state(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading a call's media state failed"); return; }
     if (options.captions) {
-      try { watch.readers = await options.captions.readers(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading who reads a call's captions failed"); }
+      try {
+        watch.readers = await options.captions.readers(watch.workspace, watch.call);
+        watch.preferences = await options.captions.preferences(watch.workspace, watch.call);
+      } catch (error) { app.log.error(error, "Reading who reads a call's captions failed"); }
     }
     const sessions = [...watch.sessions];
     const oldest = sessions.reduce((version, session) =>
@@ -177,16 +186,98 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     watches.delete(key);
   }
   const stopListening = media.onChange((workspace, call) => { const watch = watches.get(keyOf(workspace, call)); if (watch) wake(watch); });
-  // A caption goes only to the sessions of those who read captions, as the last look read them; a change of who reads
-  // them is looked at at once (docs/design/agent-host.md, section 7). It is a hint: a client reads a gap again.
+  const sendLive = (session: Session, messages: CallLiveMessage[]) => {
+    if (!session.websocket.open) return;
+    session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages } satisfies SignalingLive));
+  };
+
+  /**
+   * Delivers a final caption with per-listener translation and optional private spoken interpretation (MA11;
+   * AGH-195 to AGH-197): each unique target language is translated and synthesized at most once per caption.
+   */
+  async function deliverFinalCaption(watch: Watch, caption: Caption) {
+    // Wait for any in-flight preference/reader refresh so recent language switches apply immediately.
+    if (watch.looking) await watch.looking.catch(() => undefined);
+    if (!watch.readers || !watch.preferences) {
+      if (options.captions) {
+        try {
+          watch.readers = await options.captions.readers(watch.workspace, watch.call);
+          watch.preferences = await options.captions.preferences(watch.workspace, watch.call);
+        } catch (error) { app.log.error(error, "Reading caption preferences failed"); }
+      }
+    }
+    const captionByLang = new Map<string, Session[]>();
+    const interpretByLang = new Map<string, Session[]>();
+    const originalOnly: Session[] = [];
+
+    for (const session of watch.sessions) {
+      if (!session.websocket.open) continue;
+      const isReader = Boolean(watch.readers?.has(session.participant));
+      const pref = watch.preferences?.get(session.participant);
+      const targetLang = pref?.language;
+      if (isReader) {
+        if (targetLang) {
+          const list = captionByLang.get(targetLang) ?? [];
+          list.push(session);
+          captionByLang.set(targetLang, list);
+        } else {
+          originalOnly.push(session);
+        }
+      }
+      if (pref?.interpretation && targetLang && (session.participant !== caption.participant || caption.byAgent === true)) {
+        const list = interpretByLang.get(targetLang) ?? [];
+        list.push(session);
+        interpretByLang.set(targetLang, list);
+      }
+    }
+
+    // Readers who want original captions receive the caption immediately with zero translation overhead (HAT-68).
+    for (const session of originalOnly) sendLive(session, [{ type: "caption", caption }]);
+
+    const languages = new Set<string>([...captionByLang.keys(), ...interpretByLang.keys()]);
+    if (!languages.size) return;
+    const translator = options.translator?.();
+
+    await Promise.all([...languages].map(async (targetLang) => {
+      const readers = captionByLang.get(targetLang) ?? [];
+      const interpreters = interpretByLang.get(targetLang) ?? [];
+      let translatedCaption: Caption = caption;
+      if (translator) {
+        try {
+          const translation = await translator.translateCaption(watch.workspace, watch.call, caption, targetLang);
+          if (translation) translatedCaption = { ...caption, translation };
+        } catch (error) {
+          app.log.warn(error, `Live caption translation to ${targetLang} failed; falling back to original caption`);
+        }
+      }
+      for (const session of readers) sendLive(session, [{ type: "caption", caption: translatedCaption }]);
+      if (interpreters.length && translator) {
+        try {
+          const interpretation = await translator.interpretCaption(watch.workspace, watch.call, translatedCaption, targetLang);
+          if (interpretation) {
+            for (const session of interpreters) sendLive(session, [{ type: "interpretation", interpretation }]);
+          }
+        } catch (error) {
+          app.log.warn(error, `Live spoken interpretation to ${targetLang} failed`);
+        }
+      }
+    }));
+  }
+
+  // A caption goes only to the sessions of those who read captions (and spoken interpretation only to listeners who
+  // turned it on), as the last look read them; a change of readers or translation preferences wakes the watch at once.
   const stopCaptions = options.captions?.listen((message) => {
     const watch = watches.get(keyOf(message.workspace, message.call));
     if (!watch) return;
     if (message.type === "readers") return wake(watch);
-    for (const session of watch.sessions) {
-      if (!watch.readers?.has(session.participant) || !session.websocket.open) continue;
-      session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [{ type: "caption", caption: message.caption }] } satisfies SignalingLive));
+    if (!message.caption.final) {
+      for (const session of watch.sessions) {
+        if (!watch.readers?.has(session.participant) || !session.websocket.open) continue;
+        sendLive(session, [{ type: "caption", caption: message.caption }]);
+      }
+      return;
     }
+    void deliverFinalCaption(watch, message.caption).catch((error) => app.log.error(error, "Delivering translated live caption failed"));
   });
 
   async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {

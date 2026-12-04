@@ -93,11 +93,13 @@ export function createHearing({ repository, exits, configuration, captions, part
     const agents = new Set((await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined).map((agent) => agent.participant));
     return rows.filter((row) => agents.has(row.participant));
   }
-  /** Whether anything needs the call heard now: someone admitted reads captions, or an agent hears the room. */
+  /** Whether anything needs the call heard now: someone admitted reads captions, interprets speech, or an agent hears the room. */
   async function needed(store: RtcRepository, workspace: string, call: string) {
     const found = await store.call(workspace, call);
     if (!found || callOver(found.state)) return false;
-    return (await listeningAgents(store, workspace, call)).length > 0 || await captions.read(store, workspace, call);
+    return (await listeningAgents(store, workspace, call)).length > 0
+      || await captions.read(store, workspace, call)
+      || await captions.interpreting(store, workspace, call);
   }
 
   /** The tracks that are heard: people's microphones in the call now, at its media epoch. */

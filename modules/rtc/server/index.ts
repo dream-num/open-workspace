@@ -129,6 +129,12 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
+        captionPreference: (ctx, id) => captions.preference(ctx, id),
+        setCaptionPreference: (ctx, id, pref) => captions.setPreference(ctx, id, pref),
+        admittedCaptionsAfter: (ctx, id, after, limit) => captions.admittedAfter(ctx, id, after, limit),
+        captionById: (ctx, id, captionId) => captions.captionById(ctx, id, captionId),
+        cachedCaptionTranslation: (ws, id, captionId, lang) => captions.cachedTranslation(ws, id, captionId, lang),
+        putCaptionTranslation: (ws, id, captionId, translation) => captions.putTranslation(ws, id, captionId, translation),
       });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;
@@ -151,6 +157,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
       const signaling = serveSignaling(server, { media: running, permissions, configuration, captions,
+        translator: () => voice.parts().translator,
         dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
       // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
       const unlisten = bus.listen((event) => {

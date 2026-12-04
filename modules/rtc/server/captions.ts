@@ -1,9 +1,10 @@
-import { CAPTION_LIMITS, captionsSince, type Caption } from "@open-workspace/core/call-agent";
+import { CAPTION_LIMITS, captionsSince, type Caption, type CaptionTranslation } from "@open-workspace/core/call-agent";
+import type { CallTranslationPreference } from "@open-workspace/core/call-translation";
 import { callOver } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Bus } from "@open-workspace/server-core/bus";
-import type { CaptionRecord, RtcRepository } from "./repository.ts";
+import type { CaptionPreferenceRecord, CaptionRecord, RtcRepository } from "./repository.ts";
 
 /*
  * Captions (MA2; AGH-112, AGH-113; docs/design/agent-host.md, section 7). A person turns them on for their own devices
@@ -67,10 +68,32 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
     return new Set(rows.filter((row) => present.get(row.participant)?.admission === "admitted").map((row) => row.participant));
   }
 
+  /** Admitted participants' live translation preferences in the call (MA11; AGH-195 to AGH-197). */
+  async function preferences(store: RtcRepository, workspace: string, call: string): Promise<Map<string, CaptionPreferenceRecord>> {
+    const rows = await store.captionPreferences(workspace, call);
+    if (!rows.length) return new Map();
+    const present = new Map((await store.participants(workspace, call)).map((participant) => [participant.id, participant]));
+    return new Map(rows.filter((row) => present.get(row.participant)?.admission === "admitted").map((row) => [row.participant, row]));
+  }
+
+  const preferenceView = (row?: CaptionPreferenceRecord): CallTranslationPreference => ({
+    ...(row?.language ? { language: row.language } : {}),
+    interpretation: Boolean(row?.interpretation),
+    ...(row?.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
+  });
+
   return {
     readers: (workspace: string, call: string) => readers(repository, workspace, call),
+    preferences: (workspace: string, call: string) => preferences(repository, workspace, call),
     /** Whether anyone admitted reads captions in the call, in the caller's transaction. */
     read: async (store: RtcRepository, workspace: string, call: string) => (await readers(store, workspace, call)).size > 0,
+    /** Whether anyone admitted has live spoken interpretation turned on, in the caller's transaction (AGH-196). */
+    interpreting: async (store: RtcRepository, workspace: string, call: string) => {
+      for (const pref of (await preferences(store, workspace, call)).values()) {
+        if (pref.interpretation && pref.language) return true;
+      }
+      return false;
+    },
 
     /** Turns captions on or off for the caller's own devices (AGH-113). Answers whether they are on. */
     async set(context: ExecutionContext, call: string, on: boolean): Promise<boolean> {
@@ -109,6 +132,87 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
       const rows = await repository.captions(context.workspace, call, Math.max(0, after), Math.min(Math.max(1, limit), CAPTION_LIMITS.page), since);
       const captions = captionsSince(rows.map(({ workspace: _w, call: _c, ...caption }) => caption), since);
       return { captions, position: rows.at(-1)?.position ?? Math.max(0, after) };
+    },
+
+    /**
+     * Reads the caller's own live caption translation language and spoken interpretation toggle (MA11; AGH-195 to AGH-197).
+     * Refuses callers who are not admitted participants of the call in this workspace.
+     */
+    async preference(context: ExecutionContext, call: string): Promise<CallTranslationPreference> {
+      const participant = await admitted(repository, context, call);
+      return preferenceView(await repository.captionPreference(context.workspace, call, participant.id));
+    },
+
+    /**
+     * Updates the caller's own live caption translation language and spoken interpretation toggle (MA11; AGH-195 to AGH-197).
+     * Never changes any other participant's preference.
+     */
+    async setPreference(
+      context: ExecutionContext,
+      call: string,
+      input: { language?: string | null; interpretation?: boolean },
+    ): Promise<{ participant: string; preference: CallTranslationPreference }> {
+      const result = await repository.atomically(async (store) => {
+        const participant = await admitted(store, context, call);
+        const existing = await store.captionPreference(context.workspace, call, participant.id);
+        const nextLanguage = input.language === undefined ? existing?.language : (input.language ?? undefined);
+        const nextInterpretation = input.interpretation === undefined
+          ? (nextLanguage ? Boolean(existing?.interpretation) : false)
+          : input.interpretation;
+        if (nextInterpretation && !nextLanguage) {
+          throw new WorkspaceError("invalid_input", "Choose a target language before enabling spoken interpretation.");
+        }
+        const record: CaptionPreferenceRecord = {
+          workspace: context.workspace,
+          call,
+          participant: participant.id,
+          user: context.actor.id,
+          ...(nextLanguage ? { language: nextLanguage } : {}),
+          interpretation: nextInterpretation,
+          updatedAt: now(),
+        };
+        await store.putCaptionPreference(record);
+        return { participant: participant.id, record };
+      });
+      if (result.record.interpretation) await wake(context.workspace, call).catch(() => undefined);
+      await send({ type: "readers", workspace: context.workspace, call });
+      return { participant: result.participant, preference: preferenceView(result.record) };
+    },
+
+    /**
+     * Final captions after a position for an admitted participant of the call (since their admission, AGH-011),
+     * used by live translation capabilities across HTTP, MCP, CLI and flows (MA11).
+     */
+    async admittedAfter(context: ExecutionContext, call: string, after = 0, limit = DEFAULT_PAGE): Promise<{ captions: Caption[]; position: number }> {
+      const participant = await admitted(repository, context, call);
+      const since = participant.joinedAt ?? now();
+      const rows = await repository.captions(context.workspace, call, Math.max(0, after), Math.min(Math.max(1, limit), CAPTION_LIMITS.page), since);
+      const captions = captionsSince(rows.map(({ workspace: _w, call: _c, ...caption }) => caption), since);
+      return { captions, position: rows.at(-1)?.position ?? Math.max(0, after) };
+    },
+
+    /** Reads a single final caption by id for an admitted participant, only if started at or after admission (AGH-011). */
+    async captionById(context: ExecutionContext, call: string, captionId: string): Promise<Caption | undefined> {
+      const participant = await admitted(repository, context, call);
+      const since = participant.joinedAt ?? now();
+      const row = await repository.caption(context.workspace, call, captionId);
+      if (!row || row.startAt < since) return undefined;
+      const { workspace: _w, call: _c, ...caption } = row;
+      return caption;
+    },
+
+    async cachedTranslation(workspace: string, call: string, captionId: string, targetLanguage: string): Promise<CaptionTranslation | undefined> {
+      const row = await repository.captionTranslation(workspace, call, captionId, targetLanguage);
+      if (!row) return undefined;
+      return { language: row.targetLanguage, text: row.text, ...(row.sourceLanguage ? { from: row.sourceLanguage } : {}) };
+    },
+
+    async putTranslation(workspace: string, call: string, captionId: string, translation: CaptionTranslation): Promise<void> {
+      await repository.putCaptionTranslation({
+        workspace, call, captionId, targetLanguage: translation.language,
+        ...(translation.from ? { sourceLanguage: translation.from } : {}),
+        text: translation.text, createdAt: now(),
+      });
     },
 
     /**

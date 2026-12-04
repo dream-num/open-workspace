@@ -2,10 +2,12 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
+import { callTranslationEvents } from "@open-workspace/core/call-translation";
 import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
-import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
 import { meetAgent } from "./agent.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -23,6 +25,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
+import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS } from "@open-workspace/server-core/models";
 import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
@@ -63,6 +66,8 @@ const events: EventDefinition[] = [
   ...presentationEvents,
   // The hosting agent's appointment, hold, end and room hearing (MA1 to MA3).
   ...callAgentEvents,
+  // Per-listener live caption translation and spoken interpretation (MA11).
+  ...callTranslationEvents,
 ];
 
 export const meet: ServerModule = {
@@ -71,20 +76,35 @@ export const meet: ServerModule = {
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS],
     optional: [
       EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
-      { ...CALL_AGENTS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
+      { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" },
+      { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
     ],
     configuration: settings, events,
-    models: [{
-      id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
-      sends: ["typed", "messages", "documents"],
-      description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
-    }],
-    aiFeatures: [{
-      id: "meet.agentSpeech", name: "Meeting host agent voice",
-      description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
-      uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
-    }],
+    models: [
+      {
+        id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
+        sends: ["typed", "messages", "documents"],
+        description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
+      },
+      {
+        id: MEET_INTERPRETATION_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting spoken interpretation",
+        sends: ["typed"],
+        description: "Synthesize translated meeting captions as private spoken interpretation audio for listeners who turned it on.",
+      },
+    ],
+    aiFeatures: [
+      {
+        id: "meet.agentSpeech", name: "Meeting host agent voice",
+        description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
+        uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "onItsOwn",
+      },
+      {
+        id: "meet.interpretation", name: "Meeting spoken interpretation",
+        description: "Synthesizes translated meeting captions as private spoken audio for participants who enable spoken interpretation.",
+        uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
+      },
+    ],
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);
@@ -191,8 +211,24 @@ export const meet: ServerModule = {
       },
     });
     delegations();
-    const unlisten = services.find(EVENTS)?.listen((event) => { delegations(); agent.observe(event); });
-    // Captions a person reads for themselves (MA2), and speech by the hosting agent (MA3).
+    const liveTranslation = createCallLiveTranslation({
+      repository,
+      calls,
+      agents: () => services.find(CALL_AGENTS),
+      translator: () => services.find(TEXT_TRANSLATOR),
+      models: () => services.find(MODELS),
+      events: services.find(EVENTS),
+      available,
+    });
+    services.find(CALL_VOICE_SESSIONS)?.translator?.(liveTranslation.hook);
+    const unlisten = services.find(EVENTS)?.listen((event) => {
+      delegations();
+      agent.observe(event);
+      if (event.type === "rtc.call.ended" && typeof event.subject === "string") {
+        liveTranslation.forgetCall(event.workspace, event.subject);
+      }
+    });
+    // Captions a person reads for themselves (MA2), live translation (MA11), and speech by the hosting agent (MA3).
     const speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
@@ -200,8 +236,19 @@ export const meet: ServerModule = {
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
     });
     return {
-      capabilities: [...meetCapabilities(service, available), ...captionCapabilities(() => services.find(CALL_AGENTS), () => services.find(MODELS)), ...agent.capabilities, ...speech, ...presentation.capabilities],
-      async close() { unlisten?.(); unheard?.(); presentation.close(); },
+      capabilities: [
+        ...meetCapabilities(service, available),
+        ...captionCapabilities(
+          () => services.find(CALL_AGENTS),
+          () => services.find(MODELS),
+          async (ctx, callId, list, signal) => (await liveTranslation.enrichForCaller(ctx, callId, list, undefined, signal)).captions,
+        ),
+        ...liveTranslation.capabilities,
+        ...agent.capabilities,
+        ...speech,
+        ...presentation.capabilities,
+      ],
+      async close() { unlisten?.(); unheard?.(); presentation.close(); liveTranslation.close(); },
     };
   },
 };

@@ -1,4 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
+import { spaceAgentRuns } from "./space-agent-runs.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
@@ -133,7 +135,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -247,6 +249,8 @@ export const copilot: ServerModule = {
     const time = services.find(TIME) ?? createTimeService();
     const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
+    // The run of an agent appointed to a Chat space (CA2): its public answer, under the appointment Chat marked.
+    services.provide(SPACE_AGENT_RUNS, spaceAgentRuns({ registry, models }));
     services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });

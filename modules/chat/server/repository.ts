@@ -1,6 +1,8 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
+import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -130,7 +132,88 @@ export interface StoredForwardRule extends ForwardRuleView {
   awaitingFlowEnable?: boolean;
   pending?: { message: string; position: number; task?: string; flowEvent?: string; sourceRevision?: string; targets?: string[] };
 }
+/**
+ * What a space keeps about its agent (CA1; AGH-200, AGH-201). The appointment itself is a delegation the identity
+ * module keeps (AX1); `delegation` names the one in force and is absent once it ended. The duties, the sources and
+ * the tone are the space's: they stay when an appointment ends, for whoever is appointed next (AGH-015). The mode is
+ * the appointment's, and every new one starts as `mentioned`.
+ */
+export interface StoredSpaceAgent {
+  workspace: string;
+  conversation: string;
+  delegation?: string;
+  /** The agent appointed now, with whose it is; absent while the space has none. */
+  agent?: DelegatedAgent;
+  mode: SpaceAgentMode;
+  duties: SpaceAgentDuty[];
+  /** The sources the managers named, by type and id: a name is read for each reader, never kept. */
+  sources: Pick<SpaceAgentSource, "type" | "id">[];
+  tone?: string;
+  /** Who answers what, the managers' list the agent hands a question over to (AGH-213). */
+  contacts?: SpaceAgentContact[];
+  appointedBy?: string;
+  appointedAt?: number;
+  expiresAt?: number;
+  /** How the last appointment ended, for the managers who are told and may appoint anew (AGH-204). */
+  ended?: { at: number; reason: DelegationEnd; agent: DelegatedAgent; appointedBy: string; by?: string };
+  /** Raised by every change. */
+  revision: number;
+  changedAt: number;
+}
+
+/** A message the space's agent posted without being mentioned, kept for the limits of managed mode (AGH-032, AGH-212). */
+export interface UnpromptedMessage { workspace: string; conversation: string; message: string; thread: string; at: number }
+
+/** A thread taken as done, by whoever started it or a manager (AGH-242); its root is the thread's id. */
+export interface ThreadResolution { workspace: string; conversation: string; thread: string; at: number; by: string }
+/**
+ * A frequent question of a space (AGH-214): proposed by the agent from a resolved thread, kept once a manager accepts
+ * it, edited or removed by the managers, and dropped with its thread. The words are the space's, written by people.
+ */
+export interface StoredFaq {
+  workspace: string; conversation: string; id: string; state: "proposed" | "accepted"; thread: string;
+  question: string; answer: string; by: string; at: number; changedAt: number; changedBy?: string; version: number;
+}
+/** What a member said of the agent's answer: helpful or wrong; a manager's `corrected` ends a dispute (AGH-215). */
+export interface AnswerFeedback { workspace: string; conversation: string; message: string; user: string; verdict: "helpful" | "wrong" | "corrected"; at: number }
+
 export interface ChatRepository {
+  resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
+  putResolution(entry: ThreadResolution): Promise<void>;
+  /** The frequent questions of a space, in the order they were proposed. */
+  faqs(workspace: string, conversation: string): Promise<StoredFaq[]>;
+  faq(workspace: string, id: string): Promise<StoredFaq | undefined>;
+  /** Inside `atomically`. */
+  putFaq(entry: StoredFaq): Promise<void>;
+  removeFaq(workspace: string, id: string): Promise<void>;
+  /** What was said of these messages, by everyone. */
+  feedback(workspace: string, messages: string[]): Promise<AnswerFeedback[]>;
+  /** One verdict per person and message: a later one replaces theirs. */
+  putFeedback(entry: AnswerFeedback): Promise<void>;
+  /**
+   * Forgets what was kept of these messages of a conversation, or of all of it: a thread's resolution and frequent
+   * questions with its root, what was said of an answer with the answer. Answers the frequent questions it removed.
+   */
+  forgetAnswerRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<string[]>;
+  /** What the space keeps about its agent, whether one is appointed now or not. */
+  spaceAgent(workspace: string, conversation: string): Promise<StoredSpaceAgent | undefined>;
+  /** The same for several conversations at once, for a list of them; those that keep nothing are left out. */
+  spaceAgents(workspace: string, conversations: string[]): Promise<StoredSpaceAgent[]>;
+  /** The space whose appointment in force is this delegation. */
+  spaceAgentByDelegation(workspace: string, delegation: string): Promise<StoredSpaceAgent | undefined>;
+  /** The appointments in force a person made, across spaces: what ends when they leave (AGH-004). */
+  spaceAgentsAppointedBy(workspace: string, user: string): Promise<StoredSpaceAgent[]>;
+  /** Inside `atomically`. */
+  putSpaceAgent(entry: StoredSpaceAgent): Promise<void>;
+  /** Records an unprompted message once, by its id. */
+  putUnprompted(entry: UnpromptedMessage): Promise<void>;
+  /** The unprompted messages of the agent in a space since a time, oldest first. */
+  unprompted(workspace: string, conversation: string, since: number): Promise<UnpromptedMessage[]>;
+  /** Forgets the unprompted messages before a time: the limits look back a day at most. Answers how many. */
+  forgetUnprompted(workspace: string, before: number): Promise<number>;
+  /** Gives back the place a wake reserved for this asked message, where its run posted nothing. */
+  releaseUnprompted(workspace: string, message: string): Promise<void>;
+
   incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;
   forwardingRules(workspace: string, source: string | undefined, after: string, limit: number): Promise<StoredForwardRule[]>;

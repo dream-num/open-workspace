@@ -18,12 +18,12 @@ export const offersGoals = (context: ExecutionContext, conversation: StoredConve
 const key = (ref: Pick<MentionRef, "kind" | "id">) => ref.kind + ":" + ref.id;
 
 /** Resolve groups and agents through the caller's directory, and connectors through current admission. */
-export async function referenceNames(context: ExecutionContext, mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, draft = false) {
-  const names = new Map<string, string>();
+export async function referenceNames(context: ExecutionContext, mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, draft = false, names = new Map<string, string>()) {
   const ids = new Set<string>();
   const apps = new Set<string>();
   for (const { ref } of mentions) {
-    if (ref.kind === "group" || ref.kind === "agent") ids.add(ref.id);
+    // A name already known, as the space's own agent's is, is not asked of the directory.
+    if ((ref.kind === "group" || ref.kind === "agent") && !names.has(key(ref))) ids.add(ref.id);
     if (ref.kind === "connector") apps.add(ref.id);
   }
   if (registry) {
@@ -47,9 +47,22 @@ export async function referenceNames(context: ExecutionContext, mentions: Mentio
   return names;
 }
 
+/**
+ * The space's own agent is mentioned by its account (CA1, AGH-202), whether or not the directory lists it for the
+ * reader: an organization's agent is a service account, which the directory does not hold.
+ */
+export async function nameSpaceAgent(mentions: Mention[], spaceAgent?: () => Promise<{ id: string; name: string } | undefined>) {
+  const names = new Map<string, string>();
+  if (!spaceAgent || !mentions.some(({ ref }) => ref.kind === "agent")) return names;
+  const agent = await spaceAgent();
+  if (agent) names.set(key({ kind: "agent", id: agent.id }), agent.name);
+  return names;
+}
+
 /** A picked reference acquires its message anchor here. Copying an earlier anchor sends ordinary text. */
 export async function draftMentions(context: ExecutionContext, conversation: StoredConversation, id: string, text: string,
-  mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, agents?: () => Promise<{ id: string; name: string }[]>) {
+  mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, agents?: () => Promise<{ id: string; name: string }[]>,
+  spaceAgent?: () => Promise<{ id: string; name: string } | undefined>) {
   if (!mentionsFit(text, mentions)) throw new WorkspaceError("invalid_input", "A mention must point at its name in the text.");
   if (mentions.some(({ ref }) => ref.kind === "connector")) {
     if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot mention an app.");
@@ -68,7 +81,7 @@ export async function draftMentions(context: ExecutionContext, conversation: Sto
     }
     picked.push({ ...mention, ref: { ...ref, anchor: { kind: "message", id } } });
   }
-  const names = await referenceNames(context, picked, registry, connectors, true);
+  const names = await referenceNames(context, picked, registry, connectors, true, await nameSpaceAgent(picked, spaceAgent));
   const addressed = picked.filter(({ ref }) => ref.kind === "organizationAgent");
   if (addressed.length) {
     const [choice] = addressed;

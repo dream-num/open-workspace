@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  quoteOf, type MessageQuote, type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -16,7 +16,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
-import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames } from "./mentions.ts";
+import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -25,7 +25,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
-import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import type { AnswerFeedback, ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
@@ -59,6 +59,18 @@ export interface ChatDeps {
   models?: ModelService;
   /** Told when work that goes on after an answer fails, a transcript among it. */
   log?(error: unknown): void;
+  /**
+   * The agents of spaces (CA1, space-agent.ts), which is built on this service and so handed in by a holder: which
+   * agent each of these conversations shows, whether one can be appointed in the organization at all, and the name
+   * a mention of a space's agent is drawn with.
+   */
+  spaceAgents?: {
+    shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>>;
+    availability(context: ExecutionContext): Promise<false | Availability>;
+    named(workspace: string, conversation: string): Promise<{ id: string; name: string } | undefined>;
+    /** The names of the agents among these ids that the space has had, its agent now and the organization's after it stopped, for mentions already written. */
+    mentionNames(workspace: string, conversation: string, ids: string[]): Promise<Map<string, string>>;
+  };
   now?: () => number;
 }
 
@@ -72,6 +84,17 @@ const TRANSCRIPT_LIMIT = 16_000;
 const HINTS = 50;
 
 export type Chat = ReturnType<typeof createChat>;
+
+/**
+ * Whether an answer of the space's agent is disputed: a member marked it wrong after the last time a manager marked it
+ * corrected (AGH-215). And what this reader said of it.
+ */
+export function answerState(said: readonly AnswerFeedback[], reader: string): AgentAnswerState {
+  const corrected = Math.max(0, ...said.filter((entry) => entry.verdict === "corrected").map((entry) => entry.at));
+  const disputed = said.some((entry) => entry.verdict === "wrong" && entry.at > corrected);
+  const mine = said.find((entry) => entry.user === reader)?.verdict;
+  return { ...(disputed ? { disputed: true as const } : {}), ...(mine ? { mine } : {}) };
+}
 
 /**
  * The members a post its person confirmed was approved for (`posting` in capabilities.ts binds them), carried with the
@@ -160,7 +183,19 @@ export function createChat(deps: ChatDeps) {
     return authors;
   }
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    // A person's agent says whose it is wherever it writes (WSA-031): its person is the one it posted for.
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(people.has(message.app.requester) && { of: people.get(message.app.requester)!.name }) }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+  }
+
+  /**
+   * The names mentions are drawn with: the directory's and the connectors', and the space's own agent's (CA1), now
+   * or one it had, so that a mention of the organization's agent keeps its name after the agent stopped there.
+   */
+  async function referenceNames(context: ExecutionContext, mentions: Mention[], registry: CapabilityRegistry | undefined, connectors: Mentionable | undefined, conversation: StoredConversation) {
+    const agents = [...new Set(mentions.flatMap(({ ref }) => ref.kind === "agent" ? [ref.id] : []))];
+    const known = new Map<string, string>();
+    if (agents.length && deps.spaceAgents) for (const [id, name] of await deps.spaceAgents.mentionNames(context.workspace, conversation.id, agents)) known.set(`agent:${id}`, name);
+    return directoryNames(context, mentions, registry, connectors, false, known);
   }
 
   /** The reader's current organization role, including while a provider response is outstanding. */
@@ -198,7 +233,8 @@ export function createChat(deps: ChatDeps) {
     return await deps.callsAvailable?.(context) ?? true;
   }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
-    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), await callsFor(context), (await settings.voice(context.workspace)).messages);
+    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), await callsFor(context), (await settings.voice(context.workspace)).messages,
+      conversation.kind === "space" ? await deps.spaceAgents?.availability(context) ?? false : false);
   }
   const room = (conversation: StoredConversation) => {
     if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
@@ -232,6 +268,10 @@ export function createChat(deps: ChatDeps) {
     if (!rows.length) return [];
     const { workspace } = context;
     const [unread, guests, history, voice, calls] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace), settings.voice(workspace), callsFor(context)]);
+    // A space shows its agent in its header and its list (AGH-203); other conversations have none.
+    const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
+    const [agents, agentsAvailable] = spaces.length && deps.spaceAgents
+      ? await Promise.all([deps.spaceAgents.shown(context, spaces), deps.spaceAgents.availability(context)]) : [new Map<string, ConversationAgent>(), false as const];
     const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
     const everyone = new Set(memberLists.flat());
     const roles = await rolesOf(workspace, [...everyone]);
@@ -265,7 +305,8 @@ export function createChat(deps: ChatDeps) {
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages), history,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable), history,
+        ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
       });
     }
@@ -281,7 +322,7 @@ export function createChat(deps: ChatDeps) {
     const record = contentOf((await provider.read(conversation.workspace, room(conversation), [event])).get(event));
     if (!record?.mentions.length) return record?.text ?? "";
     const mentions = visibleMentions(message, record);
-    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
+    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
     return displayMentions(record.text, mentions, await peopleOf(context.workspace, message.mentions), names).text;
   }
 
@@ -323,7 +364,7 @@ export function createChat(deps: ChatDeps) {
     const mentions = sources.flatMap(source => visibleMentions(source, contentOf(events.get(source.editEvent ?? source.eventId))));
     const [people, names, organizations] = await Promise.all([
       peopleOf(context.workspace, sources.flatMap(source => [source.sender, ...source.mentions])),
-      referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined),
+      referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation),
       organizationAuthors(context.workspace, sources),
     ]);
     for (const source of sources) {
@@ -344,6 +385,13 @@ export function createChat(deps: ChatDeps) {
       : new Map<string, ProviderEvent>();
     const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
     const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
+    // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
+    // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
+    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    const [feedback, resolutions] = await Promise.all([
+      answers.length ? repository.feedback(context.workspace, answers) : [],
+      Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
+    ]);
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
       repository.threads(workspace, conversation.id, roots, member.firstPosition),
       repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
@@ -353,12 +401,13 @@ export function createChat(deps: ChatDeps) {
     ]);
     const people = await peopleOf(workspace, [
       ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
+      ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
       ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
     const organizations = await organizationAuthors(workspace, stored);
     const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
-    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
+    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
     const origins = await originalForwardReceipts(repository, workspace, readable.map(message => message.id));
     const forwardSources = new Map(await Promise.all(origins.map(async ({ message, origin }) => {
       const { conversationName, authorName, sentAt } = origin;
@@ -379,7 +428,10 @@ export function createChat(deps: ChatDeps) {
         replies: thread?.replies ?? 0, unread: own?.unread ?? 0, mentions: own?.mentions ?? 0,
         repliers: (thread?.repliers ?? []).map((user) => personOf(people, user)), ...(thread ? { lastAt: thread.lastAt } : {}),
         following: Boolean(following?.following),
+        ...(resolutions.find((entry) => entry?.thread === message.id) && (({ at, by }) => ({ resolved: { at, by } }))(resolutions.find((entry) => entry?.thread === message.id)!)),
       };
+      const said = feedback.filter((entry) => entry.message === message.id);
+      const agentAnswer = answers.includes(message.id) ? answerState(said, context.actor.id) : undefined;
       const grouped = new Map<string, string[]>();
       for (const reaction of reactions.filter((entry) => entry.message === message.id)) grouped.set(reaction.emoji, [...grouped.get(reaction.emoji) ?? [], reaction.user]);
       const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
@@ -401,6 +453,7 @@ export function createChat(deps: ChatDeps) {
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
         ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
         ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
+        ...(agentAnswer ? { agentAnswer } : {}),
       };
     });
   }
@@ -576,7 +629,8 @@ export function createChat(deps: ChatDeps) {
     if (!text.trim() && !files.length && !draft.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
     if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
-    const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors, () => deps.organizationGoals?.(context.workspace, conversation.id) ?? Promise.resolve([]));
+    const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors, () => deps.organizationGoals?.(context.workspace, conversation.id) ?? Promise.resolve([]),
+      () => deps.spaceAgents?.named(context.workspace, conversation.id) ?? Promise.resolve(undefined));
     if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
     // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
     for (const file of files) {
@@ -1207,6 +1261,58 @@ export function createChat(deps: ChatDeps) {
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
+    },
+
+    /**
+     * Posts as the agent appointed to a space (CA1; AGH-210, WSA-031): a message of the agent's own, labeled with its
+     * name and whose it is, never one of its person's. Called for `chat.message.send` in the appointment's own run,
+     * once the delegations said the call is under it (space-agent.ts). `reader` is the member the agent reads the
+     * space as: its person, or for the organization's agent the manager who appointed it. `authorize` reads the
+     * appointment again right before the provider takes the message, so a stop that lands meanwhile posts nothing
+     * (AGH-004). The agent mentions people only, and never everyone.
+     */
+    async sendAsAgent(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; files?: string[]; id?: string },
+      agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true }, authorize: () => Promise<void>) {
+      const entry = await repository.conversationMembership(context.workspace, input.conversation, agent.reader);
+      if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || entry.conversation.kind !== "space" || entry.conversation.encrypted) throw notFound();
+      const { conversation, member } = entry;
+      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
+      if (/^(daily-report-|announcement-|bridge-|rule-flow-|fwd-)/.test(id)) throw new WorkspaceError("invalid_input", "That message id is reserved.");
+      const view = async (stored: StoredMessage) => (await messageViews(context, conversation, member, [stored]))[0]!;
+      const existing = await repository.message(context.workspace, id);
+      if (existing) {
+        if (!existing.app || existing.conversation !== conversation.id || existing.sender !== agent.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        return view(existing);
+      }
+      const text = input.text ?? "";
+      const files = [...new Set(input.files ?? [])];
+      if (!text.trim() && !files.length) throw new WorkspaceError("invalid_input", "A message needs text or a file.");
+      if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
+      if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
+      const mentions = await draftMentions(context, conversation, id, text, (input.mentions ?? []).filter(({ ref }) => ref.kind === "person"));
+      // The agent reads the space as the member it reads it as (AGH-204): a file goes as a card where that member may open it.
+      const role = (await rolesOf(context.workspace, [agent.reader])).get(agent.reader);
+      const reading: ExecutionContext = { workspace: context.workspace, ...(role ? { role } : {}), actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+      for (const file of files) {
+        if (!role || !documents || !await documents.allowed(callerOf(reading), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files the member it reads the space as can open.");
+      }
+      let root: StoredMessage | undefined;
+      if (input.thread) {
+        root = await oneMessage(context, conversation, member, input.thread);
+        if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
+      }
+      const message: ProviderMessage = {
+        id, text, mentions, everyone: false, files, ...(root ? { root: root.eventId } : {}),
+        app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
+      };
+      const sent = await provider.send(context.workspace, room(conversation), agent.id, message, "agent-post-" + id, authorize);
+      if (sent.message.id !== id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== agent.reader) throw new WorkspaceError("conflict", "That message id is taken.");
+      const stored = await projectSent(context, conversation, sent) ?? await repository.message(context.workspace, id);
+      if (!stored || stored.eventId !== sent.eventId || stored.sender !== agent.id) {
+        if (stored?.eventId !== sent.eventId) await provider.redact(context.workspace, room(conversation), sent.eventId, "The message id was already in use.");
+        throw new WorkspaceError("conflict", "That message id is taken.");
+      }
+      return view(stored);
     },
 
     /**

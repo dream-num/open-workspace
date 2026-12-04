@@ -1,3 +1,4 @@
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
@@ -40,7 +41,7 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
-interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "everyone"; detail?: string; disabled?: boolean }
+interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace }
 
 export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
@@ -155,6 +156,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     if (conversation.may.mentionEveryone.allowed && "all".startsWith(query)) {
       options.push({ kind: "everyone", id: "all", name: t("chat.everyone") });
     }
+    // The space's own agent acts on a member's message that mentions it (AGH-202).
+    const own = conversation.agent;
+    if (own && own.name.toLowerCase().includes(query)) options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), ...(own.face ? { face: own.face } : {}) });
     for (const agent of conversation.mentionableOrganizationAgents ?? []) {
       if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent") });
     }
@@ -166,7 +170,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       options.push({ kind: "connector", id: app.id, name: app.name, detail, disabled });
     }
   }
-  const firstApp = options.findIndex(option => option.kind === "organizationAgent" || option.kind === "connector");
+  const firstApp = options.findIndex(option => option.kind === "agent" || option.kind === "organizationAgent" || option.kind === "connector");
   const active = Math.min(mention?.index ?? 0, options.length - 1);
   useEffect(() => {
     if (active >= 0) document.getElementById(`${pickerId}-${active}`)?.scrollIntoView({ block: "nearest" });

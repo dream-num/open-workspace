@@ -73,8 +73,17 @@ function wavSeconds(file) {
  */
 function oggSeconds(file) {
   if (!file || file.length < 47 || file.toString("latin1", 0, 4) !== "OggS" || file.toString("latin1", 28, 36) !== "OpusHead") return 0;
-  const last = file.lastIndexOf("OggS");
-  if (last + 14 > file.length) return 0;
+  // The pages are walked from the first by their own lengths: "OggS" may also be among a packet's bytes.
+  let at = 0, last = -1;
+  while (at + 27 <= file.length && file.toString("latin1", at, at + 4) === "OggS") {
+    const segments = file[at + 26];
+    if (at + 27 + segments > file.length) return 0;
+    let body = 0;
+    for (let index = 0; index < segments; index++) body += file[at + 27 + index];
+    last = at;
+    at += 27 + segments + body;
+  }
+  if (last < 0 || at !== file.length) return 0;
   return Math.max(0, Number(file.readBigUInt64LE(last + 6)) - file.readUInt16LE(38)) / 48_000;
 }
 

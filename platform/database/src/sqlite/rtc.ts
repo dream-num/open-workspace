@@ -1,4 +1,8 @@
-import type { AttendanceInterval, RtcRepository } from "@open-workspace/rtc-server/repository";
+import type { AttendanceInterval, RtcHearingRepository, RtcRepository } from "@open-workspace/rtc-server/repository";
+import {
+  captionColumns, captionReaderColumns, captionReaderRow, captionReaderValues, captionRow, captionValues, listeningColumns, listeningRow, listeningUpdate, listeningValues,
+  type CaptionReaderRow, type CaptionRow, type ListeningRow,
+} from "../schema/rtc-hearing.ts";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
@@ -12,6 +16,7 @@ const marks = (count: number) => Array.from({ length: count }, () => "?").join("
 
 export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const sql = (text: string) => database.prepare(text);
+  const hearing = sqliteHearing(database);
   const call = sql("SELECT * FROM rtc_calls WHERE workspace_id = ? AND id = ?");
   const putCall = sql(`INSERT INTO rtc_calls (${callColumns}) VALUES (${marks(18)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${callUpdate}`);
   const byOperation = sql("SELECT * FROM rtc_calls WHERE workspace_id = ? AND operation_id = ? ORDER BY created_at LIMIT 1");
@@ -103,5 +108,40 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     putVoiceSession: (entry) => void putVoiceSession.run(...voiceSessionValues(entry)),
     openVoiceSessions: (limit) => (openVoiceSessions.all(limit) as VoiceSessionRow[]).map(voiceSessionRow),
     readRules: (read) => withTransactionReads(database, read),
+    ...hearing,
   });
 }
+
+/** A call's hearing (MA2): captions' readers, the agents that hear, and final captions while the call runs. */
+function sqliteHearing(database: SqliteDatabase): { [K in keyof RtcHearingRepository]: (...input: Parameters<RtcHearingRepository[K]>) => Awaited<ReturnType<RtcHearingRepository[K]>> } {
+  const sql = (text: string) => database.prepare(text);
+  const readers = sql("SELECT * FROM rtc_caption_readers WHERE workspace_id = ? AND call_id = ? ORDER BY since, participant_id");
+  const putReader = sql(`INSERT INTO rtc_caption_readers (${captionReaderColumns}) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, call_id, participant_id) DO NOTHING`);
+  const removeReader = sql("DELETE FROM rtc_caption_readers WHERE workspace_id = ? AND call_id = ? AND participant_id = ?");
+  const listening = sql("SELECT * FROM rtc_listening WHERE workspace_id = ? AND call_id = ? ORDER BY since, participant_id");
+  const putListening = sql(`INSERT INTO rtc_listening (${listeningColumns}) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, call_id, participant_id) DO UPDATE SET ${listeningUpdate}`);
+  const removeListening = sql("DELETE FROM rtc_listening WHERE workspace_id = ? AND call_id = ? AND participant_id = ?");
+  const captions = sql("SELECT * FROM rtc_captions WHERE workspace_id = ? AND call_id = ? AND position > ? AND start_at >= ? ORDER BY position LIMIT ?");
+  const caption = sql("SELECT * FROM rtc_captions WHERE workspace_id = ? AND call_id = ? AND id = ?");
+  const last = sql("SELECT COALESCE(MAX(position), 0) AS position FROM rtc_captions WHERE workspace_id = ? AND call_id = ?");
+  const putCaption = sql(`INSERT INTO rtc_captions (${captionColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const forget = ["rtc_captions", "rtc_caption_readers", "rtc_listening"].map((table) => sql(`DELETE FROM ${table} WHERE workspace_id = ? AND call_id = ?`));
+  const over = sql(`SELECT DISTINCT h.workspace_id, h.call_id FROM (
+      SELECT workspace_id, call_id FROM rtc_captions UNION SELECT workspace_id, call_id FROM rtc_caption_readers UNION SELECT workspace_id, call_id FROM rtc_listening) h
+    JOIN rtc_calls c ON c.workspace_id = h.workspace_id AND c.id = h.call_id WHERE c.state IN ('ending', 'ended', 'failed') LIMIT ?`);
+  return {
+    captionReaders: (workspace, call) => (readers.all(workspace, call) as CaptionReaderRow[]).map(captionReaderRow),
+    putCaptionReader: (entry) => void putReader.run(...captionReaderValues(entry)),
+    removeCaptionReader: (workspace, call, participant) => void removeReader.run(workspace, call, participant),
+    listening: (workspace, call) => (listening.all(workspace, call) as ListeningRow[]).map(listeningRow),
+    putListening: (entry) => void putListening.run(...listeningValues(entry)),
+    removeListening: (workspace, call, participant) => void removeListening.run(workspace, call, participant),
+    captions: (workspace, call, after, limit, since = 0) => (captions.all(workspace, call, after, since, limit) as CaptionRow[]).map(captionRow),
+    caption: (workspace, call, id) => { const row = caption.get(workspace, call, id) as CaptionRow | undefined; return row && captionRow(row); },
+    lastCaptionPosition: (workspace, call) => Number((last.get(workspace, call) as { position: number }).position),
+    putCaption: (entry) => void putCaption.run(...captionValues(entry)),
+    forgetHearing: (workspace, call) => { for (const statement of forget) statement.run(workspace, call); },
+    heardCallsOver: (limit) => (over.all(limit) as { workspace_id: string; call_id: string }[]).map((row) => ({ workspace: row.workspace_id, call: row.call_id })),
+  };
+}
+

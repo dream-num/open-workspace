@@ -1,6 +1,7 @@
 import type { CallPolicy } from "@open-workspace/core/call";
 import type { CallAgentRecord, CallRecord, EndpointRecord, InvitationRecord, MediaObjectRecord, ParticipantRecord, RoomBindingRecord, VoiceSessionRecord } from "@open-workspace/rtc-server/repository";
 import type { Migration } from "./migration.ts";
+import { rtcHearingMigrations, rtcHearingTables } from "./rtc-hearing.ts";
 
 /*
  * The RTC module's tables (modules/rtc, R1): calls, invitations, participants and the devices they use, every row with its organization. A call's policy and a participant's
@@ -228,8 +229,9 @@ export const rtcMigrations: Migration[] = [
   { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
   { id: 330, name: "a participant's kind, an agent's place in a call, and the call's voice session with its holder and state",
     sqlite: agents("INTEGER") + sessions("INTEGER"), postgres: agents("BIGINT") + sessions("BIGINT") },
+  ...rtcHearingMigrations,
 ];
-export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals", "rtc_call_agents", "rtc_voice_sessions"] as const;
+export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals", "rtc_call_agents", "rtc_voice_sessions", ...rtcHearingTables] as const;
 
 const optional = <T>(value: T | null) => value === null ? undefined : value;
 const number = (value: number | string | null) => value === null ? undefined : Number(value);

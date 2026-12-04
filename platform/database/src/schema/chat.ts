@@ -443,6 +443,15 @@ export const chatStatements: ChatStatements = {
   *unprompted(workspace, conversation, since) {
     return (yield q("SELECT * FROM chat_agent_unprompted WHERE workspace_id = ? AND conversation_id = ? AND at >= ? ORDER BY at, message_id", workspace, conversation, since)).map(unpromptedRow);
   },
+  *forgetAnswerRecords(workspace, conversation, messages) {
+    if (messages && !messages.length) return [];
+    const ids = [...(messages ?? [])];
+    const only = (column: string) => messages ? ` AND ${column} IN (${list(ids)})` : "";
+    yield q(`DELETE FROM chat_thread_resolutions WHERE workspace_id = ? AND conversation_id = ?${only("thread_id")}`, workspace, conversation, ...ids);
+    yield q(`DELETE FROM chat_agent_feedback WHERE workspace_id = ? AND conversation_id = ?${only("message_id")}`, workspace, conversation, ...ids);
+    return (yield q(`DELETE FROM chat_agent_faq WHERE workspace_id = ? AND conversation_id = ?${only("thread_id")} RETURNING id`, workspace, conversation, ...ids))
+      .map((row) => String(row.id)).sort();
+  },
   *releaseUnprompted(workspace, message) {
     yield q("DELETE FROM chat_agent_unprompted WHERE workspace_id = ? AND message_id = ?", workspace, message);
   },
@@ -603,9 +612,11 @@ export const chatStatements: ChatStatements = {
   },
   *deleteMessages(workspace, ids) {
     if (!ids.length) return [];
-    for (const table of ["chat_mentions", "chat_files", "chat_reactions", "chat_notifications"]) {
+    for (const table of ["chat_mentions", "chat_files", "chat_reactions", "chat_notifications", "chat_agent_feedback"]) {
       yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND message_id IN (${list(ids)})`, workspace, ...ids);
     }
+    // A thread's resolution and frequent questions go with its root.
+    for (const table of ["chat_thread_resolutions", "chat_agent_faq"]) yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND thread_id IN (${list(ids)})`, workspace, ...ids);
     return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
   *timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {

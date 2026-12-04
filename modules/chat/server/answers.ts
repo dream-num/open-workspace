@@ -402,14 +402,16 @@ export function spaceAnswers(deps: AnswerDeps) {
     return result ? { entry: faqView(result) } : {};
   }
 
-  /** A frequent question goes with its thread (AGH-214). */
-  async function threadGone(workspace: string, conversation: string, message: string) {
-    for (const entry of (await repository.faqs(workspace, conversation)).filter((each) => each.thread === message)) {
-      await repository.atomically(workspace, async (store) => {
-        await store.removeFaq(workspace, entry.id);
-        await events?.publish(systemContext(workspace), "chat.faq.changed", { conversation, faq: entry.id, state: "removed" }, { subject: conversation });
-      });
-    }
+  /**
+   * What was kept of a removed message goes with it, and of a deleted conversation all of it (AGH-214, AGH-215): a
+   * thread's resolution and frequent questions with its root, what members said of an answer with the answer.
+   */
+  async function gone(workspace: string, conversation: string, message?: string) {
+    await repository.atomically(workspace, async (store) => {
+      for (const faq of await store.forgetAnswerRecords(workspace, conversation, message === undefined ? undefined : [message])) {
+        await events?.publish(systemContext(workspace), "chat.faq.changed", { conversation, faq, state: "removed" }, { subject: conversation });
+      }
+    });
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -499,7 +501,7 @@ export function spaceAnswers(deps: AnswerDeps) {
     { definition: definitions.faqUpdate, run: changeFaq },
     { definition: definitions.feedback, run: feedback },
   ];
-  return { capabilities, threadGone };
+  return { capabilities, gone };
 }
 
 /** What tells the managers of a proposed frequent question and of a disputed answer, without the space's name or its words. */

@@ -82,6 +82,15 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.feedback("default", ["m1", "m2"])).map((entry) => [entry.message, entry.user, entry.verdict]), [["m1", "mei", "wrong"], ["m1", "bob", "wrong"], ["m2", "ada", "corrected"]]);
     assert.deepEqual(await store.feedback("default", []), []);
     assert.deepEqual(await store.feedback("other", ["m1"]), []);
+    // What was kept of a removed message goes with it; of a removed conversation, all of it.
+    await store.putResolution({ workspace: "default", conversation: "c2", thread: "t9", by: "ada", at: 8 });
+    await store.putFeedback({ workspace: "default", conversation: "c2", message: "m9", user: "bob", verdict: "helpful", at: 9 });
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c1", ["t1", "m1"]), ["q2"]);
+    assert.deepEqual([await store.resolution("default", "t1"), await store.faqs("default", "c1"), (await store.feedback("default", ["m1", "m2"])).map((entry) => entry.message)], [undefined, [], ["m2"]]);
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c1", []), []);
+    assert.deepEqual(await store.forgetAnswerRecords("default", "c2"), ["q3"]);
+    assert.deepEqual([await store.resolution("default", "t9"), await store.feedback("default", ["m9"]), await store.faqs("default", "c2")], [undefined, [], []]);
+    assert.equal((await store.feedback("default", ["m2"])).length, 1);
   });
 
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {

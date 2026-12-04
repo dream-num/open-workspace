@@ -76,6 +76,14 @@ export function memoryChat(): ChatRepository {
       feedback: async (workspace, messages) => copy([...t().feedback.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
         .sort((left, right) => left.at - right.at || (left.user < right.user ? -1 : 1))),
       async putFeedback(entry) { t().feedback.set(key(entry.workspace, entry.message, entry.user), copy(entry)); },
+      async forgetAnswerRecords(workspace, conversation, messages) {
+        const of = (entry: { workspace: string; conversation: string }, id: string) => entry.workspace === workspace && entry.conversation === conversation && (!messages || messages.includes(id));
+        for (const [name, entry] of t().resolutions) if (of(entry, entry.thread)) t().resolutions.delete(name);
+        for (const [name, entry] of t().feedback) if (of(entry, entry.message)) t().feedback.delete(name);
+        const removed: string[] = [];
+        for (const [name, entry] of t().faqs) if (of(entry, entry.thread)) { t().faqs.delete(name); removed.push(entry.id); }
+        return removed.sort();
+      },
       spaceAgent: async (workspace, conversation) => copy(t().spaceAgents.get(key(workspace, conversation))),
       spaceAgents: async (workspace, conversations) => copy(agentsOf(workspace).filter((entry) => conversations.includes(entry.conversation))
         .sort((left, right) => left.conversation < right.conversation ? -1 : 1)),
@@ -174,6 +182,9 @@ export function memoryChat(): ChatRepository {
           t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+          t().resolutions.delete(key(workspace, id));
+          for (const [name, entry] of t().faqs) if (entry.workspace === workspace && entry.thread === id) t().faqs.delete(name);
+          for (const [name, entry] of t().feedback) if (entry.workspace === workspace && entry.message === id) t().feedback.delete(name);
         }
         return copy(deleted);
       },

@@ -252,8 +252,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       if (event.type === "chat.mention.created") await agents?.mentioned(event);
       if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
       if (event.type === "chat.message.created") await managed?.created(event);
-      if (event.type === "chat.message.removed" && !(event.data as { thread: string | null }).thread) {
-        await answers?.threadGone(event.workspace, (event.data as { conversation: string }).conversation, (event.data as { message: string }).message);
+      if (event.type === "chat.message.removed" || event.type === "chat.conversation.deleted") {
+        const data = event.data as { conversation: string; message?: string };
+        await answers?.gone(event.workspace, data.conversation, event.type === "chat.message.removed" ? data.message : undefined);
       }
     }
   }

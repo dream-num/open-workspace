@@ -190,6 +190,11 @@ export interface ChatRepository {
   feedback(workspace: string, messages: string[]): Promise<AnswerFeedback[]>;
   /** One verdict per person and message: a later one replaces theirs. */
   putFeedback(entry: AnswerFeedback): Promise<void>;
+  /**
+   * Forgets what was kept of these messages of a conversation, or of all of it: a thread's resolution and frequent
+   * questions with its root, what was said of an answer with the answer. Answers the frequent questions it removed.
+   */
+  forgetAnswerRecords(workspace: string, conversation: string, messages?: readonly string[]): Promise<string[]>;
   /** What the space keeps about its agent, whether one is appointed now or not. */
   spaceAgent(workspace: string, conversation: string): Promise<StoredSpaceAgent | undefined>;
   /** The same for several conversations at once, for a list of them; those that keep nothing are left out. */

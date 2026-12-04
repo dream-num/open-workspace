@@ -179,10 +179,10 @@ export const chat: ServerModule = {
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
     });
     events?.subscribe({
-      name: "chat.spaceAgent.faq", types: ["chat.message.removed"],
+      name: "chat.spaceAgent.faq", types: ["chat.message.removed", "chat.conversation.deleted"],
       async handle(event) {
-        const { conversation, message, thread } = event.data as { conversation: string; message: string; thread: string | null };
-        if (!thread) await answers.threadGone(event.workspace, conversation, message);
+        const { conversation, message } = event.data as { conversation: string; message?: string };
+        await answers.gone(event.workspace, conversation, event.type === "chat.message.removed" ? message : undefined);
       },
     });
     // Managed mode's wake waits for people to answer first, in a task of its own queue.

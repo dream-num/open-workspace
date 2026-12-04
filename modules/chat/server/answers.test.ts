@@ -194,6 +194,12 @@ test("a resolved thread is proposed as a frequent question, accepted, then cited
   await world.call("chat.message.remove", { conversation: world.sales.id, message: root.id }, as("grace"));
   await world.deliver();
   assert.deepEqual((await world.call<{ entries: FaqEntry[] }>("chat.faq.list", { conversation: world.sales.id }, as("ada"))).entries, []);
+  assert.equal(await world.repository.resolution("acme", root.id), undefined, "the resolution goes with its thread");
+  // What was said of an answer goes with the answer; the repository contract proves a deleted conversation takes all.
+  assert.equal((await world.repository.feedback("acme", [cited.id])).length > 0, true);
+  await world.call("chat.message.remove", { conversation: world.sales.id, message: cited.id }, as("ada"));
+  await world.deliver();
+  assert.deepEqual(await world.repository.feedback("acme", [cited.id]), []);
 });
 
 test("no run but the appointed agent's gives a public answer (AGH-001, AGH-013)", async () => {

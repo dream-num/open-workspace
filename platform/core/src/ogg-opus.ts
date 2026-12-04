@@ -124,12 +124,18 @@ export interface OggOpusStream {
  * that goes on over pages longer than this is no Opus packet.
  */
 const OPUS_PACKET_MAX_BYTES = 48 * 1275;
+/**
+ * The longest stream `readOggOpus` takes, whatever its caller asks: half an hour, the most an administrator may set
+ * for one live utterance (`models.live.maxSeconds`). A caller that forgets a bound still has this one.
+ */
+export const OGG_OPUS_MAX_DURATION_MS = 30 * 60_000;
 const longer = (ms: number) => `The stream lasts longer than ${ms / 1000} second${ms === 1000 ? "" : "s"}.`;
 
 /**
  * Reads an Ogg Opus stream: its packets and its duration, or what is wrong with it in words. Nothing is decoded. Each
  * packet is checked as it is put together, and the reading stops at the first that is wrong, or once the packets last
- * longer than `maxDurationMs`: what a caller will not take is not read to its end.
+ * longer than `maxDurationMs`, or than `OGG_OPUS_MAX_DURATION_MS` without it or past it: what a caller will not take
+ * is not read to its end.
  */
 export function readOggOpus(bytes: Uint8Array, options: { maxDurationMs?: number } = {}): OggOpusStream | { problem: string } {
   if (bytes.byteLength > OGG_OPUS_MAX_BYTES) return { problem: "An Ogg Opus stream holds at most " + OGG_OPUS_MAX_BYTES + " bytes." };
@@ -138,7 +144,8 @@ export function readOggOpus(bytes: Uint8Array, options: { maxDurationMs?: number
   const audio: Uint8Array[] = [];
   let head: Uint8Array | undefined, tags = false, channels = 0, preSkip = 0, samples = 0;
   // The samples past which the stream is longer than the caller takes, with room for what a player skips at the start.
-  const most = options.maxDurationMs === undefined ? Infinity : options.maxDurationMs * SAMPLES_PER_MS + 0xffff;
+  const ceiling = Math.min(options.maxDurationMs ?? OGG_OPUS_MAX_DURATION_MS, OGG_OPUS_MAX_DURATION_MS);
+  const most = ceiling * SAMPLES_PER_MS + 0xffff;
   /** Takes one packet in its place: the identification header, the comment header, then audio. A problem ends the reading. */
   function take(packet: Uint8Array): string | undefined {
     if (!head) {
@@ -153,7 +160,7 @@ export function readOggOpus(bytes: Uint8Array, options: { maxDurationMs?: number
     const ms = opusPacketMs(packet);
     if (ms === undefined) return "The stream holds bytes that are no Opus packet.";
     samples += ms * SAMPLES_PER_MS;
-    if (samples > most) return longer(options.maxDurationMs!);
+    if (samples > most) return longer(ceiling);
     audio.push(packet);
     return undefined;
   }
@@ -216,6 +223,6 @@ export function readOggOpus(bytes: Uint8Array, options: { maxDurationMs?: number
   // The last page may say that the stream ends before its last packet does: what is past its position is not played.
   const played = Math.min(samples, granule > 0n && granule < BigInt(samples) ? Number(granule) : samples) - preSkip;
   if (played <= 0) return { problem: "The stream holds no audio." };
-  if (options.maxDurationMs !== undefined && played / SAMPLES_PER_MS > options.maxDurationMs) return { problem: longer(options.maxDurationMs) };
+  if (played / SAMPLES_PER_MS > ceiling) return { problem: longer(ceiling) };
   return { channels, preSkip, packets: audio, durationMs: played / SAMPLES_PER_MS };
 }

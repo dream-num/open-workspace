@@ -164,6 +164,7 @@ export async function addSlides(api: FUniver, presentation: Presentation, wanted
   if (!Array.isArray(wanted) || !wanted.length) throw new SlideError("slides must list at least one slide.");
   if (wanted.length > 100) throw new SlideError("At most 100 slides are added at once.");
   const empty = untouched(presentation) ? presentation.getSlides()[0] : undefined;
+  const active = empty ? undefined : presentation.getActiveSlide();
   const count = presentation.getSlides().length;
   if (at !== undefined && (!Number.isInteger(at) || at < 1 || at > count + 1)) throw new SlideError(`at is a slide number from 1 to ${count + 1}.`);
   let index = (at ?? count + 1) - 1;
@@ -179,6 +180,9 @@ export async function addSlides(api: FUniver, presentation: Presentation, wanted
     index += 1;
   }
   if (empty) presentation.deleteSlide(empty);
+  // CreateSlideByLayoutCommand activates each new slide as it runs; leave a new deck on slide 1 and keep an existing deck's active slide.
+  const keep = active ?? presentation.getSlideByIndex(0);
+  if (keep) presentation.setActiveSlide(keep);
   return readPresentation(presentation);
 }
 

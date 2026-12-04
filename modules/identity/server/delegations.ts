@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  agentDelegationSchema, appointmentBindingKey, delegationEnds, delegationInForce, delegationListProblems, delegationPlaces, delegationRoles, namesAgent, personInPerson,
+  agentDelegationSchema, appointmentBindingKey, delegationEnds, delegationInForce, delegationListProblems, delegationPlaces, delegationRoles, delegationSources, namesAgent, personInPerson,
   type AgentDelegation, type DelegationEnd, type DelegationLists, type DelegationPlaceType, type DelegationRole,
 } from "@open-workspace/core/agent-delegation";
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
@@ -159,6 +159,7 @@ export function agentDelegations(options: DelegationsOptions) {
    * and cut rather than refused: the answer gives the end it got (the lead's reading, 2026-12-04).
    */
   async function endOf(workspace: string, type: DelegationPlaceType, startsAt: number, from: number, asked: number | null | undefined): Promise<number | undefined> {
+    if (asked !== undefined && asked !== null && (!Number.isInteger(asked) || asked < 0)) throw new WorkspaceError("invalid_input", "An appointment's end is a whole number of milliseconds since 1970.");
     if (asked !== undefined && asked !== null && asked <= startsAt) throw new WorkspaceError("invalid_input", "An appointment ends after it starts.");
     if (type === "rtc.call") return Math.min(asked ?? Infinity, from + HOSTING_MS);
     const read = async (key: string) => (await options.configuration?.resolve(key, { organization: workspace }))?.value;
@@ -206,6 +207,7 @@ export function agentDelegations(options: DelegationsOptions) {
     async appoint(context, given) {
       if (!delegationPlaces.includes(given.place.type) || !given.place.id) throw new WorkspaceError("invalid_input", "An agent is appointed to a call or to a Chat space.");
       if (!rolesAt[given.place.type].includes(given.role)) throw new WorkspaceError("invalid_input", `The role ${given.role} is not one of a ${given.place.type}.`);
+      if (!delegationSources.includes(given.source)) throw new WorkspaceError("invalid_input", "An appointment comes from consent, an administrator or a rule.");
       // Who may appoint by each source: the appointer themselves; an administrator, in someone's name; a rule, as the
       // workspace itself. Never an agent, whatever source it names (AGH-002, AGH-013).
       if (given.source === "policy" ? context.actor.kind !== "system" : namesAgent(context) || context.actor.kind !== "person") {
@@ -221,6 +223,7 @@ export function agentDelegations(options: DelegationsOptions) {
       await checkAppointer(context.workspace, given.appointedBy);
       await checkAgent(context.workspace, given);
       const at = now();
+      if (given.startsAt !== undefined && (!Number.isInteger(given.startsAt) || given.startsAt < 0)) throw new WorkspaceError("invalid_input", "An appointment's start is a whole number of milliseconds since 1970.");
       const startsAt = given.startsAt ?? at;
       if (startsAt > at + APPOINT_AHEAD_MS) throw new WorkspaceError("invalid_input", `An appointment starts at most ${APPOINT_AHEAD_MS / 60_000} minutes after it is made. Appoint the agent when its place is about to begin.`, { retryable: false });
       const expiresAt = await endOf(context.workspace, given.place.type, startsAt, at, given.expiresAt);
@@ -334,6 +337,11 @@ export function agentDelegations(options: DelegationsOptions) {
       const time = now();
       return (await repository.ofAgent(workspace, agent)).filter((each) => delegationInForce(each, time));
     },
+
+    async get(workspace, id) {
+      const found = await repository.get(id);
+      return found?.workspace === workspace ? found : undefined;
+    },
   };
 
   /** What the pipeline asks (`registerAgentDelegations`). */
@@ -398,7 +406,7 @@ export function noDelegations(acts: HostActs, now: () => number = Date.now): { p
   const rule: AgentDelegations["rule"] = (context, definition, input, resumes) => delegationRuling({ acts, delegation: async () => undefined, bound: async () => undefined, now }, context, definition, input, resumes);
   const port: AgentDelegations = {
     register() {}, appoint: async () => { throw none(); }, inForce: async () => [], update: async () => { throw none(); }, end: async () => { throw none(); },
-    bind: async () => { throw none(); }, runAppointment: async () => undefined, onEnd: () => () => {}, rule, of: async () => [],
+    bind: async () => { throw none(); }, runAppointment: async () => undefined, onEnd: () => () => {}, rule, of: async () => [], get: async () => undefined,
   };
   return { port, rules: { offers: (capability) => acts.act(capability).length > 0, rule, bind: port.bind } };
 }

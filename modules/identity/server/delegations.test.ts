@@ -177,3 +177,27 @@ test("a run the engine restores is found by its own id, ended or not", async () 
   await port.end(system, made.id, "place_ended");
   assert.equal(await port.runAppointment("default", "engine-run-1"), made.id, "so that the restored run's late act is refused with its reason");
 });
+
+test("get reads one delegation in its own workspace, ended or not, and nothing of another workspace", async () => {
+  const { port, as, host, system } = keeper();
+  const made = await port.appoint(as("ada"), host("ada"));
+  assert.deepEqual(await port.get("default", made.id), made);
+  assert.equal(await port.get("other", made.id), undefined);
+  assert.equal(await port.get("default", "dlg-unknown"), undefined);
+  const ended = await port.end(system, made.id, "place_ended");
+  assert.deepEqual(await port.get("default", made.id), ended, "a place's module reads an ended appointment to know why it ended");
+  assert.equal(await port.get("other", made.id), undefined);
+});
+
+test("an unknown source or a timestamp that is not a finite non-negative integer is refused as invalid_input", async () => {
+  const { port, as, host, space, refused, now } = keeper();
+  assert.equal((await refused(port.appoint(as("ada"), host("ada", { source: "other" as never })))).code, "invalid_input");
+  for (const bad of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.equal((await refused(port.appoint(as("ada"), host("ada", { startsAt: bad })))).code, "invalid_input", `startsAt=${bad}`);
+    assert.equal((await refused(port.appoint(as("ada"), host("ada", { expiresAt: bad })))).code, "invalid_input", `expiresAt=${bad}`);
+  }
+  const standing = await port.appoint(as("bob"), space("bob"));
+  for (const bad of [Number.NaN, -1, now() + 1.5, Number.POSITIVE_INFINITY]) {
+    assert.equal((await refused(port.update(as("bob"), standing.id, standing.revision, { expiresAt: bad }))).code, "invalid_input", `update expiresAt=${bad}`);
+  }
+});

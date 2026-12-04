@@ -39,7 +39,7 @@ export const SPACE_ROLE_ACTS = [
   { capability: "chat.agent.welcome", starts: "free", most: "free", only: true },
   { capability: "chat.message.pin", starts: "ask", most: "free" },
   { capability: "chat.message.unpin", starts: "ask", most: "free" },
-  { capability: "chat.join.admit", starts: "ask", most: "free", guarded: "The person matches the space's written admission group rule; otherwise a manager decides." },
+  { capability: "chat.join.admit", starts: "ask", most: "free", only: true, guarded: "The person matches the space's written admission group rule; otherwise a manager decides." },
   { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },
   { capability: "chat.member.add", starts: "ask", most: "ask", guarded: "The person is a member of the organization; a guest is never added by the agent." },
   { capability: "chat.member.remove", starts: "never", most: "never" },

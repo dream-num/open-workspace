@@ -8,7 +8,8 @@ import "./apps.css";
 
 /*
  * Security › Password management (BP18; ADP-020, ADP-021), after Google's Password management and its Accounts report:
- * the organization's least and greatest password length, whether a password used before may be chosen again, after
+ * the organization's least and greatest password length, whether strong passwords are enforced, whether a password
+ * used before may be chosen again and how many are remembered, after
  * how many days one expires, and whether the policy is enforced at the next sign-in; and, under them, each member who
  * signs in with a workspace password against that policy. The report never shows a password, a hash or a code.
  */
@@ -18,6 +19,8 @@ interface Setting { key: string; minimum?: number; maximum?: number; effective: 
 export const passwordKeys = passwordPolicyKeys;
 /** Google's choices of expiry: never, or after 30, 60, 90, 180 or 365 days. */
 const expiryChoices = [0, 30, 60, 90, 180, 365];
+/** How many passwords are remembered: the current one alone, and up to Microsoft's default of 24. */
+const historyChoices = [1, 3, 5, 10, 24];
 
 export default function Passwords() {
   const t = useT();
@@ -62,6 +65,7 @@ export default function Passwords() {
     return lock && <p className="id-note">{t("admin.lockedBy", { layer: t(`admin.layer.${lock.by}`), reason: lock.reason })}</p>;
   };
   const expiry = settings?.[passwordKeys.expiryDays]?.effective.value;
+  const history = settings?.[passwordKeys.history]?.effective.value;
   const lengthText = (row: PasswordReportRow) => !row.password ? t("identity.passwords.noPassword") : t(`identity.passwords.length.${row.length ?? "unknown"}`);
 
   return <>
@@ -89,10 +93,22 @@ export default function Passwords() {
         <p className="id-note">{t("identity.passwords.lengthNote")}</p>
         <div className="ad-actions"><button type="submit" className="ad-button" disabled={!settings}>{t("identity.passwords.saveLengths")}</button></div>
         <label className="id-check">
+          <input type="checkbox" disabled={!settings || Boolean(lockedAbove(passwordKeys.strong))} checked={settings?.[passwordKeys.strong]?.effective.value !== false}
+            onChange={(event) => void change(passwordKeys.strong, event.target.checked)}/>
+          <span>{t("identity.passwords.strong")}<small>{t("identity.passwords.strongNote")}</small></span>
+        </label>
+        <label className="id-check">
           <input type="checkbox" disabled={!settings || Boolean(lockedAbove(passwordKeys.reuse))} checked={settings?.[passwordKeys.reuse]?.effective.value === true}
             onChange={(event) => void change(passwordKeys.reuse, event.target.checked)}/>
           <span>{t("identity.passwords.reuse")}<small>{t("identity.passwords.reuseNote")}</small></span>
         </label>
+        <label htmlFor={`${id}-history`}>{t("identity.passwords.history")}</label>
+        <select id={`${id}-history`} className="ad-input" value={typeof history === "number" ? history : 24}
+          disabled={!settings || settings?.[passwordKeys.reuse]?.effective.value === true || Boolean(lockedAbove(passwordKeys.history))}
+          onChange={(event) => void change(passwordKeys.history, Number(event.target.value))}>
+          {[...new Set([...historyChoices, typeof history === "number" ? history : 24])].sort((a, b) => a - b).map((count) =>
+            <option key={count} value={count}>{t("identity.passwords.historyCount", { count })}</option>)}
+        </select>
         <label htmlFor={`${id}-expiry`}>{t("identity.passwords.expiry")}</label>
         <select id={`${id}-expiry`} className="ad-input" disabled={!settings || Boolean(lockedAbove(passwordKeys.expiryDays))} value={typeof expiry === "number" ? expiry : 0}
           onChange={(event) => void change(passwordKeys.expiryDays, Number(event.target.value))}>

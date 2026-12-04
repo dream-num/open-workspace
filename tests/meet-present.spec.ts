@@ -144,7 +144,7 @@ test("presenting with an appointed hosting agent shows spoken narration controls
   const mediaSecret = randomBytes(32).toString("hex");
   const voiceSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(tc, mediaSecret);
-  const voice = await callVoiceStandIn(tc, voiceSecret);
+  const voice = await callVoiceStandIn(tc, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
   const speech = await startSpeechStub();
   await fetch(`${speech.url}/stub/delay`, {
     method: "POST",

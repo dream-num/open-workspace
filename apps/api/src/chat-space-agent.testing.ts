@@ -8,13 +8,15 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SPACE_AGENT_RUNS, type SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 import { SHARED_FILE_ANSWERS, type SharedFileAccess, type SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import { MODELS, type ModelService } from "@open-workspace/server-core/models";
 import type { KnowledgeAnswer, KnowledgePassage } from "@open-workspace/core/knowledge";
 
 /*
  * What the space agent's scenarios need beside the server (CA1): the Matrix stand-in as the organization's homeserver,
  * and a module made for the tests that provides what Chat is built against, the keeper of appointments (AX1) and the
- * module that runs an agent, as the stand-ins of the chat module. The stand-in agent answers through the capability
- * registry, so every post it makes passes the pipeline as a real run's does.
+ * module that runs an agent, as the stand-ins of the chat module, and where a test asks the models module's stand-in.
+ * The stand-in agent answers through the capability registry, so every post it makes passes the pipeline as a real
+ * run's does.
  */
 
 export const MATRIX_KEY = "chat-space-agent-test-key";
@@ -37,16 +39,18 @@ export async function homeserver(context: TestContext) {
  * The fixture module. `answers` is what the stand-in agent replies to a wake, or nothing to stay silent; `restored`
  * makes its calls as a run restored from storage makes them, with no mark and known by its binding alone.
  */
-export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {}) {
+export function spaceAgentFixture(options: { answers?: SharedFileAnswers; models?: ModelService } = {}) {
   // Ends are told after the call that made them, as on a machine other than the one that ended them.
   const delegations = standInDelegations({ later: true });
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {
     manifest: { id: "spaceagentfixture", version: "0.0.0", platform: PLATFORM_API, testing: true,
-      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
+      provides: [AGENT_DELEGATIONS, HOST_ACTS, SPACE_AGENT_RUNS, ...(options.answers ? [SHARED_FILE_ANSWERS] : []), ...(options.models ? [MODELS] : [])], optional: [{ ...CAPABILITIES, lookup: "on-use" }] },
     start(_host, services) {
       if (options.answers) services.provide(SHARED_FILE_ANSWERS, options.answers);
+      // The models module's stand-in, for the space agent's summaries (CA5), where the test runs without the models module.
+      if (options.models) services.provide(MODELS, options.models);
       services.provide(AGENT_DELEGATIONS, delegations.port);
       services.provide(HOST_ACTS, delegations.hostActs);
       services.provide(SPACE_AGENT_RUNS, runs.port);

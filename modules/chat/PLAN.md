@@ -136,6 +136,17 @@ Needs: CA1, AX2's port (AUDIENCES, used where installed), the knowledge module's
 
 Proves: HAT-75 to HAT-78 and HAT-18 in `server/answers.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-answers.test.ts`, and HAT-75 and HAT-78 in the browser in `tests/chat-space-answers.spec.ts`.
 
+## CA5: Summaries
+
+Needs: CA1, CA2, AX2's port (AUDIENCES, used where installed), the models module (A1), Office's documents for the decision log (T1).
+
+- [x] A reader's catch-up at the unread line: `chat.agent.catchup`, the use `chat.catchUp` in its AI feature, the offer and the private card on the page
+- [ ] The digest: daily or weekly at 09:00 in the organization's zone, posted in managed mode and cut by the audience check, or sent in private to the members who ask for it; `chat.digest.set`, `chat.digest.posted`
+- [ ] A thread's conclusion when it is resolved, or on request when mentioned
+- [ ] The decision log: a document of the space appended to as the agent, posted as a card that grants the conversation, kept in a worktree where review is on
+
+Proves: HAT-88 in `server/catch-up.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-summaries.test.ts`, and in the browser in `tests/chat-space-summaries.spec.ts`; HAT-89 to HAT-91 and HAT-07 with the steps that build them.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

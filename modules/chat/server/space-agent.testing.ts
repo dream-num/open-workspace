@@ -11,6 +11,7 @@ import { administers } from "@open-workspace/core/organization";
 import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
 import { appointmentMark, type AgentDelegations, type DelegationPlaceRules, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccount, type AgentAccounts } from "@open-workspace/server-core/agents";
+import type { ModelService } from "@open-workspace/server-core/models";
 import type { SpaceAgentRuns, SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 
 /*
@@ -201,4 +202,36 @@ export function standInRuns() {
     async cancel(workspace, delegation, only) { cancelled.push({ workspace, delegation, ...(only ? { only } : {}) }); },
   };
   return { port, wakes, cancelled, state };
+}
+
+/**
+ * The models module as Chat's summaries need it (CA5): a stand-in that writes, for each call, one point per message it
+ * was given, quoting the message and naming its number, so that a test reads exactly what reached the model and what
+ * came back. Each use's availability is the test's to set; each call is kept with its use, its actor and its prompt.
+ */
+export function standInModels() {
+  const calls: { use: string; actor: string; agent?: string; prompt: string; system: string }[] = [];
+  const state: { available: Record<string, Availability>; answer?: (use: string, input: Record<string, unknown>) => unknown } = { available: {} };
+  const port: ModelService = {
+    async generate(input, context) {
+      await input.authorize?.();
+      const user = input.messages.find((message) => message.role === "user");
+      const system = input.messages.find((message) => message.role === "system");
+      const prompt = typeof user?.content === "string" ? user.content : "";
+      calls.push({ use: input.use, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}), prompt, system: typeof system?.content === "string" ? system.content : "" });
+      const given = JSON.parse(prompt || "{}") as Record<string, unknown>;
+      const output = state.answer?.(input.use, given) ?? {
+        points: ((given.messages ?? []) as { number: number; from: string; text: string }[]).map((message) => ({ text: `${message.from}: ${message.text}`, messages: [message.number] })),
+      };
+      return { text: JSON.stringify(output), output, toolCalls: [], finish: "stop", usage: {} };
+    },
+    async embed() { throw new Error("The stand-in embeds nothing."); },
+    async transcribe() { throw new Error("The stand-in transcribes nothing."); },
+    async streamTranscribe() { throw new Error("The stand-in transcribes nothing."); },
+    async speak() { throw new Error("The stand-in speaks nothing."); },
+    async translate() { throw new Error("The stand-in translates nothing."); },
+    async draw() { throw new Error("The stand-in draws nothing."); },
+    async available(use) { return state.available[use] ?? { state: "ready" }; },
+  } as ModelService;
+  return { port, calls, state };
 }

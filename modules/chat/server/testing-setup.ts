@@ -18,7 +18,8 @@ import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatCalls } from "./calls.ts";
-import { chatCapabilities } from "./capabilities.ts";
+import { chatAvailability, chatCapabilities } from "./capabilities.ts";
+import { catchUp } from "./catch-up.ts";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
@@ -262,6 +263,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
   });
   if (answers) registry.register(answers.capabilities);
+  // A reader's catch-up (CA5), against the models a test gives.
+  if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, served: chatAvailability(settings) }).capability]);
   /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
   const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
   const managed = agents && managedWake({

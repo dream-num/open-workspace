@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
 import { knowledgeStandIn, spaceAgentFixture } from "../../apps/api/src/chat-space-agent.testing.ts";
+import { standInModels } from "../../modules/chat/server/space-agent.testing.ts";
 import { compose, installed } from "../../apps/api/src/server.ts";
 import { CHAT_REPOSITORY } from "../../modules/chat/server/repository.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
@@ -48,7 +49,9 @@ const seed: ServerModule = {
 // the refund policy and board minutes are named by the spec; else it posts a fixed reply in the thread (CA1).
 const files = { refund: "", board: "" };
 const answering = process.argv[3] === "answers";
-const fixture = spaceAgentFixture(answering ? { answers: knowledgeStandIn(() => files) } : {});
+// With "summaries" the models module is a stand-in that quotes each message it is given (CA5).
+const models = process.argv[3] === "summaries" ? standInModels() : undefined;
+const fixture = spaceAgentFixture({ ...(answering ? { answers: knowledgeStandIn(() => files) } : {}), ...(models ? { models: models.port } : {}) });
 if (!answering) fixture.state.answers = (wake) => `The refund window is 30 days (asked by ${wake.author}).`;
 
 const key = randomUUID();
@@ -71,13 +74,18 @@ const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } }) => {
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string }) => {
   try {
     if (command === "stop") {
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if ("use" in command) {
+      // A use of the models module turned off, or on again, as an administrator would.
+      if (command.off) models!.state.available[command.use] = { state: "not_enabled", reason: command.off };
+      else delete models!.state.available[command.use];
+      process.send!({ ok: true });
     } else if ("files" in command) {
       Object.assign(files, command.files);
       process.send!({ ok: true });

@@ -293,7 +293,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const face = await faceOf(context.workspace, agent);
       found.set(record.conversation, {
         kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
-        ...(face ? { face } : {}), mode: record.mode,
+        ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
       });
     }
     return found;
@@ -847,7 +847,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, standing, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

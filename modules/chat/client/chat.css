@@ -124,6 +124,22 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-day::before, .ch-day::after, .ch-unread-line::before, .ch-unread-line::after { content: ""; flex: 1; border-top: 1px solid var(--ow-color-divider-subtle); }
 .ch-unread-line { color: var(--ow-color-primary); }
 .ch-unread-line::before, .ch-unread-line::after { border-color: var(--ow-color-primary); }
+/* A reader's catch-up at the unread line (CA5, AGH-240): a tonal chip like Google Chat's "Summarize", and the private card it opens. */
+.ch-catchup { margin: 4px 24px 8px; }
+.ch-catchup-offer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ch-catchup-button { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-32); padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: var(--ow-color-secondary-container); color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
+.ch-catchup-button:hover:not(:disabled) { background: var(--ow-color-state-hover); }
+.ch-catchup-button:disabled { opacity: .6; cursor: default; }
+.ch-catchup-why, .ch-catchup-card footer small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-catchup-error { margin: 4px 0; color: var(--ow-color-error); font-size: var(--ow-font-size-12); }
+.ch-catchup-card { padding: 12px 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container); }
+.ch-catchup-card header { display: flex; align-items: center; gap: 8px; }
+.ch-catchup-card h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-catchup-private { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-catchup-card ul { margin: 8px 0; padding-inline-start: 20px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-catchup-card li + li { margin-top: 4px; }
+.ch-catchup-link { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-inline-start: 4px; padding: 0 4px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface); color: var(--ow-color-primary); font-size: var(--ow-font-size-12); text-decoration: none; vertical-align: 1px; }
+.ch-catchup-card footer { display: flex; flex-direction: column; gap: 2px; }
 .ch-notice { margin: 8px 24px; text-align: center; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-message { position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 6px 24px; }
 .ch-message.compact { padding-top: 0; }

@@ -445,10 +445,25 @@ audio.mr-player { background: transparent; }
 .mh-controls { margin-top: 8px; }
 .mh-controls h3 { margin: 16px 0 8px !important; font: 500 12px/16px var(--ow-font-family-body); letter-spacing: .1px; color: #444746; text-transform: uppercase; }
 .mh-controls p { color: #444746; }
-.mh-hearing { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #e3e3e3; }
-.mh-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font: 500 14px/20px var(--ow-font-family-body); color: #1f1f1f; }
-.mh-toggle input { width: 18px; height: 18px; accent-color: #0b57d0; }
-.mh-hint { margin: 0 !important; font: 400 12px/16px var(--ow-font-family-body); color: #444746; }
+.mh-hearing { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ow-color-divider-soft); }
+.mh-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font: 500 14px/20px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mh-toggle input { width: 18px; height: 18px; accent-color: var(--ow-color-primary); }
+.mh-hint { margin: 0 !important; font: 400 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mh-perms { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ow-color-divider-soft); }
+.mh-perms h4, .mh-activity h4 { margin: 0 0 4px !important; font: 500 12px/16px var(--ow-font-family-body); letter-spacing: .1px; color: var(--ow-color-on-surface-variant); text-transform: uppercase; }
+.mh-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mh-perm-row select { padding: 4px 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: 6px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 400 13px/18px var(--ow-font-family-body); }
+.mh-activity { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ow-color-divider-soft); }
+.mh-activity ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font: 400 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mc-confirm-stack { position: relative; z-index: 6; display: flex; flex-direction: column; gap: 8px; margin: 8px auto 0; max-width: 520px; width: calc(100% - 32px); }
+.mc-confirm-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-radius: 12px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); border: 1px solid var(--ow-color-outline-variant); }
+.mc-confirm-head { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--ow-font-family-body); }
+.mc-confirm-body { margin: 0; font: 400 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mc-confirm-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.mc-confirm-approve { padding: 6px 14px; border: 0; border-radius: 18px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: 500 13px/18px var(--ow-font-family-body); cursor: pointer; }
+.mc-confirm-decline { padding: 6px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: 18px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 500 13px/18px var(--ow-font-family-body); cursor: pointer; }
+.mc-act-notice { display: flex; align-items: center; gap: 8px; }
+.mc-act-dismiss { margin-inline-start: auto; border: 0; background: transparent; color: inherit; font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; text-decoration: underline; }
 .mh-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mh-action { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; border: 1px solid #747775; border-radius: 20px; background: transparent;
   color: #0b57d0; font: 500 14px/20px var(--ow-font-family-body) !important; }

@@ -6,10 +6,10 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { CirclePause, Play, StopCircle } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
-import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
+import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, CallAgentSettings, MayAppoint } from "@open-workspace/core/call-agent";
+import type { AgentState, CallAgentAdmitRule, CallAgentSettings, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { Avatar } from "./common";
 
@@ -45,9 +45,12 @@ export interface HostingAgent {
   settings?: CallAgentSettings;
   waiting?: boolean;
   appoint?: MayAppoint;
+  pending?: CallPendingConfirmation[];
+  activity?: CallHostActNotice[];
+  actPolicies?: Record<string, { ruling: ListedRuling; rule?: { key: string; level: string } }>;
 }
 
-/** The hosting agent of a call or a meeting, read again whenever `tick` changes or an appointment or listening state changes. */
+/** The hosting agent of a call or a meeting, read again whenever `tick` changes or an appointment, request or listening state changes. */
 export function useHostingAgent(which: { call?: string; meeting?: string } | undefined, tick?: unknown) {
   const [agent, setAgent] = useState<HostingAgent>();
   const call = which?.call, meeting = which?.meeting;
@@ -56,7 +59,7 @@ export function useHostingAgent(which: { call?: string; meeting?: string } | und
     void callCapability<HostingAgent>("meet.agent.get", call ? { call } : { meeting }).then(setAgent, () => setAgent(undefined));
   }, [call, meeting]);
   useEffect(read, [read, tick]);
-  useLiveEvents(["meet.agent.*", "meet.listening.*"], read, read);
+  useLiveEvents(["meet.agent.*", "meet.listening.*", "workspace.request.*"], read, read);
   return { agent, refresh: read };
 }
 
@@ -147,6 +150,106 @@ export function ListeningPill({ listening, participants }: { listening: readonly
   })}</>;
 }
 
+/** Formats an agent-attributed host-act notice in the reader's language (AGH-173, AGH-176). */
+export function formatHostAct(t: ReturnType<typeof useT>, act: CallHostActNotice, me?: string): string {
+  const agent = act.agent.name;
+  const target = act.target?.name ?? act.target?.user ?? "";
+  if (act.action === "mute" && act.recipient && act.recipient === me) {
+    return act.reason
+      ? t("meet.hosting.act.mutedYouReason", { agent, reason: act.reason })
+      : t("meet.hosting.act.mutedYou", { agent });
+  }
+  if (act.action === "mute") return t("meet.hosting.act.muted", { agent, target });
+  if (act.action === "restrict") return t("meet.hosting.act.restricted", { agent, target });
+  if (act.action === "admit") return t("meet.hosting.act.admitted", { agent, target });
+  if (act.action === "remove") return t("meet.hosting.act.removed", { agent, target });
+  if (act.action === "end") return t("meet.hosting.act.ended", { agent });
+  if (act.action === "lock") return t("meet.hosting.act.locked", { agent });
+  if (act.action === "unlock") return t("meet.hosting.act.unlocked", { agent });
+  if (act.action === "lower_hand") return t("meet.hosting.act.loweredHand", { agent, target });
+  if (act.action === "recording_start") return t("meet.hosting.act.recordingStart", { agent });
+  if (act.action === "recording_stop") return t("meet.hosting.act.recordingStop", { agent });
+  if (act.action === "attendance") return t("meet.hosting.act.attendance", { agent });
+  return t("meet.hosting.act.generic", { agent, capability: act.capability });
+}
+
+/**
+ * In-call confirmation banner for pending host-control acts asked by the appointed agent (MA8; AGH-171, HAT-56, HAT-58, HAT-59).
+ * Only shown to the appointer who may decide the request.
+ */
+export function PendingHostConfirmations({ agent, refresh }: { agent?: HostingAgent; refresh(): void }) {
+  const t = useT();
+  const [busyId, setBusyId] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  const pending = agent?.pending;
+  if (!pending?.length) return null;
+  const decide = async (id: string, decision: "approve" | "decline") => {
+    setBusyId(id);
+    setProblem(undefined);
+    try {
+      await callCapability("workspace.request.decide", { id, decision });
+      refresh();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusyId(undefined);
+    }
+  };
+  return <div className="mc-confirm-stack" role="region" aria-label={t("meet.hosting.confirmRegion")}>
+    {pending.map((item) => <div key={item.id} className="mc-confirm-card" data-testid="agent-confirmation-card" data-request={item.id}>
+      <div className="mc-confirm-head">
+        <AgentMark/>
+        <strong>{t("meet.hosting.confirmTitle", { name: agent?.participant?.user.name ?? t("meet.hosting.mark") })}</strong>
+      </div>
+      <p className="mc-confirm-body">{item.message}</p>
+      <div className="mc-confirm-actions">
+        <button type="button" className="mc-confirm-approve" disabled={busyId === item.id} onClick={() => void decide(item.id, "approve")}>{t("meet.hosting.confirmApprove")}</button>
+        <button type="button" className="mc-confirm-decline" disabled={busyId === item.id} onClick={() => void decide(item.id, "decline")}>{t("meet.hosting.confirmDecline")}</button>
+      </div>
+    </div>)}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+  </div>;
+}
+
+/**
+ * Live toast banner for agent-attributed host acts (AGH-173, AGH-176, HAT-57, HAT-60).
+ * Shows the most recent notice not dismissed by this user.
+ */
+export function AgentHostActBanner({ activity, me }: { activity?: readonly CallHostActNotice[]; me?: string }) {
+  const t = useT();
+  const [dismissed, setDismissed] = useState<string>();
+  const latest = activity?.at(-1);
+  if (!latest || latest.id === dismissed) return null;
+  return <div className="mc-banner mc-act-notice" data-testid="agent-act-notice" data-action={latest.action} role="status" aria-live="polite">
+    <AgentMark/>
+    <span>{formatHostAct(t, latest, me)}</span>
+    <button type="button" className="mc-act-dismiss" onClick={() => setDismissed(latest.id)}>{t("meet.hosting.dismiss")}</button>
+  </div>;
+}
+
+const CONFIGURABLE_HOST_ACTS: readonly { capability: string; labelKey: string }[] = [
+  { capability: "rtc.participant.remove", labelKey: "meet.hosting.perm.remove" },
+  { capability: "rtc.call.end", labelKey: "meet.hosting.perm.endCall" },
+  { capability: "recording.recording.start", labelKey: "meet.hosting.perm.record" },
+  { capability: "rtc.call.update", labelKey: "meet.hosting.perm.lock" },
+];
+
+function rulingOf(delegation: AgentDelegation, capability: string): ListedRuling {
+  if (delegation.never.includes(capability)) return "never";
+  if (delegation.ask.includes(capability)) return "ask";
+  return delegation.free.includes(capability) ? "free" : "ask";
+}
+
+function moveCapability(delegation: AgentDelegation, capability: string, next: ListedRuling): DelegationLists {
+  const free = delegation.free.filter((id) => id !== capability);
+  const ask = delegation.ask.filter((id) => id !== capability);
+  const never = delegation.never.filter((id) => id !== capability);
+  if (next === "free") free.push(capability);
+  else if (next === "ask") ask.push(capability);
+  else never.push(capability);
+  return { free, ask, never };
+}
+
 /** Why the caller cannot appoint, as the page says it. */
 function useRefusal() {
   const t = useT();
@@ -154,8 +257,8 @@ function useRefusal() {
 }
 
 /**
- * The host's controls for the agent, in the call (AGH-102, AGH-175): appoint where one may, and once it hosts, take
- * over, let it host again and stop it, each disabled with the reason for whoever may not.
+ * The host's controls for the agent, in the call (AGH-102, AGH-171, AGH-175): appoint where one may, and once it hosts,
+ * configure host-control permissions and admission rules, take over, let it host again and stop it, and review its activity.
  */
 export function HostingAgentControls({ call, agent, listening, me, refresh }: { call: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
   const t = useT();
@@ -182,7 +285,11 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
   const activeListening = listening ?? agent?.listening ?? [];
   const isListening = Boolean(person && activeListening.some((entry) => entry.participant === person.id));
   const notesOn = Boolean(agent?.settings?.notes);
+  const admitRule: CallAgentAdmitRule = { invited: true, organization: true, ...agent?.settings?.admitRule };
+  const attendanceOn = Boolean(agent?.settings?.attendance);
   const listenDisabledReason = agent?.delegation && agent.delegation.appointedBy !== me ? t("meet.hosting.onlyHostListen") : (!isListening ? hearWhy : undefined);
+  const updateAdmitRule = (patch: Partial<CallAgentAdmitRule>) =>
+    void act(() => callCapability("meet.agent.update", { call, revision: agent!.delegation!.revision, admitRule: { ...admitRule, ...patch } }));
   return <section className="mh-controls" aria-labelledby="mh-title">
     <h3 id="mh-title">{t("meet.hosting.title")}</h3>
     {person && agent?.delegation ? <>
@@ -214,6 +321,47 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
         <button type="button" className="mh-action mh-stop" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { call }))}><StopCircle size={20}/>{t("meet.hosting.stop")}</button>
       </div>
       {held && notAppointer && <p className="mh-why">{notAppointer}</p>}
+      <div className="mh-perms">
+        <h4>{t("meet.hosting.perm.title")}</h4>
+        {CONFIGURABLE_HOST_ACTS.map(({ capability: cap, labelKey }) => {
+          const policyCeiling = agent.actPolicies?.[cap];
+          const forbiddenByOrg = policyCeiling?.ruling === "never";
+          const askOnlyByOrg = policyCeiling?.ruling === "ask";
+          const value = forbiddenByOrg ? "never" : rulingOf(agent.delegation!, cap);
+          const disabledReason = forbiddenByOrg ? t("meet.hosting.perm.forbiddenByOrg") : notAppointer;
+          return <label key={cap} className="mh-perm-row" title={disabledReason}>
+            <span>{t(labelKey)}</span>
+            <select aria-label={t(labelKey)} value={value} disabled={busy || !!disabledReason}
+              onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, lists: moveCapability(agent.delegation!, cap, event.target.value as ListedRuling) }))}>
+              <option value="free" disabled={askOnlyByOrg || forbiddenByOrg}>{t("meet.hosting.perm.free")}</option>
+              <option value="ask" disabled={forbiddenByOrg}>{t("meet.hosting.perm.ask")}</option>
+              <option value="never">{t("meet.hosting.perm.never")}</option>
+            </select>
+          </label>;
+        })}
+        <label className="mh-toggle" title={notAppointer}>
+          <span>{t("meet.hosting.admitInvited")}</span>
+          <input type="checkbox" role="switch" checked={admitRule.invited !== false} disabled={busy || !!notAppointer}
+            aria-label={t("meet.hosting.admitInvited")}
+            onChange={(event) => updateAdmitRule({ invited: event.target.checked })}/>
+        </label>
+        <label className="mh-toggle" title={notAppointer}>
+          <span>{t("meet.hosting.admitOrg")}</span>
+          <input type="checkbox" role="switch" checked={admitRule.organization !== false} disabled={busy || !!notAppointer}
+            aria-label={t("meet.hosting.admitOrg")}
+            onChange={(event) => updateAdmitRule({ organization: event.target.checked })}/>
+        </label>
+        <label className="mh-toggle" title={notAppointer}>
+          <span>{t("meet.hosting.attendanceLabel")}</span>
+          <input type="checkbox" role="switch" checked={attendanceOn} disabled={busy || !!notAppointer}
+            aria-label={t("meet.hosting.attendanceLabel")}
+            onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, attendance: event.target.checked }))}/>
+        </label>
+      </div>
+      {agent.activity && agent.activity.length > 0 && <div className="mh-activity" data-testid="agent-activity-list">
+        <h4>{t("meet.hosting.activityTitle")}</h4>
+        <ul>{agent.activity.map((entry) => <li key={entry.id}>{formatHostAct(t, entry, me)}</li>)}</ul>
+      </div>}
     </> : <>
       <p>{t("meet.hosting.explain")}</p>
       <button type="button" className="mh-appoint" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { call }))}>{t("meet.hosting.appoint")}</button>

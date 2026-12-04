@@ -120,14 +120,17 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
      */
     async publish(workspace: string, call: string, fence: number, caption: Caption): Promise<Caption | undefined> {
       const text = caption.text.slice(0, CAPTION_LIMITS.textLength);
-      let shown: Caption | undefined = { ...caption, text };
-      if (caption.final) {
+      // Any caption emitted for an agent participant is unconditionally stamped `byAgent: true` (AGH-027, AGH-120).
+      const speaker = caption.byAgent ? undefined : await repository.participant(workspace, caption.participant);
+      const stamped: Caption = speaker?.kind === "agent" ? { ...caption, byAgent: true, text } : { ...caption, text };
+      let shown: Caption | undefined = stamped;
+      if (stamped.final) {
         shown = await repository.atomically(async (store): Promise<Caption | undefined> => {
           const session = await store.voiceSession(workspace, call);
           if (!session || session.fence !== fence || session.state !== "held") return undefined;
-          const known = await store.caption(workspace, call, caption.id);
+          const known = await store.caption(workspace, call, stamped.id);
           if (known) { const { workspace: _w, call: _c, ...kept } = known; return kept; }
-          const record: CaptionRecord = { ...caption, text, workspace, call, final: true, position: await store.lastCaptionPosition(workspace, call) + 1 };
+          const record: CaptionRecord = { ...stamped, workspace, call, final: true, position: await store.lastCaptionPosition(workspace, call) + 1 };
           await store.putCaption(record);
           const { workspace: _w, call: _c, ...kept } = record;
           return kept;

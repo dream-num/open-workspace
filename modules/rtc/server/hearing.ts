@@ -100,10 +100,25 @@ export function createHearing({ repository, exits, configuration, captions, part
     return (await listeningAgents(store, workspace, call)).length > 0 || await captions.read(store, workspace, call);
   }
 
-  /** The tracks that are heard: people's microphones in the call now, at its media epoch. */
+  /** The tracks that are heard: people's microphones in the call now, never any agent's track (AGH-026, AGH-027). */
   async function microphones(workspace: string, call: string, tracks: CallTrack[]) {
-    const agents = new Set((await repository.participants(workspace, call)).filter((participant) => participant.kind === "agent").map((participant) => participant.id));
-    return tracks.filter((track) => track.source === "microphone" && track.kind === "audio" && !agents.has(track.participant));
+    const [participants, endpoints, callAgents] = await Promise.all([
+      repository.participants(workspace, call),
+      repository.endpoints(workspace, call),
+      repository.callAgents(workspace, call),
+    ]);
+    const agentParticipants = new Set<string>([
+      ...participants.filter((participant) => participant.kind === "agent").map((participant) => participant.id),
+      ...callAgents.map((agent) => agent.participant),
+    ]);
+    const agentEndpoints = new Set<string>([
+      ...endpoints.filter((endpoint) => endpoint.clientKind === "agent").map((endpoint) => endpoint.id),
+      ...callAgents.map((agent) => agent.endpoint),
+    ]);
+    return tracks.filter((track) =>
+      track.source === "microphone" && track.kind === "audio"
+      && !agentParticipants.has(track.participant) && !agentEndpoints.has(track.endpoint),
+    );
   }
 
   /** The kept live transcript source while an active hosting agent is taking notes (AGH-114). */
@@ -228,6 +243,12 @@ export function createHearing({ repository, exits, configuration, captions, part
     signal.addEventListener("abort", () => wake?.(), { once: true });
 
     async function open(source: CallTrack, as: VoiceFormat) {
+      // Defense-in-depth (AGH-026, AGH-027): never open an exit or feed an agent's track into hearing/transcription.
+      const [participant, sourceEndpoint] = await Promise.all([
+        repository.participant(workspace, source.participant),
+        repository.endpoint(workspace, source.endpoint),
+      ]);
+      if (participant?.kind === "agent" || sourceEndpoint?.clientKind === "agent") return;
       const trackId = idOf("track", source.id, as);
       const track: Track = { source: source.id, participant: source.participant, format: as, trackId, state: "opening" };
       tracks.set(source.id, track);

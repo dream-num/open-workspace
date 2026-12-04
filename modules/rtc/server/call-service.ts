@@ -58,7 +58,16 @@ function invitationView(i: InvitationRecord): InvitationView {
 }
 export function participantView(p: ParticipantRecord, endpoints: EndpointRecord[]): ParticipantView {
   return { id: p.id, user: { id: p.user, name: p.name }, role: p.role, admission: p.admission, stopped: p.stopped,
-    ...(p.kind === "agent" && p.agent && { kind: "agent" as const, agent: { of: p.agent.of, hosting: p.agent.role === "host" && p.admission === "admitted", ...(p.agent.face && { face: p.agent.face }) } }),
+    ...(p.kind === "agent" && p.agent && {
+      kind: "agent" as const,
+      agent: {
+        of: p.agent.of,
+        hosting: p.agent.role === "host" && p.admission === "admitted",
+        role: p.agent.role === "host" ? "host" as const : "attending" as const,
+        appointedBy: p.agent.of,
+        ...(p.agent.face && { face: p.agent.face }),
+      },
+    }),
     ...(p.joinedAt !== undefined && { joinedAt: p.joinedAt }), ...(p.hand !== undefined && { hand: p.hand, handRevision: p.revision }),
     endpoints: endpoints.filter(e => e.participant === p.id && live(e)).map(({ id, clientKind, mode, state }): EndpointView => ({ id, clientKind, mode, state })) };
 }

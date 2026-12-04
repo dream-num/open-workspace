@@ -103,6 +103,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         repository, events: bus, media: running, meetingLimit, log,
         settle: (workspace, call) => voice.settle(workspace, call),
         clearVoice: (workspace, call, delegation, hold) => callVoice ? callVoice.clear(workspace, call, delegation, hold) : Promise.resolve(),
+        releaseFloor: (workspace, call, delegation) => callVoice ? callVoice.releaseFloor(workspace, call, delegation) : Promise.resolve(),
       });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
@@ -119,6 +120,13 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       keeper?.add(voice.source);
       services.provide(CALL_AGENTS, {
         ...agents,
+        list: async (ws, id) => {
+          const [entries, activeFloor] = await Promise.all([agents.list!(ws, id), callVoice!.floor(ws, id)]);
+          return entries.map((entry) => ({ ...entry, ...(activeFloor?.delegation === entry.delegation ? { hasFloor: true } : {}) }));
+        },
+        floor: (ws, id) => callVoice!.floor(ws, id),
+        grantFloor: (ws, id, delegation, grantedBy) => callVoice!.grantFloor(ws, id, delegation, grantedBy),
+        releaseFloor: (ws, id, delegation) => callVoice!.releaseFloor(ws, id, delegation),
         hearingAvailable: async (ctx) => {
           const callsReady = await available(ctx);
           return callsReady.state === "ready" ? hearing.available() : callsReady;

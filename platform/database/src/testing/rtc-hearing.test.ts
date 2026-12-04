@@ -88,12 +88,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
     assert.equal("audioBase64" in updated!, false, "claimed audio bytes are cleared");
     assert.deepEqual((await store.queuedVoiceUtterances("default", "one")).map((entry) => entry.id), ["u2"]);
 
+    // Per-listener translation preferences and deduplicated translation cache (MA11, migration 400).
+    await store.putCaptionPreference({ workspace: "default", call: "one", participant: "p-bob", user: "bob", language: "zh-CN", interpretation: true, updatedAt: 40 });
+    await store.putCaptionPreference({ workspace: "default", call: "one", participant: "p-cho", user: "cho", language: "fr", interpretation: false, updatedAt: 45 });
+    assert.deepEqual(await store.captionPreference("default", "one", "p-bob"), { workspace: "default", call: "one", participant: "p-bob", user: "bob", language: "zh-CN", interpretation: true, updatedAt: 40 });
+    assert.deepEqual((await store.captionPreferences("default", "one")).map((pref) => [pref.participant, pref.language, pref.interpretation]), [["p-bob", "zh-CN", true], ["p-cho", "fr", false]]);
+    await store.putCaptionPreference({ workspace: "default", call: "one", participant: "p-bob", user: "bob", interpretation: false, updatedAt: 50 });
+    assert.deepEqual(await store.captionPreference("default", "one", "p-bob"), { workspace: "default", call: "one", participant: "p-bob", user: "bob", interpretation: false, updatedAt: 50 });
+    await store.putCaptionTranslation({ workspace: "default", call: "one", captionId: "c1", targetLanguage: "zh-CN", sourceLanguage: "en", text: "说 1。", createdAt: 60 });
+    assert.deepEqual(await store.captionTranslation("default", "one", "c1", "zh-CN"), { workspace: "default", call: "one", captionId: "c1", targetLanguage: "zh-CN", sourceLanguage: "en", text: "说 1。", createdAt: 60 });
+    assert.equal(await store.captionTranslation("default", "one", "c1", "fr"), undefined);
+
     // The call ends: the sweep finds it, and everything of its hearing goes; the other call keeps its own.
     assert.deepEqual(await store.heardCallsOver(10), []);
     await store.putCall(call("one", "ended"));
     assert.deepEqual(await store.heardCallsOver(10), [{ workspace: "default", call: "one" }]);
     await store.forgetHearing("default", "one");
-    assert.deepEqual([await store.captions("default", "one", 0, 10), await store.captionReaders("default", "one"), await store.listening("default", "one"), await store.queuedVoiceUtterances("default", "one")], [[], [], [], []]);
+    assert.deepEqual([await store.captions("default", "one", 0, 10), await store.captionReaders("default", "one"), await store.captionPreferences("default", "one"), await store.listening("default", "one"), await store.queuedVoiceUtterances("default", "one")], [[], [], [], [], []]);
+    assert.equal(await store.captionTranslation("default", "one", "c1", "zh-CN"), undefined);
     assert.equal(await store.voiceUtterance("default", "one", "u1"), undefined);
     assert.deepEqual(await store.heardCallsOver(10), []);
     assert.equal((await store.captions("default", "two", 0, 10)).length, 1);

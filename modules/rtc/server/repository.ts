@@ -6,7 +6,7 @@ import type { AgentBlock, AgentState } from "@open-workspace/core/call-agent";
 import type { MediaRtpCapabilities } from "@open-workspace/core/media-service";
 import { token } from "@open-workspace/server-core/module";
 import type { RtcHearingRepository } from "./hearing-repository.ts";
-export type { CaptionReaderRecord, CaptionRecord, ListeningRecord, RtcHearingRepository, VoiceUtteranceRecord } from "./hearing-repository.ts";
+export type { CaptionPreferenceRecord, CaptionReaderRecord, CaptionRecord, CaptionTranslationRecord, ListeningRecord, RtcHearingRepository, VoiceUtteranceRecord } from "./hearing-repository.ts";
 
 /*
  * What the RTC module keeps (RTC-015 to RTC-020; requirements, section 4.1): calls, invitations, participants, device sessions, where a call's media is and the media objects of its endpoints, every row with its organization. The SQL that answers it is in

@@ -847,7 +847,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, mentionNames, availability, standing, posting, post, mentioned, placeChanged, appointerLeft, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

@@ -90,3 +90,18 @@ test("a catch-up is offered only in a space whose agent makes summaries, and onl
   const view = await world.call<ConversationView>("chat.conversation.get", { conversation: world.sales.id }, as("bob"));
   assert.equal(view.agent?.summaries, true);
 });
+
+test("a catch-up refuses once the space agent's appointment ran out and settles its record", async () => {
+  let clock = 1_000_000;
+  const models = standInModels();
+  const world = chatFor(homeserver.url, {}, { agents, models: models.port, now: () => clock });
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  await world.call("chat.agent.appoint", { conversation: sales.id, duties: ["summaries"], duration: "P1D" }, as("ada"));
+  await world.call("chat.message.send", { conversation: sales.id, text: "Update while appointed" }, as("grace"));
+  clock += 2 * 86_400_000;
+  await assert.rejects(world.call("chat.agent.catchup", { conversation: sales.id }, as("bob")), (error: WorkspaceError) => error.code === "precondition_failed");
+  assert.equal(models.calls.length, 0);
+  const stored = await world.repository.spaceAgent("acme", sales.id);
+  assert.equal(stored?.delegation, undefined);
+  assert.equal(stored?.ended?.reason, "expired");
+});

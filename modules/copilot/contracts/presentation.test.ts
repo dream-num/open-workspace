@@ -12,7 +12,7 @@ const surface = (presentation: object, edit = true) => ({
 
 test("a saved, editable presentation on the collaboration service is open at its revision", () => {
   assert.equal(presentationBlocked(surface({ revision: 7 })), undefined);
-  assert.deepEqual(openPresentation(surface({ revision: 7 })), { workspace: "w", id: "f1", revision: 7 });
+  assert.deepEqual(openPresentation(surface({ revision: 7 })), { workspace: "w", id: "f1", revision: 7, slide: "s1" });
 });
 
 test("otherwise the reason is given: read only, changes still being saved, or a snapshot", () => {

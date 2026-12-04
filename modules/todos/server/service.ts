@@ -232,17 +232,15 @@ export function todoService(options: {
     const holder = record.parent ? await repository.todo(record.workspace, record.parent) ?? record : record;
     const me = context.actor.id;
     if (holder.owner === me) return "manage";
-    // Pending proposals are private to their owner (or assignee/assigner): other list members never see unconfirmed items (AGH-230, HAT-84).
-    if (holder.state === "pending") {
-      if (holder.assignedTo === me || holder.assignedBy === me) return "read";
-      return undefined;
-    }
     let level: TodoAccess | undefined;
     if (holder.related.includes(me)) level = holder.membersCanEdit ? "edit" : "read";
+    if (holder.assignedTo === me && holder.state === "pending") level = higher(level, "read");
     const list = await listRecord(record.workspace, holder.list);
     const onList = list && await listLevel(context, list);
-    // On a space's shared task board, every member sees open and done items, while only the item's owner edits or completes it (AGH-231, AGH-234).
+    // On a space's shared task board, pending proposals stay private to their owner (or assignee/assigner) until
+    // confirmed (AGH-230, HAT-84), while every member sees open and done items and only the owner changes them (AGH-231, AGH-234).
     if (list && spaceIdOfTodoList(list.id)) {
+      if (holder.state === "pending") return holder.assignedTo === me || holder.assignedBy === me ? "read" : undefined;
       if (onList) level = higher(level, "read");
       return level;
     }

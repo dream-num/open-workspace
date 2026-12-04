@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, G8, V2, V5, WA1 to WA5, FR2, MA3, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | C1, G8, V2, V5, WA1 to WA5, FR2, MA3, MA8, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-013 in its composer, VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
@@ -78,6 +78,7 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 | WA5 | The organization's own agent (WAT-28) | done. Administrators configure its name, face, persona and home space. Members can ask it about shared sources. Its appointed reviewer approves announcements. [Desktop scenario](../../tests/chat-apps.spec.ts) |
 | WA6 | Skills a person writes: written, from a template or drafted; off until turned on; used by @ and when they fit, and named; in a flow's Ask step; shared by copy; published and switched off by the organization (WAT-29, WAT-30, FAT-14) | in progress: the server holds WAT-29, WAT-30 and FAT-14 (`apps/api/src/skills.test.ts` on SQLite and PostgreSQL over HTTP and MCP; `platform/core/src/skills.test.ts`; `modules/automation/server/ai.test.ts`); the page's tests are written in `tests/skills.spec.ts` and not yet run ([PLAN.md](PLAN.md#wa6-skills-a-person-writes)) |
 | MA3 | Hosting agent turn-taking and live call loop (`server/call-turn.ts`, `server/call-loop.ts`), feature `copilot.callHosting`, settings `copilot.callTurnPauseMs`, `copilot.callBargeInMs`, `copilot.callSpeakingShare` (AGH-120 to AGH-125, AGH-300, AGH-301; HAT-33 to HAT-37) | done: [`server/call-turn.test.ts`](server/call-turn.test.ts), [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts) on SQLite and PostgreSQL, [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts) |
+| MA8 | Narrowing 4-level host-act policy settings (`copilot.agentHost*`) and deterministic spoken host commands & confirmations verified by speaker track (`server/call-turn.ts`, `server/call-loop.ts`; AGH-170 to AGH-176, AGH-302, HAT-56 to HAT-60) | in progress on `wp/ma8-host-controls`: [`server/call-turn.test.ts`](server/call-turn.test.ts), [`meet-host-controls.test.ts`](../../apps/api/src/meet-host-controls.test.ts) on SQLite and PostgreSQL |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

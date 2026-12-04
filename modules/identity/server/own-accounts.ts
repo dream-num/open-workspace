@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
-  ACCOUNT_RESOURCE, accountCapabilities, accountEvents, accountRoutes, passwordReport, secondStepReset,
+  ACCOUNT_RESOURCE, accountCapabilities, accountEvents, accountRoutes, memberPasskeys, passwordReport, secondStepReset,
   type AccountError, type AccountStep, type LinkSummary, type PasskeyAssertion, type PasskeyAttestation, type PasskeyCreation, type PasskeyRequest, type PasswordReportRow, type SignInOwed, type WaysIn,
 } from "@open-workspace/core/accounts";
 import type { Principal, User } from "@open-workspace/core/api";
@@ -27,6 +27,7 @@ import type { AccountsRepository, SessionHolder, SignInWay, StoredLink } from ".
 import { isSecurityKey, type Owed, type OwedAnswer } from "./sign-in-requirements.ts";
 import { DEFAULT_POLICY, expired, lengthAgainst, passwordPolicies } from "./password-policy.ts";
 import { noteAudit } from "@open-workspace/server-core/audit";
+import { sessionEvents } from "@open-workspace/core/session-control";
 import { isRecoveryCode, keyUri, matchingStep, newRecoveryCodes, newSecret, recoveryHash } from "./totp.ts";
 import { ALGORITHMS, challengeOf, PasskeyError, verifyAssertion, verifyRegistration } from "./webauthn.ts";
 
@@ -908,6 +909,41 @@ export function ownAccounts(options: OwnAccountsOptions) {
     return setupAddress(page.origin, token);
   }
 
+  /**
+   * Whether the caller may help this member with their ways in, by the rules of a recovery link: it changes how that
+   * member signs in. Answers the member's organizations. `reading` lets the organization's administrators read what
+   * they could not change for a member of other organizations too.
+   */
+  async function helping(context: ExecutionContext, userId: string, what: string, reading = false) {
+    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", `An administrator may ${what} in person.`);
+    const deployment = context.scopes.includes("admin");
+    if (!administers(context.role) && !deployment) throw new WorkspaceError("forbidden", `Only the organization's administrators ${what}.`);
+    if (!reading && userId === context.actor.id) throw new WorkspaceError("forbidden", "Not on yourself here: use Signing in and security, or ask another administrator.");
+    const theirs = await memberships.of(userId);
+    const here = theirs.find((entry) => entry.id === context.workspace);
+    if (!here) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+    if (!(await repository.ownAccountOf(userId))) throw new WorkspaceError("precondition_failed", "This member signs in with the company's sign-in service, which keeps their ways in.");
+    if (reading) return theirs;
+    if (await repository.isAdministrator(userId) && !deployment) throw new WorkspaceError("forbidden", "Only a deployment administrator helps a deployment administrator with their ways in.");
+    if (!deployment) {
+      if (theirs.length > 1) throw new WorkspaceError("forbidden", "This member belongs to other organizations too. A deployment administrator helps them.");
+      if (here.role === "owner" && context.role !== "owner") throw new WorkspaceError("forbidden", "Only an owner helps an owner with their ways in.");
+    }
+    return theirs;
+  }
+  /** Signs a member out of each of their organizations, every session and their apps' tokens (ADP-003). */
+  async function signedOutEverywhere(userId: string, organizations: { id: string }[]) {
+    const now = clock();
+    const sessions = (await repository.sessionsOf(userId, now)).length;
+    for (const organization of organizations) await repository.signOut(organization.id, userId, now);
+    await repository.removeSessionsOf(userId);
+    let apps = 0;
+    for (const { grant } of await options.apps.grantsOf(userId)) {
+      if (grant.revokedAt === undefined && await options.apps.expireTokensOf(grant.id, now)) apps++;
+    }
+    return { sessions, apps };
+  }
+
   const capabilities: Capability[] = [
     capability<Record<string, never>>(accountCapabilities.get, async (_input, context) => waysIn(personally(context))),
     capability<{ id: string; name: string }>(accountCapabilities.renamePasskey, async ({ id, name }, context) => {
@@ -1032,26 +1068,31 @@ export function ownAccounts(options: OwnAccountsOptions) {
       return { policy, accounts };
     }),
     capability<{ userId: string }>(secondStepReset, async ({ userId }, context) => {
-      // The same people who may issue a member's recovery link, by the same rules: it loosens how that member signs in.
-      if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "An administrator takes a member's second step off in person.");
-      const deployment = context.scopes.includes("admin");
-      if (!administers(context.role) && !deployment) throw new WorkspaceError("forbidden", "Only the organization's administrators take a member's second step off.");
-      if (userId === context.actor.id) throw new WorkspaceError("forbidden", "You cannot take your own second step off here. Turn it off in Signing in and security, or ask another administrator.");
-      const theirs = await memberships.of(userId);
-      const here = theirs.find((entry) => entry.id === context.workspace);
-      if (!here) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
-      if (!(await repository.ownAccountOf(userId))) throw new WorkspaceError("precondition_failed", "This member signs in with the company's sign-in service. Their second step is kept there.");
-      if (await repository.isAdministrator(userId) && !deployment) throw new WorkspaceError("forbidden", "Only a deployment administrator takes a deployment administrator's second step off.");
-      if (!deployment) {
-        if (theirs.length > 1) throw new WorkspaceError("forbidden", "This member belongs to other organizations too. A deployment administrator takes their second step off.");
-        if (here.role === "owner" && context.role !== "owner") throw new WorkspaceError("forbidden", "Only an owner takes an owner's second step off.");
-      }
+      const theirs = await helping(context, userId, "take a member's second step off");
       noteAudit(context, { resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: userId } });
       const reset = await forgetSecondStep(userId);
-      // Whoever was signed in with it signs in again: nothing of the member's goes on under the factor that is gone.
-      await repository.removeSessionsOf(userId);
-      if (reset) await events?.publish(context, accountEvents.secondStepReset.type, { account: userId }, { subject: userId });
+      if (!reset) return { reset };
+      // Whoever was signed in with it signs in again, their apps too: nothing of the member's goes on under the factor
+      // that is gone.
+      const result = await signedOutEverywhere(userId, theirs);
+      await events?.publish(context, accountEvents.secondStepReset.type, { account: userId }, { subject: userId });
+      await events?.publish(context, sessionEvents.ended.type, { user: userId, ...result, all: true }, { subject: userId });
       return { reset };
+    }),
+    capability<{ userId: string }>(memberPasskeys.list, async ({ userId }, context) => {
+      await helping(context, userId, "read a member's passkeys", true);
+      const passkeys = await repository.passkeys(userId);
+      return { passkeys: passkeys.map((passkey) => ({ id: passkey.id, name: passkey.name, createdAt: passkey.createdAt, ...(passkey.usedAt !== undefined ? { lastUsedAt: passkey.usedAt } : {}), securityKey: isSecurityKey(passkey) })) };
+    }),
+    capability<{ userId: string; id: string }>(memberPasskeys.remove, async ({ userId, id }, context) => {
+      const theirs = await helping(context, userId, "remove a member's passkey");
+      noteAudit(context, { resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: userId } });
+      if (!(await repository.passkeys(userId)).some((passkey) => passkey.id === id) || !await repository.removePasskey(userId, id)) return { removed: false };
+      // A lost key may be in someone else's hands: whatever was signed in, with it or not, signs in again.
+      const result = await signedOutEverywhere(userId, theirs);
+      await events?.publish(context, accountEvents.passkeyRemoved.type, { account: userId, passkey: id }, { subject: userId });
+      await events?.publish(context, sessionEvents.ended.type, { user: userId, ...result, all: true }, { subject: userId });
+      return { removed: true };
     }),
   ];
 

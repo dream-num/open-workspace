@@ -263,10 +263,39 @@ export const accountEvents = {
   recovered: event("recovered", "Someone signed in with a recovery link: from mail, from an administrator, or from the server's machine.", {
     by: { enum: ["mail", "administrator", "machine"], description: "Where the link came from." },
   }),
+  passkeyRemoved: event("passkey.removed", "An administrator removed a member's passkey, for one that was lost: it no longer signs in, and the member was signed out.", {
+    passkey: { type: "string", description: "The passkey's id." },
+  }),
   secondStepReset: event("secondstep.reset", "An administrator took a member's second step off, for someone who lost their authenticator and their recovery codes: the member's sessions ended, and they set a second step up again where their organization requires one."),
 } satisfies Record<string, EventDefinition>;
 
-/** An organization's password policy, as the report states it (BP18, ADP-020). */
+const memberInput = { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } as const;
+/**
+ * A member's passkeys, for an administrator (BP18, ADP-011): to see who has a security key before requiring one, and
+ * to remove one that was lost, so that its member can add another where a security key is required.
+ */
+export const memberPasskeys = {
+  list: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.member.passkey.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.credential" }],
+    description: "Lists the passkeys of a member of the caller's organization who has an account of the workspace's own: each one's id, name, when it was added and last used, and whether it is a security key, one whose authenticator says it cannot be synced. Never a key. For the organization's administrators.",
+    input: { type: "object", required: ["userId"], additionalProperties: false, properties: memberInput },
+    output: { type: "object", required: ["passkeys"], additionalProperties: false, properties: { passkeys: { type: "array", items: {
+      type: "object", required: ["id", "name", "createdAt", "securityKey"], additionalProperties: false,
+      properties: { id: { type: "string" }, name: { type: "string" }, createdAt: { type: "number" }, lastUsedAt: { type: "number" }, securityKey: { type: "boolean" } },
+    } } } },
+  },
+  remove: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.member.passkey.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "delete", resource: "identity.credential" }],
+    description: "Removes a passkey of a member of the caller's organization, for one that was lost: it no longer signs in, and the member is signed out of each of their organizations, their apps included, as identity.session.ended says. Where a security key is required, they add another at their next sign-in; where it was their only way in, issue them a recovery link. The same administrators who take a second step off may; it cannot be undone. Answers whether a passkey was removed.",
+    input: { type: "object", required: ["userId", "id"], additionalProperties: false, properties: { ...memberInput, id: { type: "string", minLength: 1, maxLength: 1024, description: "The passkey's id, as identity.member.passkey.list gives it." } } },
+    output: { type: "object", required: ["removed"], additionalProperties: false, properties: { removed: { type: "boolean" } } },
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
 /**
  * The settings of an organization's password policy (BP18, ADP-020): the server declares them and Admin's page edits
  * them, and both name them from here.
@@ -319,6 +348,8 @@ export const passwordReport = {
  */
 export const signInRequirementKeys = {
   secondStep: "identity.secondStep", from: "identity.secondStepFrom", enrollmentDays: "identity.secondStepEnrollmentDays", securityKey: "identity.securityKey",
+  /** Off for a group: its members are not asked the second step the organization requires, as Google lets a group's setting override. */
+  secondStepApplies: "identity.secondStepApplies",
 } as const;
 
 /**
@@ -329,7 +360,7 @@ export const secondStepReset = {
   version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
   id: "identity.secondstep.reset", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
   acts: [{ act: "revoke", resource: "identity.credential" }],
-  description: "Takes the second step off the workspace account of a member of the caller's organization, for someone who lost their authenticator and their recovery codes: its key and recovery codes are forgotten and every session of the member ends. The member signs in with their password and, where their organization requires a second step, sets one up before anything else. It does not sign anyone in and shows no secret. Their passkeys stay. Answers whether a second step was on.",
+  description: "Takes the second step off the workspace account of a member of the caller's organization, for someone who lost their authenticator and their recovery codes: its key and recovery codes are forgotten, and the member is signed out of each of their organizations, every session and their apps' tokens, published as identity.session.ended. Where no second step was on, nothing changes and nobody is signed out. The member signs in with their password and, where their organization requires a second step, sets one up before anything else. It does not sign anyone in and shows no secret. Their passkeys stay. Answers whether a second step was on.",
   input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } },
   output: { type: "object", required: ["reset"], additionalProperties: false, properties: { reset: { type: "boolean", description: "Whether a second step was on and is now off." } } },
 } satisfies CapabilityDefinition;

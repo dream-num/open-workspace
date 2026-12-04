@@ -81,7 +81,7 @@ import { browserSettings, browsersServer } from "./browsers.ts";
 import { SEEN_EVERY, sessionControl, sessionLifetimes, sessionSettings } from "./session-control.ts";
 import { sessionEvents } from "@open-workspace/core/session-control";
 import { serveSessionControlFixture } from "./session-control-fixture.ts";
-import { requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
+import { isSecurityKey, requirementSettings, signInRequirements, type OwedAnswer } from "./sign-in-requirements.ts";
 import { passwordPolicySettings } from "./password-policy.ts";
 
 /*
@@ -439,15 +439,16 @@ export function accounts(config: Config, repository: AccountsRepository, members
    * organization it works in requires of this person, where the session did not present one. Only an account of the
    * workspace's own is asked; the set-up link's session makes the administrator first.
    */
-  async function owedBy(holder: SessionHolder, now: number): Promise<OwedAnswer> {
+  async function owedBy(holder: SessionHolder, now: number, organization?: string): Promise<OwedAnswer> {
     if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
     const accountSince = await repository.ownAccountSince(holder.user.id);
     if (accountSince === undefined) return undefined;
     const organizations = await memberships.of(holder.user.id);
-    const workspace = chosen(organizations, holder.workspace);
-    if (!workspace) return undefined;
+    // The organization the session works in, or the one an app is approved for from it (B1 of #1055's review).
+    const workspaceId = organization ?? chosen(organizations, holder.workspace)?.id;
+    if (!workspaceId) return undefined;
     // The organization's sign-in requirements first; then, for a session that gave the password, its policy (ADP-020).
-    return await requirements.owed(holder, { organization: workspace.id, user: holder.user.id, accountSince }, now)
+    return await requirements.owed(holder, { organization: workspaceId, user: holder.user.id, accountSince }, now)
       ?? await selfKept?.passwordOwed(holder, organizations.map((entry) => entry.id), now);
   }
   /** The person a request's session is, with the organization it works in, once the session owes nothing. */
@@ -504,6 +505,17 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
   const apps = extra.apps && appsServer({
     page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf: personOf,
+    // What the session owes the organization an app would be approved for, which need not be the one it works in.
+    owes: async (holder, organization) => Boolean(await owedBy(holder, Date.now(), organization)),
+    // At a refresh, the strongest way in the account has stands for the sign-in nobody is at hand to give.
+    async accountOwes(user, organization) {
+      if (installation || !own) return false;
+      const accountSince = await repository.ownAccountSince(user);
+      if (accountSince === undefined) return false;
+      const [passkeys, second] = await Promise.all([repository.passkeys(user), repository.secondStep(user)]);
+      const method = passkeys.some(isSecurityKey) ? "key" : second?.confirmedAt !== undefined || passkeys.length ? "code" : "password";
+      return Boolean(await requirements.owed({ method }, { organization, user, accountSince }, Date.now()));
+    },
     secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
     taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).

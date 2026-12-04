@@ -397,8 +397,9 @@ Security › Authentication ([Authentication.tsx](../../modules/identity/client/
 | --- | --- |
 | 2-Step Verification | "Enforcement" (Off, On), "On from" as a date, "New user enrollment period" (None, 1 day, 7, 14, 30, 90 and 180 days, Google's choices); each saves when changed and says it holds from each person's next call |
 | Security keys | "Require a security key" (Off, On) for the organization, with what counts as a key |
-| Groups | A select of the organization's groups; for the chosen one, "2-Step Verification for {group}" and "Security key for {group}", each "As the organization" or "On", since a group may only be stricter |
-| Help a member who is locked out | A select of members and "Turn off 2-Step Verification", which opens a dialog that says what it does; disabled until a member is chosen, with a line that says so |
+| Groups | A select of the organization's groups; for the chosen one, "2-Step Verification for {group}" and "Security key for {group}", each "As the organization" or "On", and "Exempt {group} from 2-Step Verification", as Google's group setting overrides the organization's |
+| Help a member who is locked out | A select of members and "Turn off 2-Step Verification", which opens a dialog that says what it does; disabled until a member is chosen, with a line that says so. Under it the member's passkeys, each "Security key" or "Passkey" with "Remove", which opens a dialog that says what follows |
+| Security keys for everyone | Choosing "On" for the organization names the administrators who have no security key in a dialog, "Require anyway" or "Cancel", before anything is saved |
 
 Not measured: Google's 2-step verification page was not captured, and its help page could not be opened from where this was built. What differs, from memory of Google's help rather than a measure: Google sets the policy by organizational unit and group, offers "Allow users to turn on 2-Step Verification", the methods (any, any except text and phone, security key only), trusted devices, a suspension grace period for security keys and backup codes an administrator can show; here enforcement is on or off, methods are an authenticator app or a passkey, a security key is its own requirement, and an administrator turns the second step off rather than showing codes.
 

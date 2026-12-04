@@ -254,6 +254,29 @@ async function seeded() {
     slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }], votes: { "0": ["u-ada"] },
     chosenSlot: 0, meetId: "meet-studio", calendarEventId: "evt-studio", pollMessageId: "report", createdAt: now, updatedAt: now, version: 1,
   });
+  await chat.putPoll({
+    workspace: "default", id: "studio-poll", conversation: "studio", messageId: "report", question: "Launch day?",
+    options: ["Monday", "Tuesday"], multiple: false, anonymous: false, state: "open", createdBy: "u-ada", createdAt: now, version: 1,
+  });
+  await chat.replacePollVotes("default", "studio-poll", "u-ada", [0], now);
+  await chat.putPollReceipt("default", "studio-poll", "u-ada");
+  await chat.addPollAnonVotes([{ workspace: "default", poll: "studio-poll", id: "anon-vote-move", optionIndex: 0 }]);
+  await chat.putSurvey({
+    workspace: "default", id: "studio-survey", conversation: "studio", messageId: "report", title: "Pulse",
+    anonymous: true, state: "open", questions: [{ id: "q1", prompt: "Feedback", kind: "text" }], createdBy: "u-ada", createdAt: now, version: 1,
+  });
+  await chat.putSurveyReceipt("default", "studio-survey", "u-ada");
+  await chat.addSurveyResponse({ workspace: "default", survey: "studio-survey", id: "anon-resp-move", answers: [{ questionId: "q1", text: "Solid" }] });
+  await chat.putStandupConfig({
+    workspace: "default", conversation: "studio", enabled: true, time: "09:30", cutoffMinutes: 60, remindAfterMinutes: 30,
+    questions: ["Yesterday?", "Today?", "Blockers?"], participants: [], updatedBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await chat.putStandupRound({
+    workspace: "default", id: "studio-standup-1", conversation: "studio", date: "2026-12-07", state: "collecting",
+    questions: ["Yesterday?", "Today?", "Blockers?"], expected: ["u-ada"], off: [],
+    askedAt: now, remindAt: now + 1800_000, cutoffAt: now + 3600_000, createdAt: now, version: 1,
+  });
+  await chat.putStandupPrompt({ workspace: "default", round: "studio-standup-1", conversation: "studio", user: "u-ada", promptedAt: now });
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
     model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
@@ -392,6 +415,9 @@ function expectedTables() {
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
     { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
     { table: "chat_agent_todo_reminders", rows: 0 }, { table: "chat_space_todo_prefs", rows: 0 }, { table: "chat_agent_todo_weekly", rows: 0 }, { table: "chat_agent_meetings", rows: 1 },
+    { table: "chat_polls", rows: 1 }, { table: "chat_poll_votes", rows: 1 }, { table: "chat_poll_receipts", rows: 1 }, { table: "chat_poll_anon_votes", rows: 1 },
+    { table: "chat_surveys", rows: 1 }, { table: "chat_survey_receipts", rows: 1 }, { table: "chat_survey_responses", rows: 1 },
+    { table: "chat_standups", rows: 1 }, { table: "chat_standup_rounds", rows: 1 }, { table: "chat_standup_prompts", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },

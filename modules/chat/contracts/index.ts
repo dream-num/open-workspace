@@ -7,6 +7,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import type { SpaceAgentDuty, SpaceAgentMode } from "@open-workspace/core/space-agent";
 import { CHAT_SPACE_TODOS_USE, type SpaceTodoReminderKind } from "@open-workspace/core/space-todos";
 import type { SpaceMeetingView } from "@open-workspace/core/space-meeting";
+import { CHAT_SPACE_ASYNC_USE, type ChatPollView, type ChatSurveyView } from "@open-workspace/core/space-async";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import { snippet, type Mention } from "./text.ts";
@@ -285,6 +286,10 @@ export interface ChatMessage {
   todoReminder?: TodoReminderCard;
   /** For a meeting poll posted by the space's agent: the proposal, its candidate slots, votes, and confirmed event (AGH-250, AGH-251). */
   meetingProposal?: SpaceMeetingView;
+  /** For a poll message in Chat: live tallies, voting controls, and closing state (CA7; AGH-260). */
+  poll?: ChatPollView;
+  /** For a short survey message in Chat: private submission entry, response count, and compiled results (CA7; AGH-261). */
+  survey?: ChatSurveyView;
 }
 
 /**
@@ -324,9 +329,9 @@ export interface ConversationPermissions {
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
  * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA4 todos, CA5 summaries, CA6 meetings.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "todos", "summaries", "meetings"];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "todos", "summaries", "meetings", "polls", "standups"];
 
-export { CHAT_SPACE_TODOS_USE };
+export { CHAT_SPACE_TODOS_USE, CHAT_SPACE_ASYNC_USE };
 
 /** Live card attached to a space agent's reminder message for a space to-do (CA4; AGH-232, AGH-234). */
 export interface TodoReminderCard {
@@ -391,6 +396,10 @@ export interface ConversationAgent {
   todos?: true;
   /** Its duty of arranging meetings is on (AGH-250): members can ask it to find a time and arrange a meeting. */
   meetings?: true;
+  /** Its duty of polls and surveys is on (AGH-260, AGH-261): members can ask it to run polls and compile surveys. */
+  polls?: true;
+  /** Its duty of daily stand-ups is on (AGH-262): the agent runs working-day stand-ups and compiles check-ins. */
+  standups?: true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { test, type TestContext } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import {
-  OIDC_SIGN_IN_SUCCEEDED_AUDIT, SAML_SIGN_IN_FAILED_AUDIT, SAML_SIGN_IN_SUCCEEDED_AUDIT,
+  OIDC_SIGN_IN_FAILED_AUDIT, OIDC_SIGN_IN_SUCCEEDED_AUDIT, SAML_SIGN_IN_FAILED_AUDIT, SAML_SIGN_IN_SUCCEEDED_AUDIT,
   ssoProviderCapabilities as ops, ssoRoutes, type PublicSsoProvider, type SsoProvider,
 } from "@open-workspace/core/sso";
 import { ssoAppCapabilities as appOps, type SsoAppIssue } from "@open-workspace/core/sign-in-service";
@@ -160,7 +160,17 @@ function parseSamlStart(location: string) {
 
 /* ---- Lightweight stand-in OIDC IdP over local HTTP ---- */
 
-async function startStandInOidcIdp(context: TestContext, expectedSecret: string, userClaims: { sub: string; email: string; name: string }) {
+async function startStandInOidcIdp(
+  context: TestContext,
+  expectedSecret: string,
+  userClaims: { sub: string; email: string; name?: string },
+  options: {
+    discoveryOverride?: Record<string, unknown>;
+    discoveryRedirect?: string;
+    tokenRedirect?: string;
+    userinfo?: Record<string, unknown>;
+  } = {},
+) {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "standin-1", alg: "RS256", use: "sig" };
   const codes = new Map<string, { nonce?: string; challenge?: string; clientId: string; redirectUri: string }>();
@@ -169,17 +179,27 @@ async function startStandInOidcIdp(context: TestContext, expectedSecret: string,
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", issuer);
     if (url.pathname === "/.well-known/openid-configuration") {
+      if (options.discoveryRedirect) {
+        res.writeHead(302, { location: options.discoveryRedirect });
+        return res.end();
+      }
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({
         issuer,
         authorization_endpoint: `${issuer}/authorize`,
         token_endpoint: `${issuer}/token`,
         jwks_uri: `${issuer}/jwks`,
+        ...(options.userinfo ? { userinfo_endpoint: `${issuer}/userinfo` } : {}),
         response_types_supported: ["code"],
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
         token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+        ...options.discoveryOverride,
       }));
+    }
+    if (url.pathname === "/userinfo" && options.userinfo) {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ sub: userClaims.sub, ...options.userinfo }));
     }
     if (url.pathname === "/jwks") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -200,6 +220,10 @@ async function startStandInOidcIdp(context: TestContext, expectedSecret: string,
       return res.end();
     }
     if (url.pathname === "/token" && req.method === "POST") {
+      if (options.tokenRedirect) {
+        res.writeHead(302, { location: options.tokenRedirect });
+        return res.end();
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const body = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
@@ -229,7 +253,8 @@ async function startStandInOidcIdp(context: TestContext, expectedSecret: string,
       const payload = Buffer.from(JSON.stringify({
         iss: issuer, sub: userClaims.sub, aud: entry.clientId, iat, exp: iat + 3600,
         ...(entry.nonce ? { nonce: entry.nonce } : {}),
-        email: userClaims.email, email_verified: true, name: userClaims.name,
+        email: userClaims.email, email_verified: true,
+        ...(userClaims.name !== undefined ? { name: userClaims.name } : {}),
       })).toString("base64url");
       const sig = sign("sha256", Buffer.from(`${header}.${payload}`), privateKey).toString("base64url");
       res.writeHead(200, { "content-type": "application/json" });
@@ -532,3 +557,216 @@ for (const engine of engines) {
       assert.deepEqual(deleted.body, { removed: true });
     });
 }
+
+test("B1 SSRF defense: refuses private/metadata OIDC issuers, loopback HTTP on HTTPS deployments, malicious discovery endpoints, and redirects; fetches UserInfo when name is absent", async (context) => {
+  // 1. HTTPS deployment must NEVER allow plain HTTP loopback for OIDC issuer or SAML ssoUrl.
+  const httpsServer = await accountsServer(context, { WORKSPACE_URL: "https://workspace.example.com" });
+  const httpsAdmin = await httpsServer.person("https-admin", "admin");
+  const cert = makeCert("idp.secure.example");
+  assert.equal((await httpsServer.capability(ops.create.id, {
+    protocol: "oidc", name: "Loopback OIDC", domains: ["secure.example"],
+    issuer: "http://127.0.0.1:9999", clientId: "cid", clientSecret: "sec",
+  }, httpsAdmin)).status, 400);
+  assert.equal((await httpsServer.capability(ops.create.id, {
+    protocol: "saml", name: "Loopback SAML", domains: ["secure.example"],
+    idpEntityId: "https://idp.secure.example/meta", ssoUrl: "http://127.0.0.1:9999/sso", certificate: cert.pem,
+  }, httpsAdmin)).status, 400);
+
+  // 2. Private / link-local / cloud metadata OIDC issuers are rejected on create.
+  const server = await accountsServer(context);
+  const { call, capability, person } = server;
+  const admin = await person("ssrf-admin", "admin");
+  for (const badIssuer of ["https://169.254.169.254", "https://10.0.0.1", "https://192.168.1.10"]) {
+    const res = await capability(ops.create.id, {
+      protocol: "oidc", name: "Bad Issuer", domains: ["ssrf.example"],
+      issuer: badIssuer, clientId: "cid", clientSecret: "sec",
+    }, admin);
+    assert.equal(res.status, 400, `expected 400 for issuer ${badIssuer}, got ${res.status}`);
+  }
+
+  // 3. Malicious discovery pointing token_endpoint, jwks_uri, or userinfo_endpoint to private/metadata IPs is refused.
+  for (const [label, domain, override] of [
+    ["token_endpoint", "evil-token.example", { token_endpoint: "https://169.254.169.254/latest/meta-data/token" }],
+    ["jwks_uri", "evil-jwks.example", { jwks_uri: "https://10.0.0.1/jwks" }],
+    ["userinfo_endpoint", "evil-userinfo.example", { userinfo_endpoint: "https://169.254.169.254/userinfo" }],
+  ] as const) {
+    const evilIdp = await startStandInOidcIdp(
+      context, "sec-1", { sub: `u-${label}`, email: `u@${domain}`, name: "Evil" },
+      { discoveryOverride: override },
+    );
+    const createdEvil = await capability(ops.create.id, {
+      protocol: "oidc", name: `Evil ${label}`, domains: [domain],
+      issuer: evilIdp.issuer, clientId: "ow", clientSecret: "sec-1",
+    }, admin);
+    assert.equal(createdEvil.status, 200, JSON.stringify(createdEvil.body));
+    const evilProv = createdEvil.body as SsoProvider;
+    const startEvil = await call("GET", ssoRoutes.oidcStart(evilProv.id));
+    assert.equal(startEvil.status, 302);
+    assert.match(String(startEvil.headers.location), /sign-in-error=failed/, `expected SSRF refusal for ${label}`);
+    assert.equal(String(startEvil.headers["set-cookie"]).includes("ow_session="), false);
+  }
+
+  // 4. Redirect on OIDC token_endpoint during callback is refused by guardedOidcFetch (no session issued).
+  const tokenRedirIdp = await startStandInOidcIdp(
+    context, "sec-tr", { sub: "u-tr", email: "u@token-redir.example", name: "TR" },
+    { tokenRedirect: "https://169.254.169.254/latest/meta-data/" },
+  );
+  const tokenRedirProv = (await capability(ops.create.id, {
+    protocol: "oidc", name: "Token Redirect", domains: ["token-redir.example"],
+    issuer: tokenRedirIdp.issuer, clientId: "ow", clientSecret: "sec-tr",
+  }, admin)).body as SsoProvider;
+  const startTr = await call("GET", ssoRoutes.oidcStart(tokenRedirProv.id));
+  assert.equal(startTr.status, 302);
+  const trCookie = extractCookie(startTr.headers["set-cookie"], "ow_org_oidc");
+  const authTr = await fetch(String(startTr.headers.location), { redirect: "manual" });
+  const trCb = new URL(authTr.headers.get("location")!);
+  const badTrCb = await call("GET", `${trCb.pathname}${trCb.search}`, undefined, { cookie: trCookie });
+  assert.equal(badTrCb.status, 302);
+  assert.match(String(badTrCb.headers.location), /sign-in-error=failed/);
+  assert.equal(String(badTrCb.headers["set-cookie"]).includes("ow_session="), false);
+
+  // 5. Redirect on OIDC discovery is refused.
+  const redirectIdp = await startStandInOidcIdp(
+    context, "sec-3", { sub: "u3", email: "u3@redirect.example", name: "U3" },
+    { discoveryRedirect: "https://169.254.169.254/latest/meta-data/" },
+  );
+  const redirectProv = (await capability(ops.create.id, {
+    protocol: "oidc", name: "Redirect IdP", domains: ["redirect.example"],
+    issuer: redirectIdp.issuer, clientId: "ow", clientSecret: "sec-3",
+  }, admin)).body as SsoProvider;
+  const startRedir = await call("GET", ssoRoutes.oidcStart(redirectProv.id));
+  assert.equal(startRedir.status, 302);
+  assert.match(String(startRedir.headers.location), /sign-in-error=failed/);
+
+  const oidcAudit = (await capability("admin.audit.list", { kind: "identity.oidc.", limit: 50 }, admin)).body as { capability: string }[];
+  assert.ok(oidcAudit.filter((r) => r.capability === OIDC_SIGN_IN_FAILED_AUDIT).length >= 5);
+
+  // 6. UserInfo fallback populates `name` when ID token carries `email` without `name`.
+  await capability("organization.invitation.create", { email: "pat@userinfo.example", role: "member" }, admin);
+  const userInfoIdp = await startStandInOidcIdp(
+    context, "sec-ui", { sub: "u-ui", email: "pat@userinfo.example" },
+    { userinfo: { name: "Pat From UserInfo" } },
+  );
+  const uiProv = (await capability(ops.create.id, {
+    protocol: "oidc", name: "UserInfo OIDC", domains: ["userinfo.example"],
+    issuer: userInfoIdp.issuer, clientId: "ow", clientSecret: "sec-ui",
+  }, admin)).body as SsoProvider;
+  const startUi = await call("GET", ssoRoutes.oidcStart(uiProv.id));
+  const uiCookie = extractCookie(startUi.headers["set-cookie"], "ow_org_oidc");
+  const authUi = await fetch(String(startUi.headers.location), { redirect: "manual" });
+  const uiCb = new URL(authUi.headers.get("location")!);
+  const doneUi = await call("GET", `${uiCb.pathname}${uiCb.search}`, undefined, { cookie: uiCookie });
+  assert.equal(doneUi.status, 302);
+  const patCookie = extractCookie(doneUi.headers["set-cookie"], "ow_session");
+  const patSession = await call("GET", "/workspace-api/session", undefined, { cookie: patCookie });
+  assert.equal(patSession.body.principal.user.name, "Pat From UserInfo");
+});
+
+test("B2 tenant & account hardening: returning-user promotion blocked, competing domain claims refused, stale discovery filtered after verification, malformed OIDC email rejected", async (context) => {
+  const server = await accountsServer(context);
+  const { call, capability, person, organization, database } = server;
+  await organization("acme", "Acme Corp");
+  await organization("beta", "Beta Corp");
+  const acmeAdmin = await person("alice-b2", "admin", "acme");
+  const betaAdmin = await person("bob-b2", "admin", "beta");
+  await capability("organization.invitation.create", { email: "sam@acme.example", role: "member" }, acmeAdmin);
+
+  const idpCert = makeCert("idp.acme.example");
+  const idpEntityId = "https://idp.acme.example/metadata";
+  const ssoUrl = "https://idp.acme.example/sso";
+
+  const saml = (await capability(ops.create.id, {
+    protocol: "saml", name: "Acme SAML", domains: ["acme.example", "contested.example"],
+    idpEntityId, ssoUrl, certificate: idpCert.pem,
+  }, acmeAdmin)).body as SsoProvider;
+
+  // 1. Competing-tenant domain claim refusal: Beta cannot claim `contested.example` while Acme holds it unverified.
+  const competingClaim = await capability(ops.create.id, {
+    protocol: "saml", name: "Beta Contested", domains: ["contested.example"],
+    idpEntityId: "https://idp.beta.example/meta", ssoUrl: "https://idp.beta.example/sso", certificate: idpCert.pem,
+  }, betaAdmin);
+  assert.equal(competingClaim.status, 403);
+
+  // 2. Post-verification stale discovery filtering: once Beta verifies `contested.example`, discovery hides Acme's stale provider.
+  assert.deepEqual((await call("POST", ssoRoutes.discover, { email: "user@contested.example" })).body.providers.map((p: PublicSsoProvider) => p.name), ["Acme SAML"]);
+  await database.organization.putDomain({ domain: "contested.example", workspace: "beta", verification: "v", verifiedAt: Date.now(), addedAt: Date.now() });
+  assert.deepEqual((await call("POST", ssoRoutes.discover, { email: "user@contested.example" })).body.providers, []);
+
+  // Verified owner Beta can now configure its own provider for `contested.example`, and discovery returns only Beta's.
+  const betaClaim = await capability(ops.create.id, {
+    protocol: "saml", name: "Beta Official", domains: ["contested.example"],
+    idpEntityId: "https://idp.beta.example/meta", ssoUrl: "https://idp.beta.example/sso", certificate: idpCert.pem,
+  }, betaAdmin);
+  assert.equal(betaClaim.status, 200);
+  assert.deepEqual((await call("POST", ssoRoutes.discover, { email: "user@contested.example" })).body.providers.map((p: PublicSsoProvider) => p.name), ["Beta Official"]);
+
+  // 3. Returning-user protected-account checks: Sam signs in via SAML once, then gets promoted.
+  async function samlSignIn(assertionId: string) {
+    const start = await call("GET", ssoRoutes.samlStart(saml.id));
+    const attemptCookie = extractCookie(start.headers["set-cookie"], "ow_org_saml");
+    const { relayState, requestId } = parseSamlStart(String(start.headers.location));
+    const now = Date.now();
+    const nowIso = new Date(now - 10_000).toISOString();
+    const notOnOrAfter = new Date(now + 5 * 60_000).toISOString();
+    const xml = wrapSamlResponse(
+      buildSignedAssertion(idpCert.privateKey, {
+        id: assertionId, issuer: idpEntityId, nameId: "sam@acme.example", email: "sam@acme.example", displayName: "Sam Acme",
+        recipient: saml.acsUrl!, inResponseTo: requestId, audience: saml.spEntityId!, notBefore: nowIso, notOnOrAfter,
+      }),
+      { destination: saml.acsUrl!, inResponseTo: requestId, issuer: idpEntityId, nowIso },
+    );
+    return call("POST", ssoRoutes.samlAcs(saml.id), new URLSearchParams({
+      SAMLResponse: Buffer.from(xml, "utf8").toString("base64"), RelayState: relayState,
+    }).toString(), { "content-type": "application/x-www-form-urlencoded", cookie: attemptCookie });
+  }
+
+  const first = await samlSignIn("_assert_ret_1");
+  assert.equal(first.status, 302);
+  const samCookie = extractCookie(first.headers["set-cookie"], "ow_session");
+  const samUserId = (await call("GET", "/workspace-api/session", undefined, { cookie: samCookie })).body.principal.user.id as string;
+
+  // 3a. Returning user later promoted to org owner is refused with `protected_account`.
+  await database.organization.putMember("acme", samUserId, "owner", "active", "direct", Date.now());
+  const asOwner = await samlSignIn("_assert_ret_owner");
+  assert.match(String(asOwner.headers.location), /sign-in-error=not-allowed/);
+  assert.equal(String(asOwner.headers["set-cookie"]).includes("ow_session="), false);
+
+  // 3b. Returning user added to another organization is refused with `protected_account`.
+  await database.organization.putMember("acme", samUserId, "member", "active", "direct", Date.now());
+  await database.organization.putMember("beta", samUserId, "member", "active", "direct", Date.now());
+  const inOtherOrg = await samlSignIn("_assert_ret_multi");
+  assert.match(String(inOtherOrg.headers.location), /sign-in-error=not-allowed/);
+  assert.equal(String(inOtherOrg.headers["set-cookie"]).includes("ow_session="), false);
+
+  // 3c. Returning user promoted to deployment administrator is refused with `protected_account`.
+  await database.organization.removeMember("beta", samUserId);
+  await database.accounts.addAdministrator("sam@acme.example", Date.now());
+  await database.accounts.claimAdministrator("sam@acme.example", samUserId);
+  const asDeployAdmin = await samlSignIn("_assert_ret_depadmin");
+  assert.match(String(asDeployAdmin.headers.location), /sign-in-error=not-allowed/);
+  assert.equal(String(asDeployAdmin.headers["set-cookie"]).includes("ow_session="), false);
+
+  const auditRows = (await capability("admin.audit.list", { kind: "identity.saml.", limit: 50 }, acmeAdmin)).body as { capability: string; operation?: { reason?: string } }[];
+  const protectedCount = auditRows.filter((r) => r.capability === SAML_SIGN_IN_FAILED_AUDIT && r.operation?.reason === "protected_account").length;
+  assert.equal(protectedCount, 3, "all three returning-user privilege-escalation attempts must be audited as protected_account");
+
+  // 4. Strict email parsing: malformed email rejected in both discovery and OIDC callback.
+  const badDiscover = await call("POST", ssoRoutes.discover, { email: "victim@other.example @acme.example" });
+  assert.deepEqual(badDiscover.body.providers, []);
+
+  const malformedIdp = await startStandInOidcIdp(context, "sec-mal", {
+    sub: "mal-sub", email: "victim@other.example @acme.example", name: "Spoof",
+  });
+  const malProv = (await capability(ops.create.id, {
+    protocol: "oidc", name: "Acme Malformed OIDC", domains: ["acme.example"],
+    issuer: malformedIdp.issuer, clientId: "ow", clientSecret: "sec-mal",
+  }, acmeAdmin)).body as SsoProvider;
+  const startMal = await call("GET", ssoRoutes.oidcStart(malProv.id));
+  const malCookie = extractCookie(startMal.headers["set-cookie"], "ow_org_oidc");
+  const authMal = await fetch(String(startMal.headers.location), { redirect: "manual" });
+  const malCb = new URL(authMal.headers.get("location")!);
+  const doneMal = await call("GET", `${malCb.pathname}${malCb.search}`, undefined, { cookie: malCookie });
+  assert.equal(doneMal.status, 302);
+  assert.match(String(doneMal.headers.location), /sign-in-error=not-allowed/);
+  assert.equal(String(doneMal.headers["set-cookie"]).includes("ow_session="), false);
+});

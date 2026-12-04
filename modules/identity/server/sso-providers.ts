@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import type { FastifyInstance } from "fastify";
 import * as client from "openid-client";
 import { SIGN_IN_ERROR, type SignInError, type User } from "@open-workspace/core/api";
@@ -18,6 +19,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { checkAddress, guardedLookup, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { TransportRequest } from "@open-workspace/server-core/transport";
 import type { AccountsRepository, ExternalIdentity, SignInWay } from "./repository.ts";
 import {
@@ -27,19 +29,46 @@ import type { SsoProvidersRepository, StoredSsoProvider } from "./sso-repository
 
 /*
  * Organization-managed external single sign-on providers (BP18, ADP-060): OpenID Connect relying-party and
- * lightweight SAML 2.0 Service Provider per organization, with domain-scoped discovery, tenant-isolated admission,
- * sealed OIDC client secrets, replay protection, and dedicated audit records.
+ * lightweight SAML 2.0 Service Provider per organization, with domain-scoped discovery, SSRF-guarded OIDC
+ * outbound requests, tenant-isolated admission, sealed OIDC client secrets, replay protection, and audit records.
  */
 
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
 const MAX_SAML_B64_LENGTH = 512 * 1024;
+const OIDC_FETCH_TIMEOUT_MS = 10_000;
+const OIDC_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email"];
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const domainPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const strictEmailLocal = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 const inside = (value: unknown) => typeof value === "string" && value.length < 2048 && /^#\/[\w\-./~%]*(\?[\w\-.~%=&+]*)?$/.test(value) ? value : "";
+
+/** Constant-time equality check for CSRF state / RelayState cookies. */
+function statesMatch(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) return false;
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Strictly parses a single bare email address (exactly one '@', no whitespace, angle brackets, quotes,
+ * commas, semicolons, or control characters). Returns normalized lowercase email and domain, or undefined.
+ */
+function parseBareEmail(raw: unknown): { email: string; domain: string } | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 320 || /[\s<>",;\\()[\]\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  const parts = trimmed.split("@");
+  if (parts.length !== 2) return undefined;
+  const [local, rawDomain] = parts;
+  const domain = rawDomain.toLowerCase();
+  if (!local || local.length > 64 || !strictEmailLocal.test(local) || !domainPattern.test(domain)) return undefined;
+  return { email: `${local.toLowerCase()}@${domain}`, domain };
+}
 
 function samlAttemptCookieHeader(name: string, value: string, seconds: number, secure: boolean) {
   // Cross-site HTTP-POST from an external SAML IdP requires SameSite=None over HTTPS; loopback HTTP uses SameSite=Lax.
@@ -76,7 +105,7 @@ function normalizeScopes(raw: unknown): string[] {
   return unique;
 }
 
-function validateExternalUrl(raw: unknown, label: string): string {
+function validateExternalUrl(raw: unknown, label: string, allowLoopback: boolean): string {
   const value = text(raw);
   if (!value || value.length > 2000 || !URL.canParse(value)) {
     throw new WorkspaceError("invalid_input", `${label} must be a valid URL.`);
@@ -86,8 +115,8 @@ function validateExternalUrl(raw: unknown, label: string): string {
     throw new WorkspaceError("invalid_input", `${label} must not contain credentials or a fragment.`);
   }
   if (parsed.protocol === "https:") return value;
-  if (parsed.protocol === "http:" && loopback.has(parsed.hostname)) return value;
-  throw new WorkspaceError("invalid_input", `${label} must use HTTPS (plain HTTP is allowed only on loopback addresses).`);
+  if (parsed.protocol === "http:" && allowLoopback && loopback.has(parsed.hostname)) return value;
+  throw new WorkspaceError("invalid_input", `${label} must use HTTPS${allowLoopback ? " (plain HTTP is allowed only on loopback addresses)" : ""}.`);
 }
 
 function validateName(raw: unknown): string {
@@ -96,6 +125,96 @@ function validateName(raw: unknown): string {
     throw new WorkspaceError("invalid_input", "A display name of 1 to 100 characters is required.");
   }
   return value;
+}
+
+/**
+ * SSRF-guarded Fetch implementation for `openid-client` (discovery, token_endpoint, jwks_uri, userinfo_endpoint).
+ * Checks every outbound URL with `checkAddress`, resolves sockets through `guardedLookup` to prevent DNS rebinding,
+ * refuses redirects, and enforces a strict response timeout and byte limit.
+ */
+function guardedOidcFetch(rules: AddressRules): client.CustomFetch {
+  return async (url, init) => {
+    const validated = await checkAddress(url, rules);
+    const target = new URL(validated);
+    if (target.hash) throw new WorkspaceError("invalid_input", "OIDC endpoint URL must not contain a fragment.");
+
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      const normalized = new Headers(init.headers);
+      normalized.forEach((value, key) => { headers[key] = value; });
+    }
+    let bodyBuf: Buffer | undefined;
+    if (init?.body !== undefined && init.body !== null) {
+      if (typeof init.body === "string") bodyBuf = Buffer.from(init.body, "utf8");
+      else if (init.body instanceof URLSearchParams) bodyBuf = Buffer.from(init.body.toString(), "utf8");
+      else if (init.body instanceof Uint8Array) bodyBuf = Buffer.from(init.body);
+      else if (init.body instanceof ArrayBuffer) bodyBuf = Buffer.from(init.body);
+      else throw new Error("Unsupported OIDC request body type.");
+      if (!headers["content-length"]) headers["content-length"] = String(bodyBuf.length);
+    }
+
+    return new Promise<Response>((resolve, reject) => {
+      const requestFn = target.protocol === "https:" ? httpsRequest : httpRequest;
+      let settled = false;
+      const done = (error?: Error, response?: Response) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        init?.signal?.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve(response!);
+      };
+
+      const req = requestFn(target, {
+        method: init?.method ?? "GET",
+        headers,
+        lookup: guardedLookup(rules),
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          return done(new Error("OIDC provider returned an unverified redirect, which is refused."));
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > OIDC_MAX_RESPONSE_BYTES) {
+            req.destroy();
+            done(new Error("OIDC provider response exceeded maximum allowed size."));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const responseHeaders = new Headers();
+          for (const [key, value] of Object.entries(res.headers)) {
+            if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+            else if (value !== undefined) responseHeaders.set(key, value);
+          }
+          const body = status === 204 || status === 304 ? null : Buffer.concat(chunks);
+          done(undefined, new Response(body, { status, statusText: res.statusMessage ?? "", headers: responseHeaders }));
+        });
+        res.on("error", (error) => done(error));
+      });
+
+      const onAbort = () => {
+        req.destroy();
+        done(new Error("OIDC request aborted."));
+      };
+      if (init?.signal?.aborted) return onAbort();
+      init?.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        req.destroy();
+        done(new Error("OIDC provider request timed out."));
+      }, OIDC_FETCH_TIMEOUT_MS);
+
+      req.on("error", (error) => done(error));
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  };
 }
 
 export interface OrgSsoOptions {
@@ -118,6 +237,19 @@ export function orgSsoService(options: OrgSsoOptions) {
   const { page, secure, accounts, sso, memberships, configuration, secrets, events, audit } = options;
   const oidcCookieName = secure ? "__Host-ow_org_oidc" : "ow_org_oidc";
   const samlCookieName = secure ? "__Secure-ow_org_saml" : "ow_org_saml";
+  // Plain HTTP loopback IdPs are allowed ONLY when the workspace itself runs on loopback HTTP (never on HTTPS deployments).
+  const allowLoopback = !secure && loopback.has(page.hostname);
+
+  async function addressRules(): Promise<AddressRules> {
+    const privateNetworks = Boolean(await configuration?.value<boolean>("workspace.webhooks.privateAddresses").catch(() => false));
+    return { privateNetworks, loopback: allowLoopback };
+  }
+
+  async function validateOidcIssuer(raw: unknown): Promise<string> {
+    const url = validateExternalUrl(raw, "OIDC issuer URL", allowLoopback);
+    await checkAddress(url, await addressRules());
+    return url;
+  }
 
   function pageAt(returnTo: string, error?: SignInError) {
     const address = new URL(page);
@@ -178,6 +310,13 @@ export function orgSsoService(options: OrgSsoOptions) {
       if (owner?.verified && owner.workspace !== workspace) {
         throw new WorkspaceError("forbidden", `Domain "${domain}" is verified by another organization and cannot be claimed here.`);
       }
+      // Refuse claiming a domain already configured by another organization's SSO provider unless this org owns it verified.
+      if (!(owner?.verified && owner.workspace === workspace)) {
+        const competing = await sso.byDomain(domain, true);
+        if (competing.some((entry) => entry.workspace !== workspace)) {
+          throw new WorkspaceError("forbidden", `Domain "${domain}" is already configured for single sign-on by another organization. Verify ownership of the domain to claim it.`);
+        }
+      }
     }
   }
 
@@ -207,24 +346,39 @@ export function orgSsoService(options: OrgSsoOptions) {
     await events?.publish(context, type, { provider: providerId, ...data }, { subject: providerId }).catch(() => undefined);
   }
 
+  /** Checks whether `userId` is a protected account (deployment admin, org owner, or member of another organization). */
+  async function assertNotProtectedAccount(userId: string, workspace: string) {
+    if (await accounts.isAdministrator(userId)) {
+      throw new SamlError("protected_account", "Deployment administrator accounts cannot be signed in through an organization SSO provider.");
+    }
+    const orgs = await memberships.of(userId);
+    if (orgs.some((entry) => entry.id !== workspace)) {
+      throw new SamlError("protected_account", "An account belonging to another organization cannot be signed in through this organization SSO provider.");
+    }
+    if (orgs.some((entry) => entry.id === workspace && entry.role === "owner")) {
+      throw new SamlError("protected_account", "Organization owner accounts cannot be signed in through an organization-managed SSO provider.");
+    }
+    return orgs;
+  }
+
   /**
    * Tenant-isolated account admission for an organization-configured SSO provider.
    *
    * Security guarantees:
-   *  - Email MUST be verified and its domain MUST be in `provider.domains` (and NOT verified by another org).
+   *  - Email MUST be verified, strictly a single bare address, and its domain MUST be in `provider.domains` (and NOT verified by another org).
    *  - External identity is namespaced to `(provider.workspace, provider.id, issuer)` so providers can never collide.
    *  - NEVER promotes to deployment administrator.
-   *  - NEVER binds to a deployment administrator, an organization owner, or an account belonging to another org.
+   *  - For BOTH new and returning users: NEVER signs in or binds to a deployment administrator, an organization owner, or an account belonging to another org.
    *  - Admission (`memberships.admit`) is strictly scoped to `provider.workspace`.
    *  - `users.email_verified` is persisted as `true` ONLY when the email domain is verified by `provider.workspace`.
    *  - Refuses suspended users and users who are not active members of `provider.workspace` after scoped admission.
    */
   async function admitOrgSso(provider: StoredSsoProvider, who: ExternalIdentity, now: number): Promise<User> {
-    const email = who.email?.trim().toLowerCase();
-    const emailDomain = email?.split("@").pop()?.toLowerCase();
-    if (!who.emailVerified || !email || !emailDomain || !provider.domains.includes(emailDomain)) {
+    const parsedEmail = parseBareEmail(who.email);
+    if (!who.emailVerified || !parsedEmail || !provider.domains.includes(parsedEmail.domain)) {
       throw new SamlError("domain_mismatch", "The email address returned by the identity provider is not in an allowed domain for this provider.");
     }
+    const { email, domain: emailDomain } = parsedEmail;
     const domainOwner = await memberships.domainOwner?.(emailDomain);
     if (domainOwner?.verified && domainOwner.workspace !== provider.workspace) {
       throw new SamlError("domain_mismatch", "That email domain belongs to another organization.");
@@ -235,40 +389,29 @@ export function orgSsoService(options: OrgSsoOptions) {
     const known = await accounts.userOf(scopedIssuer, who.subject);
     let boundUserId: string | undefined;
 
-    if (!known) {
-      // Check if an existing account owns this email address.
-      const existingOwn = await accounts.ownAccount(email);
-      if (existingOwn) {
-        const isDeployAdmin = await accounts.isAdministrator(existingOwn.userId);
-        const orgs = await memberships.of(existingOwn.userId);
+    if (known) {
+      // Returning user: re-check protection so a member later promoted to owner/deployment admin or added to another org cannot be hijacked.
+      await assertNotProtectedAccount(known.id, provider.workspace);
+    }
+
+    // Check any account already holding this email (prevents hijacking protected accounts by email on first sign-in or email change).
+    const existingOwn = await accounts.ownAccount(email);
+    if (existingOwn && existingOwn.userId !== known?.id) {
+      const orgs = await assertNotProtectedAccount(existingOwn.userId, provider.workspace);
+      if (!known) {
         const inOrg = orgs.find((entry) => entry.id === provider.workspace);
-        const inOtherOrg = orgs.some((entry) => entry.id !== provider.workspace);
-        const isProtected = isDeployAdmin || inOtherOrg || inOrg?.role === "owner";
-        if (isProtected) {
-          // Never allow an organization-configured IdP to hijack a deployment administrator, org owner, or multi-org account.
-          throw new SamlError("protected_account", "This account cannot be signed in or bound through an organization-managed SSO provider.");
-        }
         const bindingRule = await configuration?.value<string>("identity.providerBinding", { organization: provider.workspace }).catch(() => "off");
         if (bindingRule === "address" && inOrg && inOrg.role !== "guest") {
           const hasCredential = Boolean(await accounts.password(existingOwn.userId)) || (await accounts.passkeys(existingOwn.userId)).length > 0;
           if (hasCredential) boundUserId = existingOwn.userId;
         }
       }
-      // Also guard against verified accounts belonging to deployment administrators or other organizations.
-      if (!boundUserId) {
-        const verified = (await accounts.verifiedAccounts([email])).get(email) ?? [];
-        for (const candidateId of verified) {
-          if (await accounts.isAdministrator(candidateId)) {
-            throw new SamlError("protected_account", "Deployment administrator accounts cannot be signed in through an organization SSO provider.");
-          }
-          const orgs = await memberships.of(candidateId);
-          if (orgs.some((entry) => entry.id !== provider.workspace)) {
-            throw new SamlError("protected_account", "An account belonging to another organization cannot be claimed by this SSO provider.");
-          }
-          if (orgs.some((entry) => entry.id === provider.workspace && entry.role === "owner")) {
-            throw new SamlError("protected_account", "Organization owner accounts cannot be implicitly claimed through an organization SSO provider.");
-          }
-        }
+    }
+    if (!boundUserId) {
+      const verified = (await accounts.verifiedAccounts([email])).get(email) ?? [];
+      for (const candidateId of verified) {
+        if (candidateId === known?.id) continue;
+        await assertNotProtectedAccount(candidateId, provider.workspace);
       }
     }
 
@@ -301,19 +444,33 @@ export function orgSsoService(options: OrgSsoOptions) {
     return user;
   }
 
-  /** Builds a configured `openid-client` Configuration for an organization's OIDC provider. */
+  /** Builds an SSRF-guarded `openid-client` Configuration for an organization's OIDC provider. */
   async function oidcConfiguration(provider: StoredSsoProvider): Promise<client.Configuration> {
     if (!provider.issuer || !provider.clientId) throw new Error("OIDC provider is missing issuer or clientId.");
-    const server = new URL(provider.issuer);
+    const rules = await addressRules();
+    const checkedIssuer = await checkAddress(provider.issuer, rules);
+    const server = new URL(checkedIssuer);
     const plain = server.protocol === "http:";
-    if (plain && !loopback.has(server.hostname)) throw new Error("OIDC issuer must use HTTPS.");
+    if (plain && !rules.loopback) throw new Error("OIDC issuer must use HTTPS.");
     const execute = plain ? [client.allowInsecureRequests] : [];
-    const discovered = await client.discovery(server, provider.clientId, undefined, client.None(), { execute });
+    const customFetch = guardedOidcFetch(rules);
+    const discovered = await client.discovery(server, provider.clientId, undefined, client.None(), {
+      execute,
+      [client.customFetch]: customFetch,
+    });
+    const metadata = discovered.serverMetadata();
+    if (metadata.authorization_endpoint) {
+      validateExternalUrl(metadata.authorization_endpoint, "OIDC authorization_endpoint", rules.loopback);
+    }
+    for (const endpoint of [metadata.token_endpoint, metadata.jwks_uri, metadata.userinfo_endpoint]) {
+      if (endpoint) await checkAddress(endpoint, rules);
+    }
     const secret = provider.clientSecretRef && secrets ? await secrets.read(provider.clientSecretRef) : undefined;
     const ways = discovered.serverMetadata().token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
     const proof = !secret ? client.None()
       : ways.includes("client_secret_basic") ? client.ClientSecretBasic(secret) : client.ClientSecretPost(secret);
     const configured = new client.Configuration(discovered.serverMetadata(), provider.clientId, undefined, proof);
+    configured[client.customFetch] = customFetch;
     for (const apply of execute) apply(configured);
     return configured;
   }
@@ -357,7 +514,7 @@ export function orgSsoService(options: OrgSsoOptions) {
       let sealedRef: string | undefined;
 
       if (input.protocol === "oidc") {
-        const issuer = validateExternalUrl(input.issuer, "OIDC issuer URL");
+        const issuer = await validateOidcIssuer(input.issuer);
         const clientId = text(input.clientId);
         if (!clientId || clientId.length > 256) throw new WorkspaceError("invalid_input", "OIDC clientId is required (1 to 256 characters).");
         const scopes = normalizeScopes(input.scopes);
@@ -372,7 +529,7 @@ export function orgSsoService(options: OrgSsoOptions) {
       } else {
         const idpEntityId = text(input.idpEntityId);
         if (!idpEntityId || idpEntityId.length > 2000) throw new WorkspaceError("invalid_input", "SAML IdP Entity ID is required.");
-        const ssoUrl = validateExternalUrl(input.ssoUrl, "SAML SSO URL");
+        const ssoUrl = validateExternalUrl(input.ssoUrl, "SAML SSO URL", allowLoopback);
         if (typeof input.certificate !== "string" || !input.certificate.trim()) {
           throw new WorkspaceError("invalid_input", "A SAML IdP public X.509 signing certificate in PEM format is required.");
         }
@@ -420,7 +577,7 @@ export function orgSsoService(options: OrgSsoOptions) {
       };
 
       if (current.protocol === "oidc") {
-        if (input.issuer !== undefined) next.issuer = validateExternalUrl(input.issuer, "OIDC issuer URL");
+        if (input.issuer !== undefined) next.issuer = await validateOidcIssuer(input.issuer);
         if (input.clientId !== undefined) {
           const clientId = text(input.clientId);
           if (!clientId || clientId.length > 256) throw new WorkspaceError("invalid_input", "OIDC clientId must be 1 to 256 characters.");
@@ -443,7 +600,7 @@ export function orgSsoService(options: OrgSsoOptions) {
           if (!idpEntityId || idpEntityId.length > 2000) throw new WorkspaceError("invalid_input", "SAML IdP Entity ID is required.");
           next.idpEntityId = idpEntityId;
         }
-        if (input.ssoUrl !== undefined) next.ssoUrl = validateExternalUrl(input.ssoUrl, "SAML SSO URL");
+        if (input.ssoUrl !== undefined) next.ssoUrl = validateExternalUrl(input.ssoUrl, "SAML SSO URL", allowLoopback);
         if (input.certificate !== undefined) {
           try { next.certificatePem = validateCertificatePem(input.certificate).pem; } catch (error) {
             throw new WorkspaceError("invalid_input", error instanceof Error ? error.message : "Invalid X.509 certificate.");
@@ -504,9 +661,14 @@ export function orgSsoService(options: OrgSsoOptions) {
       reply.header("Cache-Control", "no-store");
       const rawEmail = text(request.body?.email);
       const rawDomain = text(request.body?.domain);
-      const domain = (rawEmail?.includes("@") ? rawEmail.split("@").pop() : rawDomain)?.trim().toLowerCase();
-      if (!domain || !domainPattern.test(domain)) return reply.send({ providers: [] satisfies PublicSsoProvider[] });
-      const matches = await sso.byDomain(domain);
+      const domain = rawEmail !== undefined
+        ? parseBareEmail(rawEmail)?.domain
+        : rawDomain && domainPattern.test(rawDomain.toLowerCase()) ? rawDomain.toLowerCase() : undefined;
+      if (!domain) return reply.send({ providers: [] satisfies PublicSsoProvider[] });
+      const domainOwner = await memberships.domainOwner?.(domain);
+      const matches = (await sso.byDomain(domain))
+        // If an organization has verified ownership of this domain, suppress any stale provider from another org.
+        .filter((entry) => !domainOwner?.verified || entry.workspace === domainOwner.workspace);
       const providers: PublicSsoProvider[] = matches.map((entry) => ({
         id: entry.id,
         protocol: entry.protocol,
@@ -578,7 +740,8 @@ export function orgSsoService(options: OrgSsoOptions) {
       const now = Date.now();
       const answer = new URL(request.url, page.origin);
       const cookieState = readCookie(request.headers.cookie, oidcCookieName);
-      const attempt = cookieState && answer.searchParams.get("state") === cookieState ? await accounts.takeAttempt(cookieState) : undefined;
+      const queryState = answer.searchParams.get("state") ?? undefined;
+      const attempt = cookieState && statesMatch(cookieState, queryState) ? await accounts.takeAttempt(cookieState) : undefined;
       if (!cookieState || !attempt || attempt.method !== `org-oidc:${provider.id}` || now - attempt.createdAt > ATTEMPT_LIFE) {
         await auditSignIn(provider.workspace, OIDC_SIGN_IN_FAILED_AUDIT, "forbidden", provider.id, request.id, now, SYSTEM_ACTOR, "state_mismatch");
         return reply.header("Set-Cookie", forget).redirect(pageAt("", "failed"));
@@ -596,7 +759,7 @@ export function orgSsoService(options: OrgSsoOptions) {
         const claims = tokens.claims();
         if (!claims) throw new SamlError("invalid_token", "The OIDC provider answered without an ID token.");
         let profile: Record<string, unknown> = claims;
-        if (!text(claims.name) && !text(claims.email) && configured.serverMetadata().userinfo_endpoint) {
+        if ((!text(claims.name) || !text(claims.email)) && configured.serverMetadata().userinfo_endpoint) {
           profile = { ...claims, ...await client.fetchUserInfo(configured, tokens.access_token, claims.sub) };
         }
         const email = text(profile.email);
@@ -662,9 +825,13 @@ export function orgSsoService(options: OrgSsoOptions) {
 
     // SAML 2.0 Assertion Consumer Service (HTTP-POST binding)
     void app.register(async (scope) => {
-      scope.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, body, done) => {
-        done(null, Object.fromEntries(new URLSearchParams(body as string)));
-      });
+      scope.addContentTypeParser(
+        "application/x-www-form-urlencoded",
+        { parseAs: "string", bodyLimit: MAX_SAML_B64_LENGTH + 16 * 1024 },
+        (_request, body, done) => {
+          done(null, Object.fromEntries(new URLSearchParams(body as string)));
+        },
+      );
       scope.post<{ Params: { id: string }; Body: { SAMLResponse?: string; RelayState?: string } }>(ssoRoutes.samlAcs(":id"), {
         schema: {
           summary: "SAML 2.0 Assertion Consumer Service (HTTP-POST)",
@@ -689,7 +856,7 @@ export function orgSsoService(options: OrgSsoOptions) {
         const relayState = typeof request.body?.RelayState === "string" ? request.body.RelayState : "";
         const samlResponseB64 = typeof request.body?.SAMLResponse === "string" ? request.body.SAMLResponse : "";
         const cookieState = readCookie(request.headers.cookie, samlCookieName);
-        const attempt = cookieState && relayState && cookieState === relayState ? await accounts.takeAttempt(cookieState) : undefined;
+        const attempt = cookieState && statesMatch(cookieState, relayState) ? await accounts.takeAttempt(cookieState) : undefined;
 
         const fail = async (reason: string, returnTo: string, uiError: SignInError = "failed") => {
           await auditSignIn(provider.workspace, SAML_SIGN_IN_FAILED_AUDIT, "forbidden", provider.id, request.id, now, SYSTEM_ACTOR, reason);

@@ -34,8 +34,8 @@ export interface SsoProvidersRepository {
   list(workspace: string): Promise<StoredSsoProvider[]>;
   /** Finds one provider by its globally unique id. */
   get(id: string): Promise<StoredSsoProvider | undefined>;
-  /** Finds enabled SSO providers serving the given normalized lowercase email domain. */
-  byDomain(domain: string): Promise<StoredSsoProvider[]>;
+  /** Finds SSO providers serving the given normalized lowercase email domain (enabled only unless `includeDisabled` is true). */
+  byDomain(domain: string, includeDisabled?: boolean): Promise<StoredSsoProvider[]>;
   /** Inserts a new SSO provider row. */
   create(entry: StoredSsoProvider): Promise<void>;
   /** Updates a provider row only when its stored version matches `expectedVersion`, incrementing version by 1. */

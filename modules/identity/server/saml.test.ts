@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { test } from "node:test";
 import { buildAuthnRequestUrl, buildSpMetadata, SAML_ASSERTION_NS, SAML_BEARER_METHOD, SAML_PROTOCOL_NS, SAML_STATUS_SUCCESS, SamlError, validateCertificatePem, verifySamlResponse } from "./saml.ts";
-import { parseXml, signEnvelopedXml } from "./saml-xml.ts";
+import { parseXml, signEnvelopedXml, XmlSecurityError } from "./saml-xml.ts";
 
 /* ---- Minimal pure-Node self-signed X.509 certificate generator for tests (no openssl binary required) ---- */
 
@@ -256,4 +256,82 @@ test("enforces Status, Destination, Recipient, InResponseTo, Issuer, Audience, N
   assertSamlFailure(() => verifySamlResponse({ ...base, xml: signResp({ audience: "https://other-sp.example" }) }), "audience_mismatch");
   assertSamlFailure(() => verifySamlResponse({ ...base, xml: signResp({ notOnOrAfter: new Date(NOW - 10 * 60_000).toISOString() }) }), "expired");
   assertSamlFailure(() => verifySamlResponse({ ...base, xml: signResp({ notBefore: new Date(NOW + 10 * 60_000).toISOString() }) }), "not_yet_valid");
+});
+
+test("entity decoding is O(N) against repeated '&' ReDoS payloads and rejects malformed/control numeric references", () => {
+  const assertXmlError = (xml: string, reason: "malformed_xml" | "xxe_rejected") => {
+    assert.throws(() => parseXml(xml), (error: unknown) => {
+      assert.ok(error instanceof XmlSecurityError, `expected XmlSecurityError(${reason}), got ${String(error)}`);
+      assert.equal(error.reason, reason, `expected ${reason}, got ${error.reason}: ${error.message}`);
+      return true;
+    });
+  };
+
+  // ReDoS regression: 100 KB of repeated '&' in text or attribute must fail in milliseconds (linear time).
+  for (const payload of [
+    `<root>${"&".repeat(100_000)}</root>`,
+    `<root>${"&a".repeat(50_000)};</root>`,
+    `<root attr="${"&".repeat(100_000)}"/>`,
+  ]) {
+    const start = performance.now();
+    assertXmlError(payload, "malformed_xml");
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 500, `entity parser took ${elapsedMs.toFixed(1)}ms on 100 KB '&' payload (expected linear time)`);
+  }
+
+  // Strict numeric character references & XML 1.0 legal code point checks.
+  for (const bad of [
+    "<r>a & b</r>",
+    "<r>&;</r>",
+    "<r>&#;</r>",
+    "<r>&#x;</r>",
+    "<r>&#x41xyz;</r>",
+    "<r>&#65xyz;</r>",
+    "<r>&#x0;</r>",
+    "<r>&#0;</r>",
+    "<r>&#x1;</r>",
+    "<r>&#1;</r>",
+    "<r>&#xB;</r>",
+    "<r>&#31;</r>",
+    "<r>&#xD800;</r>",
+    "<r>&#x110000;</r>",
+  ]) {
+    assertXmlError(bad, "malformed_xml");
+  }
+  assertXmlError("<r>&custom;</r>", "xxe_rejected");
+
+  // Valid predefined and numeric character references decode cleanly.
+  const ok = parseXml("<r a=\"&quot;&#x41;&#66;&apos;\">&lt;&#x9;&#xA;&#xD;&amp;&gt;</r>");
+  assert.equal(ok.attributes[0].value, "\"AB'");
+  assert.equal(ok.children.map((c) => (c.kind === "text" ? c.value : "")).join(""), "<\t\n\r&>");
+});
+
+test("rejects duplicate CanonicalizationMethod, SignatureMethod, DigestMethod, or DigestValue elements", () => {
+  const idp = makeSelfSignedCert("rsa");
+  const base = { certificatePem: idp.pem, spEntityId: SP_ENTITY, idpEntityId: IDP_ENTITY, acsUrl: ACS_URL, expectedInResponseTo: REQ_ID, now: NOW };
+  const signed = signEnvelopedXml(buildAssertionXml(), idp.privateKey);
+
+  const dupC14n = signed.replace(
+    "</ds:CanonicalizationMethod>",
+    "</ds:CanonicalizationMethod><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>",
+  );
+  assertSamlFailure(() => verifySamlResponse({ ...base, xml: buildResponseXml(dupC14n) }), "invalid_signature");
+
+  const dupSig = signed.replace(
+    "</ds:SignatureMethod>",
+    "</ds:SignatureMethod><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/>",
+  );
+  assertSamlFailure(() => verifySamlResponse({ ...base, xml: buildResponseXml(dupSig) }), "invalid_signature");
+
+  const dupDigestMethod = signed.replace(
+    "</ds:DigestMethod>",
+    "</ds:DigestMethod><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>",
+  );
+  assertSamlFailure(() => verifySamlResponse({ ...base, xml: buildResponseXml(dupDigestMethod) }), "invalid_signature");
+
+  const dupDigestVal = signed.replace(
+    "</ds:DigestValue>",
+    "</ds:DigestValue><ds:DigestValue>AAAA</ds:DigestValue>",
+  );
+  assertSamlFailure(() => verifySamlResponse({ ...base, xml: buildResponseXml(dupDigestVal) }), "invalid_signature");
 });

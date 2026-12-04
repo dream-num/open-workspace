@@ -352,11 +352,11 @@ export function verifySamlResponse(options: VerifySamlOptions): VerifiedSamlAsse
     throw new SamlError("audience_mismatch", "SAML Assertion AudienceRestriction does not match this Service Provider.");
   }
 
-  // Extract email & display name from attributes or NameID.
+  // Extract email & display name from attributes or NameID (strict single bare address).
   const attrs = extractAttributes(assertion);
   const rawEmail = firstOf(attrs, EMAIL_ATTR_NAMES) ?? (nameId.includes("@") ? nameId : undefined);
   const email = rawEmail?.trim().toLowerCase();
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email || email.length > 320 || /[\s<>",;\\()[\]\u0000-\u001f\u007f]/.test(email) || email.split("@").length !== 2) {
     throw new SamlError("missing_email", "SAML Assertion did not provide a valid email address.");
   }
   const given = firstOf(attrs, GIVEN_NAME_ATTRS);

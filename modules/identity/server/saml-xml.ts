@@ -75,25 +75,64 @@ const PREDEFINED_ENTITIES: Record<string, string> = {
   apos: "'",
 };
 
+/** Legal XML 1.0 Section 2.2 character code points (forbids NUL, control chars other than TAB/LF/CR, surrogates, and non-characters). */
+const validXmlCodePoint = (code: number) =>
+  code === 0x9 || code === 0xa || code === 0xd
+  || (code >= 0x20 && code <= 0xd7ff)
+  || (code >= 0xe000 && code <= 0xfffd)
+  || (code >= 0x10000 && code <= 0x10ffff);
+
+/**
+ * Single-pass O(N) XML entity decoder. Rejects bare '&', malformed numeric references,
+ * illegal control code points, and any custom/external entity names (XXE defense).
+ */
 function decodeEntities(raw: string): string {
-  return raw.replace(/&([^;\s]+);/g, (_full, entity: string) => {
-    if (Object.hasOwn(PREDEFINED_ENTITIES, entity)) return PREDEFINED_ENTITIES[entity];
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const code = Number.parseInt(entity.slice(2), 16);
-      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+  if (!raw.includes("&")) return raw;
+  let out = "";
+  let pos = 0;
+  while (pos < raw.length) {
+    const amp = raw.indexOf("&", pos);
+    if (amp === -1) {
+      out += raw.slice(pos);
+      break;
+    }
+    out += raw.slice(pos, amp);
+    const semi = raw.indexOf(";", amp + 1);
+    if (semi === -1 || semi === amp + 1) {
+      throw new XmlSecurityError("malformed_xml", "Unescaped '&' in XML.");
+    }
+    const entity = raw.slice(amp + 1, semi);
+    if (entity.includes("&") || /\s/.test(entity)) {
+      throw new XmlSecurityError("malformed_xml", "Unescaped '&' or whitespace in XML entity reference.");
+    }
+    if (Object.hasOwn(PREDEFINED_ENTITIES, entity)) {
+      out += PREDEFINED_ENTITIES[entity];
+    } else if (entity.startsWith("#x") || entity.startsWith("#X")) {
+      const hex = entity.slice(2);
+      if (!/^[0-9a-fA-F]{1,8}$/.test(hex)) {
         throw new XmlSecurityError("malformed_xml", "Invalid hexadecimal character reference in XML.");
       }
-      return String.fromCodePoint(code);
-    }
-    if (entity.startsWith("#")) {
-      const code = Number.parseInt(entity.slice(1), 10);
-      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+      const code = Number.parseInt(hex, 16);
+      if (!validXmlCodePoint(code)) {
+        throw new XmlSecurityError("malformed_xml", "Illegal XML character reference code point.");
+      }
+      out += String.fromCodePoint(code);
+    } else if (entity.startsWith("#")) {
+      const dec = entity.slice(1);
+      if (!/^[0-9]{1,8}$/.test(dec)) {
         throw new XmlSecurityError("malformed_xml", "Invalid numeric character reference in XML.");
       }
-      return String.fromCodePoint(code);
+      const code = Number.parseInt(dec, 10);
+      if (!validXmlCodePoint(code)) {
+        throw new XmlSecurityError("malformed_xml", "Illegal XML character reference code point.");
+      }
+      out += String.fromCodePoint(code);
+    } else {
+      throw new XmlSecurityError("xxe_rejected", `Disallowed XML entity reference: &${entity};`);
     }
-    throw new XmlSecurityError("xxe_rejected", `Disallowed XML entity reference: &${entity};`);
-  });
+    pos = semi + 1;
+  }
+  return out;
 }
 
 function splitQName(name: string): { prefix: string; localName: string } {
@@ -498,15 +537,20 @@ export function verifyEnvelopedSignature(documentRoot: XmlElement, target: XmlEl
     throw new XmlSecurityError("invalid_signature", "XML signature must contain exactly one SignedInfo and SignatureValue.");
   }
   const signedInfo = signedInfos[0];
-  const c14nEl = childElements(signedInfo, "CanonicalizationMethod", XMLDSIG_NS)[0];
-  const sigMethodEl = childElements(signedInfo, "SignatureMethod", XMLDSIG_NS)[0];
+  const c14nEls = childElements(signedInfo, "CanonicalizationMethod", XMLDSIG_NS);
+  const sigMethodEls = childElements(signedInfo, "SignatureMethod", XMLDSIG_NS);
   const references = childElements(signedInfo, "Reference", XMLDSIG_NS);
+  if (c14nEls.length !== 1 || sigMethodEls.length !== 1) {
+    throw new XmlSecurityError("invalid_signature", "SignedInfo must contain exactly one CanonicalizationMethod and one SignatureMethod.");
+  }
+  const c14nEl = c14nEls[0];
+  const sigMethodEl = sigMethodEls[0];
 
-  const signedInfoC14n = c14nMode(c14nEl ? attrValue(c14nEl, "Algorithm") : undefined);
+  const signedInfoC14n = c14nMode(attrValue(c14nEl, "Algorithm"));
   if (!signedInfoC14n) {
     throw new XmlSecurityError("invalid_signature", "Unsupported XML canonicalization method on SignedInfo.");
   }
-  const sigAlg = SIGNATURE_ALGORITHMS[sigMethodEl ? attrValue(sigMethodEl, "Algorithm") ?? "" : ""];
+  const sigAlg = SIGNATURE_ALGORITHMS[attrValue(sigMethodEl, "Algorithm") ?? ""];
   if (!sigAlg) {
     throw new XmlSecurityError("invalid_signature", "Unsupported or weak XML signature algorithm (SHA-256/384/512 RSA or ECDSA required).");
   }
@@ -547,10 +591,15 @@ export function verifyEnvelopedSignature(documentRoot: XmlElement, target: XmlEl
     throw new XmlSecurityError("invalid_signature", "Enveloped signature transform is required.");
   }
 
-  const digestMethodEl = childElements(reference, "DigestMethod", XMLDSIG_NS)[0];
-  const digestValueEl = childElements(reference, "DigestValue", XMLDSIG_NS)[0];
-  const digestAlg = DIGEST_ALGORITHMS[digestMethodEl ? attrValue(digestMethodEl, "Algorithm") ?? "" : ""];
-  if (!digestAlg || !digestValueEl) {
+  const digestMethodEls = childElements(reference, "DigestMethod", XMLDSIG_NS);
+  const digestValueEls = childElements(reference, "DigestValue", XMLDSIG_NS);
+  if (digestMethodEls.length !== 1 || digestValueEls.length !== 1) {
+    throw new XmlSecurityError("invalid_signature", "XML signature Reference must contain exactly one DigestMethod and one DigestValue.");
+  }
+  const digestMethodEl = digestMethodEls[0];
+  const digestValueEl = digestValueEls[0];
+  const digestAlg = DIGEST_ALGORITHMS[attrValue(digestMethodEl, "Algorithm") ?? ""];
+  if (!digestAlg) {
     throw new XmlSecurityError("invalid_signature", "Unsupported or weak XML digest algorithm (SHA-256/384/512 required).");
   }
 

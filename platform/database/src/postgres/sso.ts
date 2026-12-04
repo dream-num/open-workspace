@@ -12,10 +12,13 @@ export function postgresSso(database: PostgresDatabase): SsoProvidersRepository 
       const row = (await on.query<SsoProviderDbRow>("SELECT * FROM sso_providers WHERE id = $1", [id])).rows[0];
       return row && ssoProviderRow(row);
     },
-    async byDomain(on, domain) {
+    async byDomain(on, domain, includeDisabled = false) {
       const normalized = domain.trim().toLowerCase();
       if (!normalized) return [];
-      return (await on.query<SsoProviderDbRow>("SELECT * FROM sso_providers WHERE enabled = 1 ORDER BY created_at, id"))
+      const query = includeDisabled
+        ? "SELECT * FROM sso_providers ORDER BY created_at, id"
+        : "SELECT * FROM sso_providers WHERE enabled = 1 ORDER BY created_at, id";
+      return (await on.query<SsoProviderDbRow>(query))
         .rows.map(ssoProviderRow)
         .filter((entry) => entry.domains.includes(normalized));
     },

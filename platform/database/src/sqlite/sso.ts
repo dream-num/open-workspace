@@ -8,6 +8,7 @@ export function sqliteSso(database: SqliteDatabase): SsoProvidersRepository {
   const list = sql("SELECT * FROM sso_providers WHERE workspace_id = ? ORDER BY created_at, id");
   const get = sql("SELECT * FROM sso_providers WHERE id = ?");
   const enabledAll = sql("SELECT * FROM sso_providers WHERE enabled = 1 ORDER BY created_at, id");
+  const allProviders = sql("SELECT * FROM sso_providers ORDER BY created_at, id");
   const create = sql(`INSERT INTO sso_providers
     (id, workspace_id, protocol, name, enabled, domains, issuer, client_id, client_secret_ref, scopes, idp_entity_id, sso_url, certificate_pem, version, created_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -26,12 +27,11 @@ export function sqliteSso(database: SqliteDatabase): SsoProvidersRepository {
       const row = get.get(id) as SsoProviderDbRow | undefined;
       return row && ssoProviderRow(row);
     },
-    byDomain: (domain) => {
+    byDomain: (domain, includeDisabled = false) => {
       const normalized = domain.trim().toLowerCase();
       if (!normalized) return [];
-      return (enabledAll.all() as unknown as SsoProviderDbRow[])
-        .map(ssoProviderRow)
-        .filter((entry) => entry.domains.includes(normalized));
+      const rows = (includeDisabled ? allProviders.all() : enabledAll.all()) as unknown as SsoProviderDbRow[];
+      return rows.map(ssoProviderRow).filter((entry) => entry.domains.includes(normalized));
     },
     create: (entry: StoredSsoProvider) => void create.run(
       entry.id, entry.workspace, entry.protocol, entry.name, entry.enabled ? 1 : 0, JSON.stringify(entry.domains),

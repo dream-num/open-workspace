@@ -203,6 +203,11 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     } } : {}),
   });
   if (options.agents) {
+    registry.registerAgentDelegations({
+      offers: (capability) => delegations.hostActs.act(capability).length > 0,
+      rule: (context, definition, input, resumes) => delegations.port.rule(context, definition, input, resumes),
+      bind: (delegation, binding) => delegations.port.bind(delegation, binding),
+    });
     const named = Object.fromEntries(Object.entries(options.agents).map(([person, agent]) => [person, { ...agent, of: people.find((entry) => entry.id === person)?.name ?? person }]));
     agents = spaceAgents({
       chat, repository, settings, events, documents: drive.documents, memberships, delegations: () => delegations.port, hostActs: () => delegations.hostActs,

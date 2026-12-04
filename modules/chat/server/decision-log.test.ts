@@ -75,7 +75,7 @@ test("two decisions are in the log with their threads; Ada's edit is kept when t
   const first = await decide("Which price for renewals?", "We decided on a 5 percent increase", "ada");
   // The quiet thread's task runs too, and closes nothing: the thread was resolved.
   const refused = (await world.summariesDue(Infinity) as { added?: boolean; error?: Error }[]).find((result) => result && typeof result === "object" && "error" in result)!;
-  assert.match(String(refused.error?.message), /proposal to this space's managers/);
+  assert.match(String(refused.error?.message), /asks a manager of the space/);
   assert.equal(docs.docs.size, 0);
 
   // Ada, who appointed it, sets it to be done; the task runs again and the log is made, posted as a card, and filled.

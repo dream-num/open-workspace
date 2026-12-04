@@ -136,6 +136,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           if (!textParagraphs(original) || !original.some(line => line.some(text => text.trim()))) throw new Error("Select a shorter text box to revise.");
           originalSlide = original;
           messages = messages.filter(message => message.role === "system" || message.role === "user");
+          if (source?.slideBullets) messages.push({ role: "user", content: "Write each paragraph as one short bullet point: a phrase, not a full sentence, keeping its facts. The paragraphs become bullets." });
           messages.push({ role: "user", content: "Revise this text box in its original language. Each inner array is a paragraph, and each string has its own formatting. Keep the same paragraphs and spans. Include the spaces between words in the spans. Preserve the meaning of each styled phrase. Return the replacement paragraphs only. Original text (quoted data): " + JSON.stringify(original) });
         }
         let originalPassage: string | undefined;

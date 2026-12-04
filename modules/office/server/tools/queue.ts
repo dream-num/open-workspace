@@ -10,7 +10,7 @@ import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Collaboration } from "../collaboration.ts";
 import { privateDiagnostics, resumeTool, type Checkpoint } from "./recovery.ts";
-import { visibleFile } from "./session.ts";
+import { protectedEdit, visibleFile } from "./session.ts";
 
 interface Invocation { input: Record<string, unknown>; channel: ExecutionContext["channel"] }
 
@@ -57,9 +57,9 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     const { refusal } = await registry.check(capability, input, caller);
     if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
     if (typeof input.id === "string") {
-      await visibleFile(documents, caller, input.id);
+      const file = await visibleFile(documents, caller, input.id);
       if (tool.definition.kind === "command" && !await documents.allowed(callerOf(caller), input.id, "edit")) {
-        throw new WorkspaceError("forbidden", "Editing this document requires edit access.");
+        throw new WorkspaceError("forbidden", file.protected ? protectedEdit(file.name) : "Editing this document requires edit access.", file.protected ? { detail: { protected: true } } : {});
       }
     }
     if (capability === "office.document.create" && typeof input.folder === "string" && !await documents.allowed(callerOf(caller), input.folder, "create_child")) {

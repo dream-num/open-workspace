@@ -12,6 +12,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
 import { PresentationPlan, type OpenDeck } from "./PresentationPlan";
+import { SlideDraft } from "./SlideDraft";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
 import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, openPresentation, presentationBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
@@ -154,9 +155,11 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
   }, [scoped, run.id, store]);
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
+  // Reworded text goes in place of the selection, or below it as a second version (BP19, GEN-004).
+  const [placed, setPlaced] = useState<"replace" | "below">("replace");
   const { passage, title, box, summary } = turn;
   const dismissed = turn.proofreading === "dismissed" || turn.summaryDiscarded;
-  async function applyProposal() {
+  async function applyProposal(placement: "replace" | "below" = "replace") {
     if ((!passage && !title && !box && !summary) || applied === "saving" || applied === "done") return;
     const surface = describeSurface();
     if (summary) {
@@ -173,10 +176,12 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
       if (!here || here.workspace !== passage.workspace || !matchesPassage(passage, { id: here.id, range: here.range })) { setApplied("changed"); return; }
     }
     setApplied("saving");
+    setPlaced(placement);
     try {
       if (box) {
         if (!run.context?.slideParagraphs) { setApplied("failed"); return; }
-        await callCapability(capability("office.slide.change"), { id: box.id, slide: box.slideId, change: "set_text", element: box.element, paragraphs: run.context.slideParagraphs, expectedRevision: box.revision }, { idempotencyKey: "copilot-slide-text:" + run.id });
+        await callCapability(capability("office.slide.change"), { id: box.id, slide: box.slideId, change: "set_text", element: box.element, paragraphs: run.context.slideParagraphs, expectedRevision: box.revision,
+          ...(turn.bullets && { bullets: true }), ...(placement === "below" && { placement }) }, { idempotencyKey: "copilot-slide-text:" + run.id });
       } else if (summary) {
         await callCapability(capability("office.doc.write"), { id: summary.id, text: run.answer, mode: "summary", summaryRevision: summary.revision, beforeParagraph: summary.beforeParagraph }, { idempotencyKey: "copilot-inline-summary:" + run.id });
       } else if (title) {
@@ -204,12 +209,13 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
     {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
     {run.state === "done" && run.answer.trim() && (passage || title || summary || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <>
       <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(summary ? "copilot.doc.acceptSummary" : box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
+      {box && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal("below")}>{t("copilot.slide.insertBelow")}</button>}
       {summary && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.discardSummary(run.id)}>{t("copilot.doc.discardSummary")}</button>}
       {turn.proofreading && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.dismissCorrections(run.id)}>{t("copilot.doc.dismissCorrections")}</button>}
     </>}
     {applied && applied !== "saving" && <p role="status">{t(summary
       ? applied === "done" ? "copilot.doc.summarySaved" : applied === "changed" ? "copilot.doc.summaryChanged" : "copilot.doc.summaryFailed"
-      : box ? applied === "done" ? "copilot.slide.textApplied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.textFailed"
+      : box ? applied === "done" ? placed === "below" ? "copilot.slide.textInsertedBelow" : "copilot.slide.textApplied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.textFailed"
       : title
       ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
       : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
@@ -255,7 +261,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   }
   if (resolved?.sight === "content" && resolved.providerId === providerId("office", "slide") &&
       resolved.contentRefs.some(ref => ref.capability === capability("office.slide.read") && typeof ref.input.slideId === "string")) {
-    if (slideTextBox(resolved) && resolved.resources[0]?.may.edit) return ["reviseSlideText", "summarizeSlide", "summarizeFile"];
+    if (slideTextBox(resolved) && resolved.resources[0]?.may.edit) return ["reviseSlideText", "bulletSlideText", "summarizeSlide", "summarizeFile"];
     return slideTitle(resolved) && resolved.resources[0]?.may.edit ? ["summarizeSlide", "suggestSlideTitle", "summarizeFile"] : ["summarizeSlide", "summarizeFile", "whatCanYouDo"];
   }
   if (resolved?.sight === "content" && resolved.providerId.endsWith(".sheet")) return ["summarizeSheet", "totalRow", "explainSelection"];
@@ -281,7 +287,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
   // presentation it was opened on, whatever the panel resolves meanwhile, so that editing the deck loses no plan.
-  const [planning, setPlanning] = useState<OpenDeck>();
+  const [planning, setPlanning] = useState<{ form: "deck" | "slide"; deck: OpenDeck }>();
   const inSlides = !setupStore && !privateThread && active.resolved?.moduleId === "office" && active.resolved.providerId === providerId("office", "slide");
   const deck = inSlides ? openPresentation(active.resolved) : undefined;
   const blockedDeck = inSlides ? presentationBlocked(active.resolved) : undefined;
@@ -451,7 +457,8 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     </article> });
     entries.sort((left, right) => left.at - right.at);
   }
-  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}><PresentationPlan deck={planning} onClose={() => setPlanning(undefined)}/></div>;
+  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>{planning.form === "deck"
+    ? <PresentationPlan deck={planning.deck} onClose={() => setPlanning(undefined)}/> : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     {!privateThread && <ContextChip {...active}/>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
@@ -461,7 +468,9 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {inSlides && generation !== null && <div className="cp-suggestions">
           <button type="button" className="cp-chip" disabled={Boolean(generationReason) || !deck}
-            onClick={() => deck && setPlanning({ workspace: deck.workspace, id: deck.id })}>{t("copilot.deck.start")}</button>
+            onClick={() => deck && setPlanning({ form: "deck", deck: { workspace: deck.workspace, id: deck.id } })}>{t("copilot.deck.start")}</button>
+          <button type="button" className="cp-chip" disabled={Boolean(generationReason) || !deck}
+            onClick={() => deck && setPlanning({ form: "slide", deck: { workspace: deck.workspace, id: deck.id } })}>{t("copilot.slideDraft.start")}</button>
           {generationReason && <p className="cp-plan-note">{generationReason}</p>}
         </div>}
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>

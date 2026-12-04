@@ -185,7 +185,8 @@ export type MailAction = typeof mailActions[number];
 export const chatActions = ["summarizeChat", "summarizeUnreadChat", "summarizeChatWithDocuments", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
-export const slideActions = ["summarizeSlide", "suggestSlideTitle", "reviseSlideText"] as const;
+/** `bulletSlideText` rewords the selected text box as one short bullet per paragraph, which become bullets when applied (BP19). */
+export const slideActions = ["summarizeSlide", "suggestSlideTitle", "reviseSlideText", "bulletSlideText"] as const;
 export type SlideAction = typeof slideActions[number];
 
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
@@ -255,13 +256,14 @@ export function presentationBlocked(context?: { moduleId: string; providerId?: s
   if (!state || state.standalone || typeof state.revision !== "number") return "standalone" as const;
 }
 
-export function openPresentation(context?: { moduleId: string; providerId?: string; viewState?: unknown; contentRefs?: ContentRef[] } | null) {
+export function openPresentation(context?: { moduleId: string; providerId?: string; viewState?: unknown; selection?: unknown; contentRefs?: ContentRef[] } | null) {
   if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
   const whole = context.contentRefs?.find(entry => entry.capability === "office.slide.read" && Object.keys(entry.input).length === 1 &&
     entry.resource.type === "drive.file" && entry.input.id === entry.resource.id);
   const revision = (context.viewState as { presentation?: { revision?: unknown } } | undefined)?.presentation?.revision;
   if (!whole || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
-  return { workspace: whole.resource.workspace, id: whole.resource.id, revision };
+  const slide = (context.selection as { slide?: unknown } | undefined)?.slide;
+  return { workspace: whole.resource.workspace, id: whole.resource.id, revision, ...(typeof slide === "string" && slide && { slide }) };
 }
 
 /** One selected text box and its saved revision. Its words are fetched only after the author requests them. */

@@ -11,7 +11,7 @@ export function selectedSlide(action: SlideAction, context?: ResolvedContext) {
     throw new WorkspaceError("forbidden", "Select a readable slide before summarizing it.");
   }
   const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
-  const box = action === "reviseSlideText" ? slideTextBox(context) : undefined;
+  const box = action === "reviseSlideText" || action === "bulletSlideText" ? slideTextBox(context) : undefined;
   const target = box ?? title;
   if (action !== "summarizeSlide" && (!target || target.workspace !== ref.workspace || target.id !== ref.id || context.resources[0].kind !== "slide" ||
       context.surfaceId !== `slide:${ref.id}` || !context.resources[0].may.edit || context.refused.length)) {

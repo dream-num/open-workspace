@@ -74,6 +74,8 @@ export interface AgentTask {
     proposal?: "chatReply" | "slideTitle" | "inlineSummary";
     /** Editorial guidance for the tool-free correction pass, separate from agent navigation and service metadata. */
     reviewSlideText?(paragraphs: string[][]): void;
+    /** The reviewed paragraphs become bullets, so each is written as one short bullet point (BP19). */
+    slideBullets?: boolean;
     proofreading?: { policy?: string; preferences?: string };
     conversationSource?: "chat" | "chatWithDocuments";
     /** Summarize the approved conversation in chronological order within the remaining model calls. */

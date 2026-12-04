@@ -1,5 +1,6 @@
-import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry } from "@open-workspace/chat-contracts";
+import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, SharedRole } from "@open-workspace/chat-contracts";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
+import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
@@ -118,6 +119,19 @@ export const chatApi = {
   digest: (conversation: string) => callCapability<DigestView>("chat.digest.get", { conversation }),
   setDigest: (conversation: string, input: { frequency: DigestFrequency | "off"; delivery?: DigestDelivery }) => callCapability<DigestView>("chat.digest.set", { conversation, ...input }),
   subscribeDigest: (conversation: string, subscribed: boolean) => callCapability<DigestView>("chat.digest.subscribe", { conversation, subscribed }),
+  /** Arranging meetings from a space (CA6): propose common slots, vote, confirm, and post minutes back. */
+  proposeMeeting: (conversation: string, input: { thread?: string; title?: string; durationMinutes?: number; people?: string[]; from?: string; to?: string; agenda?: string }) =>
+    callCapability<{ meeting: SpaceMeetingView; message: string }>("chat.meeting.propose", { conversation, ...input }),
+  voteMeeting: (conversation: string, meeting: string, slot: number, vote = true) =>
+    callCapability<{ meeting: SpaceMeetingView }>("chat.meeting.vote", { conversation, meeting, slot, vote }),
+  confirmMeeting: (conversation: string, meeting: string, slot: number, input: { title?: string; agenda?: string; appointHostAgent?: boolean; minutesShare?: SharedRole; reviewMinutesFirst?: boolean } = {}) =>
+    callCapability<{ meeting: SpaceMeetingView }>("chat.meeting.confirm", { conversation, meeting, slot, ...input }),
+  getMeeting: (conversation: string, meeting: string) =>
+    callCapability<{ meeting: SpaceMeetingView }>("chat.meeting.get", { conversation, meeting }),
+  listMeetings: (conversation: string, thread?: string) =>
+    callCapability<{ meetings: SpaceMeetingView[] }>("chat.meeting.list", { conversation, ...(thread ? { thread } : {}) }),
+  postMeetingMinutes: (conversation: string, meeting: string, input: { file?: string; summary?: string; decisions?: string[]; actionItems?: SpaceMeetingActionItem[]; share?: SharedRole }) =>
+    callCapability<{ meeting: SpaceMeetingView; message: string; file?: string }>("chat.meeting.minutes.post", { conversation, meeting, ...input }),
   digestAvailability: () => chatApi.availabilityOf(capability("chat.digest.set")),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),

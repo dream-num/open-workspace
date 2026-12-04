@@ -66,7 +66,7 @@ async function setup() {
     delegations: () => delegations.port,
     hostActs: () => hostActs,
     accounts: () => ({
-      forPerson: async (_w, person) => person === "ada" ? { id: "agent-ada", workspace: "default", person: "ada", name: "Mochi", active: true } : undefined,
+      forPerson: async (_w: string, person: string) => person === "ada" ? { id: "agent-ada", workspace: "default", person: "ada", name: "Mochi", active: true } : undefined,
     } as never),
     runs: () => runs.port,
     memberships: memberships as never,
@@ -156,7 +156,7 @@ test("proposes 3 free slots across 2 time zones using free/busy only, never read
   const env = await setup();
 
   // Non-member cannot propose meetings in the space.
-  await assert.rejects(() => env.cap("chat.meeting.propose").run({ conversation: env.space.id }, env.ctx("outsider")));
+  await assert.rejects(async () => await env.cap("chat.meeting.propose").run({ conversation: env.space.id }, env.ctx("outsider")));
 
   // Propose a 30-minute meeting in the thread for all 4 members across NY and London.
   const proposed = await env.cap("chat.meeting.propose").run({
@@ -179,8 +179,8 @@ test("proposes 3 free slots across 2 time zones using free/busy only, never read
   assert.deepEqual(voted.meeting.slots[0].votes, ["bob"]);
 
   // Another member (not the asker) cannot confirm, and an agent cannot confirm.
-  await assert.rejects(() => env.cap("chat.meeting.confirm").run({ conversation: env.space.id, meeting: proposed.meeting.id, slot: 0 }, env.ctx("bob")), /Only the member who asked/);
-  await assert.rejects(() => env.cap("chat.meeting.confirm").run({ conversation: env.space.id, meeting: proposed.meeting.id, slot: 0 }, env.ctx("ada", true)), /confirm it in person/);
+  await assert.rejects(async () => await env.cap("chat.meeting.confirm").run({ conversation: env.space.id, meeting: proposed.meeting.id, slot: 0 }, env.ctx("bob")), /Only the member who asked/);
+  await assert.rejects(async () => await env.cap("chat.meeting.confirm").run({ conversation: env.space.id, meeting: proposed.meeting.id, slot: 0 }, env.ctx("ada", true)), /confirm it in person/);
   assert.deepEqual(env.counts(), { eventCount: 0, meetCount: 0 });
 
   // Asker confirms slot 0 in person -> creates 1 Meet meeting and 1 Calendar event with link, agenda, guests, and thread attachment.

@@ -143,6 +143,7 @@ export default {
   "admin.indexing.findSpaces": "Find spaces",
   "admin.indexing.noSpaces": "No matching spaces.",
   "admin.module.chat": "Chat",
+  "admin.module.calendar": "Calendar",
   "admin.indexing.source": "Content source",
   "admin.indexing.title": "Content indexing",
   "admin.module.drive": "Drive",

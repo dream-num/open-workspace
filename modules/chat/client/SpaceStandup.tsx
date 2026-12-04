@@ -116,11 +116,12 @@ export function StandupSection({ conversation, manages, onSaved }: { conversatio
   </section>;
 }
 
-export function StandupDialog({ conversation, people, onClose, onChanged }: {
-  conversation: ConversationView; people: Map<string, ChatPerson>; onClose(): void; onChanged(): void;
+export function StandupDialog({ conversation, me, people, onClose, onChanged }: {
+  conversation: ConversationView; me: string; people: Map<string, ChatPerson>; onClose(): void; onChanged(): void;
 }) {
   const t = useT();
   const manages = conversation.role === "manager";
+  const isGuest = Boolean(people.get(me)?.external || (!conversation.may.appointAgent.allowed && conversation.may.appointAgent.why === "guest"));
   const [standup, setStandup] = useState<SpaceStandupConfigView>();
   const [active, setActive] = useState<SpaceStandupRoundView>();
   const [recent, setRecent] = useState<SpaceStandupRoundView[]>([]);
@@ -212,7 +213,7 @@ export function StandupDialog({ conversation, people, onClose, onChanged }: {
         </div>
         {active.myPrompt?.submittedAt && <span className="ch-chip"><Check size={14} aria-hidden/> {t("chat.standup.checkedIn")}</span>}
       </header>
-      <form className="ch-async-form" onSubmit={(event) => void submitCheckIn(event)}>
+      {!isGuest && <form className="ch-async-form" onSubmit={(event) => void submitCheckIn(event)}>
         {active.questions.map((question) => <label key={question} className="ch-label">
           {question}
           <textarea rows={2} maxLength={2000} disabled={busy} value={answers[question] ?? ""}
@@ -232,7 +233,7 @@ export function StandupDialog({ conversation, people, onClose, onChanged }: {
             {t("chat.standup.compileNow")}
           </button>}
         </div>
-      </form>
+      </form>}
       {active.missing.length > 0 && <p className="ch-note">
         {t("chat.standup.waitingOn", { names: active.missing.map((id) => people.get(id)?.name ?? id).join(", ") })}
       </p>}

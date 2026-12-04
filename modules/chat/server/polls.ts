@@ -416,6 +416,8 @@ export function spacePolls(deps: PollsDeps) {
     if (poll.anonymous) {
       if (!indices.length) throw new WorkspaceError("invalid_input", "Choose at least one option to vote in an anonymous poll.");
       await repository.atomically(context.workspace, async (store) => {
+        const live = await store.poll(context.workspace, poll.id);
+        if (!live || live.state !== "open") throw new WorkspaceError("conflict", "This poll is already closed.");
         const fresh = await store.putPollReceipt(context.workspace, poll.id, context.actor.id);
         if (!fresh) throw new WorkspaceError("conflict", "You have already voted in this anonymous poll.");
         await store.addPollAnonVotes(context.workspace, indices.map((optionIndex) => ({
@@ -423,7 +425,11 @@ export function spacePolls(deps: PollsDeps) {
         })));
       });
     } else {
-      await repository.replacePollVotes(context.workspace, poll.id, context.actor.id, indices, now());
+      await repository.atomically(context.workspace, async (store) => {
+        const live = await store.poll(context.workspace, poll.id);
+        if (!live || live.state !== "open") throw new WorkspaceError("conflict", "This poll is already closed.");
+        await store.replacePollVotes(context.workspace, poll.id, context.actor.id, indices, now());
+      });
     }
 
     const view = await viewOf(poll, context.actor.id);
@@ -441,6 +447,9 @@ export function spacePolls(deps: PollsDeps) {
     const under = namesAgent(context) ? await deps.agents.posting(context, conversationId, "chat.poll.close") : undefined;
     if (namesAgent(context) && !under) {
       throw new WorkspaceError("forbidden", "Only the agent appointed to this space closes a poll under its appointment.");
+    }
+    if (under && !under.record.duties.includes("polls")) {
+      throw new WorkspaceError("forbidden", "The space agent's Polls duty is turned off.");
     }
 
     if (under) {
@@ -479,12 +488,15 @@ export function spacePolls(deps: PollsDeps) {
     return { polls: visible };
   }
 
-  async function remindPoll(input: Input, context: ExecutionContext): Promise<{ reminded: string[]; message?: string }> {
+  async function remindPoll(input: Input, context: ExecutionContext): Promise<{ reminded: string[]; pendingCount: number; message?: string }> {
     const conversationId = String(input.conversation);
     const pollId = String(input.poll);
     const under = namesAgent(context) ? await deps.agents.posting(context, conversationId, "chat.poll.remind") : undefined;
     if (namesAgent(context) && !under) {
       throw new WorkspaceError("forbidden", "Only the agent appointed to this space reminds poll non-voters under its appointment.");
+    }
+    if (under && !under.record.duties.includes("polls")) {
+      throw new WorkspaceError("forbidden", "The space agent's Polls duty is turned off.");
     }
 
     let poll: StoredPoll | undefined;
@@ -510,7 +522,7 @@ export function spacePolls(deps: PollsDeps) {
         : (await repository.pollVotes(context.workspace, poll.id)).map((v) => v.user),
     );
     const nonVoters = eligible.filter((user) => !voted.has(user));
-    if (!nonVoters.length) return { reminded: [] };
+    if (!nonVoters.length) return { reminded: [], pendingCount: 0 };
 
     const locale = await localeOf(context);
     const zh = locale.toLowerCase().startsWith("zh");
@@ -535,7 +547,13 @@ export function spacePolls(deps: PollsDeps) {
       const sent = await chat.send(context, { conversation: conversationId, thread: targetThread, text: reminderText });
       messageId = sent.id;
     }
-    return { reminded: nonVoters, ...(messageId ? { message: messageId } : {}) };
+    // CRITICAL (AGH-260): On an anonymous poll, NEVER return individual non-voter IDs so nobody can correlate live
+    // option counts against who disappeared from `reminded`. Return `reminded: []` and count-only `pendingCount`.
+    return {
+      reminded: poll.anonymous ? [] : nonVoters,
+      pendingCount: nonVoters.length,
+      ...(messageId ? { message: messageId } : {}),
+    };
   }
 
   /** Worker handler for automatic closing at `closesAt` (HAT-96). */
@@ -582,10 +600,11 @@ export function spacePolls(deps: PollsDeps) {
   ): Promise<{ message: string; kind: "poll" } | undefined> {
     if (!record.duties.includes("polls")) return undefined;
     const text = asked.text.trim();
+    const registry = deps.registry();
     if (asksToCreatePoll(text)) {
       const parsed = parsePollRequest(text);
       if (!parsed) return undefined;
-      const created = await createPoll({
+      const createInput = {
         conversation: asked.conversation,
         ...(asked.thread ? { thread: asked.thread } : {}),
         question: parsed.question,
@@ -593,14 +612,44 @@ export function spacePolls(deps: PollsDeps) {
         multiple: parsed.multiple,
         anonymous: parsed.anonymous,
         ...(parsed.closeInMinutes !== undefined ? { closeInMinutes: parsed.closeInMinutes } : {}),
-      }, context);
+      };
+      // Route through the capability registry so AX1 ruling ("ask" vs "free") and audit records apply consistently.
+      if (registry) {
+        const created = await registry.execute("chat.poll.create", createInput, context) as { message: string };
+        return { message: created.message, kind: "poll" };
+      }
+      const under = await deps.agents.posting(context, asked.conversation, "chat.poll.create");
+      if (!under || under.ruling !== "free") return undefined;
+      const created = await createPoll(createInput, context);
       return { message: created.message, kind: "poll" };
     }
     if (asksToClosePoll(text)) {
-      const open = (await repository.polls(context.workspace, asked.conversation, 20))
-        .find((entry) => entry.state === "open" && (!asked.thread || entry.thread === asked.thread || entry.messageId === asked.thread));
+      // Prevent privilege escalation: only the poll's creator or an active non-guest manager who can see the poll
+      // under CHAT-004 history rules may instruct the space agent to close it.
+      const senderMember = await repository.member(context.workspace, asked.conversation, asked.sender.id);
+      if (!senderMember || senderMember.state !== "active") return undefined;
+      const senderRole = (await chat.rolesOf(context.workspace, [asked.sender.id])).get(asked.sender.id);
+      const isManager = Boolean(senderRole && senderRole !== "guest" && senderMember.role === "manager");
+      const candidates = (await repository.polls(context.workspace, asked.conversation, 20))
+        .filter((entry) => entry.state === "open" && (!asked.thread || entry.thread === asked.thread || entry.messageId === asked.thread));
+      let open: StoredPoll | undefined;
+      for (const entry of candidates) {
+        const pollMsg = await repository.message(context.workspace, entry.messageId);
+        if (!pollMsg || pollMsg.removedAt || pollMsg.position < senderMember.firstPosition) continue;
+        if (asked.sender.id === entry.createdBy || isManager) {
+          open = entry;
+          break;
+        }
+      }
       if (!open) return undefined;
-      const closed = await closePoll({ conversation: asked.conversation, poll: open.id }, context);
+      const closeInput = { conversation: asked.conversation, poll: open.id };
+      if (registry) {
+        const closed = await registry.execute("chat.poll.close", closeInput, context) as { resultMessage?: string };
+        return { message: closed.resultMessage ?? open.messageId, kind: "poll" };
+      }
+      const under = await deps.agents.posting(context, asked.conversation, "chat.poll.close");
+      if (!under || under.ruling !== "free") return undefined;
+      const closed = await closePoll(closeInput, context);
       return { message: closed.resultMessage ?? open.messageId, kind: "poll" };
     }
     return undefined;
@@ -680,14 +729,18 @@ export function spacePolls(deps: PollsDeps) {
     remind: {
       ...base, id: "chat.poll.remind", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"] }],
-      description: "Posts a reminder in an open poll's thread when active space members have not voted yet, without exposing any anonymous vote choices.",
+      description: "Posts a reminder in an open poll's thread when active space members have not voted yet, without exposing any anonymous vote choices or non-voter identities on anonymous polls.",
       input: {
         type: "object", additionalProperties: false, required: ["conversation", "poll"],
         properties: { conversation: idSchema, poll: idSchema },
       },
       output: {
-        type: "object", additionalProperties: false, required: ["reminded"],
-        properties: { reminded: { type: "array", items: { type: "string" } }, message: { type: "string" } },
+        type: "object", additionalProperties: false, required: ["reminded", "pendingCount"],
+        properties: {
+          reminded: { type: "array", items: { type: "string" }, description: "User ids of non-voters for named polls; always empty for anonymous polls." },
+          pendingCount: { type: "integer", minimum: 0, description: "Number of active non-guest members who have not voted yet." },
+          message: { type: "string" },
+        },
       },
     },
   } satisfies Record<string, CapabilityDefinition>;

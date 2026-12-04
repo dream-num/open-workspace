@@ -374,9 +374,9 @@ export const chat: ServerModule = {
         return standups.startDue(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
     queue?.define({ kind: STANDUP_REMIND_TASK, queue: "chat.agents", description: "Send a single reminder to stand-up participants who have not checked in.", maxAttempts: 3,
-      async run(input: StandupRoundTask, { context }) {
+      async run(input: StandupRoundTask, { task, context }) {
         if (!await isOn(context.workspace)) return { reminded: 0 };
-        return standups.remindDue(context.workspace, input);
+        return standups.remindDue(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
     queue?.define({ kind: STANDUP_COMPILE_TASK, queue: "chat.agents", description: "Compile and post a space's daily stand-up digest at cut-off.", maxAttempts: 3,
       async run(input: StandupRoundTask, { task, context }) {

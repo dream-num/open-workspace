@@ -685,7 +685,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       if (openThread) threadArrivals.current?.changed();
       else mainArrivals.current?.changed();
     }}/>}
-    {dialog === "standup" && <StandupDialog conversation={view} people={people} onClose={() => setDialog(undefined)} onChanged={() => {
+    {dialog === "standup" && <StandupDialog conversation={view} me={me} people={people} onClose={() => setDialog(undefined)} onChanged={() => {
       mainArrivals.current?.changed();
     }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}

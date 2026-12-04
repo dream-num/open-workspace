@@ -542,6 +542,8 @@ export function spaceSurveys(deps: SurveysDeps) {
     // Atomically record duplicate-prevention receipt AND unlinked response.
     // CRITICAL (AGH-261, HAT-97): for anonymous surveys, respondent and submittedAt are NEVER stored!
     await repository.atomically(context.workspace, async (store) => {
+      const live = await store.survey(context.workspace, survey.id);
+      if (!live || live.state !== "open") throw new WorkspaceError("conflict", "This survey is already closed.");
       const fresh = await store.putSurveyReceipt(context.workspace, survey.id, context.actor.id);
       if (!fresh) throw new WorkspaceError("conflict", "You have already submitted an answer to this survey.");
       await store.addSurveyResponse({
@@ -567,6 +569,9 @@ export function spaceSurveys(deps: SurveysDeps) {
     const under = namesAgent(context) ? await deps.agents.posting(context, conversationId, "chat.survey.close") : undefined;
     if (namesAgent(context) && !under) {
       throw new WorkspaceError("forbidden", "Only the agent appointed to this space closes a survey under its appointment.");
+    }
+    if (under && !under.record.duties.includes("polls")) {
+      throw new WorkspaceError("forbidden", "The space agent's Polls duty is turned off.");
     }
 
     if (under) {

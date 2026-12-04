@@ -145,7 +145,7 @@ export const chatApi = {
   listPolls: (conversation: string, state?: "open" | "closed") =>
     callCapability<{ polls: ChatPollView[] }>("chat.poll.list", { conversation, ...(state ? { state } : {}) }),
   remindPoll: (conversation: string, poll: string) =>
-    callCapability<{ reminded: string[]; message?: string }>("chat.poll.remind", { conversation, poll }),
+    callCapability<{ reminded: string[]; pendingCount: number; message?: string }>("chat.poll.remind", { conversation, poll }),
   createSurvey: (conversation: string, input: {
     thread?: string; title: string; description?: string; anonymous?: boolean;
     questions: { id?: string; prompt: string; kind: "choice" | "text"; options?: string[]; multiple?: boolean; required?: boolean }[];

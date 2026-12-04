@@ -153,7 +153,7 @@ export function PollCard({ poll: initial, conversation, me, people }: {
     setBusy(true);
     try {
       const result = await chatApi.remindPoll(conversation.id, poll.id);
-      setStatus(result.reminded.length ? t("chat.poll.reminded", { count: result.reminded.length }) : t("chat.poll.everyoneVoted"));
+      setStatus(result.pendingCount > 0 ? t("chat.poll.reminded", { count: result.pendingCount }) : t("chat.poll.everyoneVoted"));
     } catch (failure) {
       setError(errorText(failure));
     } finally {

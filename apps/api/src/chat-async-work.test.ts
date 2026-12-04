@@ -132,8 +132,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("chat.poll.vote", { conversation, poll: createdPoll.poll.id, options: [1] }, ada);
 
       // Remind non-voters -> Carol has not voted yet!
-      const reminded = await ok<{ reminded: string[]; message?: string }>("chat.poll.remind", { conversation, poll: createdPoll.poll.id }, ada);
+      const reminded = await ok<{ reminded: string[]; pendingCount: number; message?: string }>("chat.poll.remind", { conversation, poll: createdPoll.poll.id }, ada);
       assert.deepEqual(reminded.reminded, [id("carol")]);
+      assert.equal(reminded.pendingCount, 1);
       assert.ok(reminded.message);
 
       // Timeline message carries the live poll card.
@@ -163,6 +164,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(anonReadAsManager.poll.options[0].voters, undefined);
       assert.equal(anonReadAsManager.poll.myVotes, undefined);
       assert.equal((await database.chat.pollVotes("default", anonPoll.poll.id)).length, 0);
+
+      // B2 regression: reminding on an anonymous poll NEVER returns individual user IDs (count only).
+      const anonReminded = await ok<{ reminded: string[]; pendingCount: number; message?: string }>("chat.poll.remind", { conversation, poll: anonPoll.poll.id }, ada);
+      assert.deepEqual(anonReminded.reminded, [], "anonymous poll remind must never return non-voter user IDs");
+      assert.equal(anonReminded.pendingCount, 2);
+      assert.ok(anonReminded.message);
 
       // History rule (CHAT-004): Mei added with history mode "none" cannot see earlier polls!
       await ok("chat.member.add", { conversation, people: [id("mei")], history: { mode: "none" } }, ada);
@@ -274,6 +281,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       await ok("chat.poll.vote", { conversation, poll: agentPoll.id, options: [0] }, bob);
 
+      // B1 regression: regular non-creator member Bob mentioning `@Agent close the poll` MUST NOT close Ada's/agent's poll!
+      await ok("chat.message.send", {
+        conversation,
+        text: `@Mochi${channel} close the poll`,
+        mentions: [{ start: 0, length: `@Mochi${channel}`.length, ref: { kind: "agent", id: id("agent-ada"), resource: { workspace: "default", type: "chat.conversation", id: conversation } } }],
+      }, bob);
+      await wait(250);
+      const stillOpen = await ok<{ poll: ChatPollView }>("chat.poll.get", { conversation, poll: agentPoll.id }, bob);
+      assert.equal(stillOpen.poll.state, "open", "non-creator member cannot close another member's poll via agent mention");
+
       // Advance clock past the 30-minute closing time -> poll auto-closes and agent posts result summary!
       moveTo(agentPoll.closesAt! + 5_000);
       const autoClosed = await until(async () => {
@@ -281,6 +298,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
         return read.poll.state === "closed" && read.poll.resultMessageId ? read.poll : undefined;
       }, "agent poll auto-closed at closing time");
       assert.equal(autoClosed.options[0].count, 1);
+
+      // Manager/creator Ada mentioning `@Agent close the poll` closes the open anonymous poll via the capability registry.
+      await ok("chat.message.send", {
+        conversation,
+        text: `@Mochi${channel} close the poll`,
+        mentions: [{ start: 0, length: `@Mochi${channel}`.length, ref: { kind: "agent", id: id("agent-ada"), resource: { workspace: "default", type: "chat.conversation", id: conversation } } }],
+      }, ada);
+      const closedByMention = await until(async () => {
+        const read = await ok<{ poll: ChatPollView }>("chat.poll.get", { conversation, poll: anonPoll.poll.id }, ada);
+        return read.poll.state === "closed" ? read.poll : undefined;
+      }, "manager closed poll via agent mention");
+      assert.equal(closedByMention.state, "closed");
 
       // ===========================================================================================================
       // HAT-98: Daily stand-up on working days with one participant on leave and a public holiday in the week!
@@ -384,6 +413,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(compiledMonday.missing.includes(id("bob")), true);
       assert.equal(compiledMonday.missing.includes(id("carol")), false, "person on leave is never listed as missing");
 
+      // B3 regression (CHAT-004): Mei joining with history mode "none" after Monday's stand-up MUST NOT see the pre-join compiled round.
+      await ok("chat.member.add", { conversation, people: [id("mei")], history: { mode: "none" } }, ada);
+      const meiStandup = await ok<{ recentRounds: SpaceStandupRoundView[] }>("chat.standup.get", { conversation }, mei);
+      assert.equal(meiStandup.recentRounds.some((r) => r.id === mondayRound.id), false, "member with history=none must not see pre-join stand-up rounds");
+      await ok("chat.member.remove", { conversation, user: id("mei") }, ada);
+
       // Tuesday 2026-12-08 is a public holiday ("Founders Day") -> NOTHING happens on the holiday!
       const holidayRun = await ok<{ started: boolean; skipped?: boolean; reason?: string }>("chat.standup.run", {
         conversation, date: "2026-12-08",
@@ -405,6 +440,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, "Wednesday stand-up started automatically after holiday");
       assert.deepEqual([...wednesdayRound.expected].sort(), [id("ada"), id("bob"), id("carol")].sort());
       assert.ok(wednesdayRound.myPrompt?.promptedAt, "Carol is prompted once back from leave");
+
+      // B4 regression (AGH-004): stopping the space agent prevents pending stand-up reminders from firing.
+      await ok("chat.agent.stop", { conversation }, ada);
+      moveTo(Date.parse("2026-12-09T10:00:05.000Z"));
+      await wait(250);
+      const carolAfterStop = await ok<{ activeRound?: SpaceStandupRoundView }>("chat.standup.get", { conversation }, carol);
+      assert.equal(carolAfterStop.activeRound?.myPrompt?.remindedAt, undefined, "stopped agent must not send stand-up reminders");
     });
   });
 }

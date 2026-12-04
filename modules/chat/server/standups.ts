@@ -104,7 +104,7 @@ const standupOverviewOutput = {
 export interface StandupsDeps {
   chat: Pick<Chat, "within" | "send" | "rolesOf">;
   repository: ChatRepository;
-  agents: Pick<SpaceAgents, "posting" | "post" | "underAppointment">;
+  agents: Pick<SpaceAgents, "posting" | "post" | "standing" | "underAppointment">;
   models(): ModelService | undefined;
   audiences(): Audiences | undefined;
   registry(): CapabilityRegistry | undefined;
@@ -440,13 +440,24 @@ export function spaceStandups(deps: StandupsDeps) {
     recentRounds: SpaceStandupRoundView[];
   }> {
     const conversationId = String(input.conversation);
-    const { conversation } = await chat.within(context, conversationId);
+    const { conversation, member } = await chat.within(context, conversationId);
     if (conversation.kind !== "space" || conversation.encrypted) {
       throw new WorkspaceError("precondition_failed", "Only an unencrypted space supports daily stand-ups.");
     }
     const config = await repository.standupConfig(context.workspace, conversationId);
     const rounds = await repository.standupRounds(context.workspace, conversationId, 10);
-    const views = await Promise.all(rounds.map((r) => roundView(r, context.actor.id)));
+    // Honor CHAT-004 history rules: never expose pre-join or removed stand-up rounds.
+    const visibleRounds: StoredStandupRound[] = [];
+    for (const round of rounds) {
+      if (round.messageId) {
+        const msg = await repository.message(context.workspace, round.messageId);
+        if (!msg || msg.removedAt || msg.position < member.firstPosition) continue;
+      } else if (member.firstPosition > 0 && (round.compiledAt ?? round.createdAt) < member.addedAt) {
+        continue;
+      }
+      visibleRounds.push(round);
+    }
+    const views = await Promise.all(visibleRounds.map((r) => roundView(r, context.actor.id)));
     const activeRound = views.find((r) => r.state === "collecting");
     return {
       ...(config ? { standup: configView(config) } : {}),
@@ -618,6 +629,9 @@ export function spaceStandups(deps: StandupsDeps) {
     if (namesAgent(context) && !under) {
       throw new WorkspaceError("forbidden", "Only the agent appointed to this space compiles stand-ups under its appointment.");
     }
+    if (under && !under.record.duties.includes("standups")) {
+      throw new WorkspaceError("forbidden", "The space agent's Stand-ups duty is turned off.");
+    }
     if (!under) {
       const { conversation, member } = await chat.within(context, conversationId);
       if (conversation.kind !== "space" || conversation.encrypted) {
@@ -686,16 +700,10 @@ export function spaceStandups(deps: StandupsDeps) {
     }
 
     const digest = formatStandupDigest({ date: round.date, entries, missing: missingNames, ...(overview ? { overview } : {}) }, locale);
-    const at = now();
-    const compiled: StoredStandupRound = {
-      ...round, state: "compiled", compiledAt: at, digest, version: round.version + 1,
-    };
-    const swapped = await repository.swapStandupRound(compiled, round.version);
-    if (!swapped) {
-      const latest = (await repository.standupRound(context.workspace, round.id)) ?? compiled;
-      return { round: await roundView(latest, context.actor.id), ...(latest.messageId ? { message: latest.messageId } : {}) };
-    }
 
+    // Post the digest BEFORE committing state = "compiled" so transient posting failures leave the round in
+    // "collecting" for worker retries (maxAttempts: 3). Agent posts use the deterministic idempotent id
+    // `standup-digest-${round.id}` so a retry after a post-then-crash never posts a duplicate digest.
     let messageId: string | undefined;
     if (under) {
       const conv = await repository.conversation(context.workspace, conversationId);
@@ -712,10 +720,14 @@ export function spaceStandups(deps: StandupsDeps) {
       messageId = sent.id;
     }
 
-    let finalRound = compiled;
-    if (messageId) {
-      finalRound = { ...compiled, messageId, version: compiled.version + 1 };
-      await repository.swapStandupRound(finalRound, compiled.version);
+    const at = now();
+    const compiled: StoredStandupRound = {
+      ...round, state: "compiled", compiledAt: at, digest, ...(messageId ? { messageId } : {}), version: round.version + 1,
+    };
+    const swapped = await repository.swapStandupRound(compiled, round.version);
+    if (!swapped) {
+      const latest = (await repository.standupRound(context.workspace, round.id)) ?? compiled;
+      return { round: await roundView(latest, context.actor.id), ...(latest.messageId ? { message: latest.messageId } : {}) };
     }
 
     await events?.publish(context, "chat.standup.compiled", {
@@ -724,7 +736,7 @@ export function spaceStandups(deps: StandupsDeps) {
       respondedCount: submitted.length, missingCount: missingIds.length,
     }, { subject: conversationId });
 
-    return { round: await roundView(finalRound, context.actor.id), ...(messageId ? { message: messageId } : {}) };
+    return { round: await roundView(compiled, context.actor.id), ...(messageId ? { message: messageId } : {}) };
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -743,12 +755,15 @@ export function spaceStandups(deps: StandupsDeps) {
     return result;
   }
 
-  async function remindDue(workspace: string, task: StandupRoundTask) {
+  async function remindDue(workspace: string, task: StandupRoundTask, cause: Pick<EventEnvelope, "id" | "correlationid">) {
     const round = await repository.standupRound(workspace, task.round);
     if (!round || round.conversation !== task.conversation || round.state !== "collecting") return { reminded: 0 };
     const record = await repository.spaceAgent(workspace, task.conversation);
-    // If appointment ended before reminder, stop reminding (AGH-004).
+    // If appointment ended, expired, or lapsed before reminder, stop reminding (AGH-004).
     if (!appointedAgent(record) || !record.duties.includes("standups")) return { reminded: 0 };
+    if (!await deps.agents.standing(workspace, record)) return { reminded: 0 };
+    const acting = await deps.agents.underAppointment(workspace, task.conversation, cause);
+    if (!acting) return { reminded: 0 };
 
     const activeSet = new Set(await repository.activeMemberIds(workspace, task.conversation));
     const at = now();

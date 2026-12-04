@@ -66,8 +66,12 @@ export function managedWake(deps: ManagedDeps) {
       facts.addressed = shown.everyone || shown.mentions.some((mention) => mention.ref.kind !== "agent");
       const thread = stored.thread || stored.id;
       const replies = (await repository.timeline(workspace, conversation, { thread, from: 0, limit: 200, order: "asc" })).filter((entry) => !entry.removedAt && !entry.notice);
-      // Answered: a person other than its author wrote in its thread after it.
-      facts.answered = replies.some((entry) => entry.position > stored.position && !entry.app && entry.sender !== stored.sender);
+      // Answered: a person other than its author wrote in its thread after it. Inside a thread people talk to each
+      // other (AGH-212): a reply there is left to them where the thread is someone else's, or anyone else wrote in it.
+      const root = stored.thread ? await repository.message(workspace, stored.thread) : undefined;
+      facts.answered = stored.thread
+        ? !root || root.sender !== stored.sender || Boolean(root.app) || replies.some((entry) => !entry.app && entry.sender !== stored.sender)
+        : replies.some((entry) => entry.position > stored.position && !entry.app && entry.sender !== stored.sender);
       const lastPerson = Math.max(stored.position, ...replies.filter((entry) => !entry.app).map((entry) => entry.position));
       facts.repliesInThread = replies.filter((entry) => entry.app && entry.sender === record.agent.id && entry.position > lastPerson).length;
       const given = (await repository.unprompted(workspace, conversation, now() - 86_400_000)).map((entry) => entry.at);

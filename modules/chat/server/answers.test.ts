@@ -250,3 +250,23 @@ test("tasks due at once cannot pass managed mode's limits: each counts and reser
   assert.equal(answered, 6);
   assert.equal((await world.repository.unprompted("acme", world.sales.id, 0)).length, 6);
 });
+
+test("in managed mode a question inside a thread where people talk to each other is left to them (AGH-212)", async () => {
+  let clock = 30_000_000;
+  const world = await space({ answers: knowledge({}).port, now: () => clock });
+  await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
+  await world.call("chat.agent.mode.set", { conversation: world.sales.id, mode: "managed" }, as("ada"));
+  // Someone else's thread: a question asked in it is for its people.
+  const theirs = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Lunch plans for Friday" }, as("grace"));
+  const inTheirs = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: theirs.id, text: "Who is booking the table?" }, as("bob"));
+  // One's own thread where someone else already wrote, even before the question.
+  const own = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Quarterly numbers" }, as("mei"));
+  await world.call("chat.message.send", { conversation: world.sales.id, thread: own.id, text: "Looking good" }, as("grace"));
+  const inOwn = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: own.id, text: "When is the review due?" }, as("mei"));
+  // One's own thread nobody else wrote in: the agent may answer.
+  const alone = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "Notes on refunds" }, as("bob"));
+  const inAlone = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, thread: alone.id, text: "What is the refund window?" }, as("bob"));
+  await world.deliver();
+  const decided = await Promise.all([inTheirs, inOwn, inAlone].map((message) => world.managed!.decide("acme", world.sales.id, message.id)));
+  assert.deepEqual(decided, ["answered", "answered", undefined]);
+});

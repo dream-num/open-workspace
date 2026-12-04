@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import type { CallLiveMessage, SignalingLive } from "@open-workspace/core/call-agent";
 import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { Ajv, type ValidateFunction } from "ajv";
@@ -42,6 +43,8 @@ interface Session extends MediaSession {
   revision: number;
   /** The producers this client was told of, so that a later change of one is told as a change. */
   known: Set<string>;
+  /** The revision of each agent's state this client was told, by its appointment: a newer one is told as a live message. */
+  agents: Map<string, number>;
 }
 interface Watch { workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean }
 
@@ -113,6 +116,16 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
       }
       if (state.revision !== session.revision) { session.revision = state.revision; changes.push({ type: "call.changed" }); }
       if (changes.length) say(session.websocket, { version: versionOf(session.websocket), event: "changes", callId: session.call, mediaEpoch: session.mediaEpoch, mediaVersion: session.mediaVersion, changes });
+      // An agent's state is a live message (docs/design/agent-host.md, section 7): a hint, read from the rows, so that it
+      // reaches the sessions of every machine within a look and a client that connects later is told where each stands.
+      const live: CallLiveMessage[] = [];
+      for (const agent of state.agents) {
+        if (session.agents.get(agent.delegation) === agent.revision) continue;
+        session.agents.set(agent.delegation, agent.revision);
+        live.push({ type: "agent.state", participant: agent.participant, state: agent.state, ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) });
+      }
+      for (const delegation of [...session.agents.keys()]) if (!state.agents.some((agent) => agent.delegation === delegation)) session.agents.delete(delegation);
+      if (live.length) session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: live } satisfies SignalingLive));
     }
   }
   /** One look at a time per call; a change that comes while one runs causes another right after it. */
@@ -202,7 +215,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         const member = await permissions.check(context, message.callId, "call.join");
         const opened: MediaSession = { context, workspace: context.workspace, call: message.callId, endpoint: message.endpointId, participant: claims.participant, connectionEpoch: claims.connectionEpoch ?? 0 };
         const snapshot = await media.open(opened, member, resume === true);
-        session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)) };
+        session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)), agents: new Map() };
         clearTimeout(unopened);
         if (websocket!.open) enter(session);
         else await options.dropped?.(session); // The transport closed while the grant and media snapshot were being checked.

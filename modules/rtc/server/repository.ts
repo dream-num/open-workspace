@@ -1,6 +1,8 @@
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import type {
-  AdmissionState, CallMode, CallPolicy, CallState, ClientKind, EndpointMode, EndpointState, InvitationState, ParticipantRole, TrackSource,
+  AdmissionState, CallMode, CallPolicy, CallState, EndpointClientKind, EndpointMode, EndpointState, InvitationState, ParticipantRole, TrackSource,
 } from "@open-workspace/core/call";
+import type { AgentBlock, AgentState } from "@open-workspace/core/call-agent";
 import type { MediaRtpCapabilities } from "@open-workspace/core/media-service";
 import { token } from "@open-workspace/server-core/module";
 
@@ -131,6 +133,53 @@ export interface ParticipantRecord {
   hand?: number;
   stopped: { audio: boolean; video: boolean; screen: boolean };
   revision: number;
+  /** Absent for a person. An agent's `user` is its agent account (AGH-100). */
+  kind?: "agent";
+  /** Whose agent it is, the appointment that put it here and the role it gives, and the face it is drawn with. */
+  agent?: { of: string; delegation: string; role: CallAgentRecord["role"]; face?: AgentFace };
+}
+
+/**
+ * An agent's place in a call, by its appointment (MA1; docs/design/agent-host.md, sections 2 and 8): its participant,
+ * the endpoint the server holds for it, what it does now and whether a host took over. The appointment itself is the
+ * delegations' (AGENT_DELEGATIONS); this row ends when the agent leaves the call.
+ */
+export interface CallAgentRecord {
+  workspace: string;
+  call: string;
+  delegation: string;
+  participant: string;
+  endpoint: string;
+  /** The agent's account, and the person it acts for. */
+  agent: string;
+  person: string;
+  role: "host" | "attendee";
+  state: AgentState;
+  blocked?: AgentBlock;
+  utterance?: string;
+  /** A host took over: it hears and notes, and neither speaks nor acts (AGH-175). */
+  held: boolean;
+  heldBy?: string;
+  heldAt?: number;
+  joinedAt: number;
+  leftAt?: number;
+  revision: number;
+}
+
+/**
+ * A call's voice session (section 4): one worker process holds it under a lease of the cluster's, and this row names
+ * that holding's fence. `waiting`: nobody took it yet. `held`. `lost`: its holder's lease ran out, and the agent's
+ * endpoint shows as reconnecting until another process takes it. `ended`: no agent of the call needs it any more.
+ */
+export interface VoiceSessionRecord {
+  workspace: string;
+  call: string;
+  state: "waiting" | "held" | "lost" | "ended";
+  holder?: string;
+  /** The fence of the holding that last took it; a later one's is greater, and a write under an older one matches nothing. */
+  fence: number;
+  takenAt?: number;
+  updatedAt: number;
 }
 
 export interface EndpointRecord {
@@ -139,7 +188,8 @@ export interface EndpointRecord {
   call: string;
   participant: string;
   user: string;
-  clientKind: ClientKind;
+  /** `agent` for the endpoint the server holds for an agent: never taken from a join (AGH-100, AGH-104). */
+  clientKind: EndpointClientKind;
   mode: EndpointMode;
   state: EndpointState;
   /** Raised by every signaling session the endpoint opens: an older connection cannot act for it (RTC-034). */
@@ -157,6 +207,8 @@ export interface AttendanceInterval {
   name: string;
   started: number;
   ended: number;
+  /** Set for an agent's endpoint: a report lists agents apart from people (AGH-100). */
+  agent?: boolean;
 }
 export interface AttendanceSetting { enabled: boolean; version: number }
 
@@ -208,6 +260,15 @@ export interface RtcRepository {
   /** The object the media service knows by this handle, for what the service reports on its own. */
   mediaObjectByHandle(workspace: string, call: string, handle: string): Promise<MediaObjectRecord | undefined>;
   putMediaObject(object: MediaObjectRecord): Promise<void>;
+
+  /** The agents of a call, those that left too, in the order they joined. */
+  callAgents(workspace: string, call: string): Promise<CallAgentRecord[]>;
+  callAgent(workspace: string, call: string, delegation: string): Promise<CallAgentRecord | undefined>;
+  putCallAgent(agent: CallAgentRecord): Promise<void>;
+  voiceSession(workspace: string, call: string): Promise<VoiceSessionRecord | undefined>;
+  putVoiceSession(session: VoiceSessionRecord): Promise<void>;
+  /** The voice sessions that have not ended, the longest untouched first, of every organization: what the workers hold. */
+  openVoiceSessions(limit: number): Promise<VoiceSessionRecord[]>;
 
   /** Current admission rules and membership reads share the write transaction. */
   readRules<T>(read: () => Promise<T>): Promise<T>;

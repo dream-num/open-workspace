@@ -34,9 +34,10 @@ export const rtcEvents: EventDefinition[] = [
   event("rtc.participant.removed", "A host removed someone from a call.", { participant, user }),
   event("rtc.participant.hand", "An admitted participant raised or lowered their hand, or a host lowered it.", { participant, raised: { type: "boolean" } }),
   event("rtc.participant.left", "Someone left a call on their last device.", { participant, user }),
-  event("rtc.endpoint.changed", "One of a participant's devices lost its connection to the call and is reconnecting, came back, or stayed away past the grace period and left.", {
+  event("rtc.endpoint.changed", "One of a participant's devices lost its connection to the call and is reconnecting, came back, or stayed away past the grace period and left. For an agent, whose endpoint the server holds: the worker holding it was lost, another took it over, or the agent left the call.", {
     participant, endpoint: { type: "string", description: "The device's endpoint in the call." },
     state: { type: "string", enum: ["reconnecting", "connected", "left"] },
-    reason: { type: "string", enum: ["connection_lost", "returned", "grace_ended"], description: "connection_lost: its signaling dropped; returned: it joined again in time; grace_ended: it did not." },
+    reason: { type: "string", enum: ["connection_lost", "returned", "grace_ended", "holder_lost", "held", "agent_left"],
+      description: "connection_lost: its signaling dropped; returned: it joined again in time; grace_ended: it did not. For an agent's endpoint: holder_lost, the worker that held it stopped; held, a worker holds it, the first or the one that took it over; agent_left, its appointment ended or it was removed." },
   }),
 ];

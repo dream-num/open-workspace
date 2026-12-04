@@ -3,7 +3,8 @@ import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
   bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
-  type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
+  callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
+  type BindingRow, type CallAgentRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow, type VoiceSessionRow,
 } from "../schema/rtc.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -25,7 +26,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const participants = sql("SELECT * FROM rtc_participants WHERE workspace_id = ? AND call_id = ? ORDER BY joined_at IS NULL, joined_at, id");
   const participant = sql("SELECT * FROM rtc_participants WHERE workspace_id = ? AND id = ?");
   const participantOf = sql("SELECT * FROM rtc_participants WHERE workspace_id = ? AND call_id = ? AND user_id = ?");
-  const putParticipant = sql(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`);
+  const putParticipant = sql(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`);
   const endpoints = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? ORDER BY created_at, id");
   const endpoint = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND id = ?");
   const putEndpoint = sql(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`);
@@ -38,6 +39,12 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const mediaObjectByHandle = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND handle = ?");
   const putMediaObject = sql(`INSERT INTO rtc_media_objects (${mediaObjectColumns}) VALUES (${marks(21)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${mediaObjectUpdate}`);
   const one = <Row, Out>(row: unknown, read: (row: Row) => Out) => row === undefined ? undefined : read(row as Row);
+  const callAgents = sql("SELECT * FROM rtc_call_agents WHERE workspace_id = ? AND call_id = ? ORDER BY joined_at, delegation_id");
+  const callAgent = sql("SELECT * FROM rtc_call_agents WHERE workspace_id = ? AND call_id = ? AND delegation_id = ?");
+  const putCallAgent = sql(`INSERT INTO rtc_call_agents (${callAgentColumns}) VALUES (${marks(17)}) ON CONFLICT (workspace_id, call_id, delegation_id) DO UPDATE SET ${callAgentUpdate}`);
+  const voiceSession = sql("SELECT * FROM rtc_voice_sessions WHERE workspace_id = ? AND call_id = ?");
+  const putVoiceSession = sql(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(7)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`);
+  const openVoiceSessions = sql("SELECT * FROM rtc_voice_sessions WHERE state <> 'ended' ORDER BY updated_at, workspace_id, call_id LIMIT ?");
   const attendanceSetting = sql("SELECT enabled,version FROM rtc_attendance WHERE workspace_id=? AND call_id=?");
   const setAttendance = sql(`INSERT INTO rtc_attendance (workspace_id,call_id,enabled,version) VALUES (?,?,?,?)
     ON CONFLICT (workspace_id,call_id) DO UPDATE SET enabled=excluded.enabled,version=excluded.version`);
@@ -45,7 +52,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     SELECT workspace_id,call_id,?,?,?,? FROM rtc_attendance WHERE workspace_id=? AND call_id=? AND enabled=1 ON CONFLICT DO NOTHING`);
   const closeIntervals = "UPDATE rtc_attendance_intervals SET ended_at=MAX(started_at,?) WHERE workspace_id=? AND call_id=? AND ended_at IS NULL";
   const closeAttendance = sql(closeIntervals), closeEndpointAttendance = sql(closeIntervals + " AND endpoint_id=?");
-  const attendanceIntervals = sql(`SELECT i.user_id AS user,p.name,i.started_at AS started,i.ended_at AS ended
+  const attendanceIntervals = sql(`SELECT i.user_id AS user,p.name,i.started_at AS started,i.ended_at AS ended,p.kind AS kind
     FROM rtc_attendance_intervals i JOIN rtc_participants p ON p.workspace_id=i.workspace_id AND p.call_id=i.call_id AND p.user_id=i.user_id
     WHERE i.workspace_id=? AND i.call_id=? AND i.ended_at IS NOT NULL ORDER BY i.user_id,i.started_at,i.ended_at`);
   return repositoryOf<RtcRepository>(database, {
@@ -59,7 +66,8 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
       if (endpoint) closeEndpointAttendance.run(at, ws, call, endpoint);
       else closeAttendance.run(at, ws, call);
     },
-    attendanceIntervals: (ws, call) => attendanceIntervals.all(ws, call) as AttendanceInterval[],
+    attendanceIntervals: (ws, call) => (attendanceIntervals.all(ws, call) as (AttendanceInterval & { kind: string })[])
+      .map(({ kind, ...interval }) => ({ ...interval, ...(kind === "agent" && { agent: true }) })),
     binding: (workspace, id) => one(binding.get(workspace, id), bindingRow),
     putBinding: (entry) => void putBinding.run(...bindingValues(entry)),
     bindings: (states, limit) => (database.prepare(`SELECT * FROM rtc_room_bindings WHERE state IN (${marks(states.length)}) ORDER BY updated_at, workspace_id, call_id LIMIT ?`)
@@ -88,6 +96,12 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     endpoints: (workspace, id) => (endpoints.all(workspace, id) as EndpointRow[]).map(endpointRow),
     endpoint: (workspace, id) => { const row = endpoint.get(workspace, id) as EndpointRow | undefined; return row && endpointRow(row); },
     putEndpoint: (entry) => void putEndpoint.run(...endpointValues(entry)),
+    callAgents: (workspace, id) => (callAgents.all(workspace, id) as CallAgentRow[]).map(callAgentRow),
+    callAgent: (workspace, id, delegation) => one(callAgent.get(workspace, id, delegation), callAgentRow),
+    putCallAgent: (entry) => void putCallAgent.run(...callAgentValues(entry)),
+    voiceSession: (workspace, id) => one(voiceSession.get(workspace, id), voiceSessionRow),
+    putVoiceSession: (entry) => void putVoiceSession.run(...voiceSessionValues(entry)),
+    openVoiceSessions: (limit) => (openVoiceSessions.all(limit) as VoiceSessionRow[]).map(voiceSessionRow),
     readRules: (read) => withTransactionReads(database, read),
   });
 }

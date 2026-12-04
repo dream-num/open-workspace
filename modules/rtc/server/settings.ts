@@ -1,4 +1,5 @@
 import { CALL_DEFAULTS } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import { SIGNALING_LIMITS } from "@open-workspace/core/call-signaling";
 import { MEDIA_LEASE_LIMIT } from "@open-workspace/core/media-service";
 import type { ConfigScope } from "@open-workspace/core/configuration";
@@ -44,6 +45,8 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "How long the media service lets a device's audio and video go on without the workspace renewing it, in seconds: the longest a removal takes to stop media when the workspace cannot reach the media service." },
   { ...deployment, key: "rtc.reconnectGraceSeconds", type: "integer", default: CALL_DEFAULTS.reconnectGraceSeconds, minimum: 1, maximum: 300, label: "Reconnection grace",
     description: "How long a device whose connection dropped keeps its place in a call, in seconds, before it counts as gone." },
+  { ...deployment, key: "rtc.voiceLeaseSeconds", type: "integer", default: CALL_AGENT_DEFAULTS.leaseSeconds, minimum: 3, maximum: 7, effect: "restart", label: "Agent session lease",
+    description: "How long the worker that holds an agent in a call keeps it without renewing, in seconds; it renews three times a lease. Another worker takes the agent over once the lease ran out, within a lease and a renewal: at most 7 keeps that under the 10 seconds people wait for it." },
   { ...deployment, key: "rtc.grantKey", type: "secret", effect: "restart", label: "Join grant key",
     description: "Signing key shared by workspace instances that issue or verify join grants." },
   { ...deployment, key: "rtc.joinGrantSeconds", type: "integer", default: 60, minimum: 10, maximum: 600, label: "Join grant lifetime",

@@ -15,6 +15,8 @@ export interface AttendanceReport {
   /** Rows are released after a tracked call ends with at least two distinct people observed. */
   state: "untracked" | "in_progress" | "insufficient" | "ready";
   attendees: AttendanceRow[];
+  /** The agents that took part as participants of their own, apart from the people (AGH-100). Absent when none did. */
+  agents?: AttendanceRow[];
 }
 
 export interface AttendanceSelection { meeting: string; call: string }
@@ -35,5 +37,6 @@ export const attendanceReport = {
   properties: {
     ...selection, enabled: boolean, version: number, state: { enum: ["untracked", "in_progress", "insufficient", "ready"] },
     attendees: { type: "array", items: { type: "object", additionalProperties: false, required: Object.keys(row), properties: row } },
+    agents: { type: "array", description: "The agents that took part as participants of their own, listed apart from the people.", items: { type: "object", additionalProperties: false, required: Object.keys(row), properties: row } },
   },
 } as const;

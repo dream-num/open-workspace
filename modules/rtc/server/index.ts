@@ -1,10 +1,16 @@
 import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
+import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
+import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { KEPT_CONNECTIONS } from "@open-workspace/server-core/kept-connections";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { JOIN_GRANT_USES, MEETING_CAPTURE, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { createCallAgents } from "./agent.ts";
 import { createAttendance } from "./attendance.ts";
+import { createVoiceSessions } from "./voice-session.ts";
 import { CALL_ATTENDANCE, CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -36,8 +42,9 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE] },
-    start(server, services) {
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
+      provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
+    async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
       services.find(SERVER_SKILLS)?.add("rtc", new URL("../skills/", import.meta.url));
       const { app } = server;
@@ -49,6 +56,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // Where the media is computed is asked of the organization's residency policy before its room is placed (RTC-050).
       const region = services.find(REGION_POLICY);
       const residency = mediaResidency(configuration, region);
+      const meetingLimit = async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants;
       const calls = createCallService(repository, directory, bus, Date.now, async (ctx, answer) => {
         if (!media) return answer;
         if (answer.endpoint && await configuration.value<string>("rtc.mediaUrl")) {
@@ -62,7 +70,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
             .catch(error => app.log.warn(error, "Automatic meeting recording did not start"));
         }
         return joined;
-      }, { membership: Boolean(members), meetingLimit: async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants });
+      }, { membership: Boolean(members), meetingLimit });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
@@ -70,6 +78,35 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         // What the lease renews: nothing where the organization turned calls off, and otherwise whom the call admits now (RTC-025).
         authorized: async (workspace, call) => await server.isOn(workspace) ? calls.authorize(workspace, call) : [] });
       const running = media;
+      // The agent in a call (MA1): its participant and endpoint, and the call's voice session a worker holds by a lease
+      // of its own length. A stop is done by the process asked; the holder and every process's sweep are the net beneath.
+      const log = (error: unknown, message: string) => app.log.error(error, message);
+      // The agents' leaving asks the voice sessions whether anything still needs the call's session, so both are bound here.
+      const agents = createCallAgents({ repository, events: bus, media: running, meetingLimit, log, settle: (workspace, call) => voice.settle(workspace, call) });
+      const keeper = services.find(KEPT_CONNECTIONS);
+      const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
+      const voice = createVoiceSessions({ repository, events: bus, agents, media: running, keeper, leaseMs: voiceLeaseMs, log,
+        delegations: () => services.find(AGENT_DELEGATIONS) });
+      keeper?.add(voice.source);
+      services.provide(CALL_AGENTS, agents);
+      services.provide(CALL_VOICE_SESSIONS, voice.registry);
+      let voiceSweep: Promise<void> | undefined;
+      const voiceTimer = setInterval(() => {
+        voiceSweep ??= voice.sweep().catch(err => app.log.error(err, "Looking at calls' voice sessions failed")).finally(() => { voiceSweep = undefined; });
+      }, Math.floor(voiceLeaseMs / 3));
+      voiceTimer.unref();
+      // Removing an agent's participant is its stop (AGH-004): its part in the call ends here, at once, and its
+      // appointment with it, which its place's module hears of and tells everyone.
+      const removing: typeof calls.remove = async (ctx, id, participant) => {
+        const view = await calls.remove(ctx, id, participant);
+        if (view.kind !== "agent") return view;
+        const agent = (await repository.callAgents(ctx.workspace, id)).find(each => each.participant === view.id && each.leftAt === undefined);
+        if (agent) {
+          await agents.left(ctx.workspace, id, agent.delegation);
+          await services.find(AGENT_DELEGATIONS)?.end(ctx, agent.delegation, "removed").catch(err => app.log.warn(err, "Ending a removed agent's appointment failed"));
+        }
+        return view;
+      };
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
       const signaling = serveSignaling(server, { media: running, permissions, configuration,
@@ -152,14 +189,14 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, 1000);
       timer.unref();
       return {
-        capabilities: [...rtcCapabilities(calls), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency }))],
+        capabilities: [...rtcCapabilities({ ...calls, remove: removing }), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency }))],
         async close() {
-          clearInterval(timer); clearInterval(mediaTimer);
+          clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);
           unlisten();
           await signaling.close();
           await running.close();
-          await Promise.all([sweep, mediaSweep, renewing]);
+          await Promise.all([sweep, mediaSweep, renewing, voiceSweep]);
         },
       };
     },

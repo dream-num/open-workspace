@@ -4,6 +4,8 @@ import {
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
   bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
   type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
+  callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
+  type CallAgentRow, type VoiceSessionRow,
 } from "../schema/rtc.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
@@ -30,10 +32,10 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
         [ws, call, at, ...(endpoint ? [endpoint] : [])]);
     },
     async attendanceIntervals(on, ws, call) {
-      const result = await on.query<AttendanceInterval>(`SELECT i.user_id AS "user",p.name,i.started_at AS started,i.ended_at AS ended
+      const result = await on.query<AttendanceInterval & { kind: string }>(`SELECT i.user_id AS "user",p.name,i.started_at AS started,i.ended_at AS ended,p.kind AS kind
         FROM rtc_attendance_intervals i JOIN rtc_participants p ON p.workspace_id=i.workspace_id AND p.call_id=i.call_id AND p.user_id=i.user_id
         WHERE i.workspace_id=$1 AND i.call_id=$2 AND i.ended_at IS NOT NULL ORDER BY i.user_id,i.started_at,i.ended_at`, [ws, call]);
-      return result.rows.map(row => ({ ...row, started: Number(row.started), ended: Number(row.ended) }));
+      return result.rows.map(({ kind, ...row }) => ({ ...row, started: Number(row.started), ended: Number(row.ended), ...(kind === "agent" && { agent: true }) }));
     },
     binding: async (on, workspace, id) => one((await on.query<BindingRow>("SELECT * FROM rtc_room_bindings WHERE workspace_id = $1 AND call_id = $2", [workspace, id])).rows, bindingRow),
     async putBinding(on, entry) {
@@ -82,13 +84,26 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
       return row && participantRow(row);
     },
     async putParticipant(on, entry) {
-      await on.query(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`, participantValues(entry));
+      await on.query(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`, participantValues(entry));
     },
     endpoints: async (on, workspace, id) => (await on.query<EndpointRow>("SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND call_id = $2 ORDER BY created_at, id", [workspace, id])).rows.map(endpointRow),
     endpoint: async (on, workspace, id) => { const row = (await on.query<EndpointRow>("SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && endpointRow(row); },
     async putEndpoint(on, entry) {
       await on.query(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`, endpointValues(entry));
     },
+    callAgents: async (on, workspace, id) => (await on.query<CallAgentRow>(
+      "SELECT * FROM rtc_call_agents WHERE workspace_id = $1 AND call_id = $2 ORDER BY joined_at, delegation_id", [workspace, id])).rows.map(callAgentRow),
+    callAgent: async (on, workspace, id, delegation) => one((await on.query<CallAgentRow>(
+      "SELECT * FROM rtc_call_agents WHERE workspace_id = $1 AND call_id = $2 AND delegation_id = $3", [workspace, id, delegation])).rows, callAgentRow),
+    async putCallAgent(on, entry) {
+      await on.query(`INSERT INTO rtc_call_agents (${callAgentColumns}) VALUES (${marks(17)}) ON CONFLICT (workspace_id, call_id, delegation_id) DO UPDATE SET ${callAgentUpdate}`, callAgentValues(entry));
+    },
+    voiceSession: async (on, workspace, id) => one((await on.query<VoiceSessionRow>("SELECT * FROM rtc_voice_sessions WHERE workspace_id = $1 AND call_id = $2", [workspace, id])).rows, voiceSessionRow),
+    async putVoiceSession(on, entry) {
+      await on.query(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(7)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`, voiceSessionValues(entry));
+    },
+    openVoiceSessions: async (on, limit) => (await on.query<VoiceSessionRow>(
+      "SELECT * FROM rtc_voice_sessions WHERE state <> 'ended' ORDER BY updated_at, workspace_id, call_id LIMIT $1", [limit])).rows.map(voiceSessionRow),
     readRules: (_on, read) => withTransactionReads(database, read),
   }, { lock: "rtc", reads: ["chat", "meet", "organization"], readParts: ["chat"] });
 }

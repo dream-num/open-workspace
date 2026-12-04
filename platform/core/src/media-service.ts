@@ -27,7 +27,8 @@ import type { TrackSource } from "./call.ts";
  *   gives each endpoint a lease from its first object on, which `lease.renew` extends for the endpoints the
  *   workspace still admits. An endpoint whose lease runs out loses everything it has in the room, reported as
  *   `object.closed` with the reason `lease_expired`: when the workspace is gone, or a revocation never reached the
- *   service, publishing and subscribing stop within the lease all the same.
+ *   service, publishing and subscribing stop within the lease all the same. An agent's endpoint has a lease of its
+ *   own, three seconds at most, in every room (`MediaLease.agents`).
  *
  * - A recorder gets media only through an exit (R5; RTC-038): a plain RTP transport and a paused consumer of one
  *   producer, sending to the address the workspace's scheduler assigned and checked. The service sends only to the
@@ -181,7 +182,16 @@ export interface MediaRpc {
   "exit.close": { request: MediaEndpointRef & { exitHandle: string }; response: { closed: boolean } };
 }
 /** The endpoints of one room whose media may go on. */
-export interface MediaLease extends MediaRoomRef { endpoints: string[] }
+export interface MediaLease extends MediaRoomRef {
+  endpoints: string[];
+  /**
+   * Endpoints the workspace holds for agents (AGH-104), renewed beside `endpoints`: each for at most
+   * `CALL_AGENT_BOUNDS.agentMediaLeaseSeconds` (call-agent.ts), whatever `seconds` says and whether or not the room
+   * was made with a lease. The service remembers them for as long as the room lives, so one named under `endpoints`
+   * later is renewed no longer either: an agent nobody stops any more is gone within the stop's bound (AGH-302).
+   */
+  agents?: string[];
+}
 /** The longest lease either side accepts, in seconds. */
 export const MEDIA_LEASE_LIMIT = 300;
 export type MediaRpcMethod = keyof MediaRpc;

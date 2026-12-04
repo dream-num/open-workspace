@@ -119,7 +119,8 @@
     "./agent-delegations": "./src/agent-delegations.ts",
     "./audiences": "./src/audiences.ts",
     "./space-agents": "./src/space-agents.ts",
-    "./call-agents": "./src/call-agents.ts"
+    "./call-agents": "./src/call-agents.ts",
+    "./call-presentations": "./src/call-presentations.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

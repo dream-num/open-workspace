@@ -101,11 +101,12 @@ export function createCallAgents(options: {
     });
     if (!ended) return undefined;
     media.poke(workspace, call);
+    // Closed at the media service by this process, now and first (AGH-302): nothing else this does may delay it. Out
+    // of reach, the endpoint's own three seconds end it.
+    await media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed"));
     // The call's voice session ends with what needed it, its last agent or anything else that registered a need: no
     // worker holds what nobody needs. Asked after the commit, outside it, as the needs are.
     await options.settle?.(workspace, call).catch((error) => log(error, "Ending a call's voice session nobody needs failed"));
-    // Closed at the media service by this process, now (AGH-302). Out of reach, the endpoint's own three seconds end it.
-    await media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed"));
     return ended;
   }
 

@@ -149,7 +149,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   await expect(results.getByRole("row", { name: new RegExp(projectName) })).toContainText("No managers");
   await results.getByRole("button", { name: projectName, exact: true }).click();
   await expect(hedy.getByText("No members.", { exact: true })).toBeVisible();
-  await hedy.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Grace Hopper (grace@example.com)" });
+  await hedy.getByRole("combobox", { name: "Choose a person or service account to add" }).selectOption({ label: "Grace Hopper (grace@example.com)" });
   await hedy.getByRole("combobox", { name: "Role for the new member" }).selectOption("manager");
   await hedy.getByRole("button", { name: "Add member" }).click();
   await expect(hedy.getByRole("combobox", { name: "Role for Grace Hopper" })).toHaveValue("manager");
@@ -216,7 +216,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   await expect(creators).not.toBeChecked();
   await expect(settings.getByRole("status")).toHaveText("Settings saved.");
   await settings.getByRole("button", { name: "Back to members" }).click();
-  await manage.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Ada Lovelace (ada@example.com)" });
+  await manage.getByRole("combobox", { name: "Choose a person or service account to add" }).selectOption({ label: "Ada Lovelace (ada@example.com)" });
   await manage.getByRole("combobox", { name: "Role for the new member" }).selectOption("viewer");
   await manage.getByRole("button", { name: "Add member" }).click();
   await expect(manage.getByRole("status")).toHaveText("Member added.");

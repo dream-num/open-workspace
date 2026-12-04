@@ -389,6 +389,37 @@ test("a manager who replaces their agent with another is answered, however late 
   assert.equal((await world.read()).agent, undefined, "the helper's end, told late, brings the space in line");
 });
 
+test("an end Chat failed to record is tried again, and one it never recorded is recorded at the agent's next use (AGH-004)", async () => {
+  const world = await sales();
+  const { space } = world;
+  const atomically = world.repository.atomically.bind(world.repository);
+  const failing = (times: number) => {
+    let left = times;
+    world.repository.atomically = ((organization, change) => left-- > 0 ? Promise.reject(new Error("The store is busy.")) : atomically(organization, change)) as typeof atomically;
+  };
+  // Told of an end while the store fails once, Chat records it at its next try.
+  const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  failing(1);
+  world.delegations.finish(first.delegation.id, "expired");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  world.repository.atomically = atomically;
+  assert.equal((await world.read()).agent, undefined);
+  assert.deepEqual((await world.notices()).map((notice) => [notice.change, notice.reason]), [["appointed", undefined], ["stopped", "expired"]]);
+
+  // Every try failing, the space still names the agent; the next act on it records the end the keeper keeps, once.
+  const second = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
+  failing(10);
+  world.delegations.finish(second.delegation.id, "agent_paused");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  world.repository.atomically = atomically;
+  assert.equal((await world.read()).agent?.agent.id, "agent-ada");
+  assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
+  assert.equal((await world.read()).agent, undefined);
+  assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["expired", "agent_paused"]);
+  // With the space in line, its manager appoints anew.
+  assert.equal((await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"))).agent.agent.id, "agent-ada");
+});
+
 test("a post is the agent's only in the run of its appointment; anything else is not woken or not covered (AGH-001, AGH-013, AGH-027)", async () => {
   const world = await sales();
   const { space } = world;

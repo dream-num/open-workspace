@@ -184,7 +184,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       accounts: () => standInAccounts(named), runs: () => runs.port, ...(options.serviceAccounts ? { serviceAccounts: options.serviceAccounts } : {}),
       ...(options.given ? { given: options.given } : {}),
       notifications: { async notify(_context, request) { agentNotices.push(request); return { told: request.recipients }; } },
-      ...(options.now ? { now: options.now } : {}),
+      ...(options.now ? { now: options.now } : {}), retryDelays: [10, 10],
     });
     agents.link();
     // The directory's cards, as the organization module answers them: members' agents by id, for a mention of one that is no longer a space's.

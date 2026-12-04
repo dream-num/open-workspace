@@ -100,6 +100,8 @@ export interface SpaceAgentDeps {
   events?: Events;
   log?(error: unknown): void;
   now?: () => number;
+  /** How long to wait before each new try to record an end Chat failed to record when told of it; the tests shorten it. */
+  retryDelays?: readonly number[];
 }
 
 type Input = Record<string, unknown>;
@@ -443,7 +445,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         },
       });
       found.onEnd((delegation) => {
-        if (delegation.place.type === PLACE && delegation.role === ROLE) void settle(delegation).catch((error) => deps.log?.(error));
+        if (delegation.place.type === PLACE && delegation.role === ROLE) void settleTold(delegation);
       });
     }
     const acts = deps.hostActs?.();
@@ -465,6 +467,34 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   };
   const inForce = async (workspace: string, conversation: string) =>
     (await keeper().inForce(workspace, place(conversation))).find((delegation) => delegation.role === ROLE);
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The net beneath `onEnd`. An end Chat is told of but fails to record is tried again a few times; one it never
+  // recorded, because every try failed or the machine that heard of it stopped, is recorded the next time the space's
+  // agent is used: whatever reads the keeper's appointment in force brings the space's record in line first.
+
+  const retryDelays = deps.retryDelays ?? [1_000, 10_000, 60_000];
+  async function settleTold(delegation: AgentDelegation, attempt = 0) {
+    try { await settle(delegation); }
+    catch (error) {
+      deps.log?.(error);
+      if (attempt < retryDelays.length) setTimeout(() => void settleTold(delegation, attempt + 1), retryDelays[attempt]).unref?.();
+    }
+  }
+
+  /**
+   * The space's record and the keeper's appointment in force there, in line: a record that names an appointment the
+   * keeper no longer holds in force is settled with the end the keeper recorded, or as expired where its time ran out
+   * and nothing ended it yet.
+   */
+  async function reconciled(workspace: string, conversation: string) {
+    const record = await repository.spaceAgent(workspace, conversation);
+    const delegation = await inForce(workspace, conversation);
+    if (!appointed(record) || delegation?.id === record.delegation) return { record, delegation };
+    const ended = await keeper().end(systemContext(workspace), record.delegation, "expired").catch((error) => { deps.log?.(error); return undefined; });
+    await settle(ended?.endedAt !== undefined ? ended : { id: record.delegation, workspace, ended: "expired" });
+    return { record: await repository.spaceAgent(workspace, conversation), delegation };
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // The capabilities (AGH-045).
@@ -496,7 +526,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const runs = deps.runs();
     const able = await runs?.available(workspace, agent.kind) ?? { state: "not_enabled" as const, reason: "No agent can run here." };
     if (able.state !== "ready") throw new WorkspaceError("not_enabled", able.reason ?? "This agent cannot run here now.");
-    const before = await repository.spaceAgent(workspace, conversation.id);
+    const { record: before } = await reconciled(workspace, conversation.id);
     // A space has one agent (AGH-025): while another manager's appointment is in force, it is stopped first.
     if (appointed(before) && before.appointedBy !== context.actor.id) {
       throw new WorkspaceError("conflict", `This space has an agent, ${before.agent.name}, appointed by another manager. Stop it before appointing another.`, { hint: "Call chat.agent.stop for this space, then appoint.", hintCapabilities: ["chat.agent.stop"] });
@@ -561,11 +591,11 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   async function update(input: Input, context: ExecutionContext) {
     const { conversation } = await manages(context, String(input.conversation));
     const { workspace } = context;
-    const before = await repository.spaceAgent(workspace, conversation.id);
+    const { record: before, delegation: found } = await reconciled(workspace, conversation.id);
     if (!appointed(before)) throw noAgent();
     if (before.revision !== input.revision) throw new WorkspaceError("conflict", "The space's agent changed since you read it. Read it again with chat.agent.get.", { hintCapabilities: ["chat.agent.get"] });
     const sources = input.sources === undefined ? before.sources : await chosenSources(context, input.sources, before.sources);
-    let delegation = await inForce(workspace, conversation.id);
+    let delegation = found;
     if (!delegation || delegation.id !== before.delegation) throw noAgent();
     if (input.duration !== undefined) {
       // The appointment is its appointer's to renew (AGH-003); the other managers stop it or appoint anew.
@@ -597,7 +627,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (mode === "managed" && !(await settings.agents(workspace)).managedMode) {
       throw new WorkspaceError("forbidden", "Your organization does not let a space's agent act by itself. It acts when a member mentions it.", { detail: { resolution: "forbidden_by_policy", rule: "chat.agents.managedMode", level: "organization" } });
     }
-    const delegation = await inForce(workspace, conversation.id);
+    const { delegation } = await reconciled(workspace, conversation.id);
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
       if (!appointed(current) || !delegation || current.delegation !== delegation.id) throw noAgent();
@@ -701,7 +731,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (writer?.state !== "active") return;
     const why = await lapsed(workspace, conversation.id, record.appointedBy!);
     if (why) return end(workspace, conversation.id, why, event.id);
-    const delegation = await inForce(workspace, conversation.id).catch(() => undefined);
+    const { delegation } = await reconciled(workspace, conversation.id).catch((error) => { deps.log?.(error); return { delegation: undefined }; });
     if (!delegation || delegation.id !== record.delegation) return;
     const thread = message.thread || message.id;
     const later = await repository.timeline(workspace, conversation.id, { thread, from: 0, after: message.position, limit: 50, order: "asc" });

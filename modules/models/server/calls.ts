@@ -823,11 +823,18 @@ export function createCalls(options: CallsOptions): Calls {
           held.release(failure);
           await record(asCall, candidate, index, dispatched, outcome, detail, {}, budget);
         };
+        const MAX_SPEAK_STREAM_BYTES = 20 * 1024 * 1024;
         async function* audio(): AsyncIterable<Uint8Array> {
           let bytes = 0;
           try {
             for await (const chunk of stream.audio) {
-              if (chunk.byteLength) { bytes += chunk.byteLength; yield chunk; }
+              if (!chunk.byteLength) continue;
+              bytes += chunk.byteLength;
+              if (bytes > MAX_SPEAK_STREAM_BYTES) {
+                stop.abort();
+                throw new ProviderFailure("failed", `The speech stream exceeded the ${MAX_SPEAK_STREAM_BYTES}-byte limit.`);
+              }
+              yield chunk;
             }
             if (!bytes) throw new ProviderFailure("failed", "The provider answered without audio.");
             await close("done");

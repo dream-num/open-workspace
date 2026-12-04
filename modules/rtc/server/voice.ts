@@ -59,6 +59,13 @@ const startsAscii = (bytes: Uint8Array, text: string) => {
 };
 
 /**
+ * Maximum buffered bytes awaiting a complete Ogg page (a single Ogg page is at most 65,307 bytes) and
+ * maximum assembled Ogg packet bytes across continued segments before failing closed on malformed streams.
+ */
+export const MAX_OGG_BUFFER_BYTES = 512 * 1024;
+export const MAX_OGG_PACKET_BYTES = 64 * 1024;
+
+/**
  * Yields raw Opus packets incrementally from either an Ogg Opus container stream (skipping OpusHead/OpusTags headers)
  * or raw Opus packets (for tests that supply packets directly).
  */
@@ -66,6 +73,7 @@ export async function* oggOpusPackets(chunks: AsyncIterable<Uint8Array>): AsyncI
   let mode: "detect" | "ogg" | "raw" = "detect";
   let buf: Uint8Array = new Uint8Array(0);
   let packetParts: Uint8Array[] = [];
+  let packetBytes = 0;
   const concat = (a: Uint8Array, b: Uint8Array) => {
     if (!a.byteLength) return b;
     if (!b.byteLength) return a;
@@ -85,6 +93,9 @@ export async function* oggOpusPackets(chunks: AsyncIterable<Uint8Array>): AsyncI
   for await (const chunk of chunks) {
     if (!chunk.byteLength) continue;
     if (mode === "raw") { yield chunk; continue; }
+    if (buf.byteLength + chunk.byteLength > MAX_OGG_BUFFER_BYTES) {
+      throw new WorkspaceError("invalid_input", "Ogg Opus audio stream exceeded the page buffer limit.");
+    }
     buf = concat(buf, chunk);
     if (mode === "detect") {
       if (buf.byteLength < 4) continue;
@@ -102,12 +113,19 @@ export async function* oggOpusPackets(chunks: AsyncIterable<Uint8Array>): AsyncI
       let offset = headerLen;
       for (let i = 0; i < segments; i++) {
         const len = buf[27 + i];
-        if (len > 0) packetParts.push(buf.subarray(offset, offset + len));
+        if (len > 0) {
+          packetBytes += len;
+          if (packetBytes > MAX_OGG_PACKET_BYTES) {
+            throw new WorkspaceError("invalid_input", "Ogg Opus packet exceeded the maximum packet size.");
+          }
+          packetParts.push(buf.subarray(offset, offset + len));
+        }
         offset += len;
         if (len < 255) {
           if (packetParts.length) {
             const packet = joinParts(packetParts);
             packetParts = [];
+            packetBytes = 0;
             if (packet.byteLength && !startsAscii(packet, "OpusHead") && !startsAscii(packet, "OpusTags")) yield packet;
           }
         }

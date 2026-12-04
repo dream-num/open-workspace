@@ -26,8 +26,9 @@ import { closeCodes, type StreamHandlers, type StreamSocket } from "./websocket.
  *   written anywhere, and what no stream takes is dropped.
  * - One stream per session, the one opened with the highest fence (`streamOpening`). Each side pings; a stream on
  *   which nothing came for `streamIdleSeconds` is ended here.
- * - The voice, how the agent speaks, is MA3's: `voice.open` and `voice.start` are answered `unsupported`, and what a
- *   stream gives to say is read, checked and dropped.
+ * - The voice, how the agent speaks (MA3): `voice.open` allocates a UDP socket, `voice.start` binds the media
+ *   service's entry target (with SRTP off loopback), stream `utterance`/`say`/`end` frames pace Opus RTP packets
+ *   at their frame durations, and `clear` or `voice.clear` (with optional `hold`) drops queued audio immediately.
  */
 
 export class CallVoiceRefusal extends Error {
@@ -72,6 +73,11 @@ const DECODE_FAILURES = 25;
 const ENDED_TRACKS = 64;
 /** How much may wait on a stream before frames are dropped for a reader that does not keep up, in bytes. */
 const STREAM_BACKLOG_BYTES = 1024 * 1024;
+/** Bounded caps on outbound agent voice queues per session (MA3). */
+const MAX_VOICE_UTTERANCES = 32;
+const MAX_VOICE_PACKETS = 15_000;
+const MAX_VOICE_QUEUE_BYTES = STREAM_BACKLOG_BYTES;
+const MAX_VOICE_PCM_BUFFER_BYTES = 64 * 1024;
 const TICK_MS = 20;
 
 interface Heard { packet: RtpPacket; level?: number; voiced: boolean; pcm?: Uint8Array }
@@ -108,6 +114,7 @@ interface VoiceOutput {
   target?: MediaExitTarget;
   queue: QueuedUtterance[];
   byNumber: Map<number, QueuedUtterance>;
+  queuedBytes: number;
 }
 interface Stream { socket: StreamSocket; fence: number; lastReceivedAt: number; lastSentAt: number; dropped: number }
 interface Session {
@@ -188,6 +195,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     const active = voice.queue[0];
     voice.queue = [];
     voice.byNumber.clear();
+    voice.queuedBytes = 0;
     if (notify) notice(session, { type: "played", utterance: active.number, playedMs: Math.round(active.playedMs), done: false });
     return { cleared: true, utterance: active.number, playedMs: Math.round(active.playedMs) };
   }
@@ -373,6 +381,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       }
       if (current.nextSendAt !== undefined && at < current.nextSendAt) break;
       const packet = current.packets.shift()!;
+      voice.queuedBytes = Math.max(0, voice.queuedBytes - packet.payload.byteLength);
       const rtp = writeRtp({
         marker: current.playedMs === 0, payloadType: voice.payloadType, sequence: voice.sequence++ & 0xffff,
         timestamp: voice.timestamp >>> 0, ssrc: voice.ssrc, payload: packet.payload,
@@ -542,7 +551,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       const sendSrtp: MediaSrtpParameters | undefined = onlyLoopback ? undefined : { cryptoSuite: "AES_CM_128_HMAC_SHA1_80", keyBase64: randomBytes(30).toString("base64") };
       const voice: VoiceOutput = {
         state: "allocated", port: allocated.port, socket: allocated.socket, ssrc: randomInt(1, 0xffffffff), payloadType: 111, sequence: 0, timestamp: 0,
-        ...(sendSrtp ? { sendSrtp, srtp: srtpContext(sendSrtp) } : {}), queue: [], byNumber: new Map(),
+        ...(sendSrtp ? { sendSrtp, srtp: srtpContext(sendSrtp) } : {}), queue: [], byNumber: new Map(), queuedBytes: 0,
       };
       allocated.socket.on("error", (error) => log(`Voice port for session ${session.sessionId} failed: ${error.message}`));
       if (sessions.get(session.sessionId) !== session) {
@@ -626,6 +635,8 @@ export function createCallVoice(options: CallVoiceOptions) {
           } else if (read.message.type === "utterance") {
             const voice = session.voice;
             if (!voice || session.held) return;
+            if (voice.queue.length >= MAX_VOICE_UTTERANCES) return broken("Too many queued utterances.");
+            if (voice.byNumber.has(read.message.utterance)) return broken("Duplicate utterance number.");
             if (read.message.format === "pcm16" && !options.codec?.encoder) return broken("This service has no Opus encoder for PCM.");
             const encoder = read.message.format === "pcm16" ? options.codec!.encoder!(read.message.sampleRate ?? VOICE_PCM.hearRate) : undefined;
             const queued: QueuedUtterance = {
@@ -635,13 +646,19 @@ export function createCallVoice(options: CallVoiceOptions) {
             voice.queue.push(queued);
             voice.byNumber.set(queued.number, queued);
           } else if (read.message.type === "end") {
-            const target = session.voice?.byNumber.get(read.message.utterance);
-            if (!target) return;
+            const voice = session.voice;
+            const target = voice?.byNumber.get(read.message.utterance);
+            if (!voice || !target) return;
             if (target.format === "pcm16" && target.encoder && target.pcmBuffer.byteLength > 0) {
               const frameBytes = ((target.sampleRate ?? VOICE_PCM.hearRate) / 50) * 2;
               const padded = new Uint8Array(frameBytes);
               padded.set(target.pcmBuffer.subarray(0, frameBytes));
-              target.packets.push({ payload: target.encoder.encode(padded), durationMs: 20 });
+              const encoded = target.encoder.encode(padded);
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + encoded.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: encoded, durationMs: 20 });
+              voice.queuedBytes += encoded.byteLength;
               target.pcmBuffer = new Uint8Array(0);
             }
             target.ended = true;
@@ -654,20 +671,35 @@ export function createCallVoice(options: CallVoiceOptions) {
           const read = decodeVoiceFrame(bytes);
           if ("problem" in read) return broken(read.problem);
           if (read.frame.direction !== "say") return broken("The workspace sends only what is to be said.");
-          if (session.held || !session.voice) return;
-          const target = session.voice.byNumber.get(read.frame.stream);
+          const voice = session.voice;
+          if (session.held || !voice) return;
+          const target = voice.byNumber.get(read.frame.stream);
           if (!target || target.ended) return;
           if (read.frame.format === "opus") {
             const durationMs = opusPacketMs(read.frame.payload);
-            if (durationMs !== undefined) target.packets.push({ payload: Uint8Array.from(read.frame.payload), durationMs });
+            if (durationMs !== undefined) {
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + read.frame.payload.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: Uint8Array.from(read.frame.payload), durationMs });
+              voice.queuedBytes += read.frame.payload.byteLength;
+            }
           } else if (target.encoder) {
+            if (target.pcmBuffer.byteLength + read.frame.payload.byteLength > MAX_VOICE_PCM_BUFFER_BYTES) {
+              return broken("Voice output PCM buffer exceeded its limit.");
+            }
             const frameBytes = ((target.sampleRate ?? VOICE_PCM.hearRate) / 50) * 2;
             const combined = new Uint8Array(target.pcmBuffer.byteLength + read.frame.payload.byteLength);
             combined.set(target.pcmBuffer);
             combined.set(read.frame.payload, target.pcmBuffer.byteLength);
             let at = 0;
             while (at + frameBytes <= combined.byteLength) {
-              target.packets.push({ payload: target.encoder.encode(combined.subarray(at, at + frameBytes)), durationMs: 20 });
+              const encoded = target.encoder.encode(combined.subarray(at, at + frameBytes));
+              if (target.packets.length >= MAX_VOICE_PACKETS || voice.queuedBytes + encoded.byteLength > MAX_VOICE_QUEUE_BYTES) {
+                return broken("Voice output queue exceeded its limit.");
+              }
+              target.packets.push({ payload: encoded, durationMs: 20 });
+              voice.queuedBytes += encoded.byteLength;
               at += frameBytes;
             }
             target.pcmBuffer = combined.subarray(at);

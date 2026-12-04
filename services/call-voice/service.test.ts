@@ -575,3 +575,24 @@ test("voice output paces Opus RTP packets to the media entry and stops at once o
   assert.equal(received.length, countBefore, "no RTP sent while held");
   stream.end();
 });
+
+test("voice output enforces utterance count and queue byte bounds (MA3)", async (context) => {
+  const { workspace, open } = await running(context);
+  await open("s1");
+  await workspace.call("voice.open", { operationId: randomUUID(), sessionId: "s1" });
+  // Keep voice unstarted so packets stay queued while bounds are tested.
+  const first = await workspace.stream("s1", 1);
+  for (let u = 1; u <= 33; u++) first.sendText({ type: "utterance", utterance: u, format: "opus" });
+  const closed1 = await first.closed;
+  assert.equal(closed1.code, 1002, "excess queued utterances close the stream with protocol error");
+
+  // Reopen stream with higher fence and overflow the queue byte cap (1 MiB).
+  const second = await workspace.stream("s1", 2);
+  second.sendText({ type: "utterance", utterance: 1, format: "opus" });
+  const bigOpus = new Uint8Array(1000).fill(0xf8);
+  for (let i = 0; i < 1100; i++) {
+    second.sendFrame({ direction: "say", format: "opus", stream: 1, sequence: i, timestamp: i * 960, voice: true, payload: bigOpus });
+  }
+  const closed2 = await second.closed;
+  assert.equal(closed2.code, 1002, "overflowing voice queue bytes closes the stream with protocol error");
+});

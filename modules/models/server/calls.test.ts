@@ -743,3 +743,33 @@ test("speakStream streams speech synthesis chunks in the preferred format, respe
     await speechStub.close();
   }
 });
+
+test("speakStream fails closed when an external TTS stream exceeds the maximum byte limit (MA3)", async () => {
+  const setup = await setUp(patient, undefined, {
+    synthesisFor: () => ({
+      async speak() { throw new Error("unused"); },
+      async speakStream({ signal }) {
+        async function* oversized() {
+          const oneMiB = new Uint8Array(1024 * 1024);
+          for (let i = 0; i < 25; i++) {
+            if (signal?.aborted) break;
+            yield oneMiB;
+          }
+        }
+        return { format: "opus" as const, audio: oversized() };
+      },
+    }),
+  });
+  await setup.repository.putModel({ connection: "c1", model: "tts-1", name: "TTS", capabilities: ["speech"], corrected: false, enabled: true });
+  await setup.repository.putUse({ workspace: "default", use: "copilot.speech", enabled: true, model: { connection: "c1", model: "tts-1" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+
+  const stream = await setup.service.speakStream!({ use: "copilot.speech", text: "Oversized test.", formats: ["opus"] }, context);
+  await assert.rejects(async () => {
+    for await (const _chunk of stream.audio) { /* drain until limit */ }
+  }, /limit/);
+  await assert.rejects(stream.done, /limit/);
+
+  const usage = await setup.repository.usage("default", { use: "copilot.speech", limit: 10 });
+  assert.equal(usage.length, 1);
+  assert.equal(usage[0].outcome, "failed");
+});

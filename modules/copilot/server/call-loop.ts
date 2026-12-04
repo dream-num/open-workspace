@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CALL_RESOURCE, hosts, type ParticipantView } from "@open-workspace/core/call";
 import { isUtteranceOffTopic, type MeetingAgendaView } from "@open-workspace/core/call-agenda";
 import { CALL_AGENT_DEFAULTS, type CallAgentSettings, type CallAnswerStatus, type CallPendingConfirmation, type CallSourceCitation, type Caption } from "@open-workspace/core/call-agent";
+import { activePresentationPageId, type CallPresentation } from "@open-workspace/core/call-presentation";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
@@ -125,6 +126,28 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         return await registry.execute("meet.agenda.get", { call: session.call.id }, acting, session.signal).catch(() => undefined) as MeetingAgendaView | undefined;
       }
 
+      async function currentPresentation(acting: ExecutionContext): Promise<CallPresentation | undefined> {
+        const answer = await registry.execute("meet.present.get", { call: session.call.id }, acting, session.signal).catch(() => undefined) as { presentation?: CallPresentation } | undefined;
+        return answer?.presentation;
+      }
+
+      function presentationSystemContext(presentation: CallPresentation | undefined): string {
+        if (!presentation) return "";
+        const activePage = activePresentationPageId(presentation.file.kind, presentation.view);
+        const byAgent = presentation.presenter.kind === "agent" && presentation.presenter.user === session.delegation.agent.id;
+        const lines: string[] = [
+          `Active presentation: "${presentation.file.name}" (${presentation.file.kind}, file id ${presentation.file.id}), presented by ${byAgent ? "you" : presentation.presenter.name}.`,
+          ...(activePage ? [`Current active slide/page id: ${activePage}.`] : []),
+          ...(presentation.narration?.active
+            ? [`Spoken narration is currently active on page ${presentation.narration.pageNumber ?? activePage ?? "current"}.`]
+            : presentation.narration?.pageNumber
+              ? [`Last narrated page: ${presentation.narration.pageNumber}${presentation.narration.totalPages ? ` of ${presentation.narration.totalPages}` : ""}${presentation.narration.ended ? ` (${presentation.narration.ended})` : ""}.`]
+              : []),
+          "Presentation controls: use meet.present.narrate to explain the current slide/page aloud from speaker notes or content (with advance: true to move to the next slide and narrate it, or action: \"stop\" to stop narration), meet.present.view to switch slides or point, and meet.present.stop to end presenting. If you already called meet.present.narrate in this turn, keep any follow-up text brief or empty so you do not repeat the narration. Between slides, pause cleanly to answer participant questions before moving on.",
+        ];
+        return " " + lines.join(" ");
+      }
+
       function agendaSystemContext(view: MeetingAgendaView | undefined): string {
         if (!view) return "";
         const { agenda, timekeeping, hands, missing } = view;
@@ -169,14 +192,22 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         if (session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
         const acting = await session.acting();
         const { maxShare } = await settingsOf();
-        const appt = await appointmentSettings(acting);
+        const [appt, presentation] = await Promise.all([
+          appointmentSettings(acting),
+          currentPresentation(acting),
+        ]);
+        const agentPresenting = Boolean(
+          presentation &&
+          presentation.presenter.kind === "agent" &&
+          presentation.presenter.user === session.delegation.agent.id,
+        );
         const decision = decideTurn({
           agentName: session.delegation.agent.name,
           caption,
           held: session.held(),
           quiet: Boolean(appt?.quiet),
           expectingReply,
-          presenting: false,
+          presenting: agentPresenting,
           speakingShare: tracker.share(),
           maxSpeakingShare: maxShare,
         });
@@ -218,6 +249,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
         const agendaView = await currentAgendaView(acting);
         const agendaNote = agendaSystemContext(agendaView);
+        const presentationNote = presentationSystemContext(presentation);
 
         // `runs.background` resolves the person's Workspace Agent itself and attaches `actor.agent` to every tool call,
         // while `carryAppointment` preserves the AX1 appointment mark on the run's context.
@@ -240,6 +272,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             "When answering from a source returned by the sources tool, briefly name its title in a few words.",
             "Never fabricate any organization figure, date or decision from general knowledge; when no source answers, say you do not know and offer to note the question as open for the minutes.",
             ...(agendaNote ? [agendaNote.trim()] : []),
+            ...(presentationNote ? [presentationNote.trim()] : []),
             ...(languageNote ? [languageNote.trim()] : []),
           ].join(" "),
           shared: {

@@ -9,6 +9,9 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { HostAct, HostActs } from "@open-workspace/server-core/agent-delegations";
+import { withAppointment } from "@open-workspace/server-core/agent-delegations";
+import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
+import type { AgentAppointmentRecord } from "./repository.ts";
 import { createPresentationService } from "./presentation.ts";
 
 function harness() {
@@ -41,13 +44,55 @@ function harness() {
     ["sheet-1", new Set(["ada"])],
   ]);
 
-  const ctx = (user: string, agent?: { id: string; name: string }): ExecutionContext => ({
+  const delegation: AgentDelegation = {
+    id: "del-1",
     workspace: "ws-1",
-    actor: { id: user, name: user, kind: "person", ...(agent ? { agent } : {}) },
-    scopes: ["read", "write"],
-    channel: "http",
-    requestId: `req-${clock}`,
-  });
+    place: { type: "rtc.call", id: "call-1" },
+    role: "host",
+    agent: { id: "agent-ada", name: "Mochi", kind: "personal" },
+    appointedBy: "ada",
+    source: "consent",
+    startsAt: clock,
+    free: ["meet.present.view", "meet.present.stop", "meet.present.narrate", "meet.agent.say"],
+    ask: ["meet.present.start"],
+    never: [],
+    revision: 1,
+  };
+  const appointmentRow: AgentAppointmentRecord = {
+    workspace: "ws-1",
+    meeting: "m1",
+    host: "ada",
+    state: "appointed",
+    call: "call-1",
+    delegation: delegation.id,
+    series: false,
+    settings: {},
+    revision: 1,
+    updatedAt: clock,
+  };
+  let agentHeld = false;
+  const inForce = async (workspace: string, callId: string) =>
+    workspace === "ws-1" && callId === "call-1"
+      ? { row: appointmentRow, delegation }
+      : undefined;
+  const agents = {
+    async get(workspace: string, callId: string, delegationId: string) {
+      if (workspace !== "ws-1" || callId !== "call-1" || delegationId !== delegation.id) return undefined;
+      return { id: delegationId, participant: "p-mochi", state: agentHeld ? "held" : "ready", held: agentHeld };
+    },
+    async clear() {},
+  };
+
+  const ctx = (user: string, agent?: { id: string; name: string }, appointed = true): ExecutionContext => {
+    const base: ExecutionContext = {
+      workspace: "ws-1",
+      actor: { id: user, name: user, kind: "person", ...(agent ? { agent } : {}) },
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: `req-${clock}`,
+    };
+    return agent && appointed ? withAppointment(base, delegation) : base;
+  };
 
   const calls = {
     async get(c: ExecutionContext, id: string) {
@@ -97,10 +142,16 @@ function harness() {
     documents: () => documents,
     collab: () => collab,
     events,
+    agents: () => agents as never,
+    inForce,
     now: () => clock,
   });
 
-  return { service, ctx, call, participants, publishedOps, evicted, ensured, emitted, fire, advance: (ms: number) => { clock += ms; } };
+  return {
+    service, ctx, call, participants, publishedOps, evicted, ensured, emitted, fire, inForce, agents,
+    setHeld: (held: boolean) => { agentHeld = held; },
+    advance: (ms: number) => { clock += ms; },
+  };
 }
 
 test("presenter starts, broadcasts whitelisted operations, enforces single presenter, and supports host takeover", async () => {
@@ -172,6 +223,12 @@ test("temporary presentation view grant holds only while admitted and presentati
 test("hosting agent uses the same presentation capabilities and host can stop or take over (AGH-130, AGH-134)", async () => {
   const h = harness();
   const agentCtx = h.ctx("ada", { id: "agent-ada", name: "Mochi" });
+  // Unmarked agent context and held agent are refused (AX1).
+  await assert.rejects(() => h.service.start(h.ctx("ada", { id: "agent-ada", name: "Mochi" }, false), { call: "call-1", file: "deck-1" }), /appointed hosting agent/);
+  h.setHeld(true);
+  await assert.rejects(() => h.service.start(agentCtx, { call: "call-1", file: "deck-1" }), /held/);
+  h.setHeld(false);
+
   const started = await h.service.start(agentCtx, { call: "call-1", file: "deck-1" });
   assert.equal(started.presentation.presenter.participant, "p-mochi");
   assert.equal(started.presentation.presenter.kind, "agent");
@@ -222,7 +279,7 @@ test("rate limit blocks rapid view floods and host act guard checks audience rea
   const hostActs: HostActs = { register: (a) => registered.push(a), of: () => registered, act: () => registered };
   h.service.registerHostActs(hostActs);
   h.service.registerHostActs(hostActs);
-  assert.deepEqual(registered.map((a) => a.capability), ["meet.present.start", "meet.present.view", "meet.present.stop"]);
+  assert.deepEqual(registered.map((a) => a.capability), ["meet.present.start", "meet.present.view", "meet.present.stop", "meet.present.narrate"]);
 });
 
 test("late-starting AGENT_DELEGATIONS binds lazily, ends agent presentation on delegation end, and unsubscribes on close (B2)", async () => {
@@ -242,6 +299,8 @@ test("late-starting AGENT_DELEGATIONS binds lazily, ends agent presentation on d
     calls,
     documents: () => documents,
     delegations: () => delegationPort as never,
+    agents: () => h.agents as never,
+    inForce: h.inForce,
   });
 
   // Identity starts later and provides AGENT_DELEGATIONS.

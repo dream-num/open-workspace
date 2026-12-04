@@ -1,45 +1,89 @@
-import { callAllows, callOver, hosts, type CallView, type ParticipantView } from "@open-workspace/core/call";
+import { randomUUID } from "node:crypto";
+import { namesAgent, personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
+import { CALL_RESOURCE, callAllows, callOver, hosts, type CallView, type ParticipantView } from "@open-workspace/core/call";
+import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import {
-  applyPresentationOperation, isPresentableKind, PRESENTATION_DEFAULTS, presentationCapabilities,
-  validatePresentationOperation, type CallPresentation, type PresentationViewOperation, type PresentationViewState,
+  activePresentationPageId, applyPresentationOperation, isPresentableKind, navigationOperationForPage,
+  pageSwitchTarget, PRESENTATION_DEFAULTS, presentationCapabilities, validatePresentationOperation,
+  type CallPresentation, type PresentableKind, type PresentationNarrationEnd, type PresentationNarrationSource,
+  type PresentationNarrationState, type PresentationViewOperation, type PresentationViewState,
 } from "@open-workspace/core/call-presentation";
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { AgentDelegations, HostAct, HostActs } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, carryAppointment, withAppointment, type AgentDelegations, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
-import type { CallPresentations, PresentationCollab } from "@open-workspace/server-core/call-presentations";
+import type { CallAgentAnswers, CallAgents } from "@open-workspace/server-core/call-agents";
+import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
 import type { Calls } from "@open-workspace/server-core/calls";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ModelService } from "@open-workspace/server-core/models";
+import type { AgentAppointmentRecord, MeetingRecord } from "./repository.ts";
+import { MEET_AGENT_SPEECH_USE } from "./speech.ts";
 
 /*
- * Presenting a workspace file in a call (MA4; AGH-130 to AGH-135; issue #1017).
+ * Presenting a workspace file in a call, following via Univer operations, and spoken slide/page narration
+ * (MA4; AGH-130 to AGH-135; HAT-38 to HAT-41; issue #1017).
  *
  * - Meet owns who presents in each running call: at most one presenter per call, carrying the file, presenter,
- *   start time and latest absolute view state for late joiners and re-syncs.
- * - Both people and the hosting agent use the same capabilities (`meet.present.start`, `.stop`, `.view`, `.get`).
+ *   start time, latest absolute view state for late joiners and re-syncs, and live narration state.
+ * - Both people and the hosting agent use the same capabilities (`meet.present.start`, `.stop`, `.view`, `.get`,
+ *   `.narrate`).
  * - View operations are validated strictly (sender is current presenter, whitelisted OPERATION id for that editor
  *   kind, strict schema, byte size limit, and rate limit) before updating the latest view snapshot and calling
  *   `PRESENTATION_COLLAB.publishOperation` (`endpoint.publishTrustedUnitEvent` with `liveshare.operation`).
+ * - Spoken narration (`meet.present.narrate`, AGH-133) reads speaker notes first (or a host script, or drafts a
+ *   concise explanation from the slide/page content), speaks through MA3 (`meet.agent.say`), and yields immediately
+ *   on human barge-in, host hold, slide switch, or stopping the presentation.
  * - Presenting grants no lasting Drive access (AGH-131): `mayViewPresented` grants read-only collaboration access
  *   strictly while the viewer is an admitted participant of a running call presenting that file, and stopping,
  *   replacing, leaving, removing or ending the call immediately revokes access and evicts temporary sessions.
  */
+
+interface ActiveNarration {
+  id: string;
+  abort: AbortController;
+  delegationId: string;
+  pageId?: string;
+  endedReason?: PresentationNarrationEnd;
+}
 
 interface ActivePresentation {
   workspace: string;
   call: string;
   file: CallPresentation["file"];
   presenter: CallPresentation["presenter"];
+  /** True when the host started the presentation or approved showing a non-public file (AGH-131). */
+  hostAuthorized: boolean;
   since: number;
   view?: PresentationViewState;
+  narration?: PresentationNarrationState;
+  activeNarration?: ActiveNarration;
   /** Users who accessed this file via temporary presentation view grant during this presentation. */
   viewers: Set<string>;
   /** Token-bucket state for rate-limiting `meet.present.view`. */
   tokens: number;
   lastRefillAt: number;
+}
+
+export interface NarrateInput {
+  call: string;
+  action?: "narrate" | "stop";
+  pageId?: string;
+  pageNumber?: number;
+  advance?: boolean;
+  script?: string;
+  language?: string;
+}
+
+export interface NarrateResult {
+  narration: PresentationNarrationState;
+  text?: string;
+  utterance?: string;
+  interrupted?: "voice" | "held" | "stopped" | "replaced" | "slide_changed" | "presentation_stopped";
 }
 
 export interface PresentationServiceOptions {
@@ -49,6 +93,12 @@ export interface PresentationServiceOptions {
   events?: Events;
   audiences?: () => Audiences | undefined;
   delegations?: () => AgentDelegations | undefined;
+  agents?: () => CallAgents | undefined;
+  models?: () => ModelService | undefined;
+  capabilities?: () => Pick<CapabilityRegistry, "execute"> | undefined;
+  callAnswers?: () => CallAgentAnswers | undefined;
+  memberships?: Pick<Memberships, "people" | "roles">;
+  inForce?: (workspace: string, call: string) => Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
   /** Optional lazy hook called on first/each use and event so the host module can bind late-starting services. */
   onUse?: () => void;
   throttleMs?(workspace: string): Promise<number>;
@@ -65,7 +115,37 @@ function snapshotOf(entry: ActivePresentation): CallPresentation {
     presenter: { ...entry.presenter },
     since: entry.since,
     ...(entry.view ? { view: { ...entry.view, operations: { ...entry.view.operations } } } : {}),
+    ...(entry.narration ? { narration: { ...entry.narration } } : {}),
   };
+}
+
+/** Deterministic concise fallback narration when a slide/page has no speaker notes and no chat model is ready. */
+function fallbackNarrationText(
+  fileName: string,
+  kind: PresentableKind,
+  page: PresentationPageContent,
+  totalPages: number,
+  language?: string,
+): string {
+  const isZh = Boolean(language?.toLowerCase().startsWith("zh"));
+  const body = page.text.replace(/\s+/g, " ").trim();
+  const title = page.title?.trim();
+  if (!body && !title) {
+    return isZh
+      ? `\u8fd9\u662f\u300a${fileName}\u300b\u7684\u7b2c ${page.number} \u9875\uff0c\u5171 ${totalPages} \u9875\u3002`
+      : `This is ${kind === "slide" ? "slide" : kind === "sheet" ? "sheet" : "page"} ${page.number} of ${totalPages} in ${fileName}.`;
+  }
+  const cleanBody = title && body.startsWith(title) ? body.slice(title.length).trim() : body;
+  const parts = isZh
+    ? [
+        `\u7b2c ${page.number} \u9875${title ? `\uff1a${title}` : ""}\u3002`,
+        ...(cleanBody ? [cleanBody] : []),
+      ]
+    : [
+        `${kind === "slide" ? "Slide" : kind === "sheet" ? "Sheet" : "Page"} ${page.number}${title ? `: ${title}` : ""}.`,
+        ...(cleanBody ? [cleanBody] : []),
+      ];
+  return parts.join(" ").slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
 }
 
 export function createPresentationService(options: PresentationServiceOptions) {
@@ -118,7 +198,71 @@ export function createPresentationService(options: PresentationServiceOptions) {
     return { call, participant };
   }
 
-  /** Removes an active presentation, evicts temporary viewers immediately, and emits `meet.presentation.stopped`. */
+  /** Verifies that an agent caller holds the call's active, unheld hosting appointment (AX1). */
+  async function requireActiveAgentIfAgent(context: ExecutionContext, callId: string): Promise<void> {
+    if (!namesAgent(context)) return;
+    const current = await options.inForce?.(context.workspace, callId);
+    if (!current) throw new WorkspaceError("forbidden", "No hosting agent is appointed to this call.");
+    const { delegation } = current;
+    const valid =
+      appointmentMark(context) === delegation.id &&
+      context.actor.agent?.id === delegation.agent.id &&
+      context.actor.id === delegation.appointedBy;
+    if (!valid) {
+      throw new WorkspaceError("forbidden", "Only the call's appointed hosting agent may control this presentation.");
+    }
+    const place = await options.agents?.()?.get(context.workspace, callId, delegation.id);
+    if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
+    if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot control the presentation.");
+  }
+
+  /** Publishes a `meet.presentation.narrated` lifecycle event (metadata only; never speech text, AGH-046). */
+  async function emitNarrationEvent(context: ExecutionContext, entry: ActivePresentation, state: PresentationNarrationState) {
+    await events?.publish(context, "meet.presentation.narrated", {
+      call: entry.call,
+      file: entry.file.id,
+      active: state.active,
+      ...(state.pageId ? { pageId: state.pageId } : {}),
+      ...(state.pageNumber !== undefined ? { pageNumber: state.pageNumber } : {}),
+      ...(state.totalPages !== undefined ? { totalPages: state.totalPages } : {}),
+      ...(state.source ? { source: state.source } : {}),
+      ...(state.utterance ? { utterance: state.utterance } : {}),
+      ...(state.ended ? { ended: state.ended } : {}),
+    }, { subject: entry.call }).catch(() => undefined);
+  }
+
+  /** Immediately stops any active narration on `entry` and clears queued agent voice in RTC. */
+  async function cancelNarration(
+    entry: ActivePresentation,
+    reason: PresentationNarrationEnd,
+    clearVoice: boolean,
+    eventContext?: ExecutionContext,
+  ): Promise<boolean> {
+    const active = entry.activeNarration;
+    const wasActive = Boolean(active || entry.narration?.active);
+    if (active) {
+      entry.activeNarration = undefined;
+      active.endedReason = reason;
+      active.abort.abort(reason);
+      if (clearVoice) {
+        await options.agents?.()?.clear(entry.workspace, entry.call, active.delegationId).catch(() => undefined);
+      }
+    }
+    if (wasActive) {
+      entry.narration = {
+        ...(entry.narration ?? { updatedAt: now() }),
+        active: false,
+        ended: reason,
+        updatedAt: now(),
+      };
+      if (eventContext) {
+        await emitNarrationEvent(eventContext, entry, entry.narration);
+      }
+    }
+    return wasActive;
+  }
+
+  /** Removes an active presentation, stops narration, evicts temporary viewers immediately, and emits `meet.presentation.stopped`. */
   async function endPresentation(
     context: ExecutionContext,
     workspace: string,
@@ -127,6 +271,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
   ): Promise<CallPresentation | undefined> {
     const removed = indexRemove(workspace, callId);
     if (!removed) return undefined;
+    await cancelNarration(removed, "presentation_stopped", true, context);
     const collab = options.collab?.();
     if (collab) {
       await collab.evictUnauthorized(workspace, removed.file.id).catch(() => undefined);
@@ -159,6 +304,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     input: { call: string; file: string; takeover?: boolean; view?: PresentationViewOperation },
   ): Promise<{ presentation: CallPresentation }> {
     bindLate();
+    await requireActiveAgentIfAgent(context, input.call);
     const { call, participant } = await requireAdmitted(context, input.call);
     if (!callAllows(participant.role, "media.publishScreen", call.policy) || participant.stopped.screen) {
       throw new WorkspaceError("forbidden", "This call's rules do not let you present right now.");
@@ -190,6 +336,21 @@ export function createPresentationService(options: PresentationServiceOptions) {
       await endPresentation(context, context.workspace, input.call, "replaced");
     }
 
+    // Track whether the host explicitly authorized presenting this file (human host start, or host-approved ask when
+    // someone present lacked Drive read access; AGH-131).
+    let hostAuthorized = !namesAgent(context);
+    if (namesAgent(context)) {
+      const audiences = options.audiences?.();
+      if (audiences) {
+        const check = await readableNow(
+          audiences,
+          { workspace: context.workspace, type: CALL_RESOURCE, id: input.call },
+          [{ workspace: context.workspace, type: "drive.file", id: file.id }],
+        );
+        hostAuthorized = !check.all;
+      }
+    }
+
     const collab = options.collab?.();
     if (collab) await collab.ensureUnit(caller, file.id);
 
@@ -204,6 +365,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
         name: participant.user.name,
         ...(participant.kind ? { kind: participant.kind } : {}),
       },
+      hostAuthorized,
       since: startedAt,
       ...(initialOp ? { view: applyPresentationOperation(undefined, initialOp, startedAt) } : {}),
       viewers: new Set(),
@@ -238,6 +400,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     input: { call: string },
   ): Promise<{ stopped: boolean; presentation?: CallPresentation }> {
     bindLate();
+    await requireActiveAgentIfAgent(context, input.call);
     const { participant } = await requireAdmitted(context, input.call);
     const existing = byCall.get(callKey(context.workspace, input.call));
     if (!existing) return { stopped: false };
@@ -253,6 +416,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     input: { call: string; file: string; operation: PresentationViewOperation; memberID?: string },
   ): Promise<{ view: PresentationViewState }> {
     bindLate();
+    await requireActiveAgentIfAgent(context, input.call);
     const { participant } = await requireAdmitted(context, input.call);
     const existing = byCall.get(callKey(context.workspace, input.call));
     if (!existing || existing.file.id !== input.file) {
@@ -265,6 +429,12 @@ export function createPresentationService(options: PresentationServiceOptions) {
     if (!checked.ok) throw new WorkspaceError("invalid_input", checked.reason);
     if (!consumeRateLimit(existing)) {
       throw new WorkspaceError("rate_limited", "Too many presentation view updates. Wait a moment and try again.");
+    }
+    const prevPageId = activePresentationPageId(existing.file.kind, existing.view);
+    const nextPageId = pageSwitchTarget(checked.operation);
+    if (nextPageId && nextPageId !== prevPageId && existing.activeNarration && existing.activeNarration.pageId !== nextPageId) {
+      // Switching to another slide/page immediately yields the previous slide's narration (AGH-133).
+      await cancelNarration(existing, "slide_changed", true, context);
     }
     existing.view = applyPresentationOperation(existing.view, checked.operation, now());
     const collab = options.collab?.();
@@ -292,6 +462,345 @@ export function createPresentationService(options: PresentationServiceOptions) {
     return { ...(existing ? { presentation: snapshotOf(existing) } : {}), throttleMs };
   }
 
+  /** Whether spoken narration is available for this organization right now (requires call voice + speech model). */
+  async function narrateAvailability(context: ExecutionContext): Promise<Availability> {
+    if (options.available) {
+      const base = await options.available(context);
+      if (base.state !== "ready") return base;
+    }
+    const agents = options.agents?.();
+    if (!agents) return { state: "not_configured", reason: "Calls are not installed, so an agent cannot narrate a presentation." };
+    const speaking = await agents.speakingAvailable?.(context);
+    if (speaking && speaking.state !== "ready") return speaking;
+    const models = options.models?.();
+    if (!models) return { state: "not_configured", reason: "Spoken presentation narration needs the models module." };
+    return models.available(MEET_AGENT_SPEECH_USE, context);
+  }
+
+  /**
+   * Narrates the current (or requested/next) slide or page of the active presentation aloud via `meet.agent.say`,
+   * or stops active narration immediately when `action === "stop"` (MA4; AGH-133, HAT-39).
+   */
+  async function narrate(
+    context: ExecutionContext,
+    input: NarrateInput,
+    signal?: AbortSignal,
+  ): Promise<NarrateResult> {
+    bindLate();
+    const call = await calls.get(context, input.call);
+    if (!call) throw new WorkspaceError("not_found", "This call is unavailable to you.");
+    if (callOver(call.state)) throw new WorkspaceError("conflict", "This call has ended.");
+
+    const entry = byCall.get(callKey(context.workspace, input.call));
+    if (!entry) throw new WorkspaceError("conflict", "No file is currently being presented in this call.");
+
+    const current = await options.inForce?.(context.workspace, input.call);
+    if (!current) throw new WorkspaceError("not_found", "No hosting agent is appointed to this call.");
+    const { row, delegation, meeting } = current;
+
+    const isAppointedAgent =
+      appointmentMark(context) === delegation.id &&
+      context.actor.agent?.id === delegation.agent.id &&
+      context.actor.id === delegation.appointedBy;
+    const isAppointer = personInPerson(context) && context.actor.id === delegation.appointedBy;
+    const participant = await calls.participant(context, input.call);
+    const isHostInPerson = personInPerson(context) && Boolean(participant && participant.admission === "admitted" && hosts(participant.role));
+
+    const action = input.action ?? "narrate";
+    if (action === "stop") {
+      if (!isAppointedAgent && !isAppointer && !isHostInPerson) {
+        throw new WorkspaceError("forbidden", "Only the appointed hosting agent or a host acting in person may stop narration.");
+      }
+      const had = await cancelNarration(entry, "stopped", true, context);
+      if (!had) {
+        entry.narration = {
+          ...(entry.narration ?? { updatedAt: now() }),
+          active: false,
+          ended: "stopped",
+          updatedAt: now(),
+        };
+      }
+      return { narration: { ...entry.narration! } };
+    }
+
+    if (!isAppointedAgent && !isAppointer) {
+      throw new WorkspaceError("forbidden", "Only the appointed hosting agent or the host who appointed it may narrate this presentation.");
+    }
+
+    const presentedByAgentOrAppointer =
+      (entry.presenter.kind === "agent" && entry.presenter.user === delegation.agent.id) ||
+      entry.presenter.user === delegation.appointedBy;
+    if (!presentedByAgentOrAppointer) {
+      throw new WorkspaceError("forbidden", "Only a presentation led by the hosting agent or the host who appointed it can be narrated.");
+    }
+
+    const agents = options.agents?.();
+    if (!agents) throw new WorkspaceError("not_configured", "Calls are not installed, so an agent cannot narrate a presentation.");
+    const place = await agents.get(context.workspace, input.call, delegation.id);
+    if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
+    if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot narrate.");
+
+    // Graceful degradation: refuse cleanly with the exact reason when speech synthesis is not configured/enabled,
+    // without disturbing the visual presentation.
+    const avail = await narrateAvailability(context);
+    if (avail.state !== "ready") {
+      throw new WorkspaceError(avail.state, avail.reason ?? "Spoken presentation narration is unavailable right now.");
+    }
+
+    // AX2 audience safety: when the agent started presenting unasked under "everyone present may read", re-verify
+    // everyone currently present may still read the file unless the host explicitly invokes narration in person.
+    if (!entry.hostAuthorized && !isAppointer) {
+      const audiences = options.audiences?.();
+      if (!audiences) {
+        throw new WorkspaceError("forbidden", "The audience service is unavailable, so presentation access cannot be checked.");
+      }
+      const check = await readableNow(
+        audiences,
+        { workspace: context.workspace, type: CALL_RESOURCE, id: input.call },
+        [{ workspace: context.workspace, type: "drive.file", id: entry.file.id }],
+      );
+      if (!check.all) {
+        throw new WorkspaceError("forbidden", "Not everyone present in this call may read this file.");
+      }
+    }
+
+    const collab = options.collab?.();
+    if (!collab?.readPages) {
+      throw new WorkspaceError("not_configured", "Reading presentation content for narration requires the Office collaboration service.");
+    }
+    const registry = options.capabilities?.();
+    if (!registry) {
+      throw new WorkspaceError("not_configured", "Capability pipeline is unavailable for spoken narration.");
+    }
+
+    // Build the appointer's context for Drive/Office content reading and model calls (never grants Drive access to others).
+    let hostName = context.actor.name;
+    let hostRole = context.role;
+    if (!isAppointer && options.memberships) {
+      const [roles, people] = await Promise.all([
+        options.memberships.roles?.(context.workspace, [delegation.appointedBy]).catch(() => undefined),
+        options.memberships.people(context.workspace, [delegation.appointedBy]).catch(() => []),
+      ]);
+      hostRole = roles?.get(delegation.appointedBy) ?? hostRole ?? "member";
+      hostName = people?.[0]?.name ?? hostName;
+    }
+    const appointerContext: ExecutionContext = isAppointer
+      ? context
+      : {
+          workspace: context.workspace,
+          ...(hostRole ? { role: hostRole } : {}),
+          actor: { id: delegation.appointedBy, name: hostName, kind: "person" },
+          scopes: ["read"],
+          channel: context.channel,
+          requestId: randomUUID(),
+          ...(context.localization ? { localization: context.localization } : {}),
+        };
+
+    const doc = await collab.readPages(callerOf(appointerContext), entry.file.id);
+    if (!doc || !doc.pages.length) {
+      throw new WorkspaceError("not_found", "This presented file has no slides or pages to narrate.");
+    }
+
+    // Resolve target slide/page from explicit input, `advance`, or the presentation's active view state.
+    const currentPageId = activePresentationPageId(entry.file.kind, entry.view);
+    const currentIndex = currentPageId ? Math.max(0, doc.pages.findIndex((p) => p.id === currentPageId)) : 0;
+    let targetIndex = currentIndex;
+    if (input.pageId !== undefined) {
+      const found = doc.pages.findIndex((p) => p.id === input.pageId);
+      if (found < 0) throw new WorkspaceError("not_found", `Slide or page "${input.pageId}" was not found in this presentation.`);
+      targetIndex = found;
+    } else if (input.pageNumber !== undefined) {
+      if (input.pageNumber < 1 || input.pageNumber > doc.pages.length) {
+        throw new WorkspaceError("invalid_input", `Choose a page number from 1 to ${doc.pages.length}.`);
+      }
+      targetIndex = input.pageNumber - 1;
+    } else if (input.advance) {
+      if (currentIndex + 1 >= doc.pages.length) {
+        throw new WorkspaceError("invalid_input", "Already on the last slide or page of this presentation.");
+      }
+      targetIndex = currentIndex + 1;
+    }
+
+    const page = doc.pages[targetIndex];
+    const totalPages = doc.pages.length;
+
+    // Cancel any in-flight narration before switching slides or starting a new utterance.
+    if (entry.activeNarration) {
+      await cancelNarration(entry, page.id !== currentPageId ? "slide_changed" : "stopped", true);
+    }
+
+    // If navigating to a different slide/sheet/PDF page, broadcast the whitelisted Univer view operation first so
+    // every follower sees the target slide/page as the narration begins (AGH-130, AGH-132).
+    if (page.id !== currentPageId) {
+      const navOp = navigationOperationForPage(entry.file.kind, entry.file.id, page.id);
+      if (navOp) {
+        const checked = validatePresentationOperation(entry.file.kind, entry.file.id, navOp);
+        if (checked.ok) {
+          entry.view = applyPresentationOperation(entry.view, checked.operation, now());
+          await collab.publishOperation({
+            unitID: entry.file.id,
+            memberID: entry.presenter.participant,
+            userID: entry.presenter.user,
+            presenter: entry.presenter.participant,
+            operation: checked.operation,
+          });
+        }
+      }
+    }
+
+    const narrationId = randomUUID();
+    const narrationAbort = new AbortController();
+    const activeRun: ActiveNarration = {
+      id: narrationId,
+      abort: narrationAbort,
+      delegationId: delegation.id,
+      pageId: page.id,
+    };
+    entry.activeNarration = activeRun;
+    const combinedSignal = signal ? AbortSignal.any([signal, narrationAbort.signal]) : narrationAbort.signal;
+
+    const language = input.language ?? row.settings.language ?? meeting?.languages?.caption ?? meeting?.languages?.transcription;
+    let source: PresentationNarrationSource;
+    let text: string;
+    if (input.script?.trim()) {
+      source = "script";
+      text = input.script.trim().slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
+    } else if (page.notes?.trim()) {
+      source = "notes";
+      text = page.notes.trim().slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
+    } else {
+      source = "generated";
+      const drafted = await options.callAnswers?.()?.draftNarration?.({
+        appointer: appointerContext,
+        fileName: doc.name,
+        fileKind: doc.kind,
+        pageNumber: page.number,
+        totalPages,
+        ...(page.title ? { title: page.title } : {}),
+        text: page.text,
+        ...(language ? { language } : {}),
+      }, combinedSignal).catch(() => undefined);
+      text = (drafted?.trim() || fallbackNarrationText(doc.name, doc.kind, page, totalPages, language))
+        .slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
+    }
+
+    // If cancelled while drafting (e.g. host held, presentation stopped, or slide changed), yield cleanly without speaking.
+    if (narrationAbort.signal.aborted || entry.activeNarration !== activeRun || byCall.get(callKey(context.workspace, input.call)) !== entry) {
+      const reason = activeRun.endedReason ?? "stopped";
+      const state: PresentationNarrationState = {
+        active: false,
+        pageId: page.id,
+        pageNumber: page.number,
+        totalPages,
+        source,
+        ended: reason,
+        updatedAt: now(),
+      };
+      if (byCall.get(callKey(context.workspace, input.call)) === entry) entry.narration = state;
+      return { narration: state, interrupted: reason === "barge_in" ? "voice" : reason === "completed" ? "stopped" : reason };
+    }
+
+    entry.narration = {
+      active: true,
+      pageId: page.id,
+      pageNumber: page.number,
+      totalPages,
+      source,
+      updatedAt: now(),
+    };
+    await emitNarrationEvent(context, entry, entry.narration);
+
+    // Execute `meet.agent.say` through the capability pipeline under the AX1 appointment mark so delegation lists
+    // (`free`/`ask`/`never`), speech synthesis, AI captions, barge-in, and `AUDIT_LOG` apply uniformly.
+    const sayContext = isAppointedAgent
+      ? carryAppointment(context, { ...context, requestId: randomUUID() })
+      : (() => {
+          const marked = withAppointment({
+            ...appointerContext,
+            actor: {
+              id: delegation.appointedBy,
+              name: hostName,
+              kind: "person",
+              agent: { id: delegation.agent.id, name: delegation.agent.name },
+            },
+            scopes: ["read", "write"],
+            channel: "page",
+          }, delegation);
+          return carryAppointment(marked, {
+            ...marked,
+            requestId: randomUUID(),
+            correlationId: context.correlationId ?? context.requestId,
+          });
+        })();
+
+    let said: { utterance: string; interrupted?: "voice" | "held" | "stopped" | "replaced" };
+    try {
+      said = await registry.execute("meet.agent.say", {
+        call: input.call,
+        text,
+        interrupt: true,
+        ...(language ? { language } : {}),
+      }, sayContext, combinedSignal) as { utterance: string; interrupted?: "voice" | "held" | "stopped" | "replaced" };
+    } catch (error) {
+      if (entry.activeNarration === activeRun) {
+        entry.activeNarration = undefined;
+        const reason = activeRun.endedReason ?? (narrationAbort.signal.aborted ? "stopped" : undefined);
+        entry.narration = {
+          active: false,
+          pageId: page.id,
+          pageNumber: page.number,
+          totalPages,
+          source,
+          ...(reason ? { ended: reason } : {}),
+          updatedAt: now(),
+        };
+        await emitNarrationEvent(context, entry, entry.narration);
+      }
+      throw error;
+    }
+
+    const cancelledReason = activeRun.endedReason;
+    let ended: PresentationNarrationEnd = "completed";
+    let interrupted: NarrateResult["interrupted"];
+    if (cancelledReason) {
+      ended = cancelledReason;
+      interrupted = cancelledReason === "barge_in" ? "voice" : cancelledReason === "completed" ? undefined : cancelledReason;
+    } else if (said.interrupted) {
+      interrupted = said.interrupted;
+      ended = said.interrupted === "voice"
+        ? "barge_in"
+        : said.interrupted === "held"
+          ? "held"
+          : "stopped";
+    }
+
+    const finalState: PresentationNarrationState = {
+      active: false,
+      pageId: page.id,
+      pageNumber: page.number,
+      totalPages,
+      source,
+      utterance: said.utterance,
+      ended,
+      updatedAt: now(),
+    };
+
+    if (entry.activeNarration === activeRun) {
+      entry.activeNarration = undefined;
+    }
+    if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+      entry.narration = finalState;
+      await emitNarrationEvent(context, entry, finalState);
+    }
+
+    return {
+      narration: finalState,
+      text,
+      utterance: said.utterance,
+      ...(interrupted ? { interrupted } : {}),
+    };
+  }
+
   /* ---- Port for RTC (CallView.presenting) and Office (temporary presentation view grant) ---- */
   const port: CallPresentations = {
     get(workspace, call) {
@@ -316,12 +825,16 @@ export function createPresentationService(options: PresentationServiceOptions) {
     },
   };
 
-  /* ---- Lifecycle cleanup: call ended, presenter/viewer left or removed, agent appointment ended ---- */
+  /* ---- Lifecycle cleanup: call ended, presenter/viewer left or removed, agent held/stopped/appointment ended ---- */
   function onDelegationEnded(delegation: { workspace: string; place: { type: string; id: string }; agent: { id: string } }) {
     if (delegation.place.type !== "rtc.call") return;
     const entry = byCall.get(callKey(delegation.workspace, delegation.place.id));
-    if (!entry || entry.presenter.kind !== "agent" || entry.presenter.user !== delegation.agent.id) return;
-    void endPresentation(systemContext(delegation.workspace), delegation.workspace, delegation.place.id, "appointment_ended");
+    if (!entry) return;
+    if (entry.presenter.kind === "agent" && entry.presenter.user === delegation.agent.id) {
+      void endPresentation(systemContext(delegation.workspace), delegation.workspace, delegation.place.id, "appointment_ended");
+    } else if (entry.activeNarration) {
+      void cancelNarration(entry, "stopped", true, systemContext(delegation.workspace));
+    }
   }
 
   // `identity` (providing AGENT_DELEGATIONS and HOST_ACTS) may start after `meet`: bind lazily and idempotently.
@@ -340,13 +853,17 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
   const stopListening = events?.listen((event) => {
     bindLate();
-    const data = event.data as { call?: string; participant?: string; user?: string } | undefined;
+    const data = event.data as { call?: string; participant?: string; user?: string; held?: boolean } | undefined;
     const callId = typeof data?.call === "string" ? data.call : typeof event.subject === "string" ? event.subject : undefined;
     if (!callId) return;
     const entry = byCall.get(callKey(event.workspace, callId));
     if (!entry) return;
     if (event.type === "rtc.call.ended") {
       void endPresentation(systemContext(event.workspace), event.workspace, callId, "call_ended");
+    } else if (event.type === "meet.agent.held" && data?.held) {
+      void cancelNarration(entry, "held", true, systemContext(event.workspace));
+    } else if (event.type === "meet.agent.stopped") {
+      if (entry.activeNarration) void cancelNarration(entry, "stopped", true, systemContext(event.workspace));
     } else if (event.type === "rtc.participant.left" || event.type === "rtc.participant.removed") {
       if (data?.participant === entry.presenter.participant) {
         void endPresentation(systemContext(event.workspace), event.workspace, callId, "presenter_left");
@@ -358,7 +875,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     }
   });
 
-  /* ---- Host acts for appointed hosting agents (AGH-130, AGH-131, AGH-132) ---- */
+  /* ---- Host acts for appointed hosting agents (AGH-130, AGH-131, AGH-132, AGH-133) ---- */
   function registerHostActs(hostActs: HostActs) {
     if (hostActs === boundHostActs) return;
     boundHostActs = hostActs;
@@ -400,13 +917,25 @@ export function createPresentationService(options: PresentationServiceOptions) {
         placeOf: callPlace,
         when: "Stop presenting the current file in the call.",
       },
+      {
+        capability: "meet.present.narrate",
+        role: "host",
+        starts: "free",
+        most: "free",
+        placeOf: callPlace,
+        when: "Explain the current (or next) slide or page of the presented file aloud from speaker notes or content, or stop active narration.",
+      },
     ];
     for (const act of acts) hostActs.register(act);
   }
 
-  const wrap = <I, O>(definition: Capability<I, O>["definition"], run: Capability<I, O>["run"]): Capability => ({
+  const wrap = <I, O>(
+    definition: Capability<I, O>["definition"],
+    run: Capability<I, O>["run"],
+    availability: Capability<I, O>["availability"] = options.available,
+  ): Capability => ({
     definition,
-    ...(options.available ? { availability: options.available } : {}),
+    ...(availability ? { availability } : {}),
     run,
   }) as unknown as Capability;
 
@@ -415,6 +944,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     wrap(presentationCapabilities.stop, (input, context) => stop(context, input as Parameters<typeof stop>[1])),
     wrap(presentationCapabilities.view, (input, context) => view(context, input as Parameters<typeof view>[1])),
     wrap(presentationCapabilities.get, (input, context) => get(context, input as Parameters<typeof get>[1])),
+    wrap(presentationCapabilities.narrate, (input, context, signal) => narrate(context, input as NarrateInput, signal), narrateAvailability),
   ];
 
   return {
@@ -426,12 +956,16 @@ export function createPresentationService(options: PresentationServiceOptions) {
     stop,
     view,
     get,
+    narrate,
     close() {
       stopListening?.();
       stopDelegations?.();
       stopDelegations = undefined;
       boundDelegations = undefined;
       boundHostActs = undefined;
+      for (const entry of byCall.values()) {
+        entry.activeNarration?.abort.abort("stopped");
+      }
       byCall.clear();
       byFile.clear();
     },

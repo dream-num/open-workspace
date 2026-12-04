@@ -65,7 +65,11 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     return models.available(MEET_AGENT_SPEECH_USE, context);
   }
 
-  async function executeSay(context: ExecutionContext, input: SayCapabilityInput, signal?: AbortSignal): Promise<{ utterance: string; answerId?: string }> {
+  async function executeSay(
+    context: ExecutionContext,
+    input: SayCapabilityInput,
+    signal?: AbortSignal,
+  ): Promise<{ utterance: string; answerId?: string; playedMs?: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }> {
     const agents = options.agents();
     if (!agents) throw new WorkspaceError("not_configured", "Calls are not installed, so an agent cannot speak into a call.");
     const models = options.models();
@@ -147,7 +151,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     }, context);
 
     const format = synth.format === "opus" ? "opus" : "pcm16";
-    await agents.say(context.workspace, input.call, delegation.id, {
+    const spoken = await agents.say(context.workspace, input.call, delegation.id, {
       id: utteranceId,
       format,
       ...(synth.sampleRate !== undefined ? { sampleRate: synth.sampleRate } : {}),
@@ -183,10 +187,15 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       answerId = record.id;
     }
 
-    return { utterance: utteranceId, ...(answerId ? { answerId } : {}) };
+    return {
+      utterance: utteranceId,
+      ...(answerId ? { answerId } : {}),
+      playedMs: spoken.playedMs,
+      ...(spoken.interrupted ? { interrupted: spoken.interrupted } : {}),
+    };
   }
 
-  const say: Capability<SayCapabilityInput, { utterance: string; answerId?: string }> = {
+  const say: Capability<SayCapabilityInput, { utterance: string; answerId?: string; playedMs?: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }> = {
     definition: callAgentCapabilities.say,
     availability,
     run: (input, context, signal) => executeSay(context, input, signal),

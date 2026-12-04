@@ -356,6 +356,11 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
         isPresenter={isPresentingFile}
         host={host}
         phone={phone}
+        hostingAgent={hosting.agent?.delegation ? {
+          appointed: true,
+          held: hosting.agent.state === "held",
+          isAppointer: hosting.agent.delegation.appointedBy === account?.principal?.user.id,
+        } : undefined}
         onChanged={() => void refresh()}
         onError={setProblem}
       />}

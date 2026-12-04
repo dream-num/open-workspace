@@ -271,6 +271,16 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     return { id };
   }
 
+  /** Lists active service accounts of the organization for a manager of this shared drive (K6). */
+  async function pickableServiceAccounts(id: string, context: ExecutionContext) {
+    const drive = await findDrive(repository, context, id);
+    if (roleOf(drive, context) !== "manager") throw managerOnly();
+    // Service accounts never enumerate the organization's directory or other service accounts (decision 0056).
+    if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "A service account cannot list the organization's service accounts.");
+    const listed = await serviceAccounts?.active?.(context.workspace) ?? [];
+    return { accounts: listed.map(({ id: accountId, name }) => ({ id: accountId, name })) };
+  }
+
   async function adminSetting({ id, key, value, expectedVersion, lock }: AdminSetting, context: ExecutionContext) {
     const drive = await repository.atomically(async (store) => {
       const current = await findDrive(store, context, id, { fromAdmin: true });
@@ -318,6 +328,10 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     onDrive<MemberReference>({
       ...command, ...teamDriveOperations.removeMember, description: "Leaves a shared drive, or removes a member from a shared drive the caller manages; the files stay with the shared drive either way.",
     }, (input, context) => removeMember(input, context)),
+    onDrive<{ id: string }>({
+      ...query, ...teamDriveOperations.serviceAccounts,
+      description: "Lists the active service accounts of the organization that a manager of this shared drive can add as members, returning each account's id and name only.",
+    }, ({ id }, context) => pickableServiceAccounts(id, context)),
 
     capability({
       ...query, ...admin, ...teamDriveOperations.list, id: "drive.admin.drive.list", output: { type: "array", items: adminDriveSchema },

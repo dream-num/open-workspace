@@ -2,6 +2,7 @@ import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgentBlock, AgentState, CallAgentStage, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
+import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
 
@@ -75,6 +76,12 @@ export interface CallAgents {
    * nothing said before they were admitted (AGH-011).
    */
   captionsAfter(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
+  /**
+   * Whether a call can be heard now for the context's organization (AGH-105): `not_enabled` where calls are off,
+   * `not_configured` where no recognition part is registered, the deployment has no call voice service or no media
+   * service. Optional: a caller reads an implementation without it as ready.
+   */
+  hearingAvailable?(context: ExecutionContext): Promise<Availability>;
 }
 
 /** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */

@@ -78,6 +78,14 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether a space's managers may turn managed mode on, in which the space's agent also answers and does its duties without being mentioned (AGH-202). Off: an agent acts only when a member mentions it." }),
   setting({ key: "chat.agents.untilRevoked", type: "boolean", default: false, label: "Appointments until revoked",
     description: "Whether a space's agent may be appointed until someone stops it. Off, an appointment lasts 90 days at most and its appointer renews it (AGH-003, AGP-032)." }),
+  setting({ key: "chat.agents.waitSeconds", type: "integer", default: 120, minimum: 0, label: "Wait before a space agent answers by itself",
+    description: "How long a space's agent in managed mode leaves people to answer a question before it answers, in seconds (AGH-212). Reasoned: Google publishes no figure." }),
+  setting({ key: "chat.agents.perHour", type: "integer", default: 6, minimum: 0, narrows: true, label: "Unprompted messages of a space agent in an hour",
+    description: "The most messages a space's agent posts in one space in an hour without being mentioned (AGH-032). Past it the agent stays quiet and its appointer and the managers are told." }),
+  setting({ key: "chat.agents.perDay", type: "integer", default: 30, minimum: 0, narrows: true, label: "Unprompted messages of a space agent in a day",
+    description: "The most messages a space's agent posts in one space in a day without being mentioned (AGH-032)." }),
+  setting({ key: "chat.agents.perThread", type: "integer", default: 1, minimum: 0, narrows: true, label: "Unprompted replies of a space agent in a thread",
+    description: "How many times a space's agent replies unprompted in one thread before a person writes there again (AGH-212)." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -151,6 +159,8 @@ export function chatSettingsOf(reader: SettingsReader) {
       return {
         allowed: await value<boolean>(workspace, "chat.agents.allowed"), managedMode: await value<boolean>(workspace, "chat.agents.managedMode"),
         untilRevoked: await value<boolean>(workspace, "chat.agents.untilRevoked"),
+        waitSeconds: await value<number>(workspace, "chat.agents.waitSeconds"), perHour: await value<number>(workspace, "chat.agents.perHour"),
+        perDay: await value<number>(workspace, "chat.agents.perDay"), perThread: await value<number>(workspace, "chat.agents.perThread"),
       };
     },
     /**

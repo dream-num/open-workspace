@@ -7,6 +7,9 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
 import { organizationAnnouncements } from "./announcements.ts";
 import { agentStoppedMessages, spaceAgents, type SpaceAgents } from "./space-agent.ts";
+import { answerMessages, spaceAnswers } from "./answers.ts";
+import { MANAGED_TASK, managedWake, type ManagedTask } from "./managed.ts";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { spaceAgentEvents } from "@open-workspace/core/space-agent";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
@@ -67,7 +70,7 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...AUDIENCES, lookup: "on-use" }],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -167,6 +170,36 @@ export const chat: ServerModule = {
       name: "chat.spaceAgent.mentioned", types: ["chat.mention.created"],
       async handle(event) { if (await isOn(event.workspace)) await spaceAgent.mentioned(event); },
     });
+    // Public answers (CA2): the agent's answer, resolving threads, frequent questions and feedback.
+    const answers = spaceAnswers({
+      chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
+      documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
+    });
+    events?.subscribe({
+      name: "chat.spaceAgent.faq", types: ["chat.message.removed"],
+      async handle(event) {
+        const { conversation, message, thread } = event.data as { conversation: string; message: string; thread: string | null };
+        if (!thread) await answers.threadGone(event.workspace, conversation, message);
+      },
+    });
+    // Managed mode's wake waits for people to answer first, in a task of its own queue.
+    const queue = services.find(TASKS);
+    queue?.defineQueue({ name: "chat.agents", concurrency: 2, timeoutMs: 120_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });
+    const managed = managedWake({
+      chat: service, repository, settings, agents: spaceAgent, notifications: services.find(NOTIFICATIONS), log,
+      async schedule(task, runAfter, key, cause) {
+        await queue?.enqueue(MANAGED_TASK, task, systemContext(cause.workspace, cause.id), { runAfter, idempotencyKey: key });
+      },
+    });
+    queue?.define({ kind: MANAGED_TASK, queue: "chat.agents", description: "Wake a space's agent in managed mode for a member's question nobody answered.", maxAttempts: 3,
+      async run(input: ManagedTask, { task, context }) {
+        if (!await isOn(context.workspace)) return { woken: false };
+        return managed.due(context.workspace, input, { id: task.id, correlationid: task.id });
+      } });
+    events?.subscribe({
+      name: "chat.spaceAgent.managed", types: ["chat.message.created"],
+      async handle(event) { if (queue && await isOn(event.workspace)) await managed.created(event); },
+    });
     events?.subscribe({
       name: "chat.spaceAgent.place", types: ["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"],
       async handle(event) { await spaceAgent.placeChanged(event); },
@@ -180,7 +213,10 @@ export const chat: ServerModule = {
     const privateInbox = privateChannelInbox(service, forward, provider, isOn);
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     const notifications = services.find(NOTIFICATIONS);
-    notifications?.catalog("chat", { "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"] }, "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"] } });
+    notifications?.catalog("chat", {
+      "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"] },
+      "zh-CN": { ...ruleStoppedMessages["zh-CN"], ...agentStoppedMessages["zh-CN"], ...answerMessages["zh-CN"] },
+    });
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
     const readMembership = memberships?.withTransactionReads?.bind(memberships);
@@ -270,7 +306,7 @@ export const chat: ServerModule = {
     }
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
-        ...spaceAgent.capabilities.map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
+        ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
       status: () => ({ ready: true }),

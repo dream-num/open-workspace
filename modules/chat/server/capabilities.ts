@@ -96,7 +96,7 @@ const message = {
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
-    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
+    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
     quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
@@ -104,6 +104,8 @@ const message = {
     forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { type: "string", minLength: 1 }, conversationName: { type: "string" }, authorName: { type: "string" },
       sentAt: { type: "integer" }, source: { type: "object", properties: { conversation: { type: "string" }, message: { type: "string" } } } } },
     unavailable: { type: "boolean" },
+    agentAnswer: { type: "object", description: "For an answer of the space's agent: whether a member marked it wrong since a manager last marked it corrected, and what the caller said of it.",
+      properties: { disputed: { const: true }, mine: { enum: ["helpful", "wrong", "corrected"] } } },
   },
 } satisfies JsonSchema;
 const notification: JsonSchema = {

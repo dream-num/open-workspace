@@ -168,6 +168,8 @@ export interface ThreadState {
   repliers: ChatPerson[];
   lastAt?: number;
   following: boolean;
+  /** Taken as done, by whoever started it or a manager (AGH-242). */
+  resolved?: { at: number; by: string };
 }
 
 /** Something that happened to the conversation, shown in its timeline: "Mei was added and can see the last 50 messages". */
@@ -269,6 +271,8 @@ export interface ChatMessage {
   notice?: Notice;
   /** The provider could not give its text just now. */
   unavailable?: boolean;
+  /** For a message the space's agent posted: whether it is disputed and what this reader said of it (AGH-215). */
+  agentAnswer?: AgentAnswerState;
 }
 
 /**
@@ -308,7 +312,13 @@ export interface ConversationPermissions {
  * The duties of a space's agent that do something today (AGH-201): each is built by its own package, and the page
  * shows the others disabled with the reason, never as if they worked. CA2 adds answering, CA5 summaries.
  */
-export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = [];
+export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering"];
+
+/** A frequent question of a space (AGH-214), as chat.faq.list answers it: proposed ones to the managers alone. */
+export interface FaqEntry { id: string; state: "proposed" | "accepted"; thread: string; question: string; answer: string; by: string; at: number; version: number }
+
+/** What a reader is told of an answer the space's agent posted (AGH-215): whether it is disputed, and what they said of it. */
+export interface AgentAnswerState { disputed?: true; mine?: "helpful" | "wrong" | "corrected" }
 
 /**
  * The agent appointed to a space, as its header and its member list show it (AGH-203): which agent, whose it is, and
@@ -484,6 +494,11 @@ export const chatEvents: EventDefinition[] = [
   ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",
     { conversation, message, thread, emoji: id("The exact emoji."), reactor: id("The person whose reaction changed.") })),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
+  conversationEvent("chat.thread.resolved", "A thread was taken as done by whoever started it or a manager. Its root is the thread.", { conversation, thread: id("The thread's root message.") }),
+  conversationEvent("chat.faq.changed", "A frequent question of a space was proposed by its agent, accepted, edited or removed by a manager. Read it with chat.faq.list.",
+    { conversation, faq: id("The entry."), state: { type: "string", enum: ["proposed", "accepted", "removed"] } }),
+  conversationEvent("chat.agent.disputed", "A member marked an answer of the space's agent wrong, or a manager marked it corrected. The managers are told.",
+    { conversation, message, disputed: { type: "boolean" } }),
   conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),
   inboxEvent("chat.read.changed", "The person read a conversation's main timeline or a thread up to a message, on one of their devices.",

@@ -256,7 +256,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       conversation: record.conversation,
       agent: { kind: record.agent.kind, id: record.agent.id, name: record.agent.name, ...(record.agent.person ? { person: record.agent.person } : {}), ...(face ? { face } : {}) },
       mode: record.mode, duties: record.duties, sources: await sourcesFor(context, record.conversation, record.sources, manager),
-      ...(record.tone ? { tone: record.tone } : {}), appointedBy: record.appointedBy!, appointedAt: record.appointedAt!,
+      ...(record.tone ? { tone: record.tone } : {}), ...(record.contacts?.length ? { contacts: record.contacts } : {}), appointedBy: record.appointedBy!, appointedAt: record.appointedAt!,
       ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}), revision: record.revision,
     };
   }
@@ -443,6 +443,18 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return at + durations[asked]!;
   }
 
+  /** Who answers what: each a current member of the space who is no guest, each topic once (AGH-213). */
+  async function chosenContacts(workspace: string, conversation: string, value: unknown) {
+    const asked = (value as { topic: string; person: string }[]).map(({ topic, person }) => ({ topic: topic.trim(), person }));
+    const members = new Set(await repository.activeMemberIds(workspace, conversation));
+    const roles = await chat.rolesOf(workspace, [...new Set(asked.map((entry) => entry.person))]);
+    for (const entry of asked) {
+      if (!entry.topic) throw new WorkspaceError("invalid_input", "Name the topic each person answers.");
+      if (!members.has(entry.person) || !roles.has(entry.person) || roles.get(entry.person) === "guest") throw new WorkspaceError("invalid_input", "Name a member of the space, who is no guest, for each topic.");
+    }
+    return asked.filter((entry, index) => asked.findIndex((other) => other.topic.toLowerCase() === entry.topic.toLowerCase()) === index);
+  }
+
   async function appoint(input: Input, context: ExecutionContext) {
     const { conversation } = await manages(context, String(input.conversation));
     const { workspace } = context;
@@ -462,6 +474,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     }
     const at = now();
     const chosen = {
+      contacts: input.contacts === undefined ? before?.contacts ?? [] : await chosenContacts(workspace, conversation.id, input.contacts),
       duties: duties(input.duties, before?.duties ?? []),
       sources: input.sources === undefined ? before?.sources ?? [] : await chosenSources(context, input.sources, before?.sources ?? []),
       tone: toneOf(input.tone, before?.tone),
@@ -478,7 +491,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
       const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
         workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-        ...(chosen.tone ? { tone: chosen.tone } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+        ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
         ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
       };
       await store.putSpaceAgent(next);
@@ -505,6 +518,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (!appointed(before)) throw noAgent();
     if (before.revision !== input.revision) throw new WorkspaceError("conflict", "The space's agent changed since you read it. Read it again with chat.agent.get.", { hintCapabilities: ["chat.agent.get"] });
     const sources = input.sources === undefined ? before.sources : await chosenSources(context, input.sources, before.sources);
+    const contacts = input.contacts === undefined ? before.contacts ?? [] : await chosenContacts(workspace, conversation.id, input.contacts);
     let delegation = await inForce(workspace, conversation.id);
     if (!delegation || delegation.id !== before.delegation) throw noAgent();
     if (input.duration !== undefined) {
@@ -517,10 +531,10 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
       if (!appointed(current) || current.delegation !== renewed.id || current.revision !== input.revision) throw new WorkspaceError("conflict", "The space's agent changed since you read it. Read it again with chat.agent.get.");
-      const { tone: _tone, expiresAt: _expiresAt, ...rest } = current;
+      const { tone: _tone, expiresAt: _expiresAt, contacts: _contacts, ...rest } = current;
       const tone = toneOf(input.tone, current.tone);
       const next = {
-        ...rest, duties: duties(input.duties, current.duties), sources, ...(tone ? { tone } : {}),
+        ...rest, duties: duties(input.duties, current.duties), sources, ...(tone ? { tone } : {}), ...(contacts.length ? { contacts } : {}),
         ...(renewed.expiresAt !== undefined ? { expiresAt: renewed.expiresAt } : {}), revision: current.revision + 1, changedAt: now(),
       };
       await store.putSpaceAgent(next);
@@ -590,9 +604,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
    * in an appointment's run that no appointment covers, because it ended or is another space's or another agent's,
    * is refused here as the pipeline refuses it: Chat does not depend on who asked first.
    */
-  async function posting(context: ExecutionContext, conversation: string) {
+  async function posting(context: ExecutionContext, conversation: string, capability = "chat.message.send") {
     if (!namesAgent(context)) return undefined;
-    const answer = await delegations()?.rule(context, { id: "chat.message.send" }, { conversation });
+    const answer = await delegations()?.rule(context, { id: capability }, { conversation });
     if (!answer) return undefined;
     const refuse = () => forbidden("No appointment in force covers this post: the agent's appointment ended, or is for another space or another agent. Nothing is posted.");
     if (answer.ruling === "never" || !answer.delegation) throw refuse();
@@ -606,7 +620,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   }
 
   /** Posts as the space's agent, reading the appointment again right before the message is taken (AGH-004). */
-  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>) {
+  async function post(context: ExecutionContext, input: Input, under: NonNullable<Awaited<ReturnType<typeof posting>>>, check?: () => Promise<void>) {
     const { record } = under;
     const { workspace } = context;
     const face = await faceOf(workspace, record.agent);
@@ -617,6 +631,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       const current = await repository.spaceAgent(workspace, record.conversation);
       const live = current?.delegation === record.delegation ? await inForce(workspace, record.conversation) : undefined;
       if (live?.id !== record.delegation) throw forbidden("The agent's appointment to this space ended. Nothing is posted.");
+      await check?.();
     });
   }
 
@@ -655,8 +670,30 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     await runs.wake(withAppointment(context, delegation), wake, (run) => keeper().bind(delegation.id, { run }));
   }
 
+  /**
+   * Wakes the space's agent for a message by managed mode's rules (CA2), as a mention does: the appointment read as in
+   * force, the run marked and bound. Answers whether a run was started.
+   */
+  async function wakeFor(workspace: string, conversation: string, message: string, cause: Pick<EventEnvelope, "id" | "correlationid">): Promise<boolean> {
+    const record = await repository.spaceAgent(workspace, conversation);
+    const runs = deps.runs();
+    if (!appointed(record) || record.mode !== "managed" || !runs) return false;
+    const why = await lapsed(workspace, conversation, record.appointedBy!);
+    if (why) { await end(workspace, conversation, why, cause.id); return false; }
+    const delegation = await inForce(workspace, conversation).catch(() => undefined);
+    const stored = await repository.message(workspace, message);
+    if (!delegation || delegation.id !== record.delegation || !stored || stored.conversation !== conversation) return false;
+    const context = await runContext(workspace, record.agent, record.appointedBy!, cause);
+    if (!context) return false;
+    await runs.wake(withAppointment(context, delegation), {
+      delegation, space: { conversation, mode: record.mode, duties: record.duties, sources: record.sources, ...(record.tone ? { tone: record.tone } : {}) },
+      reason: "managed", message, thread: stored.thread || stored.id, author: stored.sender,
+    }, (run) => keeper().bind(delegation.id, { run }));
+    return true;
+  }
+
   /** The context of the agent's run: its person with the agent named on the actor, or the organization's service account. */
-  async function runContext(workspace: string, agent: DelegatedAgent, appointedBy: string, cause: EventEnvelope): Promise<ExecutionContext | undefined> {
+  async function runContext(workspace: string, agent: DelegatedAgent, appointedBy: string, cause: Pick<EventEnvelope, "id" | "correlationid">): Promise<ExecutionContext | undefined> {
     const chain = { requestId: randomUUID(), correlationId: cause.correlationid || cause.id, causationId: cause.id };
     if (agent.kind === "organization") return { workspace, actor: { id: agent.id, name: agent.name, kind: "service" }, scopes: ["read", "write"], channel: "automation", ...chain };
     const person = agent.person ?? appointedBy;
@@ -685,7 +722,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, availability, posting, post, mentioned, placeChanged, withdrawn, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, availability, posting, post, mentioned, placeChanged, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

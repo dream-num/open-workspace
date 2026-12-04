@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  quoteOf, type MessageQuote, type AnswerKept, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -25,7 +25,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
-import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import type { AnswerFeedback, ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
@@ -82,6 +82,17 @@ const TRANSCRIPT_LIMIT = 16_000;
 const HINTS = 50;
 
 export type Chat = ReturnType<typeof createChat>;
+
+/**
+ * Whether an answer of the space's agent is disputed: a member marked it wrong after the last time a manager marked it
+ * corrected (AGH-215). And what this reader said of it.
+ */
+export function answerState(said: readonly AnswerFeedback[], reader: string): AgentAnswerState {
+  const corrected = Math.max(0, ...said.filter((entry) => entry.verdict === "corrected").map((entry) => entry.at));
+  const disputed = said.some((entry) => entry.verdict === "wrong" && entry.at > corrected);
+  const mine = said.find((entry) => entry.user === reader)?.verdict;
+  return { ...(disputed ? { disputed: true as const } : {}), ...(mine ? { mine } : {}) };
+}
 
 /**
  * The members a post its person confirmed was approved for (`posting` in capabilities.ts binds them), carried with the
@@ -366,6 +377,12 @@ export function createChat(deps: ChatDeps) {
       : new Map<string, ProviderEvent>();
     const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
     const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
+    // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
+    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    const [feedback, resolutions] = await Promise.all([
+      answers.length ? repository.feedback(context.workspace, answers) : [],
+      Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
+    ]);
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
       repository.threads(workspace, conversation.id, roots, member.firstPosition),
       repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
@@ -402,7 +419,10 @@ export function createChat(deps: ChatDeps) {
         replies: thread?.replies ?? 0, unread: own?.unread ?? 0, mentions: own?.mentions ?? 0,
         repliers: (thread?.repliers ?? []).map((user) => personOf(people, user)), ...(thread ? { lastAt: thread.lastAt } : {}),
         following: Boolean(following?.following),
+        ...(resolutions.find((entry) => entry?.thread === message.id) && (({ at, by }) => ({ resolved: { at, by } }))(resolutions.find((entry) => entry?.thread === message.id)!)),
       };
+      const said = feedback.filter((entry) => entry.message === message.id);
+      const agentAnswer = answers.includes(message.id) ? answerState(said, context.actor.id) : undefined;
       const grouped = new Map<string, string[]>();
       for (const reaction of reactions.filter((entry) => entry.message === message.id)) grouped.set(reaction.emoji, [...grouped.get(reaction.emoji) ?? [], reaction.user]);
       const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
@@ -424,6 +444,7 @@ export function createChat(deps: ChatDeps) {
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
         ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
         ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
+        ...(agentAnswer ? { agentAnswer } : {}),
       };
     });
   }
@@ -1260,8 +1281,11 @@ export function createChat(deps: ChatDeps) {
       if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
       if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
       const mentions = await draftMentions(context, conversation, id, text, (input.mentions ?? []).filter(({ ref }) => ref.kind === "person"));
+      // The agent reads the space as the member it reads it as (AGH-204): a file goes as a card where that member may open it.
+      const role = (await rolesOf(context.workspace, [agent.reader])).get(agent.reader);
+      const reading: ExecutionContext = { workspace: context.workspace, ...(role ? { role } : {}), actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
       for (const file of files) {
-        if (!documents || !await documents.allowed(callerOf(context), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files it can open.");
+        if (!role || !documents || !await documents.allowed(callerOf(reading), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files the member it reads the space as can open.");
       }
       let root: StoredMessage | undefined;
       if (input.thread) {

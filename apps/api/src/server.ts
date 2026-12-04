@@ -101,7 +101,9 @@ import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-co
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { transportSettingKeys } from "@open-workspace/core/transport";
+import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installationSignIn } from "./installation.ts";
@@ -778,9 +780,26 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The page asks this before it offers what needs the server.
   app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send(await status()));
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  app.addHook("onSend", async (request, reply) => {
+    if (reply.hasHeader("strict-transport-security")) return;
+    if (!requestTransport(request.raw, trustedProxy).encrypted) return;
+    const workspace = request.principal?.workspace?.id;
+    const required = workspace
+      ? await configuration.value<boolean>(transportSettingKeys.requireEncrypted, { organization: workspace }).catch(() => false)
+      : await configuration.value<boolean>(transportSettingKeys.requireEncrypted).catch(() => false);
+    if (required) reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  });
   // Who the caller is, and how people sign in when they have to.
   app.get(routes.session, { schema: { summary: "Who is asking, their organizations and how people sign in", tags: ["server"] } }, async (request, reply) => {
-    const session: Session = await identity!.session(request.raw);
+    let session: Session;
+    try {
+      session = await identity!.session(request.raw);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send(error.toBody());
+    }
+    request.principal = session.principal;
     const workspace = session.principal?.workspace?.id;
     const off = workspace ? [...await modulesOff(workspace)] : [];
     const visible = workspace ? extensions.filter(extension => !off.includes(extension.id) && loaded.some(module => module.manifest.id === extension.id)) : [];

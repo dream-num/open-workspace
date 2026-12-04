@@ -37,6 +37,7 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
     try {
       const principal = await identify(request.raw);
       if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+      request.principal = principal;
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
@@ -56,6 +57,7 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       try {
         const principal = await identify(request.raw) ?? await taskBearer?.(request.raw);
         if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+        request.principal = principal;
         // A program that may send a command twice names it with a key; the second answer is the first's (decision 0021).
         const key = request.headers["idempotency-key"];
         const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};

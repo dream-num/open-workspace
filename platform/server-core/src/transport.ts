@@ -8,6 +8,8 @@ import type { TransportChannel } from "@open-workspace/core/transport";
  * WORKSPACE_TRUSTED_PROXIES. Forwarded headers from untrusted peers are never believed.
  */
 
+export type TransportRequest = Pick<IncomingMessage, "headers"> & { socket?: Partial<IncomingMessage["socket"]> & { encrypted?: boolean } };
+
 export interface RequestTransport {
   encrypted: boolean;
   via: TransportChannel;
@@ -71,7 +73,7 @@ export function parseTrustedProxies(entries: readonly string[]): (remoteAddress:
  * Inspects an HTTP request to determine whether it arrived over TLS directly, or over HTTPS through a trusted reverse
  * proxy. For multi-hop `X-Forwarded-Proto` values, the rightmost value is the hop the trusted proxy observed directly.
  */
-export function requestTransport(request: IncomingMessage | undefined, trustedProxy: (remoteAddress: string | undefined) => boolean): RequestTransport {
+export function requestTransport(request: TransportRequest | undefined, trustedProxy: (remoteAddress: string | undefined) => boolean): RequestTransport {
   if (!request) return { encrypted: false, via: "none" };
   if (Boolean((request.socket as { encrypted?: boolean } | undefined)?.encrypted)) {
     return { encrypted: true, via: "tls" };

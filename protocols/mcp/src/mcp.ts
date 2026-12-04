@@ -100,6 +100,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       if (challenge) reply.header("WWW-Authenticate", challenge);
       return reply.code(401).send(signIn("Sign in to download this result."));
     }
+    request.principal = principal;
     if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     try {
       const picture = await options.results.download(request.params.ticket, contextFor(principal, "mcp", request.id), registry);
@@ -126,6 +127,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (challenge) reply.header("WWW-Authenticate", challenge);
         return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
       }
+      request.principal = principal;
       if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
       let chosen: ReturnType<typeof chosenToolsets>;
       try {

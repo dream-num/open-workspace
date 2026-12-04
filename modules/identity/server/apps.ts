@@ -18,6 +18,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { taskCredentialLifetime } from "@open-workspace/server-core/config";
 import type { AuthenticateTaskBearer, ReadMentionTask } from "@open-workspace/server-core/task-credentials";
+import type { TransportRequest } from "@open-workspace/server-core/transport";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TerminalTrust, TokenHolder } from "./apps-repository.ts";
 import { sessionLifetimes, type AppFacts } from "./session-control.ts";
@@ -197,6 +198,8 @@ export interface AppsOptions {
   secrets?: SecretStore;
   /** Ends the session of a request's browser, for signing out from a tool, and answers the cookie that forgets it (K8). */
   endSession(request: IncomingMessage): Promise<string>;
+  /** Enforces the organization's encrypted connection policy (BP18, ADP-030). */
+  requireEncrypted?(workspace: string, request: TransportRequest | undefined): Promise<void>;
 }
 
 /** The person's grant to the app in their organization, made or widened to `scopes`. */
@@ -239,6 +242,7 @@ export function appsServer(options: AppsOptions) {
   const services = serviceAccounts({
     repository, memberships, configuration, events: options.events, audit: options.audit,
     audiences: [issuer, `${issuer}${routes.oauthToken}`], tokenEndpoint: `${issuer}${routes.oauthToken}`,
+    requireEncrypted: options.requireEncrypted,
   });
   /** An app by its id. A service account's client is not one: nobody signs in through it. */
   const appClient = async (id: string | undefined) => {
@@ -503,7 +507,7 @@ export function appsServer(options: AppsOptions) {
       expires_in: access.seconds, scope: access.scopes.join(" ") };
   }
 
-  async function exchangeCode(body: Record<string, string | undefined>, now: number, request: { secret?: string; address: string; id: string }) {
+  async function exchangeCode(body: Record<string, string | undefined>, now: number, request: { secret?: string; address: string; id: string; raw?: IncomingMessage }) {
     // A sign-in app proves itself first, with its secret or, a public one, with none; nothing about the code is said before.
     const app = await ssoApp(body.client_id);
     if (app) {
@@ -524,7 +528,9 @@ export function appsServer(options: AppsOptions) {
       throw new OAuthError("invalid_grant", "code_verifier does not match the code's challenge.");
     }
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
-    if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    if (!grant || grant.revokedAt) throw new OAuthError("invalid_grant", "The code was used already.");
+    await options.requireEncrypted?.(grant.workspace, request.raw);
+    if (!await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
     if (app) return signedIn(app, grant, code, now, request.id);
     await exchangeable(grant, code.createdAt, now);
     return tokensFor(grant, now, undefined, code.createdAt);
@@ -548,7 +554,7 @@ export function appsServer(options: AppsOptions) {
     return { access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, scope: scopes.join(" "), id_token: idToken };
   }
 
-  async function refresh(body: Record<string, string | undefined>, now: number, requestId: string) {
+  async function refresh(body: Record<string, string | undefined>, now: number, requestId: string, raw?: IncomingMessage) {
     const held = body.refresh_token ? await repository.token(hash(body.refresh_token)) : undefined;
     if (!held || held.kind !== "refresh" || held.client.id !== body.client_id) throw new OAuthError("invalid_grant", "The refresh token is not one this app was given.");
     if (held.revokedAt) {
@@ -557,6 +563,7 @@ export function appsServer(options: AppsOptions) {
       throw new OAuthError("invalid_grant", "The refresh token was used already. Sign in again.");
     }
     if (held.expiresAt <= now || held.grant.revokedAt) throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
+    await options.requireEncrypted?.(held.grant.workspace, raw);
     if (!(await admitted(held.grant.workspace, held.client.id)).ok) throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
@@ -569,7 +576,7 @@ export function appsServer(options: AppsOptions) {
     return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }
 
-  async function exchangeDevice(body: Record<string, string | undefined>, now: number) {
+  async function exchangeDevice(body: Record<string, string | undefined>, now: number, raw?: IncomingMessage) {
     const code = body.device_code ? await repository.code(hash(body.device_code)) : undefined;
     if (!code || code.kind !== "device" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The device code is not one this app was given.");
     if (code.expiresAt <= now) throw new OAuthError("expired_token", "The code ran out. Start again.");
@@ -580,7 +587,9 @@ export function appsServer(options: AppsOptions) {
       throw new OAuthError(early ? "slow_down" : "authorization_pending", early ? "Ask less often." : "The person has not answered yet.");
     }
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
-    if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    if (!grant || grant.revokedAt) throw new OAuthError("invalid_grant", "The code was used already.");
+    await options.requireEncrypted?.(grant.workspace, raw);
+    if (!await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
     // The trust its person gave on this sign-in, if any, is carried by its tokens alone.
     // A device sign-in counts from its person's approval, not from when the program asked.
     const signedInAt = code.approvedAt ?? code.createdAt;
@@ -625,6 +634,7 @@ export function appsServer(options: AppsOptions) {
       });
       const send = (reply: FastifyReply, error: unknown) => {
         if (error instanceof OAuthError) return reply.code(error.status).header("Cache-Control", "no-store").send({ error: error.error, error_description: error.message });
+        if (error instanceof WorkspaceError) return reply.code(error.code === "unavailable" ? 503 : 403).header("Cache-Control", "no-store").send({ error: error.code === "unavailable" ? "temporarily_unavailable" : "access_denied", error_description: error.message });
         throw error;
       };
       const bodyOf = (body: unknown): Record<string, string | undefined> =>
@@ -691,7 +701,7 @@ export function appsServer(options: AppsOptions) {
         const now = Date.now();
         if (body.grant_type === "client_credentials") {
           try {
-            const answer = await services.exchange(body, { authorization: request.headers.authorization, address: request.ip, id: request.id });
+            const answer = await services.exchange(body, { authorization: request.headers.authorization, address: request.ip, id: request.id, raw: request.raw });
             return await reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(answer);
           } catch (error) {
             if (!(error instanceof CredentialsError)) throw error;
@@ -710,10 +720,10 @@ export function appsServer(options: AppsOptions) {
             return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(await exchangeTask(body));
           }
           if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
-          const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id };
+          const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id, raw: request.raw };
           const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now, presented)
-            : body.grant_type === "refresh_token" ? await refresh(body, now, request.id)
-              : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now)
+            : body.grant_type === "refresh_token" ? await refresh(body, now, request.id, request.raw)
+              : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now, request.raw)
                 : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token, the device code grant or client_credentials."); })();
           return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(answer);
         } catch (error) {
@@ -815,7 +825,7 @@ export function appsServer(options: AppsOptions) {
       ...(found.signIn ? { signIn: true, granted: found.granted === true, reauthenticate: found.reauthenticate === true } : {}),
     });
     const answerError = (reply: FastifyReply, error: unknown) => {
-      if (error instanceof WorkspaceError) return reply.code(error.code === "forbidden" ? 403 : 400).send(error.toBody());
+      if (error instanceof WorkspaceError) return reply.code(error.code === "unavailable" ? 503 : error.code === "forbidden" ? 403 : 400).send(error.toBody());
       if (error instanceof OAuthError) return reply.code(error.status === 400 ? 400 : error.status).send({ code: error.error, message: error.message });
       throw error;
     };
@@ -824,6 +834,7 @@ export function appsServer(options: AppsOptions) {
       if (request.headers.origin && request.headers.origin !== page.origin) return reply.code(403).send({ message: "Only the workspace's own page asks people." });
       try {
         const found = await pageRequest(request.raw, request.body ?? {});
+        await options.requireEncrypted?.(found.workspace.id, request.raw);
         const description = view(found, found.holder);
         if (description.items && !description.refusal) {
           const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
@@ -839,6 +850,7 @@ export function appsServer(options: AppsOptions) {
       try {
         const body = request.body ?? {};
         const found = await pageRequest(request.raw, body);
+        await options.requireEncrypted?.(found.workspace.id, request.raw);
         const now = Date.now();
         // An approval is for the account and the organization the page showed: it names both, and they must be the
         // session's person and the organization the grant is made in. One that names neither approves nothing.
@@ -927,7 +939,9 @@ export function appsServer(options: AppsOptions) {
 
   const authenticateTask: AuthenticateTaskBearer = async request => {
     const bearer = bearerOf(request.headers.authorization ?? "");
-    return bearer ? tasks.authenticate(bearer) : undefined;
+    const principal = bearer ? await tasks.authenticate(bearer) : undefined;
+    if (principal?.workspace) await options.requireEncrypted?.(principal.workspace.id, request);
+    return principal;
   };
   return { identify, delegation, serve, admitted, issuer, services, sso, taskCredentials: { ...tasks.port, ...consent.operations }, authenticateTask };
 }

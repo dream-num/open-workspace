@@ -1,5 +1,6 @@
 import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type DelegationRole } from "./agent-delegation.ts";
 import { listeningStateSchema, participantViewSchema, type CallOrigin, type ListeningState, type Transitions } from "./call.ts";
+import { callReactionSchema, type CallReaction } from "./call-interaction.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
@@ -283,7 +284,11 @@ export type CallLiveMessage =
   | { type: "caption"; caption: Caption }
   | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock }
   /** Sent to admitted participants when a public cited answer or open question is added to the Sources panel (MA6). */
-  | { type: "sources.updated"; answer: string; at: number };
+  | { type: "sources.updated"; answer: string; at: number }
+  /** Ephemeral emoji reaction shown briefly to everyone in the call; stays off the business bus (AGH-046, AGH-163). */
+  | { type: "reaction"; reaction: CallReaction }
+  /** Whether the host allows emoji reactions in the call (AGH-163). */
+  | { type: "reactions.state"; enabled: boolean };
 
 /** Server to client: live messages of one call, in order. A client ignores a `type` it does not know. */
 export interface SignalingLive { version: number; event: "live"; callId: string; messages: CallLiveMessage[] }
@@ -379,6 +384,8 @@ export const callLiveMessageSchema = {
       type: "object", required: ["type", "answer", "at"], additionalProperties: false,
       properties: { type: { const: "sources.updated" }, answer: id, at: time },
     },
+    { type: "object", required: ["type", "reaction"], additionalProperties: false, properties: { type: { const: "reaction" }, reaction: callReactionSchema } },
+    { type: "object", required: ["type", "enabled"], additionalProperties: false, properties: { type: { const: "reactions.state" }, enabled: { type: "boolean" } } },
   ],
 } as const satisfies JsonSchema;
 

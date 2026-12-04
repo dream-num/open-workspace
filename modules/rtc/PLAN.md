@@ -23,3 +23,7 @@ RAT-36 covers installation with and without this feature. See the [requirements 
 ## MA5: Agenda support in RTC
 
 - [x] Exposed `CALLS.participants` for raised-hand queue ordering and serialized `ensureVoiceOpen`/`play` handoff in `server/voice.ts`. Verified in [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts) on SQLite and PostgreSQL.
+
+## MA7: Calls port hooks for interaction
+
+- [x] `CALLS.participants`, `CALLS.closeCall` and `CALLS.broadcastLive` (signaling + `BUS` `"rtc.live"` fan-out) backing Meet's breakout rooms and ephemeral emoji reactions. Verified in [`meet-interaction.test.ts`](../../apps/api/src/meet-interaction.test.ts) on SQLite and PostgreSQL.

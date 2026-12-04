@@ -21,6 +21,7 @@ import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, useCallCaptions } from "./Captions";
+import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
 import { PresentationStage, PresentFileDialog } from "./Presentation";
 import { AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, useHostingAgent } from "./AgentTile";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
@@ -48,7 +49,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"people" | "chat" | "agenda" | "sources" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<"people" | "chat" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
   const [sourcesTick, setSourcesTick] = useState(0);
   const pending = useRef(false);
@@ -145,17 +146,22 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       : await callCapability<JoinAnswer>("rtc.call.join", { call, ...options });
     return again.grant ? { grant: again.grant, mediaEpoch: again.call.mediaEpoch } : undefined;
   }, [call, endpointId, kind, id, phone]);
-  // Captions this person reads for themselves (MA2), plus live listening and agent state notices.
-  const captions = useCallCaptions(joined?.admission.outcome === "admit" && !ended ? call : undefined, setProblem);
+  // Captions this person reads for themselves (MA2), ephemeral reactions & breakouts (MA7), plus live listening and agent state notices.
+  const activeCall = joined?.admission.outcome === "admit" && !ended ? call : undefined;
+  const captions = useCallCaptions(activeCall, setProblem);
+  const reactions = useCallReactions(activeCall, setProblem);
+  const breakout = useCallBreakout(activeCall);
   const captionsLive = captions.live;
+  const reactionsLive = reactions.live;
   const onLive = useCallback((messages: CallLiveMessage[]) => {
     captionsLive(messages);
+    reactionsLive(messages);
     for (const message of messages) {
       if (message.type === "listening") setLiveListening(message.listening);
       else if (message.type === "agent.state") setLiveAgentStates((prev) => ({ ...prev, [message.participant]: message.state }));
       else if (message.type === "sources.updated") setSourcesTick((count) => count + 1);
     }
-  }, [captionsLive]);
+  }, [captionsLive, reactionsLive]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive);
   const currentListening = liveListening ?? snapshot?.call.listening ?? [];
   const listeningKey = JSON.stringify(currentListening);
@@ -245,7 +251,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const self = people.find((person) => person.id === snapshot.you.participant);
   const panels = [
     ...(kind === "meeting" ? ["agenda"] as const : []),
-    ...(host ? ["people", "chat", "sources", "info", "host"] as const : ["people", "chat", "sources", "info"] as const),
+    ...(host ? ["people", "chat", "sources", "activities", "info", "host"] as const : ["people", "chat", "sources", "activities", "info"] as const),
     ...(recording.status ? ["recording"] as const : []),
   ];
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
@@ -338,6 +344,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <button type="button" className="mc-sound" onClick={() => { setSilenced(false); setHeard((count) => count + 1); }}>{t("meet.call.soundOn")}</button></div>}
     {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
       <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
+    <BreakoutBanner call={snapshot.call.id} breakout={breakout.breakout} host={host} onOpenActivities={() => setPanel("activities")} onChanged={breakout.refresh}/>
     {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
       {presenting && <PresentationStage
@@ -373,13 +380,15 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState}/>}
       {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
       {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
+      {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
-      {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
+      {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)}/>}
       {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
+    <ReactionsOverlay reactions={reactions.recent}/>
     {captions.on && <CaptionBand captions={captions.captions} names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}/>}
     <footer className="mc-bar">
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
@@ -396,6 +405,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
             if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
             else setPresentDialog(true);
           }}><PresentationIcon size={22}/></button>
+        <ReactionsButton reactions={reactions}/>
         <CaptionsButton captions={captions} disabled={notice ? t(notice) : undefined}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
@@ -792,7 +802,7 @@ function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
   </div>;
 }
 
-function Host({ snapshot, meeting }: { snapshot: CallSnapshot; meeting?: MeetingView }) {
+function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle }: { snapshot: CallSnapshot; meeting?: MeetingView; reactionsEnabled: boolean; onReactionsToggle(enabled: boolean): void }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
   const policy = snapshot.call.policy;
@@ -809,6 +819,8 @@ function Host({ snapshot, meeting }: { snapshot: CallSnapshot; meeting?: Meeting
     <h3>{t("meet.host.letEveryone")}</h3>
     {toggles.map(([label, kind]) => <label key={kind} className="mhc-row"><span>{t(label)}</span>
       <input type="checkbox" role="switch" checked={policy.publish[kind] === "everyone"} onChange={(event) => void update({ publish: { [kind]: event.target.checked ? "everyone" : "hosts" } })} aria-label={t(label)}/></label>)}
+    <label className="mhc-row"><span>{t("meet.host.reactions")}</span>
+      <input type="checkbox" role="switch" checked={reactionsEnabled} onChange={(event) => onReactionsToggle(event.target.checked)} aria-label={t("meet.host.reactions")} data-testid="host-reactions-toggle"/></label>
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
   </div>;
 }

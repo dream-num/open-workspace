@@ -511,6 +511,27 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const p = c && await visibleParticipant(store, ctx, c, true);
       return p && participantView(p, await store.endpoints(ctx.workspace, id));
     }),
+    participants: (workspaceOrCtx, id) => {
+      if (typeof workspaceOrCtx === "string") {
+        return repository.atomically(workspaceOrCtx, async store => {
+          const [rows, endpoints] = await Promise.all([store.participants(workspaceOrCtx, id), store.endpoints(workspaceOrCtx, id)]);
+          return rows.map(x => participantView(x, endpoints));
+        });
+      }
+      return repository.atomically(workspaceOrCtx.workspace, async store => {
+        const { c, p } = await current(store, workspaceOrCtx, id, true);
+        const endpoints = await store.endpoints(workspaceOrCtx.workspace, id);
+        const participants = maySeeRoster(c, p) ? await store.participants(workspaceOrCtx.workspace, id) : [p];
+        return participants
+          .filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role))
+          .map(x => participantView(x.id === p.id ? p : x, endpoints));
+      });
+    },
+    closeCall: (workspace, id, reason = "ended") => repository.atomically(workspace, async store => {
+      const c = await store.call(workspace, id);
+      if (!c || callOver(c.state)) return;
+      await finish(store, systemContext(workspace), c, reason);
+    }),
     invitations: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       const invitations = await store.invitations(ctx.workspace, id);

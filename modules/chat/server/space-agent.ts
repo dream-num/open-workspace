@@ -280,7 +280,11 @@ export function spaceAgents(deps: SpaceAgentDeps) {
   /** The agents these spaces show in their headers and lists. */
   async function shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>> {
     const found = new Map<string, ConversationAgent>();
-    const records = (await repository.spaceAgents(context.workspace, conversations.map((conversation) => conversation.id))).filter(appointed);
+    const records: (StoredSpaceAgent & { agent: DelegatedAgent; delegation: string })[] = [];
+    // An agent whose appointment ended is never shown, though its end was not recorded yet: it is recorded here.
+    for (const record of (await repository.spaceAgents(context.workspace, conversations.map((conversation) => conversation.id))).filter(appointed)) {
+      if (await standing(context.workspace, record)) records.push(record);
+    }
     if (!records.length) return found;
     const persons = [...new Set(records.flatMap((record) => record.agent.person ?? []))];
     const people = new Map<string, ChatPerson>((persons.length ? await deps.memberships?.people(context.workspace, persons) ?? [] : []).map((person) => [person.id, { id: person.id, name: person.name }]));
@@ -613,7 +617,9 @@ export function spaceAgents(deps: SpaceAgentDeps) {
 
   async function get(input: Input, context: ExecutionContext) {
     const { conversation, member, role } = await chat.within(context, String(input.conversation));
-    const record = await repository.spaceAgent(context.workspace, conversation.id);
+    let record = await repository.spaceAgent(context.workspace, conversation.id);
+    // An agent whose appointment ended is never answered, though its end was not recorded yet: it is recorded first.
+    if (appointed(record) && !await standing(context.workspace, record)) record = await repository.spaceAgent(context.workspace, conversation.id);
     const manager = member.role === "manager" && role !== "guest";
     // A manager who could appoint is told which agents the space can have: their own, and the organization's where it was given the space.
     const offers = manager && personInPerson(context) && appointPermission(conversation, member, role, await availability(context)).allowed ? { offers: await offered(context, conversation.id) } : {};

@@ -437,9 +437,11 @@ test("an end Chat failed to record is tried again, and one it never recorded is 
   world.delegations.finish(second.delegation.id, "agent_paused");
   await new Promise((resolve) => setTimeout(resolve, 60));
   world.repository.atomically = atomically;
-  assert.equal((await world.read()).agent?.agent.id, "agent-ada");
-  assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
+  assert.equal((await world.repository.spaceAgent("acme", space.id))?.delegation, second.delegation.id, "every try failed: the record still names it");
+  // The space's header reads it and records the end: no agent is shown whose appointment ended.
+  assert.equal((await world.view("grace")).agent, undefined);
   assert.equal((await world.read()).agent, undefined);
+  assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
   assert.deepEqual(world.of("chat.agent.stopped").map((event) => (event.data as { reason: string }).reason), ["expired", "agent_paused"]);
   // With the space in line, its manager appoints anew.
   const third = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
@@ -450,6 +452,7 @@ test("an end Chat failed to record is tried again, and one it never recorded is 
   kept.startsAt = Date.now() + 3_600_000;
   assert.equal((await refusal(world.call("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada")))).code, "not_found");
   assert.equal((await world.read()).agent?.agent.id, "agent-ada");
+  assert.equal((await world.view("grace")).agent?.id, "agent-ada");
   assert.equal(world.of("chat.agent.stopped").length, 2);
   kept.startsAt = startsAt;
   assert.equal((await world.call<Answer>("chat.agent.mode.set", { conversation: space.id, mode: "managed" }, as("ada"))).agent.mode, "managed");

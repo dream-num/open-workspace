@@ -2,8 +2,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
 import type { StoredNotice, StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
-  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type PlaceMemoryRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -77,6 +77,62 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       const result = id === undefined
         ? await on.query("DELETE FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2", [workspace, person])
         : await on.query("DELETE FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2 AND id = $3", [workspace, person, id]);
+      return result.rowCount ?? 0;
+    },
+    placeMemories: async (on, workspace, placeKind, placeId, options = {}) => (await on.query<PlaceMemoryRow>(
+      `SELECT * FROM copilot_place_memories
+       WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3
+         AND ($4::text IS NULL OR category = $4)
+         AND ($5::boolean OR archived_at IS NULL)
+         AND ($6::bigint IS NULL OR expires_at IS NULL OR expires_at > $6)
+       ORDER BY updated_at DESC, id DESC`,
+      [workspace, placeKind, placeId, options.category ?? null, Boolean(options.includeArchived), options.now ?? null],
+    )).rows.map(placeMemoryRow),
+    placeMemory: async (on, workspace, placeKind, placeId, id) => {
+      const row = (await on.query<PlaceMemoryRow>(
+        "SELECT * FROM copilot_place_memories WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3 AND id = $4",
+        [workspace, placeKind, placeId, id],
+      )).rows[0];
+      return row && placeMemoryRow(row);
+    },
+    async putPlaceMemory(on, entry, expectedVersion) {
+      const result = (expectedVersion === undefined || expectedVersion === 0)
+        ? await on.query(`INSERT INTO copilot_place_memories (${placeMemoryColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING`, placeMemoryValues(entry))
+        : await on.query(
+          `UPDATE copilot_place_memories
+           SET category = $1, text = $2, provenance = $3, version = $4, updated_at = $5, expires_at = $6, archived_at = $7
+           WHERE workspace_id = $8 AND place_kind = $9 AND place_id = $10 AND id = $11 AND version = $12`,
+          [entry.category, entry.text, JSON.stringify(entry.provenance), entry.version, entry.updatedAt, entry.expiresAt ?? null, entry.archivedAt ?? null,
+            entry.workspace, entry.placeKind, entry.placeId, entry.id, expectedVersion],
+        );
+      return Boolean(result.rowCount);
+    },
+    async removePlaceMemory(on, workspace, placeKind, placeId, id) {
+      const result = await on.query(
+        "DELETE FROM copilot_place_memories WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3 AND id = $4",
+        [workspace, placeKind, placeId, id],
+      );
+      return Boolean(result.rowCount);
+    },
+    async clearPlaceMemories(on, workspace, placeKind, placeId, category) {
+      const result = category === undefined
+        ? await on.query("DELETE FROM copilot_place_memories WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3", [workspace, placeKind, placeId])
+        : await on.query("DELETE FROM copilot_place_memories WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3 AND category = $4", [workspace, placeKind, placeId, category]);
+      return result.rowCount ?? 0;
+    },
+    async purgePlaceMemories(on, workspace, placeKind, options = {}) {
+      if (options.before === undefined && options.now === undefined) {
+        if (options.placeId === undefined) return 0;
+        const result = await on.query("DELETE FROM copilot_place_memories WHERE workspace_id = $1 AND place_kind = $2 AND place_id = $3", [workspace, placeKind, options.placeId]);
+        return result.rowCount ?? 0;
+      }
+      const result = await on.query(
+        `DELETE FROM copilot_place_memories
+         WHERE workspace_id = $1 AND place_kind = $2
+           AND ($3::text IS NULL OR place_id = $3)
+           AND (($4::bigint IS NOT NULL AND updated_at < $4) OR ($5::bigint IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= $5))`,
+        [workspace, placeKind, options.placeId ?? null, options.before ?? null, options.now ?? null],
+      );
       return result.rowCount ?? 0;
     },
     work: async (on, workspace, person) => one<StoredWork>((await on.query<BodyRow>("SELECT body FROM copilot_agent_work WHERE workspace_id = $1 AND person_id = $2", [workspace, person])).rows),

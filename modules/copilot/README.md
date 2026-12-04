@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, G8, V2, V5, WA1 to WA5, FR2, MA3, MA5, MA6, MA8, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | C1, G8, V2, V5, WA1 to WA5, FR2, MA3, MA5, MA6, MA8, AX3, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-013 in its composer, VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
@@ -54,6 +54,7 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 - Built with X8: a person's outside services as tools of their own, each operation of `automation.connection.operations` offered as `<connector>__<operation>` and called through `automation.connection.read` or `.write`, so that a write is asked first and the agent's proposal, a request, keeps the call (`server/connections.ts`)
 - Private Chat with the employee's Workspace Agent uses the same Copilot session for typed and spoken turns. Proactive activity and approval requests leave a private message. Employees can allow calls and choose a one-time callback or the rule for proposals awaiting their approval. A call can open with its private message spoken through the organization's speech model. Calendar references are checked as the employee each time the message is read. See [the private conversation scenarios](PLAN.md#wa2-proactive-runs).
 - Built (WA2): `copilot.agent.status`, `.wake`, `.stop`, `.resume`; the events `copilot.agent.acted`, `copilot.agent.stopped`, `copilot.agent.resumed`, `copilot.agent.failed`; the uses `copilot.autonomous` and `copilot.triage` in the feature `copilot.agentWork`; the settings `copilot.agentDailyBudget`, `copilot.agentWakeSchedule` (minutes through years, 10 minutes by default, inheriting any explicit `copilot.agentWakeMinutes`); proposals as requests (`workspace.request.list` with `role: "decider"`, decided with `workspace.request.decide`; AP3) and the task `copilot.proposal.run` that does an approved one; the queue `copilot.agents`; routines as rules a wake asks first (`Routine` in `server/work.ts`), where WA3 adds the workspace's; the Agent entry and page
+- Built (AX3): `copilot.place.memory.list`, `.get`, `.add`, `.update`, `.forget`, `.clear`; the events `copilot.place.memory.added`, `.updated`, `.forgotten`, `.cleared`; the `PLACE_MEMORY` port for Meet recurring openings and Chat space answers/retention, strictly separate from personal memory (`copilot_place_memories`, migration 405; AGH-015, AGH-016)
 
 ## Plan
 
@@ -81,6 +82,7 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 | MA5 | Agenda-driven call loop prompts (`watchPrompts`), live `meet.agenda.get` context enrichment and deterministic off-topic tracking in `server/call-loop.ts` (AGH-140 to AGH-147; HAT-42 to HAT-46) | in progress on `wp/ma5-agenda-hosting`: [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts) on SQLite and PostgreSQL over HTTP and MCP |
 | MA6 | Grounded meeting Q&A provider (`CALL_AGENT_ANSWERS`, `server/call-answers.ts`) and call-loop citation publication (`server/call-loop.ts`, `server/shared-place.ts`) with AX2 audience & pair safety (AGH-150 to AGH-154; HAT-47 to HAT-50, HAT-05, HAT-06) | done: [`server/call-answers.test.ts`](server/call-answers.test.ts), [`meet-agent-answers.test.ts`](../../apps/api/src/meet-agent-answers.test.ts) on SQLite and PostgreSQL over HTTP and MCP |
 | MA8 | Narrowing 4-level host-act policy settings (`copilot.agentHost*`) and deterministic spoken host commands & confirmations verified by speaker track (`server/call-turn.ts`, `server/call-loop.ts`; AGH-170 to AGH-176, AGH-302, HAT-56 to HAT-60) | done on `wp/ma8-host-controls`: [`server/call-turn.test.ts`](server/call-turn.test.ts), [`meet-host-controls.test.ts`](../../apps/api/src/meet-host-controls.test.ts) on SQLite and PostgreSQL |
+| AX3 | Memory per meeting series and per space (`server/place-memory.ts`, `server/place-memory-capabilities.ts`, `client/PlaceMemoryPanel.tsx`, migration 405), strictly apart from personal memory, wired into Meet recurring openings and Chat space answers/retention (AGH-015, AGH-016; HAT-09, HAT-10) | in progress on `wp/ax3-place-memory`: [`server/place-memory.test.ts`](server/place-memory.test.ts), [`apps/api/src/place-memory.test.ts`](../../apps/api/src/place-memory.test.ts) on SQLite and PostgreSQL over HTTP and MCP, [`tests/place-memory.spec.ts`](../../tests/place-memory.spec.ts) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

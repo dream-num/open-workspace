@@ -8,6 +8,7 @@ import {
 } from "@open-workspace/copilot-contracts";
 import { changeAgent, useAgent } from "./agent-store";
 import { KnowledgeContributions } from "./KnowledgeContributions";
+import { PlaceMemoryPanel } from "./PlaceMemoryPanel";
 import { FaceControls } from "./FaceControls";
 import { AgentFaceView } from "./face";
 
@@ -129,6 +130,7 @@ export function AgentSettings() {
       </form>}
       {Boolean(notes?.length) && <button type="button" className="secondary" onClick={() => void removeNote()}>{t("copilot.memory.clear")}</button>}
     </section>
+    <PlaceMemoryPanel/>
     {error && <p className="cp-error" role="alert">{error}</p>}
   </div>;
 }

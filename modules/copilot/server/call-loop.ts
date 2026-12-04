@@ -13,6 +13,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import { citationFromPassage } from "./call-answers.ts";
 import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
 import type { createRuns } from "./runs.ts";
@@ -68,6 +69,7 @@ export interface CallLoopOptions {
   documents?: Pick<Documents, "entry">;
   voiceSessions?(): CallVoiceSessions | undefined;
   hostActs?(): HostActs | undefined;
+  placeMemory?: PlaceMemoryService;
   log(error: unknown, message: string): void;
 }
 
@@ -204,6 +206,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         session.state("thinking");
 
         const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
+        const seriesId = session.call.origin.type === "meet.meeting" ? session.call.origin.id : undefined;
         const hostActIds = new Set(
           (options.hostActs?.()?.of("host") ?? [])
             .map((entry) => entry.capability)
@@ -244,7 +247,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           ].join(" "),
           shared: {
             turn: { place: callRef, before, said, instructs },
-            acts: (entry) => hostActIds.has(entry.id),
+            acts: (entry) => hostActIds.has(entry.id) || entry.id === "copilot.place.memory.add",
+            ...(seriesId ? { placeMemory: { kind: "meeting_series" as const, id: seriesId } } : {}),
           },
         }, runContext, turnSignal);
         session.timed(turnId, "think", Math.max(0, performance.now() - thinkStart));
@@ -595,8 +599,80 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
       })();
 
+      // Recurring meeting opening recall (AX3; AGH-016, HAT-09): when a meeting series already has remembered
+      // decisions or open items and the hosting agent has not yet opened this call, recall them aloud once.
+      const openingRecall = (async () => {
+        const seriesId = session.call.origin.type === "meet.meeting" ? session.call.origin.id : undefined;
+        if (!seriesId || !options.placeMemory || introduced || session.held() || session.signal.aborted) return;
+        const recalled = await options.placeMemory.recall(session.workspace, "meeting_series", seriesId).catch(() => []);
+        if (!recalled.length || introduced || session.held() || session.signal.aborted || activeSpeakers.size > 0) return;
+        const acting = await session.acting().catch(() => undefined);
+        if (!acting || session.signal.aborted || session.held()) return;
+        const appt = await appointmentSettings(acting);
+        if (appt?.quiet || session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
+
+        const turnAbort = new AbortController();
+        currentTurnAbort = turnAbort;
+        const turnSignal = AbortSignal.any([session.signal, turnAbort.signal]);
+        const callRef: ResourceRef = { workspace: session.workspace, type: CALL_RESOURCE, id: session.call.id };
+        const chosenLanguage = appt?.language;
+        const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
+        const runContext = carryAppointment(acting, {
+          ...acting,
+          actor: { id: acting.actor.id, name: acting.actor.name, kind: "person" },
+          requestId: randomUUID(),
+        });
+
+        session.state("thinking");
+        let reply = "";
+        const hostAvailable = await models.available(CALL_HOST_USE, acting).catch(() => ({ state: "unavailable" as const }));
+        if (hostAvailable.state === "ready") {
+          const outcome = await runs.background({
+            prompt: "",
+            source: { kind: "conversation", resource: callRef },
+            use: CALL_HOST_USE,
+            beside: true,
+            maxTurns: 2,
+            started: (runId) => session.started(runId),
+            systemExtra: `You are opening a recurring meeting aloud. Briefly welcome everyone and recall the last decisions, open action items and parked items from <place-memory> for this meeting series. Use only <place-memory> and never personal memory.${languageNote}`,
+            shared: {
+              turn: {
+                place: callRef,
+                said: { by: { id: session.delegation.appointedBy, name: acting.actor.name }, text: "Open this meeting occurrence and recall last time's decisions and open action items." },
+                instructs: false,
+              },
+              placeMemory: { kind: "meeting_series", id: seriesId },
+            },
+          }, runContext, turnSignal).catch(() => undefined);
+          reply = (outcome?.said ?? "").trim();
+        }
+        if (!reply) {
+          reply = options.placeMemory.openingRecap(recalled, chosenLanguage) ?? "";
+        }
+        if (!reply || turnSignal.aborted || session.held() || activeSpeakers.size > 0 || introduced) return;
+        reply = introduceFirstSpeech(reply, {
+          agentName: session.delegation.agent.name,
+          ownerName: acting.actor.name,
+          ...(chosenLanguage ? { language: chosenLanguage } : {}),
+        });
+        introduced = true;
+        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+        try {
+          await registry.execute("meet.agent.say", {
+            call: session.call.id,
+            text: reply,
+            ...(chosenLanguage ? { language: chosenLanguage } : {}),
+          }, sayContext, turnSignal);
+        } catch (error) {
+          if (!turnSignal.aborted) {
+            log(error, "Hosting agent failed to speak its opening recall");
+            session.state("listening");
+          }
+        }
+      })();
+
       try {
-        await Promise.all([watchVoices, watchSpoken, watchCaptions, watchPrompts]);
+        await Promise.all([openingRecall, watchVoices, watchSpoken, watchCaptions, watchPrompts]);
       } finally {
         clearPause();
         currentTurnAbort?.abort("ended");

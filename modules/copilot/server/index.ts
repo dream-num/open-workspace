@@ -13,6 +13,7 @@ import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
 import { CALL_AGENT_ANSWERS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { MEETING_SERIES_MEMORY_POLICY, PLACE_MEMORY, SPACE_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
@@ -69,6 +70,8 @@ import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
 import { CALL_HOST_USE, CALL_HOSTING_FEATURE, CALL_TURN_USE, callAgentLoop, callHostingSettings } from "./call-loop.ts";
 import { createCallAnswers } from "./call-answers.ts";
+import { createPlaceMemory } from "./place-memory.ts";
+import { placeMemoryCapabilities, placeMemoryEvents } from "./place-memory-capabilities.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -145,8 +148,8 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS],
-    setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, PLACE_MEMORY],
+    setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -269,6 +272,17 @@ export const copilot: ServerModule = {
     });
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
+    // Place-scoped memory per meeting series and per space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
+    const placeMemory = createPlaceMemory({
+      repository,
+      policies: {
+        meeting_series: () => services.find(MEETING_SERIES_MEMORY_POLICY),
+        space: () => services.find(SPACE_MEMORY_POLICY),
+      },
+      audiences: () => services.find(AUDIENCES),
+      events,
+    });
+    services.provide(PLACE_MEMORY, placeMemory.port);
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
@@ -289,8 +303,8 @@ export const copilot: ServerModule = {
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time,
-      // A run that answers where others hear or read it reads through the audience of its place (AX2).
-      audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS),
+      // A run that answers where others hear or read it reads through the audience of its place (AX2) and that place's memory (AX3).
+      audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS), placeMemory: placeMemory.port,
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
         const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as
@@ -312,12 +326,13 @@ export const copilot: ServerModule = {
     });
     services.provide(COPILOT_RUNS, runs);
     services.provide(AGENT_RUNS, createMentionRuns(runs));
-    // Register the hosting agent's live call loop with RTC's voice sessions (MA3) and grounded Q&A port (MA6).
+    // Register the hosting agent's live call loop with RTC's voice sessions (MA3, AX3) and grounded Q&A port (MA6).
     services.find(CALL_VOICE_SESSIONS)?.loop(callAgentLoop({
       runs, registry, models, configuration,
       documents: services.find(DOCUMENTS),
       voiceSessions: () => services.find(CALL_VOICE_SESSIONS),
       hostActs: () => services.find(HOST_ACTS),
+      placeMemory: placeMemory.port,
       log: (error, message) => app.log.error(error, message),
     }));
     services.provide(CALL_AGENT_ANSWERS, createCallAnswers({
@@ -361,6 +376,15 @@ export const copilot: ServerModule = {
         }
         for (const person of new Set(people)) if (await rules.enabled(ctx(person))) await work.noticeChange(ctx(person));
       } });
+    // A deleted Chat space loses its shared space memory durably through the outbox (AGH-015, CHAT-071).
+    events?.subscribe({
+      name: "copilot.placeMemory.lifecycle",
+      types: ["chat.conversation.deleted"],
+      async handle(event) {
+        const conversation = (event.data as { conversation?: string }).conversation;
+        if (conversation) await placeMemory.port.purge(event.workspace, "space", conversation);
+      },
+    });
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       // What a person undid in My agents is no longer among what their agent made: identity tells, Copilot never asks it.
@@ -424,7 +448,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

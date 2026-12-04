@@ -12,11 +12,13 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { CALL_AGENDA_NOTES, CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS, CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
 import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
 import { createMeetAnswers } from "./answers.ts";
+import { meetPlaceMemoryPolicy } from "./place-memory.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
@@ -86,7 +88,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY],
     optional: [
       EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, NOTIFICATIONS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
@@ -300,6 +302,9 @@ export const meet: ServerModule = {
     };
     delegations();
     registerPrompt();
+    services.provide(MEETING_SERIES_MEMORY_POLICY, meetPlaceMemoryPolicy({
+      repository, calls, delegations, callAgents: () => services.find(CALL_AGENTS),
+    }));
     const liveTranslation = createCallLiveTranslation({
       repository,
       calls,

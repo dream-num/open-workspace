@@ -86,6 +86,7 @@
     "./space-async": "./src/space-async.ts",
     "./space-meeting": "./src/space-meeting.ts",
     "./space-todos": "./src/space-todos.ts",
+    "./place-memory": "./src/place-memory.ts",
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts"

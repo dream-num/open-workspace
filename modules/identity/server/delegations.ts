@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  agentDelegationSchema, appointmentBindingKey, delegationEnds, delegationInForce, delegationListProblems, delegationPlaces, delegationRoles, namesAgent,
+  agentDelegationSchema, appointmentBindingKey, delegationEnds, delegationInForce, delegationListProblems, delegationPlaces, delegationRoles, namesAgent, personInPerson,
   type AgentDelegation, type DelegationEnd, type DelegationLists, type DelegationPlaceType, type DelegationRole,
 } from "@open-workspace/core/agent-delegation";
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
@@ -62,6 +62,11 @@ const heldAlone: readonly DelegationRole[] = ["host", "spaceAgent"];
 /** The ends a person makes, which only someone who may stop the appointment makes. The others are the workspace's own findings. */
 const personsEnds: readonly DelegationEnd[] = ["stopped", "removed"];
 const HOSTING_MS = CALL_AGENT_DEFAULTS.hostingMinutes * 60_000;
+/**
+ * How far ahead of its appointing an appointment may start: enough for a call about to begin, so that a start far
+ * ahead cannot carry its end past the day a call's appointment lasts. Reasoned, and the lead's reading (2026-12-04).
+ */
+export const APPOINT_AHEAD_MS = 15 * 60_000;
 /** Why an appointment ended, in the words a withdrawn request carries to whoever it waited on. */
 const endWords: Record<DelegationEnd, string> = {
   stopped: "it was stopped", expired: "its time ran out", place_ended: "its call or space ended", appointer_left: "whoever appointed the agent may no longer appoint there",
@@ -96,6 +101,7 @@ export function agentDelegations(options: DelegationsOptions) {
 
   const system = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
   const unknown = () => new WorkspaceError("not_found", "There is no such appointment in this organization.");
+  const inPerson = (what: string) => new WorkspaceError("forbidden", `A person ${what} in person, signed in to the workspace: not through an app acting for them.`, { detail: { resolution: "sign_in" }, retryable: false });
 
   /**
    * Withdraws every request the appointment made that still waits, with the reason: nobody is left asked about an act
@@ -146,18 +152,19 @@ export function agentDelegations(options: DelegationsOptions) {
   }
 
   /** Until when a new or changed appointment lasts, held to what its place and the organization allow. `null` asks for until revoked. */
-  async function endOf(workspace: string, type: DelegationPlaceType, startsAt: number, asked: number | null | undefined): Promise<number | undefined> {
+  /**
+   * Until when an appointment lasts, from `from`, the time it is appointed or changed (AGH-003): a call's at the latest a
+   * day after; a space's, when no end is asked, the default 90 days, and `null` asks for until revoked, which only an
+   * organization that allows grants until revoked gives. Every end is held within the organization's longest grant,
+   * and cut rather than refused: the answer gives the end it got (the lead's reading, 2026-12-04).
+   */
+  async function endOf(workspace: string, type: DelegationPlaceType, startsAt: number, from: number, asked: number | null | undefined): Promise<number | undefined> {
     if (asked !== undefined && asked !== null && asked <= startsAt) throw new WorkspaceError("invalid_input", "An appointment ends after it starts.");
-    // A call's appointment ends with the call, at the latest a day after it starts (AGH-003).
-    if (type === "rtc.call") return Math.min(asked ?? Infinity, startsAt + HOSTING_MS);
+    if (type === "rtc.call") return Math.min(asked ?? Infinity, from + HOSTING_MS);
     const read = async (key: string) => (await options.configuration?.resolve(key, { organization: workspace }))?.value;
-    const longest = grantEnd(((await read("identity.grantMaximum")) ?? "P90D") as GrantDuration, () => startsAt) ?? startsAt + SPACE_MS;
-    if (asked === undefined || asked === null) {
-      // No end is until revoked where the organization allows that; elsewhere it is the space's 90 days, within the longest grant.
-      if (await read("identity.grantUntilRevoked") === true) return undefined;
-      return Math.min(startsAt + SPACE_MS, longest);
-    }
-    return Math.min(asked, longest);
+    const longest = grantEnd(((await read("identity.grantMaximum")) ?? "P90D") as GrantDuration, () => from) ?? from + SPACE_MS;
+    if (asked === null && await read("identity.grantUntilRevoked") === true) return undefined;
+    return Math.min(asked ?? from + SPACE_MS, longest);
   }
 
   function listsOf(role: DelegationRole, lists: DelegationLists) {
@@ -199,15 +206,24 @@ export function agentDelegations(options: DelegationsOptions) {
     async appoint(context, given) {
       if (!delegationPlaces.includes(given.place.type) || !given.place.id) throw new WorkspaceError("invalid_input", "An agent is appointed to a call or to a Chat space.");
       if (!rolesAt[given.place.type].includes(given.role)) throw new WorkspaceError("invalid_input", `The role ${given.role} is not one of a ${given.place.type}.`);
-      // Appointing is its appointer's own act, never an agent's; a rule that appoints for someone does so as the workspace.
-      if (given.source !== "policy" && namesAgent(context)) throw new WorkspaceError("forbidden", "An agent appoints no agent: only a person does, themselves.", { retryable: false });
+      // Who may appoint by each source: the appointer themselves; an administrator, in someone's name; a rule, as the
+      // workspace itself. Never an agent, whatever source it names (AGH-002, AGH-013).
+      if (given.source === "policy" ? context.actor.kind !== "system" : namesAgent(context) || context.actor.kind !== "person") {
+        throw new WorkspaceError("forbidden", given.source === "policy" ? "Only the workspace itself makes an appointment by a rule." : "An agent appoints no agent: only a person does, themselves.", { retryable: false });
+      }
+      // Nor an app acting for the person: appointing hands the agent the place, so the person does it in person (CA1's review).
+      if (given.source !== "policy" && !personInPerson(context)) throw inPerson("appoints an agent");
       if (given.source === "consent" && given.appointedBy !== context.actor.id) throw new WorkspaceError("forbidden", "An appointment by consent is made by its appointer themselves.", { retryable: false });
+      if (given.source === "administrator" && !administers(context.role) && !context.scopes.includes("admin")) {
+        throw new WorkspaceError("forbidden", "Only an administrator of the organization appoints in someone else's name.", { detail: { resolution: "ask_admin" }, retryable: false });
+      }
       const lists = listsOf(given.role, given);
       await checkAppointer(context.workspace, given.appointedBy);
       await checkAgent(context.workspace, given);
       const at = now();
       const startsAt = given.startsAt ?? at;
-      const expiresAt = await endOf(context.workspace, given.place.type, startsAt, given.expiresAt);
+      if (startsAt > at + APPOINT_AHEAD_MS) throw new WorkspaceError("invalid_input", `An appointment starts at most ${APPOINT_AHEAD_MS / 60_000} minutes after it is made. Appoint the agent when its place is about to begin.`, { retryable: false });
+      const expiresAt = await endOf(context.workspace, given.place.type, startsAt, at, given.expiresAt);
       const made: AgentDelegation = {
         id: `dlg-${randomUUID()}`, workspace: context.workspace, place: { type: given.place.type, id: given.place.id }, role: given.role,
         agent: { kind: given.agent.kind, id: given.agent.id, name: given.agent.name, ...(given.agent.person && { person: given.agent.person }) }, appointedBy: given.appointedBy,
@@ -250,13 +266,14 @@ export function agentDelegations(options: DelegationsOptions) {
 
     async update(context, delegation, revision, change) {
       if (namesAgent(context)) throw new WorkspaceError("forbidden", "An agent changes no appointment: only its appointer does, themselves.", { retryable: false });
+      if (!personInPerson(context)) throw inPerson("changes an appointment");
       const current = await repository.get(delegation);
       if (!current || current.workspace !== context.workspace) throw unknown();
       if (current.appointedBy !== context.actor.id) throw new WorkspaceError("forbidden", "Only whoever appointed the agent changes its appointment.", { retryable: false });
       const at = now();
       if (!delegationInForce(current, at) && current.startsAt <= at) throw new WorkspaceError("conflict", "This appointment has ended. Appoint the agent anew.", { retryable: false });
       const lists = listsOf(current.role, { free: change.free ?? current.free, ask: change.ask ?? current.ask, never: change.never ?? current.never });
-      const expiresAt = change.expiresAt === undefined ? current.expiresAt : await endOf(current.workspace, current.place.type, current.startsAt, change.expiresAt);
+      const expiresAt = change.expiresAt === undefined ? current.expiresAt : await endOf(current.workspace, current.place.type, current.startsAt, at, change.expiresAt);
       if (expiresAt !== undefined && expiresAt <= at) throw new WorkspaceError("invalid_input", "An appointment's end is in the future. To end it now, stop it.");
       const { expiresAt: _before, ...rest } = current;
       const next: AgentDelegation = { ...rest, ...lists, ...(expiresAt !== undefined && { expiresAt }), revision: current.revision + 1 };
@@ -274,10 +291,12 @@ export function agentDelegations(options: DelegationsOptions) {
       if (!current || current.workspace !== context.workspace) throw unknown();
       const workspaces = context.actor.kind === "system";
       // What a person does, stopping the agent or removing it from the place, is done by one who may; an agent stops
-      // no appointment. The other ends are what the workspace or the place's module found: the place ended, the time
-      // ran out, the appointer or the agent may no longer.
-      if (!workspaces && personsEnds.includes(reason)) {
+      // no appointment. The other ends are what the workspace or the place's module found, the place ended, the time
+      // ran out, the appointer or the agent may no longer, and are said by the workspace's own context alone.
+      if (!workspaces && !personsEnds.includes(reason)) throw new WorkspaceError("forbidden", `Only the workspace itself ends an appointment as ${reason}; a person who may stop it revokes it.`, { retryable: false });
+      if (!workspaces) {
         if (namesAgent(context)) throw new WorkspaceError("forbidden", "An agent ends no appointment: a person who may stop it does.", { retryable: false });
+        if (!personInPerson(context)) throw inPerson("revokes an appointment");
         const may = current.appointedBy === context.actor.id || current.agent.person === context.actor.id || administers(context.role) || context.scopes.includes("admin")
           || await places.get(current.place.type)?.mayStop(context, current).catch(() => false);
         if (!may) throw new WorkspaceError("forbidden", "Only whoever appointed the agent, the agent's person, an administrator, or someone the place lets stop it ends this appointment.", { retryable: false });
@@ -296,6 +315,8 @@ export function agentDelegations(options: DelegationsOptions) {
       const bound = await repository.bind(current.workspace, appointmentBindingKey(binding), current.id, now());
       if (bound !== current.id) throw new WorkspaceError("conflict", "This run or request belongs to another appointment already.", { retryable: false });
     },
+
+    runAppointment: (workspace, run) => repository.bound(workspace, appointmentBindingKey({ run })),
 
     onEnd(listener) {
       listeners.add(listener);
@@ -325,7 +346,8 @@ export function agentDelegations(options: DelegationsOptions) {
    */
   async function onEvent(happened: Pick<EventEnvelope, "type" | "workspace" | "subject" | "data">): Promise<number> {
     const data = (happened.data ?? {}) as Record<string, unknown>;
-    if (happened.type === "organization.member.changed" && typeof data.userId === "string" && (data.removed === true || data.state === "suspended")) {
+    // A member suspended, removed or made a guest may appoint no longer (AGH-002, AGH-004).
+    if (happened.type === "organization.member.changed" && typeof data.userId === "string" && (data.removed === true || data.state === "suspended" || data.role === "guest")) {
       return endAll(await repository.ofPerson(happened.workspace, data.userId), "appointer_left");
     }
     if (happened.type === "identity.agent.paused" && typeof data.agent === "string") return endAll(await repository.ofAgent(happened.workspace, data.agent), "agent_paused");
@@ -376,7 +398,7 @@ export function noDelegations(acts: HostActs, now: () => number = Date.now): { p
   const rule: AgentDelegations["rule"] = (context, definition, input, resumes) => delegationRuling({ acts, delegation: async () => undefined, bound: async () => undefined, now }, context, definition, input, resumes);
   const port: AgentDelegations = {
     register() {}, appoint: async () => { throw none(); }, inForce: async () => [], update: async () => { throw none(); }, end: async () => { throw none(); },
-    bind: async () => { throw none(); }, onEnd: () => () => {}, rule, of: async () => [],
+    bind: async () => { throw none(); }, runAppointment: async () => undefined, onEnd: () => () => {}, rule, of: async () => [],
   };
   return { port, rules: { offers: (capability) => acts.act(capability).length > 0, rule, bind: port.bind } };
 }

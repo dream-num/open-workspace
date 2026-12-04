@@ -100,12 +100,18 @@ function standIn() {
           run: ({ room, cohosts, open }, context) => { rooms.set(String(room), { workspace: context.workspace, host: context.actor.id, cohosts: (cohosts as string[] | undefined) ?? [], open: open === true }); return {}; } },
         // The place's own check is who hosts. Whose agent it is, that no agent appoints and that no guest does are the keeper's.
         { definition: { ...common, id: "standin.room.appoint", effect: "write", acts: [{ act: "host", resource: "test.fixture", target: "room" }], description: "Appoints an agent to host a room: the caller's own unless another is named.",
-          input: { type: "object", required: ["room"], properties: { room: string, agent: string, person: string, lists: any, minutes: { type: "integer" } } }, output: any },
-          run: async ({ room, agent, person, lists, minutes }, context) => {
+          input: { type: "object", required: ["room"], properties: { room: string, agent: string, person: string, lists: any, minutes: { type: "integer" }, source: { enum: ["consent", "administrator", "policy"] }, for: string } }, output: any },
+          run: async ({ room, agent, person, lists, minutes, source, for: appointer }, context) => {
+            // In someone's name: the place checks nothing of it, so that the keeper's own rules are what is tested.
+            if (appointer) {
+              const theirs = await agents.forPerson(context.workspace, String(appointer));
+              return delegations.appoint(context, { place: place(room), role: "host", appointedBy: String(appointer), source: (source ?? "administrator") as "administrator",
+                agent: { kind: "personal", id: theirs!.id, name: theirs!.name, person: theirs!.person }, ...startingLists(acts.of("host")) });
+            }
             hostOnly(context, room);
             const own = agent ? undefined : await agents.open(context.workspace, { id: context.actor.id, name: context.actor.name }, `Mochi ${context.actor.id}`);
             return delegations.appoint(context, {
-              place: place(room), role: "host", appointedBy: context.actor.id, source: "consent",
+              place: place(room), role: "host", appointedBy: context.actor.id, source: (source ?? "consent") as "consent",
               agent: own ? { kind: "personal", id: own.id, name: own.name, person: own.person } : { kind: "personal", id: String(agent), name: "Named", person: String(person ?? context.actor.id) },
               ...(lists as DelegationLists | undefined ?? startingLists(acts.of("host"))), ...(typeof minutes === "number" && { expiresAt: Date.now() + minutes * 60_000 }),
             });
@@ -156,17 +162,22 @@ function standIn() {
         // their agent named, marked with the appointment and bound to it. `mode` leaves the mark out, for a run restored
         // from storage, or starts a run of the same agent that is no appointment's.
         { definition: { ...common, id: "standin.room.run", effect: "write", acts: [{ act: "run_once", resource: "test.fixture" }], description: "Starts a run of the room's appointed agent that calls one capability.",
-          input: { type: "object", required: ["delegation", "capability", "input"], properties: { delegation: string, capability: string, input: any, run: string, mode: { enum: ["marked", "restored", "ordinary"] } } },
+          input: { type: "object", required: ["delegation", "capability", "input"], properties: { delegation: string, capability: string, input: any, run: string, mode: { enum: ["marked", "restored", "ordinary", "event", "task", "flow"] } } },
           output: { type: "object", properties: { output: {}, refused: any } } },
           run: async ({ delegation, capability, input, run, mode = "marked" }, context) => {
             const account = await agents.forPerson(context.workspace, context.actor.id);
             if (!account) throw new WorkspaceError("not_found", "The caller has no agent.");
             const chain = `standin.run:${run ?? randomUUID()}`;
             const acting: ExecutionContext = { workspace: context.workspace, ...(context.role && { role: context.role }), actor: { ...context.actor, agent: { id: account.id, name: account.label } }, scopes: context.scopes,
-              channel: "mcp", requestId: randomUUID(), correlationId: mode === "ordinary" ? `copilot.run:${randomUUID()}` : chain, causationId: context.requestId };
+              channel: "mcp", requestId: randomUUID(), correlationId: mode === "ordinary" ? `copilot.run:${randomUUID()}` : chain, causationId: context.requestId,
+              // What the run causes downstream carries its chain and nothing of its mark: an event's delivery, a queued task, a flow's step.
+              ...(mode === "task" && { taskId: randomUUID() }), ...(mode === "flow" && { flowStep: { file: "flow-1" } }), ...(mode === "event" && { causationId: `event-${randomUUID()}` }) };
             if (mode === "marked") await delegations.bind(String(delegation), { run: chain }).catch(() => undefined);
+            // As a run engine does with a run it restores from storage: it looks its own run up and marks it again.
+            const restored = mode === "restored" ? await delegations.runAppointment(context.workspace, chain) : undefined;
+            const marked = mode === "marked" ? String(delegation) : restored;
             try {
-              return { output: await registry.execute(String(capability), input, mode === "marked" ? withAppointment(acting, { id: String(delegation) }) : acting) };
+              return { output: await registry.execute(String(capability), input, marked ? withAppointment(acting, { id: marked }) : acting) };
             } catch (error) {
               if (error instanceof WorkspaceError) return { refused: error.toBody() };
               throw error;
@@ -220,7 +231,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       assert.ok(result.error, `${id} was not refused: ${JSON.stringify(result.value)}`);
       return result.error;
     };
-    const run = (delegation: string, capability: string, input: object, more: { mode?: "marked" | "restored" | "ordinary"; run?: string } = {}, headers?: Headers) =>
+    const run = (delegation: string, capability: string, input: object, more: { mode?: "marked" | "restored" | "ordinary" | "event" | "task" | "flow"; run?: string } = {}, headers?: Headers) =>
       ok<Ran>("standin.room.run", { delegation, capability, input, ...more }, headers);
     const inForce = async (room: string) => (await ok<{ inForce: AgentDelegation[]; heard: { id: string; ended?: string }[] }>("standin.room.appointment", { room }));
     const monday = `monday-${tag}`, tuesday = `tuesday-${tag}`;
@@ -274,6 +285,44 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       assert.deepEqual(records.filter((record) => record.outcome === "done").map((record) => record.capability).sort(), ["standin.member.mute", "standin.message.post", "standin.voice.say"]);
       assert.ok(records.every((record) => record.operation?.appointment === delegation.id && record.actor.id === adaId && record.actor.agent?.id === delegation.agent.id));
       assert.ok(records.some((record) => record.capability === "standin.room.rename" && record.outcome === "forbidden"));
+    });
+
+    await t.test("who may appoint by each source, and never an app acting for the person (the review's B1, CA1's review)", async () => {
+      const room = `sources-${tag}`;
+      await ok("standin.room.open", { room });
+      const claimed = await refused("standin.room.appoint", { room, for: adaId, source: "administrator" }, bob);
+      assert.deepEqual([claimed.code, claimed.detail?.resolution], ["forbidden", "ask_admin"]);
+      assert.match((await refused("standin.room.appoint", { room, for: adaId, source: "consent" }, bob)).message, /by its appointer themselves/);
+      assert.match((await refused("standin.room.appoint", { room, for: adaId, source: "policy" }, admin)).message, /workspace itself/);
+      assert.match((await refused("standin.room.appoint", { room, source: "policy" })).message, /workspace itself/);
+      // An app acting for Ada, with her plain read and write, appoints nothing for her.
+      const app = await api.app(`appointer-${tag}`, ada, "read write");
+      const viaApp = await api.capability("standin.room.appoint", { room }, app.headers);
+      assert.equal(viaApp.status, 403, JSON.stringify(viaApp.body));
+      assert.match(viaApp.body.message, /in person/);
+      // An administrator appoints in Ada's name, signed in.
+      const made = (await api.capability("standin.room.appoint", { room, for: adaId }, admin)).body as AgentDelegation;
+      assert.deepEqual([made.source, made.appointedBy], ["administrator", adaId]);
+      assert.equal((await ok<AgentDelegation>("standin.room.stop", { delegation: made.id })).ended, "stopped");
+    });
+
+    await t.test("what the appointment's run causes downstream, an event, a queued task or a flow's step, gets no appointment's answer (the review's B2)", async () => {
+      const room = `downstream-${tag}`;
+      await ok("standin.room.open", { room });
+      const delegation = await ok<AgentDelegation>("standin.room.appoint", { room });
+      const chain = `chain-${tag}`;
+      assert.deepEqual((await run(delegation.id, "standin.member.mute", { room }, { run: chain })).output, { done: "member.mute" });
+      for (const mode of ["event", "task", "flow"] as const) {
+        const asked = (await run(delegation.id, "standin.message.post", { room }, { run: chain, mode })).refused;
+        assert.deepEqual([asked?.detail?.request?.state, asked?.detail?.appointment], ["waiting", undefined], `${mode}: asked by its own rule, not let through`);
+        assert.deepEqual((await run(delegation.id, "standin.room.rename", { room }, { run: chain, mode })).output, { done: "room.rename" }, `${mode}: the never list is the run's alone`);
+      }
+      // The run restored by its engine is the appointment's again.
+      assert.deepEqual((await run(delegation.id, "standin.message.post", { room }, { run: chain, mode: "restored" })).output, { done: "message.post" });
+      // After the end, what was caused downstream is ruled as before, and the restored run is refused with the reason.
+      await ok("standin.room.stop", { delegation: delegation.id });
+      assert.deepEqual((await run(delegation.id, "standin.member.mute", { room }, { run: chain, mode: "flow" })).output, { done: "member.mute" });
+      assert.equal((await run(delegation.id, "standin.member.mute", { room }, { run: chain, mode: "restored" })).refused?.detail?.appointment?.ended, "stopped");
     });
 
     await t.test("every other run of the agent is ruled as before, and what only an appointed agent does is refused there", async () => {

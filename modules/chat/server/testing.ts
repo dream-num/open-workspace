@@ -456,4 +456,24 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     });
     assert.equal((await store.member("default", "c9", "ada"))?.state, "active");
   });
+
+  test(`${name}: space meetings keep proposals, votes, Meet links, and lookup by poll message or Meet id (CA6)`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    const first = {
+      workspace: "default", id: "mtg-1", conversation: "c1", thread: "m1", state: "proposed" as const,
+      title: "Q4 sync", durationMinutes: 30, askedBy: "ada", invitees: ["ada", "bob"], agenda: "• Review launch",
+      slots: [{ start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" }],
+      votes: { "0": ["ada"] }, pollMessageId: "poll-1", createdAt: 100, updatedAt: 100, version: 1,
+    };
+    await store.putSpaceMeeting(first);
+    assert.deepEqual(await store.spaceMeeting("default", "mtg-1"), first);
+    assert.deepEqual(await store.spaceMeetingsByMessages("default", ["poll-1", "other"]), [first]);
+    const scheduled = { ...first, state: "scheduled" as const, chosenSlot: 0, meetId: "meet-9", calendarEventId: "evt-9", updatedAt: 200, version: 2 };
+    await store.putSpaceMeeting(scheduled);
+    assert.deepEqual(await store.spaceMeetingByMeet("default", "meet-9"), scheduled);
+    assert.deepEqual(await store.spaceMeetings("default", "c1", "m1"), [scheduled]);
+    assert.deepEqual(await store.spaceMeetings("default", "c1", "other-thread"), []);
+    assert.equal(await store.spaceMeeting("other", "mtg-1"), undefined);
+  });
 }

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
-  StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
+  StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision, StoredSpaceMeeting,
 } from "./repository.ts";
 
 /*
@@ -33,6 +33,7 @@ interface Tables {
   subscribers: Map<string, DigestSubscriber>;
   digests: Map<string, StoredDigest>;
   decisions: Map<string, StoredDecision>;
+  spaceMeetings: Map<string, StoredSpaceMeeting>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -52,7 +53,7 @@ export function memoryChat(): ChatRepository {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
-    subscribers: new Map(), digests: new Map(), decisions: new Map(),
+    subscribers: new Map(), digests: new Map(), decisions: new Map(), spaceMeetings: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -92,6 +93,15 @@ export function memoryChat(): ChatRepository {
       },
       decisions: async (workspace, conversation) => copy([...t().decisions.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
         .sort((left, right) => left.at - right.at || left.thread.localeCompare(right.thread))),
+      spaceMeeting: async (workspace, id) => copy(t().spaceMeetings.get(key(workspace, id))),
+      spaceMeetingByMeet: async (workspace, meetId) => copy([...t().spaceMeetings.values()].find((entry) => entry.workspace === workspace && entry.meetId === meetId)),
+      spaceMeetingsByMessages: async (workspace, messages) => messages.length
+        ? copy([...t().spaceMeetings.values()].filter((entry) => entry.workspace === workspace && entry.pollMessageId !== undefined && messages.includes(entry.pollMessageId)))
+        : [],
+      spaceMeetings: async (workspace, conversation, thread, limit = 50) => copy([...t().spaceMeetings.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && (thread === undefined || entry.thread === thread))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit)),
+      async putSpaceMeeting(entry) { t().spaceMeetings.set(key(entry.workspace, entry.id), copy(entry)); },
       digests: async (workspace, conversation, reader, limit) => copy([...t().digests.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.reader === reader)
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit)),
       faq: async (workspace, id) => copy(t().faqs.get(key(workspace, id))),

@@ -1,7 +1,7 @@
 import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
-  UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest,
+  UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -467,6 +467,18 @@ export const chatStatements: ChatStatements = {
     const made = yield q(`INSERT INTO chat_agent_digests (workspace_id, id, conversation_id, reader_id, period, record, at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, conversation_id, reader_id, period) DO NOTHING RETURNING id`, workspace, id, conversation, reader, period, JSON.stringify(record), at);
     return made.length > 0;
+  },
+  *putDecision(entry) {
+    const { workspace, conversation, thread, at, ...record } = entry;
+    const made = yield q(`INSERT INTO chat_agent_decisions (workspace_id, conversation_id, thread_id, record, at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, thread_id) DO NOTHING RETURNING thread_id`, workspace, conversation, thread, JSON.stringify(record), at);
+    return made.length > 0;
+  },
+  *decisions(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_agent_decisions WHERE workspace_id = ? AND conversation_id = ? ORDER BY at, thread_id", workspace, conversation)).map((row): StoredDecision => ({
+      workspace: String(row.workspace_id), conversation: String(row.conversation_id), thread: String(row.thread_id),
+      ...(JSON.parse(String(row.record)) as Omit<StoredDecision, "workspace" | "conversation" | "thread" | "at">), at: Number(row.at),
+    }));
   },
   *digests(workspace, conversation, reader, limit) {
     return (yield q("SELECT * FROM chat_agent_digests WHERE workspace_id = ? AND conversation_id = ? AND reader_id = ? ORDER BY at DESC, id DESC LIMIT ?", workspace, conversation, reader, limit))

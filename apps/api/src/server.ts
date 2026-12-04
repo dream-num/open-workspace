@@ -8,6 +8,7 @@ import { checkExtensionId, extensionInstallations } from "@open-workspace/server
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -597,6 +598,19 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // The route's pattern, for the request's line in the log and its metrics: never the address asked for.
     if (request.routeOptions.url) (request.raw as Routed)[ROUTE] = request.routeOptions.url;
   });
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  const hstsFor = async (raw: IncomingMessage, workspace?: string): Promise<string | undefined> => {
+    if (!requestTransport(raw, trustedProxy).encrypted) return undefined;
+    const required = workspace
+      ? await configuration.value<boolean>(transportSettingKeys.requireEncrypted, { organization: workspace }).catch(() => false)
+      : await configuration.value<boolean>(transportSettingKeys.requireEncrypted).catch(() => false);
+    return required ? "max-age=31536000; includeSubDomains" : undefined;
+  };
+  app.addHook("onSend", async (request, reply) => {
+    if (reply.hasHeader("strict-transport-security")) return;
+    const hsts = await hstsFor(request.raw, request.principal?.workspace?.id);
+    if (hsts) reply.header("Strict-Transport-Security", hsts);
+  });
   // Keep the content hostname reserved even when this installation omits the Sites module.
   const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
     ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
@@ -780,16 +794,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The page asks this before it offers what needs the server.
   app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send(await status()));
-  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
-  app.addHook("onSend", async (request, reply) => {
-    if (reply.hasHeader("strict-transport-security")) return;
-    if (!requestTransport(request.raw, trustedProxy).encrypted) return;
-    const workspace = request.principal?.workspace?.id;
-    const required = workspace
-      ? await configuration.value<boolean>(transportSettingKeys.requireEncrypted, { organization: workspace }).catch(() => false)
-      : await configuration.value<boolean>(transportSettingKeys.requireEncrypted).catch(() => false);
-    if (required) reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-  });
   // Who the caller is, and how people sign in when they have to.
   app.get(routes.session, { schema: { summary: "Who is asking, their organizations and how people sign in", tags: ["server"] } }, async (request, reply) => {
     let session: Session;
@@ -846,7 +850,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (principal && principal.kind === "person" && principal.workspace && principal.via?.task) return principal;
   };
   serveCapabilities(context, registry, taskBearer);
-  serveTools(context, registry, { version, ...guidance, results, taskBearer });
+  serveTools(context, registry, {
+    version, ...guidance, results, taskBearer,
+    responseHeaders: async (raw, workspace) => {
+      const hsts = await hstsFor(raw, workspace);
+      const headers: Record<string, string> = {};
+      if (hsts) headers["Strict-Transport-Security"] = hsts;
+      return headers;
+    },
+  });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
@@ -67,6 +68,8 @@ export interface McpOptions {
   /** The server's skills, which each part adds its own to; asked with the caller for every request. */
   skills: ServerSkills;
   results: ReturnType<typeof createResultStore>;
+  /** Optional headers added to hijacked MCP responses (for example HSTS on encrypted transport). */
+  responseHeaders?: (request: IncomingMessage, workspace: string) => Promise<Record<string, string>>;
 }
 
 export function serveTools({ app, config, identify }: ServerContext, registry: CapabilityRegistry, options: McpOptions) {
@@ -232,6 +235,11 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts: hosts,
       });
       // The SDK's transport writes the answer itself, on Node's own request and response.
+      if (options.responseHeaders) {
+        for (const [name, value] of Object.entries(await options.responseHeaders(request.raw, principal.workspace.id))) {
+          if (!reply.raw.hasHeader(name)) reply.raw.setHeader(name, value);
+        }
+      }
       reply.hijack();
       reply.raw.on("close", () => { void transport.close(); void server.close(); });
       await server.connect(transport);

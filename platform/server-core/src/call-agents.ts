@@ -65,9 +65,10 @@ export interface CallAgents {
   /**
    * Says audio into the call as the agent of this delegation, from whichever process asked: the holder plays it, and
    * another process hands it over. Refused while the agent is held, its audio is stopped by a host, its role may not
-   * speak now, or another agent speaks (AGH-025).
+   * speak now, or another agent speaks (AGH-025). When `text` is given, RTC publishes the agent's caption with
+   * `byAgent: true` (AGH-120).
    */
-  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean }): Promise<Spoken>;
+  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean; text?: string; language?: string }): Promise<Spoken>;
   /**
    * Drops what the agent is saying and has queued, at once, from the calling process, the holder or not: it asks the
    * call voice service itself (`voice.clear`), so a hold or a stop made on an API machine waits for no worker.
@@ -84,6 +85,12 @@ export interface CallAgents {
    * service. Optional: a caller reads an implementation without it as ready.
    */
   hearingAvailable?(context: ExecutionContext): Promise<Availability>;
+  /**
+   * Whether an appointed agent can speak into a call now for the context's organization (AGH-105, AGH-120):
+   * `not_enabled` where calls are off, `not_configured` where the deployment has no call voice service or no media
+   * service. Optional: a caller reads an implementation without it as ready.
+   */
+  speakingAvailable?(context: ExecutionContext): Promise<Availability>;
 }
 
 /** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */
@@ -207,6 +214,8 @@ export interface CallVoiceSessions {
   prompt(source: CallPromptSource): void;
   /** The sources registered, for the loop to follow. */
   prompts(): CallPromptSource[];
+  /** Called whenever a stage of a call agent's turn is timed, for metrics and latency tests (AGH-300, AGH-301). */
+  onStage?(listener: (event: { call: string; utterance: string; stage: CallAgentStage; ms: number }) => void): () => void;
 }
 
 /** RTC provides it; the transcription module and Copilot name it under `optional` and register while they start. */

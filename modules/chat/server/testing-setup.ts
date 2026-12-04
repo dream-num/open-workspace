@@ -26,6 +26,11 @@ import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
 import { spaceAgents } from "./space-agent.ts";
+import { spaceAnswers } from "./answers.ts";
+import { managedWake, type ManagedTask } from "./managed.ts";
+import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import type { Audiences } from "@open-workspace/server-core/audiences";
+import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
 import { standInAccounts, standInDelegations, standInRuns } from "./space-agent.testing.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { peopleCapabilities } from "@open-workspace/core/people";
@@ -141,6 +146,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   agents?: Record<string, { id: string; name: string; paused?: boolean }>;
   /** The organization's service accounts, and the spaces its administrators gave each. */
   serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
+  /** Knowledge's answers, and the audience service, where a test gives them (CA2). */
+  answers?: SharedFileAnswers; audiences?: Audiences;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -205,6 +212,32 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const rules = chatForwardRules(chat, forward, events, options.now);
   registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls, ...(agents ? { agents } : {}) }));
   if (agents) registry.register(agents.capabilities);
+  const answerNotices: NotificationRequest[] = [];
+  // As the notifications port: each key tells its recipients once.
+  const tell = async (request: NotificationRequest) => {
+    if (answerNotices.some((entry) => entry.key === request.key)) return { told: [] };
+    answerNotices.push(request);
+    return { told: request.recipients };
+  };
+  const answers = agents && spaceAnswers({
+    chat, repository, agents, answers: () => options.answers, audiences: () => options.audiences, documents: drive.documents, events,
+    notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+  });
+  if (answers) registry.register(answers.capabilities);
+  /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
+  const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
+  const managed = agents && managedWake({
+    chat, repository, settings, agents, notifications: { notify: (_context, request) => tell(request) },
+    async schedule(task, runAfter, key) { if (!waiting.some((entry) => entry.key === key)) waiting.push({ task, runAfter, key }); }, ...(options.now ? { now: options.now } : {}),
+  });
+  if (agents) {
+    // The stand-in run answers as Copilot's does: one call, under the appointment, in the run's own chain.
+    runs.state.act = async (context, wake) => {
+      const run = runs.wakes.at(-1)!.run;
+      const call: ExecutionContext = { workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: context.actor, scopes: context.scopes, channel: "automation", requestId: `call-${run}`, correlationId: run };
+      await registry.execute("chat.agent.answer", { conversation: wake.space.conversation, message: wake.message }, carryAppointment(context, call));
+    };
+  }
   /** Hands the events published since the last call to the agents' subscribers, as the bus does. */
   let handed = 0;
   async function deliver() {
@@ -212,10 +245,23 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       const event = published[handed++]!;
       if (event.type === "chat.mention.created") await agents?.mentioned(event);
       if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
+      if (event.type === "chat.message.created") await managed?.created(event);
+      if (event.type === "chat.message.removed" && !(event.data as { thread: string | null }).thread) {
+        await answers?.threadGone(event.workspace, (event.data as { conversation: string }).conversation, (event.data as { message: string }).message);
+      }
     }
   }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver };
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed,
+    /** Runs the managed waits that are due now, in the order they were queued, as the task queue would. */
+    async due(at = Infinity) {
+      const ready = waiting.filter((entry) => entry.runAfter <= at);
+      for (const entry of ready) waiting.splice(waiting.indexOf(entry), 1);
+      const results = [];
+      for (const entry of ready) results.push(await managed!.due("acme", entry.task, { id: entry.key, correlationid: entry.key }));
+      await deliver();
+      return results;
+    } };
 }

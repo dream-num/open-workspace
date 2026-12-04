@@ -61,7 +61,7 @@ test("a manager appoints their own agent: the space, its list and a notice show 
   // The appointment is a delegation of this one space, for 90 days, with the role's acts on the lists they start on (AGH-001, AGH-003).
   assert.deepEqual([delegation.place, delegation.role, delegation.agent.id, delegation.appointedBy, delegation.source], [{ type: "chat.conversation", id: space.id }, "spaceAgent", "agent-ada", "ada", "consent"]);
   assert.equal(delegation.expiresAt! - delegation.startsAt, 90 * 86_400_000);
-  assert.deepEqual(delegation.free, ["chat.message.send"]);
+  assert.deepEqual(delegation.free, ["chat.message.send", "chat.agent.answer"]);
   assert.deepEqual(delegation.never, SPACE_ROLE_ACTS.filter((act) => act.starts === "never").map((act) => act.capability));
   assert.equal(agent.expiresAt, delegation.expiresAt);
 

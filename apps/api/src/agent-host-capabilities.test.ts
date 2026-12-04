@@ -32,10 +32,11 @@ import { accountsServer, type Headers } from "./testing.ts";
  *   remote mic/camera-on capabilities; live poll creation over MCP seen by call participants; full lifecycle
  *   coverage over HTTP, MCP, CLI, and Flows.
  * - HAT-24: Complete declared event audit across all agent-host modules; Flow triggered by `meet.poll.closed`
- *   posting the closed poll's result to a Chat space as its owner; CLI appointing (in-person session) and
- *   reading agent state (both in-person and OAuth-app sessions, with AX1 `personInPerson` enforcement); hard
- *   exclusion of Meet reaction/caption/pointer events from the business bus; strict privacy invariants on
- *   `audience: "actor"` private events and content-free public metadata events.
+ *   posting the closed poll's result to a Chat space as its owner; HTTP in-person appointment with CLI
+ *   `leftOut.cli` exit-9 enforcement and CLI live state reads (`meet agent get`, `chat agent get`); hard
+ *   exclusion of Meet reaction/caption/pointer events from the business bus; strict runtime privacy
+ *   invariants on anonymous poll/survey envelopes (`actorid: "system"`, zero voter/answer leakage) and
+ *   `audience: "actor"` private events (`meet.translation.changed`, `meet.attendee.notes.ready`).
  */
 
 const execFileAsync = promisify(execFile);
@@ -158,27 +159,20 @@ async function runCli(args: string[], env: Record<string, string>): Promise<CliR
 function makeCliConfig(
   t: TestContext,
   serverUrl: string,
-  auth: { kind: "oauth"; clientId: string; accessToken: string; refreshToken: string; scope: string } | { kind: "session"; cookie: string },
+  auth: { clientId: string; accessToken: string; refreshToken: string; scope: string },
 ) {
   const dir = mkdtempSync(join(tmpdir(), "workspace-ax8-cli-"));
   t.after(() => removeTestDirectory(dir));
   const owDir = join(dir, "open-workspace");
   mkdirSync(owDir, { recursive: true, mode: 0o700 });
-  if (auth.kind === "oauth") {
-    writeFileSync(join(owDir, "cli.json"), JSON.stringify({
-      server: serverUrl,
-      clientId: auth.clientId,
-      accessToken: auth.accessToken,
-      refreshToken: auth.refreshToken,
-      expiresAt: Date.now() + 3_600_000,
-      scope: auth.scope,
-    }), { mode: 0o600 });
-  } else {
-    writeFileSync(join(owDir, "setup.json"), JSON.stringify({
-      server: serverUrl,
-      cookie: auth.cookie,
-    }), { mode: 0o600 });
-  }
+  writeFileSync(join(owDir, "cli.json"), JSON.stringify({
+    server: serverUrl,
+    clientId: auth.clientId,
+    accessToken: auth.accessToken,
+    refreshToken: auth.refreshToken,
+    expiresAt: Date.now() + 3_600_000,
+    scope: auth.scope,
+  }), { mode: 0o600 });
   return { XDG_CONFIG_HOME: dir, WORKSPACE_SERVER: serverUrl };
 }
 
@@ -334,6 +328,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const adaApp = await app.app("AX8 MCP Client", ada, "read write");
     const mcpTools = await listAllMcpTools(adaApp.headers);
     assert.ok(mcpTools.length > 50, "MCP tools/list should return paginated tools across all toolsets");
+    const mcpToolNames = new Set(mcpTools.map((tool) => tool.name));
     for (const tool of mcpTools) {
       for (const keyword of ["oneOf", "anyOf", "allOf"]) {
         assert.equal(keyword in tool.inputSchema, false, `MCP tool ${tool.name} exposes prohibited top-level ${keyword}`);
@@ -342,6 +337,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.notEqual(tool.name, "meet_agent_say", "MCP must not expose meet_agent_say");
       assert.notEqual(tool.name, "meet_captions_set", "MCP must not expose meet_captions_set");
       assert.notEqual(tool.name, "meet_captions_list", "MCP must not expose meet_captions_list");
+    }
+
+    // B1: Verify MCP tools/list completeness against EXPECTED_AGENT_HOST_CAPABILITIES using toolName(id).
+    assert.equal(new Set(EXPECTED_AGENT_HOST_CAPABILITIES).size, EXPECTED_AGENT_HOST_CAPABILITIES.length, "EXPECTED_AGENT_HOST_CAPABILITIES has no duplicates");
+    for (const id of EXPECTED_AGENT_HOST_CAPABILITIES) {
+      const entry = byId.get(id)!;
+      const expectedTool = toolName(id);
+      if (!entry.channels.includes("mcp")) {
+        assert.equal(mcpToolNames.has(expectedTool), false, `Non-MCP capability ${id} (${expectedTool}) must not appear in MCP tools/list`);
+      } else if (!entry.administrative && entry.availability.state === "ready") {
+        assert.equal(mcpToolNames.has(expectedTool), true, `Ready MCP capability ${id} (${expectedTool}) missing from MCP tools/list`);
+      }
     }
 
     // Flows function catalog includes every automation-channel agent-host capability.
@@ -372,7 +379,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(appointed.delegation.id);
 
     const oauthCliEnv = makeCliConfig(t, serverUrl, {
-      kind: "oauth",
       clientId: adaApp.client,
       accessToken: adaApp.tokens.access_token,
       refreshToken: adaApp.tokens.refresh_token,
@@ -481,8 +487,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       conversation: space.id,
       question: "Launch slot?",
       options: ["Tuesday", "Wednesday"],
+      anonymous: true,
     }, adaApp.headers);
     await ok("chat.poll.vote", { conversation: space.id, poll: spacePoll.poll.id, options: [0] }, bob);
+    const spacePollVoted = await until(
+      async () => observedEvents.find((e) => e.type === "chat.poll.voted" && (e.data as { poll?: string }).poll === spacePoll.poll.id),
+      "anonymous chat.poll.voted envelope",
+    );
+    assert.equal(spacePollVoted.actorid, "system", "anonymous chat.poll.voted must mask voter as system");
+    assert.equal(spacePollVoted.actorkind, "system", "anonymous chat.poll.voted must mask actorkind as system");
+    assert.equal(JSON.stringify(spacePollVoted.data).includes("bob"), false, "anonymous chat.poll.voted must not leak voter id");
+
+    const secretSurveyAnswer = "5 - ready for AX8!";
     const spaceSurvey = await mcp<{ survey: { id: string; questions: { id: string }[] } }>("chat_survey_create", {
       conversation: space.id,
       title: "Retrospective pulse",
@@ -492,8 +508,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("chat.survey.answer", {
       conversation: space.id,
       survey: spaceSurvey.survey.id,
-      answers: [{ questionId: spaceSurvey.survey.questions[0].id, text: "5 - ready!" }],
+      answers: [{ questionId: spaceSurvey.survey.questions[0].id, text: secretSurveyAnswer }],
     }, bob);
+    const spaceSurveyAnswered = await until(
+      async () => observedEvents.find((e) => e.type === "chat.survey.answered" && (e.data as { survey?: string }).survey === spaceSurvey.survey.id),
+      "anonymous chat.survey.answered envelope",
+    );
+    assert.equal(spaceSurveyAnswered.actorid, "system", "anonymous chat.survey.answered must mask respondent as system");
+    assert.equal(spaceSurveyAnswered.actorkind, "system", "anonymous chat.survey.answered must mask actorkind as system");
+    assert.equal(JSON.stringify(spaceSurveyAnswered.data).includes("bob"), false, "anonymous chat.survey.answered must not leak respondent id");
+    assert.equal(JSON.stringify(spaceSurveyAnswered.data).includes(secretSurveyAnswer), false, "anonymous chat.survey.answered must not leak answer text");
+
     const closedSurvey = await ok<{ survey: { state: string; responseCount: number } }>("chat.survey.close", {
       conversation: space.id,
       survey: spaceSurvey.survey.id,
@@ -511,6 +536,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { app, port, serverUrl, ada, bob, carol, ok, observedEvents, declaredEvents } = env;
 
     // 1. Audit ALL declared agent-host events & Flows starters (AGH-046).
+    assert.equal(new Set(EXPECTED_AGENT_HOST_EVENTS).size, EXPECTED_AGENT_HOST_EVENTS.length, "EXPECTED_AGENT_HOST_EVENTS has no duplicates");
     const eventByType = new Map(declaredEvents.map((def) => [def.type, def]));
     for (const type of EXPECTED_AGENT_HOST_EVENTS) {
       const def = eventByType.get(type);
@@ -595,6 +621,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       anonymous: true,
     }, ada);
     await ok("meet.poll.vote", { call: callId, poll: openedPoll.poll.id, options: [openedPoll.poll.options[0].id] }, bob);
+    const meetPollVoted = await until(
+      async () => observedEvents.find((e) => e.type === "meet.poll.voted" && (e.data as { poll?: string }).poll === openedPoll.poll.id),
+      "anonymous meet.poll.voted envelope",
+    );
+    assert.equal(meetPollVoted.actorid, "system", "anonymous meet.poll.voted must mask voter as system");
+    assert.equal(meetPollVoted.actorkind, "system", "anonymous meet.poll.voted must mask actorkind as system");
+    assert.equal(JSON.stringify(meetPollVoted.data).includes("bob"), false, "anonymous meet.poll.voted must not leak voter id");
     await ok("meet.poll.close", { call: callId, poll: openedPoll.poll.id }, ada);
 
     // Wait for the Flow to execute and post the closed poll summary into the Chat space as Ada.
@@ -613,7 +646,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // (`unsupported`, exit 9) on appointment mutations, and reads live agent state & delegations via CLI as Ada!
     const adaApp = await app.app("AX8 CLI Client", ada, "read write");
     const oauthCliEnv = makeCliConfig(t, serverUrl, {
-      kind: "oauth",
       clientId: adaApp.client,
       accessToken: adaApp.tokens.access_token,
       refreshToken: adaApp.tokens.refresh_token,
@@ -695,7 +727,77 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(carolSeeBobPrivate.events.length, 0, "Carol must NOT see Bob's actor-private event");
 
-    // 5c. Outbox contains our agent-host business events (`meet.poll.closed`, `meet.agent.appointed`, `identity.delegation.appointed`).
+    // 5c. Live anonymous Chat poll & survey envelopes mask respondent identity and leak zero answer text!
+    const anonChatPoll = await ok<{ poll: { id: string } }>("chat.poll.create", {
+      conversation: space.id,
+      question: "Anonymous check-in?",
+      options: ["Good", "Blocked"],
+      anonymous: true,
+    }, ada);
+    await ok("chat.poll.vote", { conversation: space.id, poll: anonChatPoll.poll.id, options: [0] }, bob);
+    const anonChatPollEvent = await until(
+      async () => observedEvents.find((e) => e.type === "chat.poll.voted" && (e.data as { poll?: string }).poll === anonChatPoll.poll.id),
+      "anonymous chat.poll.voted envelope in HAT-24",
+    );
+    assert.equal(anonChatPollEvent.actorid, "system", "anonymous chat.poll.voted actorid must be system");
+    assert.equal(anonChatPollEvent.actorkind, "system", "anonymous chat.poll.voted actorkind must be system");
+    assert.equal(JSON.stringify(anonChatPollEvent.data).includes("bob"), false, "anonymous chat.poll.voted must not leak voter");
+
+    const confidentialAnswer = "Secret blocker note 42";
+    const anonChatSurvey = await ok<{ survey: { id: string; questions: { id: string }[] } }>("chat.survey.create", {
+      conversation: space.id,
+      title: "Anonymous pulse",
+      anonymous: true,
+      questions: [{ prompt: "Any blockers?", kind: "text" }],
+    }, ada);
+    await ok("chat.survey.answer", {
+      conversation: space.id,
+      survey: anonChatSurvey.survey.id,
+      answers: [{ questionId: anonChatSurvey.survey.questions[0].id, text: confidentialAnswer }],
+    }, bob);
+    const anonChatSurveyEvent = await until(
+      async () => observedEvents.find((e) => e.type === "chat.survey.answered" && (e.data as { survey?: string }).survey === anonChatSurvey.survey.id),
+      "anonymous chat.survey.answered envelope in HAT-24",
+    );
+    assert.equal(anonChatSurveyEvent.actorid, "system", "anonymous chat.survey.answered actorid must be system");
+    assert.equal(anonChatSurveyEvent.actorkind, "system", "anonymous chat.survey.answered actorkind must be system");
+    assert.equal(JSON.stringify(anonChatSurveyEvent.data).includes("bob"), false, "anonymous chat.survey.answered must not leak respondent");
+    assert.equal(JSON.stringify(anonChatSurveyEvent.data).includes(confidentialAnswer), false, "anonymous chat.survey.answered must not leak answer text");
+
+    // 5d. Live actor-private `meet.attendee.notes.ready`: Carol sends her attending agent, then joins in person
+    // (handoff finalizes notes and emits `meet.attendee.notes.ready`). Only Carol sees it, with metadata only!
+    const secretPreparedUpdate = "Confidential Carol QA update 99";
+    await ok("meet.attendee.agent.set", {
+      call: callId,
+      enabled: true,
+      update: secretPreparedUpdate,
+    }, carol);
+    await ok("meet.session.join", { code: meeting.code, clientKind: "page" }, carol);
+    const notesReadyLive = await until(
+      async () => observedEvents.find((e) => e.type === "meet.attendee.notes.ready" && (e.data as { person?: string }).person === "carol"),
+      "meet.attendee.notes.ready actor-scoped event",
+    );
+    assert.equal(notesReadyLive.audience, "actor");
+    assert.equal(notesReadyLive.actorid, "carol");
+    assert.equal(JSON.stringify(notesReadyLive.data).includes(secretPreparedUpdate), false, "meet.attendee.notes.ready must not leak prepared update or note text");
+    assert.equal("summary" in (notesReadyLive.data as Record<string, unknown>), false, "meet.attendee.notes.ready must be metadata-only");
+    assert.equal("items" in (notesReadyLive.data as Record<string, unknown>), false, "meet.attendee.notes.ready must be metadata-only");
+
+    const carolNotesEvents = await ok<{ events: { type: string; audience?: string; actorid?: string; data: Record<string, unknown> }[] }>(
+      "workspace.event.list",
+      { types: ["meet.attendee.notes.ready"], limit: 20 },
+      carol,
+    );
+    assert.ok(carolNotesEvents.events.length >= 1, "Carol sees her own actor-scoped meet.attendee.notes.ready event");
+    assert.ok(carolNotesEvents.events.every((e) => e.audience === "actor" && e.actorid === "carol"));
+    assert.equal(JSON.stringify(carolNotesEvents.events).includes(secretPreparedUpdate), false, "workspace.event.list must never leak Carol's private note content");
+
+    const adaSeeCarolNotes = await ok<{ events: unknown[] }>("workspace.event.list", { types: ["meet.attendee.notes.ready"], limit: 20 }, ada);
+    assert.equal(adaSeeCarolNotes.events.length, 0, "Owner Ada must NOT see Carol's actor-private meet.attendee.notes.ready event");
+    const bobSeeCarolNotes = await ok<{ events: unknown[] }>("workspace.event.list", { types: ["meet.attendee.notes.ready"], limit: 20 }, bob);
+    assert.equal(bobSeeCarolNotes.events.length, 0, "Member Bob must NOT see Carol's actor-private meet.attendee.notes.ready event");
+
+    // 5e. Outbox contains our agent-host business events (`meet.poll.closed`, `meet.agent.appointed`, `identity.delegation.appointed`).
     const outboxEvents = await ok<{ events: { type: string }[] }>(
       "workspace.event.list",
       { types: ["meet.poll.closed", "meet.agent.appointed", "identity.delegation.appointed"], limit: 50 },

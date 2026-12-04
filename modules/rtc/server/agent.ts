@@ -166,7 +166,7 @@ export function createCallAgents(options: {
           role: role === "host" ? "cohost" : "participant", admission: "admitted", source: "agent.delegation",
           reason: role === "host" ? "Appointed to host the call" : "Attends for its person", stopped: { audio: false, video: false, screen: false },
           revision: (old?.revision ?? 0) + 1, joinedAt: old?.joinedAt ?? at, kind: "agent",
-          agent: { of: agent.of, delegation: delegation.id, role, ...(agent.face && { face: agent.face }) },
+          agent: { of: agent.of, ...(agent.forName ? { forName: agent.forName } : {}), delegation: delegation.id, role, ...(agent.face && { face: agent.face }) },
         };
         await store.putParticipant(participant);
         // The endpoint the server holds. It will publish the agent's voice (MA3), so it has the participant's seat;

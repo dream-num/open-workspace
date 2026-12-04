@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { CALL_RESOURCE, hosts, type ParticipantView } from "@open-workspace/core/call";
 import { isUtteranceOffTopic, type MeetingAgendaView } from "@open-workspace/core/call-agenda";
-import { CALL_AGENT_DEFAULTS, type CallAgentSettings, type CallAnswerStatus, type CallPendingConfirmation, type CallSourceCitation, type Caption } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_DEFAULTS, attendeePassOnText, type AttendeeNoteKind, type CallAgentSettings, type CallAnswerStatus, type CallPendingConfirmation, type CallSourceCitation, type Caption } from "@open-workspace/core/call-agent";
 import { activePresentationPageId, type CallPresentation } from "@open-workspace/core/call-presentation";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { carryAppointment, type HostActs } from "@open-workspace/server-core/agent-delegations";
-import type { CallAgentLoop, CallAgentSession, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import type { CallAgentLoop, CallAgentSession, CallAttendeeNotes, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -86,14 +86,159 @@ export interface CallLoopOptions {
   voiceSessions?(): CallVoiceSessions | undefined;
   hostActs?(): HostActs | undefined;
   placeMemory?: PlaceMemoryService;
+  attendeeNotes?(): CallAttendeeNotes | undefined;
   log(error: unknown, message: string): void;
+}
+
+function classifyAttendeeCaption(text: string, personName: string, agentName: string): AttendeeNoteKind | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  const tokens = [personName, agentName]
+    .flatMap((name) => [name.trim().toLowerCase(), name.trim().toLowerCase().split(/\s+/)[0] ?? ""])
+    .filter((t) => t.length >= 2);
+  const mentions = tokens.some((token) => lower.includes(token));
+  const isQuestion = trimmed.includes("?") || trimmed.includes("\uff1f") || /^(?:can|could|will|would|what|when|where|how|did|does|is|are|who)\b/i.test(trimmed);
+  if (mentions && isQuestion) return "question";
+  if (/\b(?:decided|decision|agreed|approved|confirmed|finalized|resolved)\b/i.test(lower)) return "decision";
+  if (mentions && /\b(?:action|assign|assigned|follow up|owner|please|due|todo|deliver|take on|commit|by (?:monday|tuesday|wednesday|thursday|friday|tomorrow|next week))\b/i.test(lower)) {
+    return "proposal";
+  }
+  if (mentions) return "relevant";
+  return undefined;
 }
 
 export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
   const { runs, registry, models, configuration, log } = options;
 
+  /**
+   * Dedicated attending-agent loop (MA10; AGH-190 to AGH-193, HAT-65 to HAT-67):
+   * - Listens to human captions only (never reacts to another agent's captions).
+   * - Records private notes strictly for its person (questions, decisions, proposals, relevant mentions).
+   * - When explicitly granted the floor, reads ONLY its person's prepared update verbatim, or states that it
+   *   will pass a question on. Never improvises, never votes, never accepts commitments.
+   */
+  async function runAttendeeLoop(session: CallAgentSession): Promise<void> {
+    const activeSpeakers = new Set<string>();
+    const initialRoster = await session.roster().catch(() => [] as ParticipantView[]);
+    const nameByParticipant = new Map(initialRoster.map((p) => [p.id, { id: p.user.id, name: p.user.name }]));
+    const agentParticipants = new Set(initialRoster.filter((p) => p.kind === "agent").map((p) => p.id));
+    agentParticipants.add(session.participant.id);
+
+    let spokePreparedUpdate = false;
+    let speaking = false;
+    let pendingPassOn: { language?: string } | undefined;
+
+    const acting = await session.acting();
+    const initialMeta = await options.attendeeNotes?.()?.preparedUpdate(session.workspace, session.call.id, session.delegation.appointedBy).catch(() => undefined);
+    const personName = initialMeta?.personName ?? acting.actor.name;
+    const agentName = session.delegation.agent.name;
+
+    async function maybeSpeakOnFloor() {
+      if (session.signal.aborted || session.held() || speaking || activeSpeakers.size > 0) return;
+      const activeFloor = await session.floor?.().catch(() => undefined);
+      if (!activeFloor || activeFloor.delegation !== session.delegation.id) return;
+      const meta = await options.attendeeNotes?.()?.preparedUpdate(session.workspace, session.call.id, session.delegation.appointedBy).catch(() => undefined);
+      const ownerName = meta?.personName ?? personName;
+      if (pendingPassOn) {
+        const { language } = pendingPassOn;
+        pendingPassOn = undefined;
+        speaking = true;
+        try {
+          const sayCtx = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+          await registry.execute("meet.agent.say", {
+            call: session.call.id,
+            delegation: session.delegation.id,
+            text: attendeePassOnText(ownerName, language),
+            passOn: true,
+            ...(language ? { language } : {}),
+          }, sayCtx, session.signal);
+        } catch (error) {
+          if (!session.signal.aborted) log(error, "Attending agent pass-on speech failed");
+        } finally {
+          speaking = false;
+        }
+        return;
+      }
+      const prepared = meta?.update?.trim();
+      if (prepared && !spokePreparedUpdate) {
+        speaking = true;
+        try {
+          const sayCtx = carryAppointment(acting, { ...acting, requestId: randomUUID() });
+          await registry.execute("meet.agent.say", {
+            call: session.call.id,
+            delegation: session.delegation.id,
+            text: prepared,
+          }, sayCtx, session.signal);
+          spokePreparedUpdate = true;
+        } catch (error) {
+          if (!session.signal.aborted) log(error, "Attending agent prepared update speech failed");
+        } finally {
+          speaking = false;
+        }
+      }
+    }
+
+    const watchVoices = (async () => {
+      for await (const event of session.voices()) {
+        if (session.signal.aborted) break;
+        if (agentParticipants.has(event.participant)) continue;
+        if (event.speaking) activeSpeakers.add(event.participant);
+        else {
+          activeSpeakers.delete(event.participant);
+          if (activeSpeakers.size === 0) void maybeSpeakOnFloor();
+        }
+      }
+    })();
+
+    const watchCaptions = (async () => {
+      for await (const caption of session.captions()) {
+        if (session.signal.aborted) break;
+        if (!caption.final) continue;
+        // Hard invariant (AGH-027, HAT-14): never react to or be triggered by any agent's caption.
+        if (caption.byAgent || agentParticipants.has(caption.participant)) continue;
+        const roster = await session.roster().catch(() => [] as ParticipantView[]);
+        for (const p of roster) {
+          nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
+          if (p.kind === "agent") agentParticipants.add(p.id);
+        }
+        if (agentParticipants.has(caption.participant)) continue;
+        const speaker = nameByParticipant.get(caption.participant);
+        const kind = classifyAttendeeCaption(caption.text, personName, agentName);
+        if (kind) {
+          await options.attendeeNotes?.()?.recordNoteItem(
+            session.workspace, session.call.id, session.delegation.appointedBy, session.delegation.id,
+            { kind, speaker: speaker?.name, text: caption.text, at: caption.endAt ?? caption.startAt },
+          ).catch((error) => log(error, "Recording attending agent caption note failed"));
+          if (kind === "question") {
+            pendingPassOn = { ...(caption.language ? { language: caption.language } : {}) };
+            void maybeSpeakOnFloor();
+          }
+        }
+      }
+    })();
+
+    const watchFloor = (async () => {
+      while (!session.signal.aborted) {
+        await maybeSpeakOnFloor();
+        await new Promise<void>((resolve) => {
+          if (session.signal.aborted) return resolve();
+          const timer = setTimeout(() => { session.signal.removeEventListener("abort", done); resolve(); }, 150);
+          timer.unref?.();
+          function done() { clearTimeout(timer); resolve(); }
+          session.signal.addEventListener("abort", done, { once: true });
+        });
+      }
+    })();
+
+    await Promise.all([watchVoices, watchCaptions, watchFloor]);
+  }
+
   return {
     async run(session: CallAgentSession): Promise<void> {
+      if (session.delegation.role === "attendee") {
+        return runAttendeeLoop(session);
+      }
       const activeSpeakers = new Set<string>();
       const voiceStartedAt = new Map<string, number>();
       const lastVoiceEndAt = new Map<string, number>();

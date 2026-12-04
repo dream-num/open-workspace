@@ -724,3 +724,35 @@ audio.mr-player { background: transparent; }
 .mh-skill-active small { color: var(--ow-color-on-surface-variant); }
 .mh-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ow-color-on-surface-variant); }
 .mh-field select, .mh-field textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+
+/* Attending agents & private notes (MA10; AGH-190 to AGH-193). */
+.mc-agent-for { padding: 2px 10px; border-radius: var(--ow-radius-pill); background: var(--ow-color-preview-control); color: var(--ow-color-on-preview-stage); font: 500 12px/18px var(--ow-font-family-body); max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-agent-for { display: block; font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-primary); }
+.mp-floor { flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-primary); font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; }
+.mp-floor[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.mp-floor:disabled { opacity: .45; cursor: not-allowed; }
+.mg-attending-list { width: 322px; max-width: 100%; padding: 10px 14px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); text-align: left; }
+.mg-attending-heading { display: block; margin-bottom: 6px; font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mg-attending-list ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.mg-attending-list li { display: flex; align-items: center; gap: 8px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mg-attend-card { display: flex; flex-direction: column; gap: 10px; width: 322px; max-width: 100%; padding: 12px 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); text-align: left; box-sizing: border-box; }
+.mg-attend-head { display: flex; align-items: center; gap: 10px; }
+.mg-attend-form { display: flex; flex-direction: column; gap: 8px; }
+.mg-attend-label { display: flex; flex-direction: column; gap: 4px; font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mg-attend-label textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 13px/18px var(--ow-font-family-body); resize: vertical; }
+.mg-agent-save { align-self: flex-end; height: 32px; padding: 0 14px; border: 0; border-radius: var(--ow-radius-16); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: 500 13px/18px var(--ow-font-family-body); cursor: pointer; }
+.mh-attend-notes { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--ow-color-divider-soft); }
+.mh-attend-notes-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.mh-attend-notes-head h2 { margin: 0; font: 500 16px/24px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.mh-attend-privacy { padding: 2px 10px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font: 500 12px/18px var(--ow-font-family-body); }
+.mh-attend-notes-list { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mh-attend-note-card { padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.mh-attend-note-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mh-attend-note-top strong { font: 500 15px/22px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.mh-attend-note-meta { font: 400 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mh-attend-note-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mh-attend-badge { padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: 500 11px/16px var(--ow-font-family-body); }
+.mh-attend-note-summary { margin: 8px 0 0; font: 400 13px/20px var(--ow-font-family-body); color: var(--ow-color-on-surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mh-attend-note-items { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.mh-attend-note-items li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font: 400 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mh-attend-item-kind { padding: 1px 6px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: 500 11px/16px var(--ow-font-family-body); }

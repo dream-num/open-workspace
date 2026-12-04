@@ -908,12 +908,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const answered = context[inPerson] === true || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
     let trusted: Trusted | undefined;
-    // What an appointment says of an agent's call of an act a role is offered (AX1). The input names the place, so it
-    // is looked at only where it is the capability's; any other is refused for its input below, before anything runs.
-    // A module that resumes one request names it: its binding then stands for the run's mark, which is gone.
-    const role = agentCall(context) && appointments?.offers(id) && input && typeof input === "object" && !Array.isArray(input) && (fromRoute || validInput(input))
-      ? { rules: appointments, input: input as Record<string, unknown> } : undefined;
+    // What an appointment says of an agent's call of an act a role is offered (AX1), or any non-read call under a
+    // marked or resumed appointment so an attending agent can never vote or accept commitments outside its role (AGH-192).
     const resumed = context[forcedAsk]?.request;
+    const candidate = input ?? {};
+    const markedWrite = (appointmentMark(context) !== undefined || resumed !== undefined) && definition.effect !== "none";
+    const role = agentCall(context) && appointments && (appointments.offers(id) || markedWrite) && candidate && typeof candidate === "object" && !Array.isArray(candidate) && (fromRoute || validInput(candidate))
+      ? { rules: appointments, input: candidate as Record<string, unknown> } : undefined;
     const appointment = role ? await role.rules.rule(context, definition, role.input, resumed ? { request: resumed } : undefined) : undefined;
     // A mark nobody reads would let an appointment's run pass as any other: it is refused where no keeper answers.
     if (!appointments && appointmentMark(context) !== undefined) throw refusedByAppointment({ ruling: "never", because: "unappointed" });

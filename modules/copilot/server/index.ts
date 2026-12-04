@@ -12,7 +12,7 @@ import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
-import { CALL_AGENT_ANSWERS, CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { ATTENDEE_NOTES_DELIVERY, CALL_AGENT_ANSWERS, CALL_ATTENDEE_NOTES, CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { MEETING_SERIES_MEMORY_POLICY, PLACE_MEMORY, SPACE_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -69,6 +69,7 @@ import { createWork, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
+import { personalAgentSession } from "./conversation.ts";
 import { CALL_HOST_USE, CALL_HOSTING_FEATURE, CALL_TURN_USE, callAgentLoop, callHostingSettings } from "./call-loop.ts";
 import { createCallAnswers } from "./call-answers.ts";
 import { createPlaceMemory } from "./place-memory.ts";
@@ -150,7 +151,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, PLACE_MEMORY],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -330,7 +331,7 @@ export const copilot: ServerModule = {
     });
     services.provide(COPILOT_RUNS, runs);
     services.provide(AGENT_RUNS, createMentionRuns(runs));
-    // Register the hosting agent's live call loop with RTC's voice sessions (MA3, AX3) and grounded Q&A port (MA6).
+    // Register the hosting & attending agent live call loop with RTC's voice sessions (MA3, MA10, AX3) and grounded Q&A port (MA6).
     services.find(CALL_VOICE_SESSIONS)?.loop(callAgentLoop({
       runs, registry, models, configuration,
       documents: services.find(DOCUMENTS),
@@ -339,8 +340,59 @@ export const copilot: ServerModule = {
       voiceSessions: () => services.find(CALL_VOICE_SESSIONS),
       hostActs: () => services.find(HOST_ACTS),
       placeMemory: placeMemory.port,
+      attendeeNotes: () => services.find(CALL_ATTENDEE_NOTES),
       log: (error, message) => app.log.error(error, message),
     }));
+    // MA10 (AGH-193, HAT-66, HAT-67): Deliver finalized attending-agent private notes ONLY to its person's private agent chat & notifications.
+    services.provide(ATTENDEE_NOTES_DELIVERY, {
+      async deliver(workspace, notes) {
+        const personCtx: ExecutionContext = {
+          workspace,
+          actor: { id: notes.person, name: notes.person, kind: "person" },
+          scopes: ["read", "write"],
+          channel: "automation",
+          requestId: `attendee-notes-${notes.id}`,
+        };
+        const notice = {
+          id: `attendee-notes:${notes.id}`,
+          at: notes.deliveredAt ?? notes.updatedAt,
+          kind: "work" as const,
+          attendeeNotes: {
+            id: notes.id,
+            call: notes.call,
+            ...(notes.meeting ? { meeting: notes.meeting } : {}),
+            ...(notes.meetingTitle ? { meetingTitle: notes.meetingTitle } : {}),
+            agentName: notes.agentName,
+            summary: notes.summary,
+            spokeUpdate: notes.spokeUpdate,
+            itemCount: notes.items.length,
+          },
+        };
+        await repository.atomically(async (store) => {
+          const agent = await store.agent(workspace, notes.person);
+          if (!agent) return;
+          const session = personalAgentSession(notes.person);
+          if (await store.notice(workspace, session, notice.id)) return;
+          const previous = await store.session(workspace, session);
+          await store.putSession({
+            id: session, workspace, user: notes.person, title: agent.name,
+            createdAt: previous?.createdAt ?? notice.at,
+            updatedAt: Math.max(notice.at, previous?.updatedAt ?? 0),
+          });
+          await store.addNotice(workspace, session, notice);
+        }).catch(() => undefined);
+        await notifications?.notify(personCtx, {
+          recipients: [notes.person],
+          includeActor: true,
+          app: "copilot",
+          category: "message",
+          key: `copilot.attendee-notes:${notes.id}`,
+          title: { id: "copilot.notify.attendeeNotes" },
+          body: { id: "copilot.notify.attendeeNotesBody", params: { text: notes.summary } },
+          link: "/#/meet",
+        }).catch(() => undefined);
+      },
+    });
     services.provide(CALL_AGENT_ANSWERS, createCallAnswers({
       models,
       audiences: () => services.find(AUDIENCES),

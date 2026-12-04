@@ -6,6 +6,7 @@ import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer, ListeningState } from "@open-workspace/core/call";
+import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
@@ -69,6 +70,10 @@ export interface MeetingView {
   postMinutes?: MeetingPostMinutesSettings;
   access: MeetingAccess;
   guests: boolean;
+  /** Whether invited members may send their personal agent to attend this meeting (MA10; AGH-190). */
+  allowAttendingAgents: boolean;
+  /** Invitees who configured their personal agent to attend this meeting (host sees all without private update; invitee sees own with update). */
+  attendingAgents?: AttendeeAgentView[];
   createdAt: number;
   revision: number;
   /** What the caller is in it: its host, a co-host, invited, or none of these. */
@@ -80,7 +85,7 @@ export interface MeetingView {
 export interface MessageView { id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 /** What a meeting is made or changed with. */
-export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
+export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "allowAttendingAgents" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
 
 export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
@@ -138,7 +143,7 @@ export function createMeetService(options: {
   attendance?: CallAttendance;
   events?: Events;
   memberships?: Memberships;
-  defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean }>;
+  defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean; attendingAgents?: boolean }>;
   now?: () => number;
   /** The zone rules; the system's own when none is given. */
   time?: ITimeService;
@@ -190,6 +195,26 @@ export function createMeetService(options: {
     const manages = you === "host" || you === "cohost";
     const host = (await options.memberships?.people(meeting.workspace, [meeting.host]).catch(() => []))?.[0];
     const occurrence = occurrenceOf(meeting);
+    const defaults = await options.defaults(meeting.workspace);
+    const allowAttendingAgents = meeting.allowAttendingAgents !== false && defaults.attendingAgents !== false;
+    const rawAttending = (manages || you === "invited")
+      ? (await repository.attendeeAgents(meeting.workspace, meeting.id)).filter((entry) => entry.enabled)
+      : [];
+    const attendingAgents: AttendeeAgentView[] = rawAttending
+      .filter((entry) => manages || entry.person === context.actor.id)
+      .map((entry) => ({
+        meeting: entry.meeting,
+        person: entry.person,
+        ...(entry.personName ? { personName: entry.personName } : {}),
+        ...(entry.agentId ? { agentId: entry.agentId } : {}),
+        ...(entry.agentName ? { agentName: entry.agentName } : {}),
+        ...(entry.agentName ? { label: `${entry.agentName} · attending for ${entry.personName ?? entry.person}` } : {}),
+        enabled: entry.enabled,
+        ...(entry.person === context.actor.id && entry.preparedUpdate !== undefined ? { update: entry.preparedUpdate } : {}),
+        ...(entry.call ? { call: entry.call } : {}),
+        ...(entry.delegation ? { delegation: entry.delegation } : {}),
+        updatedAt: entry.updatedAt,
+      }));
     return {
       id: meeting.id, code: meeting.code, link: `#/meet/${meeting.code}`, ...(meeting.title ? { title: meeting.title } : {}),
       host: { id: meeting.host, name: host?.name ?? meeting.host }, cohosts: manages ? meeting.cohosts : [], invitees: manages ? meeting.invitees : [],
@@ -201,7 +226,9 @@ export function createMeetService(options: {
       ...(meeting.files?.length ? { files: meeting.files } : {}),
       ...(meeting.conversation ? { conversation: meeting.conversation } : {}),
       ...(meeting.postMinutes ? { postMinutes: meeting.postMinutes } : {}),
-      access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
+      access: meeting.access, guests: meeting.guests, allowAttendingAgents,
+      ...(attendingAgents.length ? { attendingAgents } : {}),
+      createdAt: meeting.createdAt, revision: meeting.revision,
       you,
       ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}), ...(running.listening?.length ? { listening: running.listening } : {}) } } : {}),
     };
@@ -302,7 +329,9 @@ export function createMeetService(options: {
         ...(files?.length ? { files } : {}),
         ...(conversation ? { conversation } : {}),
         ...(postMinutes && Object.keys(postMinutes).length ? { postMinutes } : {}),
-        access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
+        access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests,
+        ...(input.allowAttendingAgents === false ? { allowAttendingAgents: false } : {}),
+        createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
       while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
       await options.events?.publish(context, "meet.meeting.created", { meeting: made.id, code: made.code }, { subject: made.id });
@@ -359,7 +388,9 @@ export function createMeetService(options: {
           : current.postMinutes;
         const next: MeetingRecord = {
           ...current, ...(change.title !== undefined ? { title: change.title.trim() } : {}), ...(change.access ? { access: change.access } : {}),
-          ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}), ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
+          ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}),
+          ...(change.allowAttendingAgents !== undefined ? { allowAttendingAgents: change.allowAttendingAgents && defaults.attendingAgents !== false } : {}),
+          ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
           ...(cohosts ? { cohosts: cohosts.filter((user) => user !== current.host) } : {}), ...(change.start !== undefined ? { start: change.start } : {}),
           ...(change.end !== undefined ? { end: change.end } : {}), ...(change.timeZone ? { timeZone: change.timeZone } : {}),
           ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), ...(languages ? { languages } : {}),

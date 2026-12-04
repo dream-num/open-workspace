@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import type { CallSnapshot, JoinAnswer } from "@open-workspace/core/call";
-import type { CallAgentFloor, CallAgentSummary, Caption, SignalingLive } from "@open-workspace/core/call-agent";
+import { attendeePassOnText, type CallAgentFloor, type CallAgentSummary, type Caption, type SignalingLive } from "@open-workspace/core/call-agent";
 import { toolName } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -290,10 +290,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const grantedByHostAgent = await ws.registry.execute("meet.agent.floor", { call: callId, delegation: picoDelegation }, mochiAgentCtx) as { floor?: CallAgentFloor };
     assert.equal(grantedByHostAgent.floor?.delegation, picoDelegation);
     assert.equal(grantedByHostAgent.floor?.role, "attending");
-    const picoAgentSaid = await ws.registry.execute("meet.agent.say", { call: callId, delegation: picoDelegation, text: "Pico speaking as attending agent." }, picoAgentCtx) as { utterance: string };
+    const passOnSpeech = attendeePassOnText("Carol");
+    const picoAgentSaid = await ws.registry.execute("meet.agent.say", { call: callId, delegation: picoDelegation, text: passOnSpeech, passOn: true }, picoAgentCtx) as { utterance: string };
     assert.ok(picoAgentSaid.utterance);
     const picoAgentCaption = await eventually(
-      async () => bob.captions().find((c) => c.text.includes("Pico speaking as attending agent")),
+      async () => bob.captions().find((c) => c.text.includes("pass that question on to Carol")),
       "attending agent CAPABILITIES.execute caption marked byAgent",
     );
     assert.equal(picoAgentCaption.byAgent, true);
@@ -384,6 +385,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(afterStop.delegation, "hosting agent stays active");
     assert.equal(afterStop.agents?.length, 2, "only Mochi and Kibo remain");
     assert.equal((await ws.http("ada")("meet.agent.stop", { call: callId })).status, 200);
+    // Ada leaves in person before appointing Mochi as an attending agent (AGH-193), then dual-role host appointment is refused (B4).
+    assert.equal((await ws.http("ada")("rtc.call.leave", { call: callId, endpoint: ada.endpoint })).status, 200);
     assert.equal((await ws.http("ada")("meet.agent.appoint", { call: callId, role: "attending" })).status, 200);
     const dualReverse = await ws.http("ada")("meet.agent.appoint", { call: callId });
     assert.equal(dualReverse.status, 409, JSON.stringify(dualReverse.body));

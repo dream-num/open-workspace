@@ -338,17 +338,27 @@ export const agentOfContext = (context: Pick<ExecutionContext, "actor">): string
  * 4. Never stays never. Else the act's guard sees the input, and a guard that fails asks. The answer is held to the
  *    act's `most` and to the organization's policy as it is now (`roleActRuling`).
  */
-export async function delegationRuling(reads: DelegationReads, context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">,
+export async function delegationRuling(reads: DelegationReads, context: ExecutionContext, definition: Pick<CapabilityDefinition, "id"> & Partial<Pick<CapabilityDefinition, "effect">>,
   input: Readonly<Record<string, unknown>>, resumes?: { request: string }): Promise<DelegationAnswer | undefined> {
   const acts = reads.acts.act(definition.id);
-  if (!acts.length) return undefined;
   const unappointed = (ended?: DelegationEnd): DelegationAnswer => ({ ruling: "never", because: "unappointed", ...(ended && { ended }) });
-  // Outside any appointment the delegations speak only of what nobody but an appointed agent does.
-  const otherwise = acts.some((act) => act.only) ? unappointed() : undefined;
   const agent = agentOfContext(context);
   const mark = appointmentMark(context);
   const request = resumes === undefined ? undefined : await reads.bound(context.workspace, appointmentBindingKey({ request: resumes.request }));
   const under = appointmentOf({ mark, ...(resumes && { request: resumes.request }) }, () => request);
+  if (!acts.length) {
+    // Hard invariant (AGH-192, HAT-66): an attending agent's run NEVER executes any non-read capability
+    // outside its role's acts (never votes in polls/quizzes, never accepts to-dos/commitments, never mutates anything).
+    if (under !== undefined && definition.effect !== "none") {
+      const delegation = await reads.delegation(context.workspace, under);
+      if (delegation && delegation.role === "attendee" && agent !== undefined && delegation.agent.id === agent && delegation.workspace === context.workspace) {
+        return { ruling: "never", delegation, because: "unappointed" };
+      }
+    }
+    return undefined;
+  }
+  // Outside any appointment the delegations speak only of what nobody but an appointed agent does.
+  const otherwise = acts.some((act) => act.only) ? unappointed() : undefined;
   if (under === undefined) return otherwise;
   const delegation = await reads.delegation(context.workspace, under);
   // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.

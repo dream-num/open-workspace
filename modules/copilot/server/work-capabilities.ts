@@ -61,7 +61,12 @@ const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "tit
     } } },
     openQuestions: { type: "array", items: { type: "string" } },
     link: { type: "string" }, file: { type: "string" },
-  } }, request: { type: "string" },
+  } },
+  attendeeNotes: { type: "object", required: ["id", "call", "agentName", "summary", "spokeUpdate", "itemCount"], properties: {
+    id: { type: "string" }, call: { type: "string" }, meeting: { type: "string" }, meetingTitle: { type: "string" },
+    agentName: { type: "string" }, summary: { type: "string" }, spokeUpdate: { type: "boolean" }, itemCount: { type: "integer" },
+  } },
+  request: { type: "string" },
 } };
 
 const effect = { type: "string", enum: ["none", "write", "external", "destructive"] };

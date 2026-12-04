@@ -105,9 +105,18 @@ export interface EventRecord {
   updatedAt: number;
 }
 
-/** How an invitee answered: going, not going, maybe (RFC 5545's ACCEPTED, DECLINED, TENTATIVE). */
-export type EventResponse = "accepted" | "declined" | "tentative";
-export interface EventResponseRecord { person: string; recurrenceId?: string; response: EventResponse; at: number }
+/** How an invitee answered: going, not going, maybe, or sending their attending agent (MA10; AGH-190). */
+export type EventResponse = "accepted" | "declined" | "tentative" | "agent";
+export interface EventResponseRecord {
+  person: string;
+  recurrenceId?: string;
+  response: EventResponse;
+  /** The attending agent's name when `response === "agent"`, shown to attendees as "Pico · attending for Carol" (AGH-190). */
+  agentName?: string;
+  /** Private prepared update text for the attending agent; visible ONLY to `person` (AGH-192). */
+  update?: string;
+  at: number;
+}
 
 /** Everyone an event invites: to all of it, or to one of its occurrences. Kept as its attendees so their invitations are found. */
 export const inviteesOf = (event: Pick<EventRecord, "attendees" | "occurrences">): string[] =>

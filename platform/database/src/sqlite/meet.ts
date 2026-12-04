@@ -2,6 +2,7 @@ import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
   actionFollowupColumns, actionFollowupRow, actionFollowupUpdate, actionFollowupValues,
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  attendeeAgentColumns, attendeeAgentRow, attendeeAgentUpdate, attendeeAgentValues, attendeeNotesColumns, attendeeNotesRow, attendeeNotesUpdate, attendeeNotesValues,
   breakoutColumns, breakoutRow, breakoutUpdate, breakoutValues,
   callAnswerColumns, callAnswerRow, callAnswerValues,
   callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
@@ -10,12 +11,12 @@ import {
   minutesPostColumns, minutesPostRow, minutesPostUpdate, minutesPostValues,
   pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
   questionColumns, questionRow, questionUpdate, questionValues,
-  type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
+  type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type AttendeeAgentRow, type AttendeeNotesRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
   type CallOpenQuestionRow, type MeetingRow, type MessageRow, type MinutesPostRow, type PollRow, type PollVoteRow, type QuestionRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const sql = (text: string) => database.prepare(text);
@@ -78,6 +79,17 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const getFollowupByTodo = sql("SELECT * FROM meet_action_followups WHERE workspace_id = ? AND todo_id = ?");
   const putFollowup = sql(`INSERT INTO meet_action_followups (${actionFollowupColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET ${actionFollowupUpdate}`);
+  const getAttendeeAgent = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? AND person_id = ?");
+  const listAttendeeAgents = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? ORDER BY updated_at, person_id");
+  const getAttendeeAgentByCall = sql("SELECT * FROM meet_attendee_agents WHERE workspace_id = ? AND call_id = ? AND person_id = ?");
+  const putAttendeeAgent = sql(`INSERT INTO meet_attendee_agents (${attendeeAgentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, meeting_id, person_id) DO UPDATE SET ${attendeeAgentUpdate}`);
+  const removeAttendeeAgent = sql("DELETE FROM meet_attendee_agents WHERE workspace_id = ? AND meeting_id = ? AND person_id = ?");
+  const getAttendeeNotes = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND call_id = ? AND person_id = ?");
+  const getAttendeeNotesByMeeting = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND meeting_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1");
+  const listAttendeeNotesOfPerson = sql("SELECT * FROM meet_attendee_notes WHERE workspace_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?");
+  const putAttendeeNotes = sql(`INSERT INTO meet_attendee_notes (${attendeeNotesColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, call_id, person_id) DO UPDATE SET ${attendeeNotesUpdate}`);
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
@@ -166,5 +178,14 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
       return (sql(`SELECT * FROM meet_action_followups WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...params) as ActionFollowupRow[]).map(actionFollowupRow);
     },
     putActionFollowup: (entry) => void putFollowup.run(...actionFollowupValues(entry)),
+    attendeeAgent: (workspace, meetingId, person) => { const row = getAttendeeAgent.get(workspace, meetingId, person) as AttendeeAgentRow | undefined; return row && attendeeAgentRow(row); },
+    attendeeAgents: (workspace, meetingId) => (listAttendeeAgents.all(workspace, meetingId) as AttendeeAgentRow[]).map(attendeeAgentRow),
+    attendeeAgentByCall: (workspace, call, person) => { const row = getAttendeeAgentByCall.get(workspace, call, person) as AttendeeAgentRow | undefined; return row && attendeeAgentRow(row); },
+    putAttendeeAgent: (entry) => void putAttendeeAgent.run(...attendeeAgentValues(entry)),
+    removeAttendeeAgent: (workspace, meetingId, person) => void removeAttendeeAgent.run(workspace, meetingId, person),
+    attendeeNotes: (workspace, call, person) => { const row = getAttendeeNotes.get(workspace, call, person) as AttendeeNotesRow | undefined; return row && attendeeNotesRow(row); },
+    attendeeNotesByMeeting: (workspace, meetingId, person) => { const row = getAttendeeNotesByMeeting.get(workspace, meetingId, person) as AttendeeNotesRow | undefined; return row && attendeeNotesRow(row); },
+    attendeeNotesOfPerson: (workspace, person, limit = 20) => (listAttendeeNotesOfPerson.all(workspace, person, limit) as AttendeeNotesRow[]).map(attendeeNotesRow),
+    putAttendeeNotes: (entry) => void putAttendeeNotes.run(...attendeeNotesValues(entry)),
   }, { readJoins: ["meeting", "meetingByCode", "breakoutByRoom"], joinMethods: ["insertMeeting"] });
 }

@@ -149,11 +149,24 @@
 .cal-details-row > svg { flex: none; color: #444746; }
 .cal-details-row ul { margin: 4px 0 0; padding: 0; list-style: none; }
 /* G7: the answer to an invitation at the foot of its details, as Google Calendar's "Going?" row. Not measured against Google Calendar: the machine had no access to it. */
-.cal-rsvp { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 24px 4px 26px; border-top: 1px solid #e3e3e3; color: #1f1f1f; }
-.cal-rsvp > span { flex: 1; font-weight: 500; }
-.cal-rsvp-choice { height: 36px; padding: 0 16px; border: 1px solid #747775; border-radius: 18px; background: transparent; color: #1f1f1f; font: inherit; cursor: pointer; }
-.cal-rsvp-choice:hover { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
-.cal-rsvp-choice[aria-pressed="true"] { border-color: transparent; background: #c2e7ff; color: #001d35; }
+.cal-rsvp-block { margin-top: 8px; padding: 12px 24px 8px 26px; border-top: 1px solid var(--ow-color-divider-soft, #e3e3e3); color: var(--ow-color-on-surface, #1f1f1f); }
+.cal-rsvp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cal-rsvp > span { flex: 1; min-width: 72px; font-weight: 500; }
+.cal-rsvp-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.cal-rsvp-choice { height: 36px; padding: 0 14px; border: 1px solid var(--ow-color-outline, #747775); border-radius: var(--ow-radius-18, 18px); background: transparent; color: var(--ow-color-on-surface, #1f1f1f); font: inherit; cursor: pointer; }
+.cal-rsvp-choice:hover:not(:disabled) { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
+.cal-rsvp-choice[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-secondary-container, #c2e7ff); color: var(--ow-color-on-secondary-container, #004a77); }
+.cal-rsvp-choice:disabled { opacity: .45; cursor: not-allowed; }
+.cal-guest-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0; }
+.cal-agent-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--ow-radius-pill, 9999px); background: var(--ow-color-surface-tonal, #f0f4f9); color: var(--ow-color-on-surface, #1f1f1f); font-size: var(--ow-font-size-12, 12px); }
+.cal-ai-mark { display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; height: 16px; border-radius: var(--ow-radius-4, 4px); background: var(--ow-color-primary-container, #d3e3fd); color: var(--ow-color-on-primary-container, #0b57d0); font: 600 10px/16px var(--ow-font-family-body); }
+.cal-agent-reason { margin: 8px 0 0; font-size: var(--ow-font-size-12, 12px); color: var(--ow-color-on-surface-variant, #444746); }
+.cal-agent-update { margin-top: 12px; padding: 12px; border-radius: var(--ow-radius-12, 12px); background: var(--ow-color-surface-tonal, #f0f4f9); display: flex; flex-direction: column; gap: 8px; }
+.cal-agent-update-label { display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13, 13px); font-weight: 500; color: var(--ow-color-on-surface, #1f1f1f); }
+.cal-agent-update-label textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ow-color-outline, #747775); border-radius: var(--ow-radius-8, 8px); background: var(--ow-color-surface, #fff); color: var(--ow-color-on-surface, #1f1f1f); font: 13px/18px var(--ow-font-family-body); resize: vertical; }
+.cal-agent-hint { margin: 0; font-size: var(--ow-font-size-12, 12px); color: var(--ow-color-on-surface-variant, #444746); }
+.cal-agent-update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.cal-agent-saved { font-size: var(--ow-font-size-12, 12px); color: var(--ow-color-on-primary-container, #0b57d0); flex: 1; }
 .cal-pre { white-space: pre-wrap; }
 
 /* Sharing and a new calendar. */

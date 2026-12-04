@@ -413,6 +413,8 @@ export default {
   "admin.setting.meet.agentHosting.description": "会议主持人是否可以指派自己的工作区智能体来主持会议。关闭后，任何人都无法指派，指派入口会显示为不可用并说明原因。",
   "admin.setting.meet.agentHostingMinutes.label": "主持指派的最长时长",
   "admin.setting.meet.agentHostingMinutes.description": "智能体主持一次通话的指派最长持续多少分钟。指派会随通话结束而结束；1440 分钟（一天）是 Google Meet 最长的会议时长。",
+  "admin.setting.meet.agentAttending.label": "允许受邀成员派智能体代参会",
+  "admin.setting.meet.agentAttending.description": "受邀的组织成员是否可以回复“派我的智能体参加”来让自己的智能体代为参会。关闭后，即使会议主持人允许，成员也无法派智能体代参会。",
   "admin.setting.meet.agentHearing.label": "允许智能体收听会议",
   "admin.setting.meet.agentHearing.description": "会议主持人是否可以为已指派的智能体开启全场收听。关闭后，任何智能体都无法收听通话。",
   "admin.setting.meet.agentHearingWithGuests.label": "有访客时允许智能体收听会议",

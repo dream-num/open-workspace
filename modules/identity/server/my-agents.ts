@@ -3,6 +3,7 @@ import {
   activityStateOf, activityTaskOf, activityTaskSchema, agentListSchema, agentViewSchema, activityStepSchema, refused,
   type ActivitySource, type ActivitySourceKind, type ActivityStep, type ActivityTask, type AgentItemView, type AgentList, type AgentRef, type AgentRuleView, type AgentView,
 } from "@open-workspace/core/agent-activity";
+import { delegationPlaces, type AgentDelegation, type DelegationPlaceType } from "@open-workspace/core/agent-delegation";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { resolutions, WorkspaceError, type ErrorCode, type Resolution } from "@open-workspace/core/errors";
@@ -70,6 +71,13 @@ export interface MyAgentsOptions {
   feed(): InsideAgentFeed | undefined;
   /** The settings, for the organization's longest trust in a terminal, which cuts the trust shown (trust.ts). */
   configuration?: ConfigReader;
+  /** Appointments to places (AX1, AX6): attribution, place activity filtering, and authorized undo. */
+  delegations?: {
+    get(workspace: string, id: string): Promise<AgentDelegation | undefined>;
+    atPlace(workspace: string, place: { type: DelegationPlaceType; id: string }): Promise<AgentDelegation[]>;
+    placeName(delegation: AgentDelegation, reader: ExecutionContext): Promise<string | undefined>;
+    mayReadPlace(delegation: AgentDelegation, reader: ExecutionContext): Promise<boolean>;
+  };
   now?(): number;
 }
 
@@ -283,7 +291,9 @@ export function myAgents(options: MyAgentsOptions) {
         ...(request ? { request } : {}), ...(detail.resource ?? note?.resource ? { resource: detail.resource ?? note!.resource! } : {}),
         ...(detail.resourceRevision !== undefined ? { revision: detail.resourceRevision } : {}), ...(note?.sources?.length ? { sources: note.sources } : {}), ...(detail.recipients?.length ? { recipients: detail.recipients } : {}),
         ...(detail.connection ? { outside: detail.connection } : {}),
-        ...(latest.delegation ? { grant: { id: latest.delegation.grant, items: [...new Set(attempts.flatMap((record) => record.grantItems ?? []))] } } : {}),
+        ...(latest.delegation
+          ? { grant: { id: latest.delegation.grant, items: [...new Set(attempts.flatMap((record) => record.grantItems ?? []))] } }
+          : detail.appointment ? { grant: { id: detail.appointment, items: [] } } : {}),
         channel: latest.channel, ...(queued ? { queued: { task: queued.task, ...(queued.state ? { state: queued.state } : {}) } } : {}),
         attempts: Math.max(ran.length, 1), records: attempts.map((record) => record.id),
         ...(note?.skill ? { skill: note.skill } : {}), undo,
@@ -300,22 +310,77 @@ export function myAgents(options: MyAgentsOptions) {
     }
     const starter = first?.actor ?? context.actor;
     const skill = notes.find((entry) => entry.skill)?.skill ?? steps.find((step) => step.skill)?.skill;
+    const appointmentId = ordered.map((record) => record.operation?.appointment).find(Boolean);
+    let place: ActivityTask["place"];
+    if (appointmentId && options.delegations) {
+      const delegation = await options.delegations.get(context.workspace, appointmentId).catch(() => undefined);
+      if (delegation) {
+        const placeName = await options.delegations.placeName(delegation, context).catch(() => undefined);
+        const [appointer] = await memberships.people(context.workspace, [delegation.appointedBy]).catch(() => []);
+        place = {
+          type: delegation.place.type,
+          id: delegation.place.id,
+          ...(placeName ? { name: placeName } : {}),
+          delegation: delegation.id,
+          appointedBy: { id: delegation.appointedBy, name: appointer?.name ?? delegation.appointedBy },
+        };
+      }
+    }
     return {
       id: task, workspace: context.workspace, agent, startedBy: { id: starter.id, name: starter.name, kind: starter.kind },
       for: starter.kind === "service" ? "organization" : "person", from: sourceOf(first, agent, notes[notes.length - 1]),
+      ...(place ? { place } : {}),
       startedAt: steps[0]?.at ?? 0, endedAt: steps[steps.length - 1]?.at ?? 0, state: activityStateOf(steps),
       ...(skill ? { skill } : {}), steps,
     };
   }
 
-  /** The operations among these the actor undid, with when: the undo's own audit record says which (`undoes`). */
-  async function undoneOf(context: ExecutionContext, actor: string, from: number): Promise<Map<string, number>> {
+  /** The operations among these that were undone, with when: the undo's own audit record says which (`undoes`). */
+  async function undoneOf(context: ExecutionContext, actor: string | undefined, from: number): Promise<Map<string, number>> {
     const found = new Map<string, number>();
     if (!audit) return found;
-    for (const record of await audit.list({ workspace: context.workspace, actor, capability: UNDO, outcome: "done", from, limit: TASK_RECORDS })) {
+    for (const record of await audit.list({ workspace: context.workspace, ...(actor ? { actor } : {}), capability: UNDO, outcome: "done", from, limit: TASK_RECORDS })) {
       if (record.operation?.undoes) found.set(record.operation.undoes, record.at);
     }
     return found;
+  }
+
+  /** Activity for one appointed meeting/space or delegation, authorized for appointer, host/manager, or org admin (AGH-033, HAT-19). */
+  async function placeActivity(context: ExecutionContext, input: { placeType?: DelegationPlaceType; placeId?: string; delegation?: string; task?: string; limit?: number }): Promise<{ tasks: ActivityTask[]; next?: string }> {
+    if (!audit || !options.delegations) return { tasks: [] };
+    personOnly(context, "read a place's agent activity");
+    let matched: AgentDelegation[] = [];
+    if (input.delegation) {
+      const found = await options.delegations.get(context.workspace, input.delegation);
+      if (found) matched = [found];
+    } else if (input.placeType && input.placeId) {
+      matched = await options.delegations.atPlace(context.workspace, { type: input.placeType, id: input.placeId });
+    }
+    if (!matched.length) return { tasks: [] };
+    const permitted: AgentDelegation[] = [];
+    for (const delegation of matched) {
+      if (await options.delegations.mayReadPlace(delegation, context)) permitted.push(delegation);
+    }
+    if (!permitted.length) throw new WorkspaceError("forbidden", "Only the appointer, a host or space manager, or an administrator may read this place's agent activity.");
+    const definitions = new Map(registry.definitions().map((definition) => [definition.id, definition]));
+    const allRecords: AuditRecord[] = [];
+    for (const delegation of permitted) {
+      const records = await audit.list({ workspace: context.workspace, grant: delegation.id, ...(input.task ? { task: input.task } : {}), limit: SCAN });
+      allRecords.push(...records);
+    }
+    if (input.task && !allRecords.length) throw new WorkspaceError("not_found", "There is no such task for this place.");
+    const byTask = new Map<string, AuditRecord[]>();
+    for (const record of allRecords) {
+      // Exclude undo records themselves from appearing as agent tasks (they are reflected via undoneOf).
+      if (record.capability === UNDO) continue;
+      const key = record.task ?? activityTaskOf(record);
+      byTask.set(key, [...byTask.get(key) ?? [], record]);
+    }
+    const earliest = allRecords.length ? Math.min(...allRecords.map((record) => record.at)) : now();
+    const undone = allRecords.length ? await undoneOf(context, undefined, earliest) : new Map<string, number>();
+    const tasks = await Promise.all([...byTask].map(([task, records]) => taskOf(context, task, records, [], undone, definitions)));
+    const limit = input.limit ?? 20;
+    return { tasks: tasks.sort((left, right) => right.endedAt - left.endedAt).slice(0, limit) };
   }
 
   async function activity(context: ExecutionContext, scope: Scope, input: { task?: string; before?: string; limit?: number }): Promise<{ tasks: ActivityTask[]; next?: string }> {
@@ -381,13 +446,26 @@ export function myAgents(options: MyAgentsOptions) {
   }
 
   async function undo(context: ExecutionContext, operation: string): Promise<ActivityStep> {
-    const person = personOnly(context, "undo what an agent did for them");
+    const person = personOnly(context, "undo what an agent did");
     if (!audit) throw new WorkspaceError("unsupported", "This server keeps no audit record, so there is no activity to undo from.");
-    const records = await audit.list({ workspace: context.workspace, actor: person, agent: true, operation, limit: TASK_RECORDS });
+    let records = await audit.list({ workspace: context.workspace, actor: person, agent: true, operation, limit: TASK_RECORDS });
+    let appointmentId: string | undefined = records.map((record) => record.operation?.appointment).find(Boolean);
+    if (!records.length && options.delegations) {
+      // Allow a host/co-host, space manager, appointer (for an organization agent), or org admin in person to undo an appointed agent's act (AGH-033, HAT-19).
+      const candidates = await audit.list({ workspace: context.workspace, agent: true, operation, limit: TASK_RECORDS });
+      const foundAppointment = candidates.map((record) => record.operation?.appointment).find(Boolean);
+      if (foundAppointment) {
+        const delegation = await options.delegations.get(context.workspace, foundAppointment);
+        if (delegation && await options.delegations.mayReadPlace(delegation, context)) {
+          records = candidates;
+          appointmentId = foundAppointment;
+        }
+      }
+    }
     if (!records.length) throw new WorkspaceError("not_found", "There is no such act of an agent of yours.");
     const task = records[0].task ?? activityTaskOf(records[0]);
     const definitions = new Map(registry.definitions().map((definition) => [definition.id, definition]));
-    const undone = await undoneOf(context, person, Math.min(...records.map((record) => record.at)));
+    const undone = await undoneOf(context, appointmentId ? undefined : person, Math.min(...records.map((record) => record.at)));
     const [step] = (await taskOf(context, task, records, [], undone, definitions)).steps;
     if (step.undo.undoneAt !== undefined) throw new WorkspaceError("conflict", "That was undone already.");
     if (!step.undo.available) throw new WorkspaceError("unsupported", step.undo.reason ?? "That cannot be undone from here.");
@@ -399,7 +477,7 @@ export function myAgents(options: MyAgentsOptions) {
     // The undoing is the person's own act, run with their access as it stands now, and recorded as theirs.
     const { idempotencyKey: _key, operationId: _operation, ...asPerson } = context;
     await registry.execute(bound.inverse.capability, bound.inverse.input, { ...asPerson, requestId: randomUUID(), correlationId: `identity.undo:${operation}`, causationId: context.requestId });
-    noteAudit(context, { undoes: operation, ...(latest.operation?.resource ? { resource: latest.operation.resource } : {}) });
+    noteAudit(context, { undoes: operation, ...(appointmentId ? { appointment: appointmentId } : {}), ...(latest.operation?.resource ? { resource: latest.operation.resource } : {}) });
     const about = latest.operation?.resource;
     await events?.publish(context, "identity.activity.undone", { operation, task, capability: latest.capability, by: bound.inverse.capability, ...(about ? { resource: { type: about.type, id: about.id } } : {}) }, { subject: operation });
     return { ...step, undo: { available: false, capability: bound.inverse.capability, undoneAt: now(), reason: "It was undone." } };
@@ -442,13 +520,30 @@ export function myAgents(options: MyAgentsOptions) {
       description: "Lets the caller's paused Workspace Agent work again in the active organization, from its next call. Answers with the agent.",
       input: { type: "object", additionalProperties: false, properties: {} }, output: agentViewSchema,
     }, (_input, context) => pause(context, false)),
-    define<{ agent?: string; task?: string; before?: string; limit?: number }>({
+    define<{ agent?: string; placeType?: DelegationPlaceType; placeId?: string; delegation?: string; task?: string; before?: string; limit?: number }>({
       ...base, id: "identity.activity.list", kind: "query", effect: "none", idempotent: true, channels: everywhere, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: ACTIVITY_RESOURCE }],
-      description: "Lists what the caller's agents did for them in the active organization, by task, the latest first: who started it, which agent did it, for a person or for the organization, and from where; and each step: the capability called, the acts it was, on which resource, under which grant and grant items, whether it is done, failed, refused or waits, with the code, the way out and the rule, the request it waits for, the queued task it ran in, how many times the same operation was recorded, and whether it can be undone by the undo its capability declares. The task, operation and grant ids are the ones the organization's audit shows. A resource is named only where the caller may see it now. An app calling for its person is shown its own tasks only. Give `agent` for one agent, `task` for one task, `before` for the page before.",
-      input: { type: "object", additionalProperties: false, properties: { agent: { ...id, description: "One agent or app, by the id identity.agent.list gives." }, ...page } },
+      description: "Lists what the caller's agents did for them in the active organization, or what an agent appointed to a meeting or Chat space did when `placeType`/`placeId` or `delegation` is given (for its appointer, a host or space manager, or an administrator), by task, the latest first: who started it, which agent did it, the place and appointment when delegated, for a person or for the organization, and from where; and each step: the capability called, the acts it was, on which resource, under which grant or appointment id, whether it is done, failed, refused or waits, with the code, the way out and the rule, the request it waits for, the queued task it ran in, how many times the same operation was recorded, and whether it can be undone by the undo its capability declares. The task, operation and grant ids are the ones the organization's audit shows. A resource is named only where the caller may see it now. An app calling for its person is shown its own tasks only.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          agent: { ...id, description: "One agent or app, by the id identity.agent.list gives." },
+          placeType: { enum: [...delegationPlaces], description: "Filter to an appointed meeting (`rtc.call`) or Chat space (`chat.conversation`); pair with `placeId`." },
+          placeId: { ...id, description: "The call or conversation id whose appointed agent's activity to read." },
+          delegation: { ...id, description: "One appointment (delegation) id whose activity to read." },
+          ...page,
+        },
+      },
       output: tasksOutput,
-    }, (input, context) => activity(context, ownScope(context, input.agent), input)),
+    }, (input, context) => {
+      if (input.placeType || input.placeId || input.delegation) {
+        if ((input.placeType && !input.placeId) || (!input.placeType && input.placeId)) {
+          throw new WorkspaceError("invalid_input", "Provide both `placeType` and `placeId`, or provide `delegation`.");
+        }
+        return placeActivity(context, input);
+      }
+      return activity(context, ownScope(context, input.agent), input);
+    }),
     define<{ operation: string }>({
       ...base, id: UNDO, kind: "command", effect: "destructive", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: personsOwn }, requires: { scopes: ["write"] },
       acts: [{ act: "undo", resource: ACTIVITY_RESOURCE }],

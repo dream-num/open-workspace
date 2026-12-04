@@ -106,5 +106,5 @@ test("the view, the capabilities and the events are in their shapes", () => {
     assert.match(definition.type, EVENT_TYPE);
     assert.doesNotThrow(() => ajv.compile(definition.data), definition.type);
   }
-  assert.deepEqual(spaceAgentEvents.map((definition) => definition.type), ["chat.agent.appointed", "chat.agent.updated", "chat.agent.mode.changed", "chat.agent.stopped"]);
+  assert.deepEqual(spaceAgentEvents.map((definition) => definition.type), ["chat.agent.appointed", "chat.agent.updated", "chat.agent.mode.changed", "chat.agent.stopped", "chat.agent.limited"]);
 });

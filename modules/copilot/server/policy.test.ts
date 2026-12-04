@@ -82,3 +82,33 @@ test("an app's rule holds for its capabilities and Drive's for the editors' file
   await change("copilot.agentMemory", "organization", {}, false);
   assert.equal(await policy.memory(as("ada")), false);
 });
+
+test("4-level meeting hosting and space managing rules strictly narrow and explain themselves (AGH-030, HAT-16)", async () => {
+  const { policy, change } = setup({}, { ada: ["g-legal", "g-eng"], grace: ["g-eng"] });
+  // Organization sets remove participant to never and locks it.
+  await change("copilot.agentHostRemoveParticipant", "organization", {}, "never", "Hosts remove participants in person.");
+  const removeRule = await policy.delegationMost("acme", "ada", "host", "rtc.participant.remove");
+  assert.equal(removeRule?.ruling, "never");
+  assert.deepEqual(removeRule?.rule, { key: "copilot.agentHostRemoveParticipant", level: "organization" });
+  assert.equal(removeRule?.locked?.reason, "Hosts remove participants in person.");
+  // Lower level (person) cannot widen it.
+  await assert.rejects(policy.change(as("ada"), "copilot.agentHostRemoveParticipant", "ask", 0), /Locked|forbids|allows at most/i);
+  // copilot.policy.explain names the rule and level.
+  const explained = await policy.explain(as("ada"), "rtc.participant.remove");
+  assert.equal(explained.decision, "forbidden");
+  assert.equal(explained.rule.key, "copilot.agentHostRemoveParticipant");
+  assert.equal(explained.rule.level, "organization");
+  // Group disables managed mode for g-legal only; Ada is blocked, Grace is still allowed.
+  await change("copilot.agentSpaceManagedMode", "group", { group: "g-legal" }, false);
+  const adaSpace = await policy.space("acme", "ada");
+  const graceSpace = await policy.space("acme", "grace");
+  assert.equal(adaSpace.managedMode, false);
+  assert.deepEqual(adaSpace.managedModeRule, { key: "copilot.agentSpaceManagedMode", level: "group" });
+  assert.equal(graceSpace.managedMode, true);
+  // Hearing with guests off at org level affects everyone.
+  await change("copilot.agentHearsWithGuests", "organization", {}, false);
+  const hearing = await policy.hearing("acme", "grace");
+  assert.equal(hearing.allowed, true);
+  assert.equal(hearing.withGuests, false);
+  assert.equal(hearing.guestsRule?.key, "copilot.agentHearsWithGuests");
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { ActionFollowupRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord } from "./repository.ts";
+import type { ActionFollowupRecord, AttendeeAgentRecord, AttendeeNotesRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord } from "./repository.ts";
 
 /* What every store of Meet does, run against each (memory here, both databases in platform/database). */
 
@@ -182,5 +182,34 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     assert.deepEqual(await store.actionFollowups("default", { meeting: "m9" }), [fu]);
     assert.deepEqual(await store.actionFollowups("default", { owner: "bob", state: "following" }), [fu]);
     assert.deepEqual(await store.actionFollowups("default", { owner: "carol" }), []);
+  });
+
+  test(`${name}: attending agent plans, host disallow flag and private attendee notes stay scoped to workspace and person (MA10)`, async () => {
+    const store = await make();
+    await store.putMeeting(meeting("m1", { allowAttendingAgents: false }));
+    assert.equal((await store.meeting("default", "m1"))?.allowAttendingAgents, false);
+    const plan: AttendeeAgentRecord = {
+      workspace: "default", meeting: "m1", person: "grace", personName: "Grace", agentId: "agent-grace", agentName: "Pico",
+      enabled: true, preparedUpdate: "QA passed.", call: "c1", delegation: "d1", updatedAt: 500,
+    };
+    await store.putAttendeeAgent(plan);
+    assert.deepEqual(await store.attendeeAgent("default", "m1", "grace"), plan);
+    assert.deepEqual(await store.attendeeAgents("default", "m1"), [plan]);
+    assert.deepEqual(await store.attendeeAgentByCall("default", "c1", "grace"), plan);
+    assert.equal(await store.attendeeAgent("other", "m1", "grace"), undefined);
+    const notes: AttendeeNotesRecord = {
+      id: "n1", workspace: "default", call: "c1", meeting: "m1", meetingTitle: "Weekly", person: "grace",
+      agentId: "agent-grace", agentName: "Pico", preparedUpdate: "QA passed.", spokeUpdate: true, spokenText: "QA passed.",
+      leftReason: "person_joined", items: [{ id: "i1", kind: "question", speaker: "Bob", text: "Is QA done?", at: 510 }],
+      summary: "1 question for Grace.", createdAt: 500, updatedAt: 520, deliveredAt: 520,
+    };
+    await store.putAttendeeNotes(notes);
+    assert.deepEqual(await store.attendeeNotes("default", "c1", "grace"), notes);
+    assert.deepEqual(await store.attendeeNotesByMeeting("default", "m1", "grace"), notes);
+    assert.deepEqual(await store.attendeeNotesOfPerson("default", "grace"), [notes]);
+    assert.equal(await store.attendeeNotes("default", "c1", "ada"), undefined);
+    assert.equal(await store.attendeeNotes("other", "c1", "grace"), undefined);
+    await store.removeAttendeeAgent("default", "m1", "grace");
+    assert.equal(await store.attendeeAgent("default", "m1", "grace"), undefined);
   });
 }

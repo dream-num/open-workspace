@@ -1,6 +1,6 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { CallAgentAdmitRule, CallAnswerChannel, CallAnswerStatus, CallHostActNotice, CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { AttendeeLeaveReason, AttendeeNoteItem, CallAgentAdmitRule, CallAnswerChannel, CallAnswerStatus, CallHostActNotice, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
@@ -54,6 +54,8 @@ export interface MeetingRecord {
   postMinutes?: MeetingPostMinutesSettings;
   /** Whether the organization's guests may ask to join. */
   guests: boolean;
+  /** Whether invited members may send their personal agent to attend this meeting for them (MA10; AGH-190). Default true. */
+  allowAttendingAgents?: boolean;
   createdBy: string;
   createdAt: number;
   revision: number;
@@ -276,6 +278,42 @@ export interface ActionFollowupRecord {
   createdAt: number;
   updatedAt: number;
 }
+
+/** An invited member's configuration to send their personal agent to attend a meeting (MA10; AGH-190, AGH-192). */
+export interface AttendeeAgentRecord {
+  workspace: string;
+  meeting: string;
+  person: string;
+  personName?: string;
+  agentId?: string;
+  agentName?: string;
+  enabled: boolean;
+  preparedUpdate?: string;
+  call?: string;
+  delegation?: string;
+  updatedAt: number;
+}
+
+/** Private meeting notes captured by an attending agent strictly for its person (MA10; AGH-191, AGH-193). */
+export interface AttendeeNotesRecord {
+  id: string;
+  workspace: string;
+  call: string;
+  meeting?: string;
+  meetingTitle?: string;
+  person: string;
+  agentId: string;
+  agentName: string;
+  preparedUpdate?: string;
+  spokeUpdate: boolean;
+  spokenText?: string;
+  leftReason?: AttendeeLeaveReason;
+  items: AttendeeNoteItem[];
+  summary: string;
+  createdAt: number;
+  updatedAt: number;
+  deliveredAt?: number;
+}
 export interface MeetRepository {
   agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
   /** The appointment in force for a call. */
@@ -343,6 +381,17 @@ export interface MeetRepository {
   actionFollowupByTodo(workspace: string, todoId: string): Promise<ActionFollowupRecord | undefined>;
   actionFollowups(workspace: string, filter?: { meeting?: string; call?: string; owner?: string; host?: string; state?: ActionFollowupState; limit?: number }): Promise<ActionFollowupRecord[]>;
   putActionFollowup(record: ActionFollowupRecord): Promise<void>;
+  /** Attending agent plans per meeting and person (MA10; AGH-190). */
+  attendeeAgent(workspace: string, meeting: string, person: string): Promise<AttendeeAgentRecord | undefined>;
+  attendeeAgents(workspace: string, meeting: string): Promise<AttendeeAgentRecord[]>;
+  attendeeAgentByCall(workspace: string, call: string, person: string): Promise<AttendeeAgentRecord | undefined>;
+  putAttendeeAgent(record: AttendeeAgentRecord): Promise<void>;
+  removeAttendeeAgent(workspace: string, meeting: string, person: string): Promise<void>;
+  /** Private attending-agent notes strictly scoped to `(workspace, person)` (MA10; AGH-191, AGH-193). */
+  attendeeNotes(workspace: string, call: string, person: string): Promise<AttendeeNotesRecord | undefined>;
+  attendeeNotesByMeeting(workspace: string, meeting: string, person: string): Promise<AttendeeNotesRecord | undefined>;
+  attendeeNotesOfPerson(workspace: string, person: string, limit?: number): Promise<AttendeeNotesRecord[]>;
+  putAttendeeNotes(record: AttendeeNotesRecord): Promise<void>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

@@ -1,8 +1,8 @@
-import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
+import { checkedAudioSeconds, linePoolMeters } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelAllowance, ModelKind } from "@open-workspace/server-core/models";
 import type {
-  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelBudgetTotals, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, UsageOutcome, UsageRecord, UseSetting,
+  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelBudgetTotals, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, UsageOutcome, UsagePlace, UsageRecord, UseSetting,
 } from "@open-workspace/models-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -142,6 +142,14 @@ const allowanceColumns = `
   CREATE INDEX models_usage_allowance ON models_usage (workspace_id, allowance, at) WHERE allowance IS NOT NULL;
 `;
 
+const placeColumns = `
+  ALTER TABLE models_usage ADD COLUMN place_type TEXT;
+  ALTER TABLE models_usage ADD COLUMN place_id TEXT;
+  CREATE INDEX models_usage_place ON models_usage (workspace_id, place_type, place_id, at);
+  ALTER TABLE models_budget_reservations ADD COLUMN place_type TEXT;
+  ALTER TABLE models_budget_reservations ADD COLUMN place_id TEXT;
+`;
+
 export const modelsMigrations: Migration[] = [
   { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
@@ -153,6 +161,8 @@ export const modelsMigrations: Migration[] = [
   { id: 295, name: "model provider retry deadlines survive a worker restart", sqlite: "ALTER TABLE models_models ADD COLUMN retry_at INTEGER", postgres: "ALTER TABLE models_models ADD COLUMN retry_at BIGINT" },
   { id: 314, name: "atomic monthly model budget reservations", sqlite: budgetTables("INTEGER"), postgres: budgetTables("BIGINT") },
   { id: 349, name: "per-person AI usage allowance tracking on usage and reservations", sqlite: allowanceColumns, postgres: allowanceColumns },
+  // Per-meeting and per-space model metering and budget caps (AX6, AGH-031).
+  { id: 425, name: "per-meeting and per-space metering and budget caps", sqlite: placeColumns, postgres: placeColumns },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -207,11 +217,12 @@ export interface UsageRow {
   id: string; workspace_id: string; at: number; actor: string; module: string; use_id: string; connection_id: string; model: string; operation: string;
   input_tokens: number | null; output_tokens: number | null; cost_micros: number | string | null; duration_ms: number; outcome: string; detail: string | null;
   request_id: string; attempt: number; audio_seconds?: number | string | null; meter: string; app: string | null; allowance?: string | null;
+  place_type?: string | null; place_id?: string | null;
 }
 export const usageValues = (entry: UsageRecord) => [
   entry.id, entry.workspace, entry.at, JSON.stringify(entry.actor), entry.module, entry.use, entry.connection, entry.model, entry.operation,
   entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt, checkedAudioSeconds(entry.audioSeconds) ?? null,
-  entry.meter, json(entry.app), entry.allowance ?? null,
+  entry.meter, json(entry.app), entry.allowance ?? null, entry.place?.type ?? null, entry.place?.id ?? null,
 ];
 export const usageRow = (row: UsageRow): UsageRecord => ({
   id: row.id, workspace: row.workspace_id, at: Number(row.at), actor: JSON.parse(row.actor) as Actor, module: row.module, use: row.use_id,
@@ -220,7 +231,9 @@ export const usageRow = (row: UsageRow): UsageRecord => ({
   ...(row.cost_micros !== null ? { costMicros: number(row.cost_micros) } : {}), durationMs: Number(row.duration_ms), outcome: row.outcome as UsageOutcome,
   ...(row.detail !== null ? { detail: row.detail } : {}), requestId: row.request_id, attempt: Number(row.attempt),
   ...(row.audio_seconds !== null && row.audio_seconds !== undefined ? { audioSeconds: Number(row.audio_seconds) } : {}),
-  meter: row.meter as ModelMeter, ...(row.app !== null ? { app: parsed<{ id: string; name: string }>(row.app)! } : {}),
+  meter: row.meter as ModelMeter,
+  ...(row.place_type && row.place_id ? { place: { type: row.place_type as UsagePlace["type"], id: row.place_id } } : {}),
+  ...(row.app !== null ? { app: parsed<{ id: string; name: string }>(row.app)! } : {}),
   ...(row.allowance !== null && row.allowance !== undefined ? { allowance: row.allowance as ModelAllowance } : {}),
 });
 
@@ -236,21 +249,23 @@ export const arrivalRow = (row: ArrivalRow): FeatureArrival => ({ feature: row.f
 
 export interface BudgetRow {
   id: string; workspace_id: string; month_at: number | string; actor_id: string; meter: ModelMeter;
-  reserved_at: number | string; expires_at: number | string; estimate_micros: number | string; allowance: string | null;
+  reserved_at: number | string; expires_at: number | string; estimate_micros: number | string; allowance?: string | null;
+  place_type?: string | null; place_id?: string | null;
 }
-export const budgetColumns = "id, workspace_id, month_at, actor_id, meter, reserved_at, expires_at, estimate_micros, allowance";
+export const budgetColumns = "id, workspace_id, month_at, actor_id, meter, reserved_at, expires_at, estimate_micros, allowance, place_type, place_id";
 export const budgetValues = (hold: ModelBudgetReservation) =>
-  [hold.id, hold.workspace, hold.month, hold.actor, hold.meter, hold.at, hold.expiresAt, hold.estimateMicros, hold.allowance ?? null];
+  [hold.id, hold.workspace, hold.month, hold.actor, hold.meter, hold.at, hold.expiresAt, hold.estimateMicros, hold.allowance ?? null, hold.place?.type ?? null, hold.place?.id ?? null];
 export const budgetOfRow = (row: BudgetRow): ModelBudgetReservation => ({
   id: row.id, workspace: row.workspace_id, month: Number(row.month_at), actor: row.actor_id, meter: row.meter,
   at: Number(row.reserved_at), expiresAt: Number(row.expires_at), estimateMicros: Number(row.estimate_micros),
   ...(row.allowance !== null && row.allowance !== undefined ? { allowance: row.allowance as ModelAllowance } : {}),
+  ...(row.place_type && row.place_id ? { place: { type: row.place_type as UsagePlace["type"], id: row.place_id } } : {}),
 });
 
-export const budgetUsageColumns = "id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros, duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app, allowance";
+export const budgetUsageColumns = "id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros, duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app, allowance, place_type, place_id";
 export type TotalsRow = { [K in keyof ModelBudgetTotals]: number | string };
 export const totalsOfRow = (row: TotalsRow): ModelBudgetTotals => ({
-  organization: Number(row.organization), person: Number(row.person), line: Number(row.line),
+  organization: Number(row.organization), person: Number(row.person), line: Number(row.line), place: Number(row.place),
 });
 
 /** The same period and ownership filters for paid usage and still-live estimates on both databases. */
@@ -259,15 +274,18 @@ export function budgetTotalsSql(engine: "sqlite" | "postgres") {
   let slot = 0;
   const sql = `SELECT COALESCE(SUM(amount), 0) AS organization,
       COALESCE(SUM(CASE WHEN actor_id = ? THEN amount ELSE 0 END), 0) AS person,
-      COALESCE(SUM(CASE WHEN actor_id = ? AND meter = ? THEN amount ELSE 0 END), 0) AS line
-    FROM (SELECT cost_micros AS amount, ${actorId} AS actor_id, meter FROM models_usage WHERE workspace_id = ? AND at >= ? AND at < ?
-      UNION ALL SELECT estimate_micros AS amount, actor_id, meter FROM models_budget_reservations WHERE workspace_id = ? AND month_at = ? AND expires_at > ?) charges`;
+      COALESCE(SUM(CASE WHEN actor_id = ? AND meter IN (?, ?, ?) THEN amount ELSE 0 END), 0) AS line,
+      COALESCE(SUM(CASE WHEN place_type = ? AND place_id = ? THEN amount ELSE 0 END), 0) AS place
+    FROM (SELECT cost_micros AS amount, ${actorId} AS actor_id, meter, place_type, place_id FROM models_usage WHERE workspace_id = ? AND at >= ? AND at < ?
+      UNION ALL SELECT estimate_micros AS amount, actor_id, meter, place_type, place_id FROM models_budget_reservations WHERE workspace_id = ? AND month_at = ? AND expires_at > ?) charges`;
   return engine === "sqlite" ? sql : sql.replaceAll("?", () => "$" + ++slot);
 }
 export function totalsArguments(hold: ModelBudgetReservation) {
   const end = new Date(hold.month);
   end.setUTCMonth(end.getUTCMonth() + 1);
-  return [hold.actor, hold.actor, hold.meter, hold.workspace, hold.month, end.getTime(), hold.workspace, hold.month, hold.at];
+  const pool = linePoolMeters(hold.meter);
+  const [m1, m2, m3] = [pool[0], pool[1] ?? pool[0], pool[2] ?? pool[0]];
+  return [hold.actor, hold.actor, m1, m2, m3, hold.place?.type ?? "", hold.place?.id ?? "", hold.workspace, hold.month, end.getTime(), hold.workspace, hold.month, hold.at];
 }
 
 /** Counts completed usage plus live reservations for one person's allowance during [periodStart, periodEnd). */

@@ -103,7 +103,7 @@ test("a module groups each of its uses into exactly one AI feature, whose uses s
     "minutes: the AI feature minutes.auto names the uses it is made of.",
     "minutes: the AI feature minutes.auto runs sometimes, which is not one of asked, itself.",
     "minutes: the AI feature minutes.background runs by itself, so the quick set-up never proposes it ticked.",
-    "minutes: the AI feature minutes.background is metered as everyone, which is not one of conversation, onItsOwn.",
+    "minutes: the AI feature minutes.background is metered as everyone, which is not one of conversation, onItsOwn, meetingHost, spaceAgent.",
     "minutes: the use minutes.silent of the AI feature minutes.quiet says what it sends.",
   ]);
 });

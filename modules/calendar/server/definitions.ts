@@ -1,4 +1,5 @@
 import { calendarEventAgendaSchema, type CalendarEventAgenda } from "@open-workspace/core/call-agenda";
+import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
@@ -66,8 +67,10 @@ export interface EventView {
   hidden?: true;
   /** G7: people invited to one occurrence only. */
   occurrences?: { recurrenceId: string; attendees: PersonView[] }[];
-  /** G7: what invitees answered, for the whole event or one occurrence. */
-  responses?: { person: string; recurrenceId?: string; response: "accepted" | "declined" | "tentative" }[];
+  /** G7 & MA10: what invitees answered, for the whole event or one occurrence. */
+  responses?: { person: string; recurrenceId?: string; response: "accepted" | "declined" | "tentative" | "agent"; agentName?: string; label?: string; update?: string }[];
+  /** MA10: whether a linked Meet meeting allows attending agents (present when linked). */
+  allowAttendingAgents?: boolean;
 }
 
 export interface OccurrenceView {
@@ -91,8 +94,8 @@ export interface OccurrenceView {
   applied?: string;
   invited?: true;
   hidden?: true;
-  /** G7: what the caller answered for this occurrence, or for the whole event. */
-  response?: "accepted" | "declined" | "tentative";
+  /** G7 & MA10: what the caller answered for this occurrence, or for the whole event. */
+  response?: "accepted" | "declined" | "tentative" | "agent";
 }
 
 const calendarId = { type: "string", minLength: 1, maxLength: 200, pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]*$", description: "A calendar's id. A person's own calendar is primary:<their id>." };
@@ -133,10 +136,17 @@ export const calendarSchema: JsonSchema = {
     owner: person, access: level, organization, version, remindersAvailable: { type: "boolean", description: "Can the caller choose private reminders?" },
   },
 };
-const responseValue = { type: "string", enum: ["accepted", "declined", "tentative"], description: "Going (accepted), not going (declined) or maybe (tentative)." };
+const responseValue = { type: "string", enum: ["accepted", "declined", "tentative", "agent"], description: "Going (accepted), not going (declined), maybe (tentative), or sending your Workspace Agent to attend for you (agent)." };
 const responseSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["person", "response"],
-  properties: { person: { type: "string" }, recurrenceId: { type: "string", description: "The occurrence answered for; absent, the whole event." }, response: responseValue },
+  properties: {
+    person: { type: "string" },
+    recurrenceId: { type: "string", description: "The occurrence answered for; absent, the whole event." },
+    response: responseValue,
+    agentName: { type: "string", description: "The attending agent's name when response is agent." },
+    label: { type: "string", description: "Display label such as 'Pico · attending for Carol' when response is agent." },
+    update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters, description: "Your own private prepared update for your attending agent; returned only to you." },
+  },
 };
 export const eventSchema: JsonSchema = {
   type: "object", additionalProperties: false,
@@ -156,6 +166,7 @@ export const eventSchema: JsonSchema = {
       items: { type: "object", additionalProperties: false, required: ["recurrenceId", "attendees"], properties: { recurrenceId: { type: "string" }, attendees: { type: "array", items: person } } },
     },
     responses: { type: "array", items: responseSchema, description: "What invitees answered, for the whole event or for one occurrence." },
+    allowAttendingAgents: { type: "boolean", description: "Whether a linked meeting allows invitees to send their personal agent to attend (AGH-190)." },
   },
 };
 const occurrenceSchema: JsonSchema = {
@@ -326,13 +337,15 @@ export const eventOperations = {
   respond: {
     ...command, id: "calendar.event.respond",
     acts: [{ act: "respond", resource: "calendar.invitation", reaches: ["people"] }],
-    description: "Answers an invitation as the caller: going (accepted), not going (declined) or maybe (tentative), for the whole event or, with recurrenceId, for that one occurrence only. Or takes the iTIP reply (RFC 5546) a mail program wrote to the invitation it was sent, given as ics: its ATTENDEE must be the caller's own address, and a RECURRENCE-ID in it answers for that occurrence only. Needs an invitation to what is answered for. Answers with the event.",
+    description: "Answers an invitation as the caller: going (accepted), not going (declined), maybe (tentative), or sending your personal Workspace Agent (agent, with an optional short prepared update read aloud verbatim if called upon; invited org members in person only, never guests), for the whole event or, with recurrenceId, for that one occurrence only. Or takes the iTIP reply (RFC 5546) a mail program wrote to the invitation it was sent, given as ics: its ATTENDEE must be the caller's own address, and a RECURRENCE-ID in it answers for that occurrence only. Needs an invitation to what is answered for. Answers with the event.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
         event: { ...eventId, description: "The event. With ics, left out for an event made here: its UID names it." },
         recurrenceId: { type: "string", description: "One occurrence, by the start its rule gave it. Left out: the whole event." },
-        response: responseValue, ics: { type: "string", maxLength: 200_000, description: "An iTIP REPLY as a mail program writes it, instead of event, recurrenceId and response." },
+        response: responseValue,
+        update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters, description: "Optional short prepared update for your attending agent when response is 'agent' (AGH-192)." },
+        ics: { type: "string", maxLength: 200_000, description: "An iTIP REPLY as a mail program writes it, instead of event, recurrenceId and response." },
       },
     },
     output: {

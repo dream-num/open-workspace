@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
 import {
-  applyPresentationOperation, callPresentationSchema, isPresentableKind, orderedPresentationOperations,
-  PRESENTATION_DEFAULTS, PRESENTATION_OPERATIONS, presentationCapabilities, presentationEvents,
+  activePresentationPageId, applyPresentationOperation, callPresentationSchema, isPresentableKind,
+  navigationOperationForPage, orderedPresentationOperations, pageSwitchTarget, PRESENTATION_DEFAULTS,
+  PRESENTATION_OPERATIONS, presentationCapabilities, presentationEvents, presentationNarrationStateSchema,
   validatePresentationOperation,
 } from "./call-presentation.ts";
 import { actConditionProblems, actTargetProblems, CAPABILITY_ID } from "./capability.ts";
@@ -89,11 +90,38 @@ test("presentation capabilities, events, and schemas compile and validate cleanl
     assert.match(def.id, CAPABILITY_ID);
     assert.deepEqual(actConditionProblems(def.acts, def.input), []);
     assert.deepEqual(actTargetProblems(def.acts, def.input), []);
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) {
+      assert.equal(keyword in def.input, false, `${def.id} exposes top-level ${keyword}`);
+    }
     ajv.compile(def.input);
     ajv.compile(def.output);
   }
   for (const ev of presentationEvents) {
     assert.match(ev.type, EVENT_TYPE);
     ajv.compile(ev.data);
+    assert.deepEqual(Object.keys(ev.data.properties as object).filter((field) => /text|caption|words|notes/i.test(field)), [], ev.type);
   }
+  const validateNarration = ajv.compile(presentationNarrationStateSchema);
+  assert.equal(validateNarration({ active: true, pageId: "s1", pageNumber: 1, totalPages: 3, source: "notes", utterance: "u1", updatedAt: 1000 }), true);
+  assert.equal(validateNarration({ active: false, ended: "barge_in", updatedAt: 2000 }), true);
+  assert.equal(validateNarration({ active: true, text: "leaked", updatedAt: 1000 }), false);
+});
+
+test("page navigation and active page helpers work across slide, sheet, pdf and doc kinds", () => {
+  const slideOp = navigationOperationForPage("slide", "f1", "s2")!;
+  assert.equal(validatePresentationOperation("slide", "f1", slideOp).ok, true);
+  assert.equal(pageSwitchTarget(slideOp), "s2");
+  const slideView = applyPresentationOperation(undefined, slideOp, 100);
+  assert.equal(activePresentationPageId("slide", slideView), "s2");
+
+  const sheetOp = navigationOperationForPage("sheet", "f1", "sh2")!;
+  assert.equal(validatePresentationOperation("sheet", "f1", sheetOp).ok, true);
+  assert.equal(activePresentationPageId("sheet", applyPresentationOperation(undefined, sheetOp, 100)), "sh2");
+
+  const pdfOp = navigationOperationForPage("pdf", "f1", "p3")!;
+  assert.equal(validatePresentationOperation("pdf", "f1", pdfOp).ok, true);
+  assert.equal(activePresentationPageId("pdf", applyPresentationOperation(undefined, pdfOp, 100)), "p3");
+
+  assert.equal(navigationOperationForPage("doc", "f1", "body"), undefined);
+  assert.equal(pageSwitchTarget({ id: "slide.operation.set-zoom-ratio", params: { unitId: "f1", zoomRatio: 1.5 } }), undefined);
 });

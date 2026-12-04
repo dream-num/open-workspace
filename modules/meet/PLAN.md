@@ -106,6 +106,13 @@ Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a cal
 1. `meet.agent.say` (`server/speech.ts`) with model use and AI feature `meet.agentSpeech`, voice/language validation, AX2 audience re-checking on named sources, and streaming synthesis into RTC (`CALL_AGENTS.say`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
 2. Member-name refusal on `meet.agent.update` voice selection (`server/agent.ts`), integrated with MA2's `meet.listening.set` and `hear: true`. Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
 
+## MA4: Sharing and explaining a file
+
+Requirements AGH-130 to AGH-135; acceptance scenarios HAT-38 to HAT-41.
+
+- [x] Presentation contracts (`platform/core/src/call-presentation.ts`), ports (`CALL_PRESENTATIONS`, `PRESENTATION_COLLAB`), `meet.present.{start,stop,view,get}` over HTTP/MCP/CLI/flows, whitelisted Univer `OPERATION` validation, `liveshare.operation` broadcast, immediate AGH-131 temporary viewer eviction, and Meet in-call presentation stage with presenter-only deck controls and private speaker notes (`client/Presentation.tsx`). Done; proven in [`meet-present.test.ts`](../../apps/api/src/meet-present.test.ts) and [`tests/meet-present.spec.ts`](../../tests/meet-present.spec.ts).
+- [x] Spoken slide/page narration (`meet.present.narrate`, `meet.presentation.narrated`, `CALL_ROLE_ACTS.host` presentation acts, `PRESENTATION_COLLAB.readPages`, `CallAgentAnswers.draftNarration`, `call-loop.ts` presentation context) explaining speaker notes first or drafted slide content through `meet.agent.say`, yielding immediately on barge-in, hold, slide switch, explicit stop or presentation stop, degrading gracefully without speech synthesis, and Meet narration indicator & host controls. Done; proven on SQLite and PostgreSQL over HTTP and MCP in [`meet-present.test.ts`](../../apps/api/src/meet-present.test.ts) and in Chrome desktop/phone in [`tests/meet-present.spec.ts`](../../tests/meet-present.spec.ts).
+
 ## MA5: Hosting by the agenda
 
 Requirements AGH-140 to AGH-147; acceptance scenarios HAT-42 to HAT-46.

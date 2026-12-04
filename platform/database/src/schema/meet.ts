@@ -1,8 +1,8 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { AttendeeLeaveReason, AttendeeNoteItem, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
 import type {
-  ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
+  ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, AttendeeAgentRecord, AttendeeNotesRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
   CallOpenQuestionRecord, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord,
 } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
@@ -294,6 +294,51 @@ const afterMeeting = (big: string) => `
   CREATE INDEX meet_action_followups_owner ON meet_action_followups (workspace_id, owner, state);
 `;
 
+/*
+ * MA10: host allowance for attending agents on a meeting, invitees' attending-agent configurations with prepared
+ * updates, and private attending-agent meeting notes scoped strictly to each invitee.
+ */
+const attendForMe = (big: string) => `
+  ALTER TABLE meet_meetings ADD COLUMN allow_attending_agents INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE meet_attendee_agents (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    person_name TEXT,
+    agent_id TEXT,
+    agent_name TEXT,
+    enabled INTEGER NOT NULL,
+    prepared_update TEXT,
+    call_id TEXT,
+    delegation_id TEXT,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, meeting_id, person_id)
+  );
+  CREATE INDEX meet_attendee_agents_call ON meet_attendee_agents (workspace_id, call_id, person_id) WHERE call_id IS NOT NULL;
+  CREATE TABLE meet_attendee_notes (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    call_id TEXT NOT NULL,
+    meeting_id TEXT,
+    meeting_title TEXT,
+    person_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    prepared_update TEXT,
+    spoke_update INTEGER NOT NULL DEFAULT 0,
+    spoken_text TEXT,
+    left_reason TEXT,
+    items TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    delivered_at ${big},
+    UNIQUE (workspace_id, call_id, person_id)
+  );
+  CREATE INDEX meet_attendee_notes_person ON meet_attendee_notes (workspace_id, person_id, updated_at);
+  CREATE INDEX meet_attendee_notes_meeting ON meet_attendee_notes (workspace_id, meeting_id, person_id) WHERE meeting_id IS NOT NULL;
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
@@ -303,12 +348,14 @@ export const meetMigrations: Migration[] = [
   { id: 380, name: "meet interaction: polls, quizzes, Q&A queue, breakouts and call settings", sqlite: interaction("INTEGER"), postgres: interaction("BIGINT") },
   { id: 395, name: "host controls by the agent: call host-act notices and recording attribution", sqlite: hostControls("INTEGER"), postgres: hostControls("BIGINT") },
   { id: 410, name: "meeting conversation links, minutes post-back and action follow-ups", sqlite: afterMeeting("INTEGER"), postgres: afterMeeting("BIGINT") },
+  { id: 430, name: "meeting attending agent plans, host allowance and private attendee notes", sqlite: attendForMe("INTEGER"), postgres: attendForMe("BIGINT") },
 ];
 export const meetTables = [
   "meet_meetings", "meet_messages", "meet_agent_appointments", "meet_agendas", "meet_call_answers", "meet_open_questions",
   "meet_polls", "meet_poll_voters", "meet_poll_votes",
   "meet_questions", "meet_question_votes", "meet_breakouts", "meet_call_interactions",
   "meet_agent_acts", "meet_minutes_posts", "meet_action_followups",
+  "meet_attendee_agents", "meet_attendee_notes",
 ] as const;
 
 export interface AgendaRow {
@@ -361,15 +408,16 @@ const number = (value: number | string | null) => value === null ? undefined : N
 export interface MeetingRow {
   id: string; workspace_id: string; code: string; title: string | null; host: string; cohosts: string; invitees: string; start_at: number | string | null;
   end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null;
-  conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; created_by: string; created_at: number | string; revision: number;
+  conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; allow_attending_agents?: number | boolean; created_by: string; created_at: number | string; revision: number;
 }
-export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes";
-export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes";
+export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes, allow_attending_agents";
+export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes, allow_attending_agents = excluded.allow_attending_agents";
 export const meetingValues = (entry: MeetingRecord) => [
   entry.id, entry.workspace, entry.code, entry.title ?? null, entry.host, JSON.stringify(entry.cohosts), JSON.stringify(entry.invitees), entry.start ?? null, entry.end ?? null,
   entry.timeZone, entry.recurrence ?? null, entry.access, entry.guests ? 1 : 0, entry.createdBy, entry.createdAt, entry.revision,
   entry.languages ? JSON.stringify(entry.languages) : null, entry.files?.length ? JSON.stringify(entry.files) : null,
   entry.conversation ? JSON.stringify(entry.conversation) : null, entry.postMinutes ? JSON.stringify(entry.postMinutes) : null,
+  entry.allowAttendingAgents === false ? 0 : 1,
 ];
 export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
@@ -380,6 +428,7 @@ export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   ...(row.conversation ? { conversation: JSON.parse(row.conversation) as MeetingConversationLink } : {}),
   ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
   access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
+  ...(row.allow_attending_agents === 0 || row.allow_attending_agents === false ? { allowAttendingAgents: false } : {}),
   createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
 });
 
@@ -574,4 +623,53 @@ export const actionFollowupRow = (row: ActionFollowupRow): ActionFollowupRecord 
   ...(row.overdue_notified_at !== null ? { overdueNotifiedAt: Number(row.overdue_notified_at) } : {}),
   ...(row.follow_until !== null ? { followUntil: Number(row.follow_until) } : {}),
   createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface AttendeeAgentRow {
+  workspace_id: string; meeting_id: string; person_id: string; person_name: string | null; agent_id: string | null; agent_name: string | null;
+  enabled: number | boolean; prepared_update: string | null; call_id: string | null; delegation_id: string | null; updated_at: number | string;
+}
+export const attendeeAgentColumns = "workspace_id, meeting_id, person_id, person_name, agent_id, agent_name, enabled, prepared_update, call_id, delegation_id, updated_at";
+export const attendeeAgentUpdate = "person_name = excluded.person_name, agent_id = excluded.agent_id, agent_name = excluded.agent_name, enabled = excluded.enabled, prepared_update = excluded.prepared_update, call_id = excluded.call_id, delegation_id = excluded.delegation_id, updated_at = excluded.updated_at";
+export const attendeeAgentValues = (entry: AttendeeAgentRecord) => [
+  entry.workspace, entry.meeting, entry.person, entry.personName ?? null, entry.agentId ?? null, entry.agentName ?? null,
+  entry.enabled ? 1 : 0, entry.preparedUpdate ?? null, entry.call ?? null, entry.delegation ?? null, entry.updatedAt,
+];
+export const attendeeAgentRow = (row: AttendeeAgentRow): AttendeeAgentRecord => ({
+  workspace: row.workspace_id, meeting: row.meeting_id, person: row.person_id,
+  ...(row.person_name !== null ? { personName: row.person_name } : {}),
+  ...(row.agent_id !== null ? { agentId: row.agent_id } : {}),
+  ...(row.agent_name !== null ? { agentName: row.agent_name } : {}),
+  enabled: Boolean(row.enabled),
+  ...(row.prepared_update !== null ? { preparedUpdate: row.prepared_update } : {}),
+  ...(row.call_id !== null ? { call: row.call_id } : {}),
+  ...(row.delegation_id !== null ? { delegation: row.delegation_id } : {}),
+  updatedAt: Number(row.updated_at),
+});
+
+export interface AttendeeNotesRow {
+  id: string; workspace_id: string; call_id: string; meeting_id: string | null; meeting_title: string | null; person_id: string;
+  agent_id: string; agent_name: string; prepared_update: string | null; spoke_update: number | boolean; spoken_text: string | null;
+  left_reason: string | null; items: string; summary: string; created_at: number | string; updated_at: number | string; delivered_at: number | string | null;
+}
+export const attendeeNotesColumns = "id, workspace_id, call_id, meeting_id, meeting_title, person_id, agent_id, agent_name, prepared_update, spoke_update, spoken_text, left_reason, items, summary, created_at, updated_at, delivered_at";
+export const attendeeNotesUpdate = "meeting_id = excluded.meeting_id, meeting_title = excluded.meeting_title, agent_id = excluded.agent_id, agent_name = excluded.agent_name, prepared_update = excluded.prepared_update, spoke_update = excluded.spoke_update, spoken_text = excluded.spoken_text, left_reason = excluded.left_reason, items = excluded.items, summary = excluded.summary, updated_at = excluded.updated_at, delivered_at = excluded.delivered_at";
+export const attendeeNotesValues = (entry: AttendeeNotesRecord) => [
+  entry.id, entry.workspace, entry.call, entry.meeting ?? null, entry.meetingTitle ?? null, entry.person,
+  entry.agentId, entry.agentName, entry.preparedUpdate ?? null, entry.spokeUpdate ? 1 : 0, entry.spokenText ?? null,
+  entry.leftReason ?? null, JSON.stringify(entry.items), entry.summary, entry.createdAt, entry.updatedAt, entry.deliveredAt ?? null,
+];
+export const attendeeNotesRow = (row: AttendeeNotesRow): AttendeeNotesRecord => ({
+  id: row.id, workspace: row.workspace_id, call: row.call_id,
+  ...(row.meeting_id !== null ? { meeting: row.meeting_id } : {}),
+  ...(row.meeting_title !== null ? { meetingTitle: row.meeting_title } : {}),
+  person: row.person_id, agentId: row.agent_id, agentName: row.agent_name,
+  ...(row.prepared_update !== null ? { preparedUpdate: row.prepared_update } : {}),
+  spokeUpdate: Boolean(row.spoke_update),
+  ...(row.spoken_text !== null ? { spokenText: row.spoken_text } : {}),
+  ...(row.left_reason !== null ? { leftReason: row.left_reason as AttendeeLeaveReason } : {}),
+  items: JSON.parse(row.items) as AttendeeNoteItem[],
+  summary: row.summary,
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+  ...(row.delivered_at !== null ? { deliveredAt: Number(row.delivered_at) } : {}),
 });

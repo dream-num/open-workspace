@@ -4,8 +4,8 @@ import { Ajv } from "ajv";
 import { delegationListProblems, namesAgent, offerProblems, personInPerson, startingLists } from "./agent-delegation.ts";
 import { isEnd, mayMove } from "./call.ts";
 import {
-  agentStates, agentTransitions, agentWorks, applyCaption, CALL_AGENT_BOUNDS, CALL_AGENT_DEFAULTS, CALL_AGENT_TARGETS, CALL_PERSON_ONLY, CALL_REFUSES_AGENTS, CALL_ROLE_ACTS,
-  callAgentCapabilities, callAgentEvents, callAgentStages, callAgentTurnSchema, callLiveMessageSchema, captionSchema, captionsSince, liveTranscriptSourceSchema, ownShareMs,
+  agentStates, agentTransitions, agentWorks, applyCaption, attendeePassOnText, CALL_AGENT_BOUNDS, CALL_AGENT_DEFAULTS, CALL_AGENT_TARGETS, CALL_ATTEND_DEFAULTS, CALL_PERSON_ONLY, CALL_REFUSES_AGENTS, CALL_ROLE_ACTS,
+  callAgentCapabilities, callAgentEvents, callAgentStages, callAgentTurnSchema, callLiveMessageSchema, captionSchema, captionsSince, isAttendeeSpeechAllowed, liveTranscriptSourceSchema, ownShareMs,
   type Caption,
 } from "./call-agent.ts";
 import { callAgendaCapabilities } from "./call-agenda.ts";
@@ -22,6 +22,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
     "meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post",
     "meet.agenda.update", "meet.agenda.advance", "meet.agenda.park", "meet.agenda.decide", "meet.hand.next",
     "meet.openquestion.add",
+    "meet.present.view", "meet.present.stop", "meet.present.narrate",
     "meet.attendance.set", "meet.attendance.get",
   ]);
   for (const ask of ["rtc.participant.remove", "rtc.call.end", "recording.recording.start"]) assert.ok(host.ask.includes(ask), ask);
@@ -33,7 +34,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
 
 test("admitting and stopping a recording are asked about until a guard has seen whom and whose (AGH-171, AGH-172)", () => {
   const guarded = CALL_ROLE_ACTS.host.filter((act) => "guarded" in act).map((act) => act.capability);
-  assert.deepEqual(guarded, ["rtc.participant.admit", "recording.recording.stop"]);
+  assert.deepEqual(guarded, ["meet.present.start", "rtc.participant.admit", "recording.recording.stop"]);
   for (const id of guarded) assert.ok(host.ask.includes(id), id);
 });
 
@@ -159,9 +160,13 @@ test("every capability and event is named by the rules, its schemas compile, and
   assert.ok(ajv.validate(say.input, { call: "c", text: "It is 12 percent.", sources: [{ workspace: "acme", type: "drive.file", id: "plan" }], audience: "r7" }));
   assert.deepEqual(Object.values(callAgentCapabilities).map((definition) => definition.id).sort(), [
     "meet.agent.appoint", "meet.agent.ask", "meet.agent.floor", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
+    "meet.attendee.agent.set", "meet.attendee.notes.get", "meet.attendee.notes.list",
     "meet.captions.list", "meet.captions.set", "meet.listening.set", "meet.openquestion.add", "meet.sources.list",
   ]);
-  assert.ok(ajv.validate(appoint.input, { call: "c", role: "attending" }), "attending agents may join alongside the host");
+  assert.ok(ajv.validate(appoint.input, { call: "c", role: "attending", update: "Design review is ready." }), "attending agents may join alongside the host with a prepared update");
+  assert.ok(ajv.validate(callAgentCapabilities.attendeeSet.input, { meeting: "m", enabled: true, update: "Shipping Friday." }));
+  assert.ok(ajv.validate(callAgentCapabilities.attendeeNotesGet.input, { call: "c" }));
+  assert.ok(ajv.validate(callAgentCapabilities.attendeeNotesList.input, { limit: 10 }));
   assert.ok(ajv.validate(stop.input, { call: "c", role: "attending" }));
   assert.ok(ajv.validate(callAgentCapabilities.floor.input, { call: "c", delegation: "dlg-1" }));
   assert.ok(ajv.validate(callAgentCapabilities.floor.input, { call: "c", release: true }));
@@ -174,9 +179,9 @@ test("every capability and event is named by the rules, its schemas compile, and
 });
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
-  const { appoint, ask, floor, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
-  for (const definition of [get, ask, floor, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
-  for (const definition of [appoint, update, hold, resume, stop, listen]) {
+  const { appoint, ask, attendeeSet, attendeeNotesGet, attendeeNotesList, floor, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
+  for (const definition of [get, ask, attendeeNotesGet, attendeeNotesList, floor, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
+  for (const definition of [appoint, update, hold, resume, stop, listen, attendeeSet]) {
     assert.deepEqual([...definition.channels], ["http", "mcp", "automation"], `${definition.id}: the command line signs in as an app, which is refused`);
     assert.ok(definition.leftOut.cli.length >= 30, definition.id);
   }
@@ -197,4 +202,15 @@ test("captions and the agent's voice are no tools, and what sends speech or text
     assert.ok(definition.acts.some((act) => act.reaches?.includes("outside")), definition.id);
     assert.ok(definition.acts.some((act) => act.act === "spend" && act.resource === "models.use"), definition.id);
   }
+});
+
+test("an attending agent may only speak its person's prepared update verbatim or pass a question on (AGH-192, HAT-66)", () => {
+  assert.equal(CALL_ATTEND_DEFAULTS.maxUpdateCharacters, 1000);
+  assert.deepEqual(isAttendeeSpeechAllowed("Q4 budget is approved.", { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: true, kind: "update" });
+  assert.deepEqual(isAttendeeSpeechAllowed("  Q4   budget is approved.  ", { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: true, kind: "update" });
+  assert.deepEqual(isAttendeeSpeechAllowed(attendeePassOnText("Carol"), { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: true, kind: "pass_on" });
+  assert.deepEqual(isAttendeeSpeechAllowed(attendeePassOnText("Carol", "zh-CN"), { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: true, kind: "pass_on" });
+  assert.deepEqual(isAttendeeSpeechAllowed("Carol commits to delivering the launch by Tuesday.", { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: false });
+  assert.deepEqual(isAttendeeSpeechAllowed("I vote yes on option A.", { preparedUpdate: "Q4 budget is approved.", personName: "Carol" }), { allowed: false });
+  assert.deepEqual(isAttendeeSpeechAllowed("Q4 budget is approved.", { preparedUpdate: "Q4 budget is approved.", personName: "Carol", passOn: true }), { allowed: false });
 });

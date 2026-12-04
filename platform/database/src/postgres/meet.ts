@@ -2,6 +2,7 @@ import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
   actionFollowupColumns, actionFollowupRow, actionFollowupUpdate, actionFollowupValues,
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
+  attendeeAgentColumns, attendeeAgentRow, attendeeAgentUpdate, attendeeAgentValues, attendeeNotesColumns, attendeeNotesRow, attendeeNotesUpdate, attendeeNotesValues,
   breakoutColumns, breakoutRow, breakoutUpdate, breakoutValues,
   callAnswerColumns, callAnswerRow, callAnswerValues,
   callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
@@ -10,12 +11,12 @@ import {
   minutesPostColumns, minutesPostRow, minutesPostUpdate, minutesPostValues,
   pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
   questionColumns, questionRow, questionUpdate, questionValues,
-  type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
+  type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type AttendeeAgentRow, type AttendeeNotesRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
   type CallOpenQuestionRow, type MeetingRow, type MessageRow, type MinutesPostRow, type PollRow, type PollVoteRow, type QuestionRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`;
 
 export function postgresMeet(database: PostgresDatabase): MeetRepository {
   return repositoryOf<MeetRepository>(database, {
@@ -192,6 +193,37 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     async putActionFollowup(on, entry) {
       await on.query(`INSERT INTO meet_action_followups (${actionFollowupColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         ON CONFLICT (id) DO UPDATE SET ${actionFollowupUpdate}`, actionFollowupValues(entry));
+    },
+    attendeeAgent: async (on, workspace, meetingId, person) => {
+      const row = (await on.query<AttendeeAgentRow>("SELECT * FROM meet_attendee_agents WHERE workspace_id = $1 AND meeting_id = $2 AND person_id = $3", [workspace, meetingId, person])).rows[0];
+      return row && attendeeAgentRow(row);
+    },
+    attendeeAgents: async (on, workspace, meetingId) =>
+      (await on.query<AttendeeAgentRow>("SELECT * FROM meet_attendee_agents WHERE workspace_id = $1 AND meeting_id = $2 ORDER BY updated_at, person_id", [workspace, meetingId])).rows.map(attendeeAgentRow),
+    attendeeAgentByCall: async (on, workspace, call, person) => {
+      const row = (await on.query<AttendeeAgentRow>("SELECT * FROM meet_attendee_agents WHERE workspace_id = $1 AND call_id = $2 AND person_id = $3", [workspace, call, person])).rows[0];
+      return row && attendeeAgentRow(row);
+    },
+    async putAttendeeAgent(on, entry) {
+      await on.query(`INSERT INTO meet_attendee_agents (${attendeeAgentColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (workspace_id, meeting_id, person_id) DO UPDATE SET ${attendeeAgentUpdate}`, attendeeAgentValues(entry));
+    },
+    async removeAttendeeAgent(on, workspace, meetingId, person) {
+      await on.query("DELETE FROM meet_attendee_agents WHERE workspace_id = $1 AND meeting_id = $2 AND person_id = $3", [workspace, meetingId, person]);
+    },
+    attendeeNotes: async (on, workspace, call, person) => {
+      const row = (await on.query<AttendeeNotesRow>("SELECT * FROM meet_attendee_notes WHERE workspace_id = $1 AND call_id = $2 AND person_id = $3", [workspace, call, person])).rows[0];
+      return row && attendeeNotesRow(row);
+    },
+    attendeeNotesByMeeting: async (on, workspace, meetingId, person) => {
+      const row = (await on.query<AttendeeNotesRow>("SELECT * FROM meet_attendee_notes WHERE workspace_id = $1 AND meeting_id = $2 AND person_id = $3 ORDER BY updated_at DESC, id DESC LIMIT 1", [workspace, meetingId, person])).rows[0];
+      return row && attendeeNotesRow(row);
+    },
+    attendeeNotesOfPerson: async (on, workspace, person, limit = 20) =>
+      (await on.query<AttendeeNotesRow>("SELECT * FROM meet_attendee_notes WHERE workspace_id = $1 AND person_id = $2 ORDER BY updated_at DESC, id DESC LIMIT $3", [workspace, person, limit])).rows.map(attendeeNotesRow),
+    async putAttendeeNotes(on, entry) {
+      await on.query(`INSERT INTO meet_attendee_notes (${attendeeNotesColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        ON CONFLICT (workspace_id, call_id, person_id) DO UPDATE SET ${attendeeNotesUpdate}`, attendeeNotesValues(entry));
     },
   }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom"], joinMethods: ["insertMeeting"] });
 }

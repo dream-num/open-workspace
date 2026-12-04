@@ -1,4 +1,4 @@
-import { checkedAudioSeconds, modelsWithBudgets } from "./repository.ts";
+import { checkedAudioSeconds, linePoolMeters, modelsWithBudgets } from "./repository.ts";
 import type { FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelConnection, ModelEntry, ModelsRepository, ModelStore, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
@@ -28,21 +28,23 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       state.receipts.set(id, usage.id);
     },
     async totals(hold) {
-      const totals = { organization: 0, person: 0, line: 0 };
-      const count = (actor: string, meter: UsageRecord["meter"], amount: number) => {
+      const totals = { organization: 0, person: 0, line: 0, place: 0 };
+      const pool = linePoolMeters(hold.meter);
+      const count = (actor: string, meter: UsageRecord["meter"], amount: number, place?: UsageRecord["place"]) => {
         totals.organization += amount;
         if (actor === hold.actor) {
           totals.person += amount;
-          if (meter === hold.meter) totals.line += amount;
+          if (pool.includes(meter)) totals.line += amount;
         }
+        if (hold.place && place && place.type === hold.place.type && place.id === hold.place.id) totals.place += amount;
       };
       const end = new Date(hold.month);
       end.setUTCMonth(end.getUTCMonth() + 1);
       for (const row of state.usage) {
-        if (row.workspace === hold.workspace && row.at >= hold.month && row.at < end.getTime()) count(row.actor.id, row.meter, row.costMicros ?? 0);
+        if (row.workspace === hold.workspace && row.at >= hold.month && row.at < end.getTime()) count(row.actor.id, row.meter, row.costMicros ?? 0, row.place);
       }
       for (const row of state.holds.values()) {
-        if (row.workspace === hold.workspace && row.month === hold.month && row.expiresAt > hold.at) count(row.actor, row.meter, row.estimateMicros);
+        if (row.workspace === hold.workspace && row.month === hold.month && row.expiresAt > hold.at) count(row.actor, row.meter, row.estimateMicros, row.place);
       }
       return totals;
     },
@@ -82,9 +84,10 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       if (state.usage.some(entry => entry.id === record.id)) throw new Error("Model usage already exists.");
       state.usage.push(copy(record));
     },
-    async usage(workspace, { use, outcome, meter, before, limit }) {
+    async usage(workspace, { use, outcome, meter, placeType, placeId, before, limit }) {
       return state.usage
-        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (!meter || record.meter === meter))
+        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (!meter || record.meter === meter)
+          && (!placeType || record.place?.type === placeType) && (!placeId || record.place?.id === placeId))
         .filter((record) => {
           if (before === undefined) return true;
           if (typeof before === "number") return record.at < before;
@@ -109,8 +112,12 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async putArrival(arrival) { state.arrivals.set(arrival.feature, copy(arrival)); },
     async pendingMoves() { return [...state.pending].sort(); },
     async moved(workspace) { state.pending.delete(workspace); },
-    async spent(workspace, since, actor, meter) {
-      return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (actor === undefined || record.actor.id === actor) && (meter === undefined || record.meter === meter))
+    async spent(workspace, since, actor, meter, place) {
+      const meters = meter === undefined ? undefined : Array.isArray(meter) ? meter : [meter];
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since
+        && (actor === undefined || record.actor.id === actor)
+        && (meters === undefined || meters.includes(record.meter))
+        && (place === undefined || (record.place?.type === place.type && record.place?.id === place.id)))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
     },
     async allowanceUsed(workspace, actor, allowance, periodStart, periodEnd, now) {

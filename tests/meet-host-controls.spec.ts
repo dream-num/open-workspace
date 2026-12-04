@@ -94,9 +94,9 @@ test("agent host controls UI: guest waiting-room confirmation, attribution notic
     await removeSelect.selectOption("free");
     await expect(removeSelect).toHaveValue("free");
 
-    // Admin sets copilot.agentHostRemove = "forbidden" -> dropdown locks to "never" and disables.
+    // Admin sets copilot.agentHostRemoveParticipant = "never" -> dropdown locks to "never" and disables.
     await call(host, server.origin, "admin.setting.change", {
-      key: "copilot.agentHostRemove", value: "forbidden", expectedVersion: 0,
+      key: "copilot.agentHostRemoveParticipant", value: "never", expectedVersion: 0,
     });
     await host.getByRole("button", { name: "Host controls" }).click();
     await host.getByRole("button", { name: "Host controls" }).click();

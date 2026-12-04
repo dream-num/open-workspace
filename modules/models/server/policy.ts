@@ -6,6 +6,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { dataKinds, PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-workspace/server-core/data-policy";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
+import { allowanceSettingKeys, allowanceSettings } from "./allowances.ts";
 import { presetOf } from "./presets.ts";
 import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository } from "./repository.ts";
 
@@ -77,6 +78,7 @@ export const policyKeys = {
 export const organizationPolicyKeys = [
   policyKeys.allowedModels, policyKeys.personalChoice, policyKeys.privateData, policyKeys.monthlyLimit, policyKeys.personMonthlyLimit,
   policyKeys.ownWorkMonthlyLimit, policyKeys.conversationMonthlyLimit, policyKeys.warnPercent, policyKeys.interactive,
+  ...allowanceSettingKeys,
 ] as const;
 
 /** A model as a setting names it: its connection's id, a slash, and its id there, which may hold slashes itself. */
@@ -147,7 +149,7 @@ export const policySettings: ServerConfigDefinition[] = [{
     if (!refOfKey(value as string)) throw new WorkspaceError("invalid_input", `${policyKeys.personalModel} names a model as <connection>/<model>.`);
     return value;
   },
-}];
+}, ...allowanceSettings];
 
 /** The first moment of the calendar month a time is in, in UTC: budgets run by the month. */
 export const monthStart = (at: number) => { const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1); };

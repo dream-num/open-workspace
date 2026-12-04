@@ -196,7 +196,7 @@ export function generationTools(options: GenerationOptions): Capability[] {
     }
     const sources = await readSources(reader, context, input.sources, await limits(context));
     const request = deckMessages({ outline: approved, instructions: asked(input.instructions), sources: sources.list });
-    const answer = await models.generate({ use: DRAFT_USE, ...request, authorize: sources.authorize }, context);
+    const answer = await models.generate({ use: DRAFT_USE, ...request, authorize: sources.authorize, allowance: "presentationGeneration" }, context);
     const slides = slidesOf(approved, answer.output);
     const told = together(sources.notices, answer.notices);
     if (target) {
@@ -349,6 +349,7 @@ export function generationTools(options: GenerationOptions): Capability[] {
     const sources = await readSources(reader, context, input.sources, lim);
     const answer = await models.generate({
       use: DRAFT_USE, output: docDraftSchema, maxOutputTokens: 4_000,
+      ...(sampleDoc ? { allowance: "docStyleImitation" as const } : {}),
       // Re-check every file (sources, sample and open document) when the model call's turn arrives.
       async authorize() {
         await sources.authorize();

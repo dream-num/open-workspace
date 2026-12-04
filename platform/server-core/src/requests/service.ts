@@ -147,6 +147,13 @@ export interface Requests {
   list(context: ExecutionContext, input: { role?: "asker" | "decider" | "decided"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
   decide(context: ExecutionContext, id: string, decision: "approve" | "decline", reason?: string): Promise<WorkspaceRequest>;
   cancel(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
+  /**
+   * Takes a waiting request back as the workspace, with the reason, where what it asks can no longer happen: an act
+   * asked about under an agent's appointment once the appointment ended (AX1). Whoever it waited on and whoever asked
+   * are told it is gone, with the reason, and a task that waited for it goes on to fail. Answers the request as it is
+   * after, or `undefined` when it is not the organization's or no longer waited.
+   */
+  withdraw(workspace: string, id: string, reason: string): Promise<RequestRecord | undefined>;
   /** Whether the caller asked a request or may decide it now, for what reaches only them. */
   concerns(context: ExecutionContext, id: string): Promise<boolean>;
   /** The worker's clean-up: passes on or lapses what ran out, and wakes a task a decision missed. */
@@ -198,7 +205,7 @@ export function refusalWith(request: RequestRecord, resolution: Resolution, beca
     });
   }
   const how = request.state === "declined" ? `was declined${request.reason ? `: ${request.reason}` : "."}`
-    : request.state === "lapsed" ? "lapsed: nobody decided it within its life." : request.state === "cancelled" ? "was taken back." : "was approved.";
+    : request.state === "lapsed" ? "lapsed: nobody decided it within its life." : request.state === "cancelled" ? `was taken back${request.reason ? `: ${request.reason}` : "."}` : "was approved.";
   return new WorkspaceError("forbidden", `Request ${request.id} ${how}`, { detail, retryable: false });
 }
 
@@ -354,9 +361,9 @@ export function createRequests(options: RequestsOptions): Requests {
     return [...found];
   }
   /** After the change is kept: nobody is told of what was taken back, and a failure to tell takes nothing back. */
-  async function tell(what: RequestNews["what"], request: RequestRecord) {
+  async function tell(what: RequestNews["what"], request: RequestRecord, to?: string[]) {
     try {
-      const recipients = what === "asked" || what === "escalated" ? await peopleOf(request)
+      const recipients = to ? [...new Set(to)] : what === "asked" || what === "escalated" ? await peopleOf(request)
         : request.asker.kind === "person" && request.asker.id !== request.decidedBy?.id ? [request.asker.id] : [];
       // Whoever asks a confirmation of themselves through an app is told like any decider: the app asked, not they.
       const told = what === "asked" && !request.app ? recipients.filter((id) => id !== request.asker.id) : recipients;
@@ -721,6 +728,22 @@ export function createRequests(options: RequestsOptions): Requests {
       });
       if (ended) await wake(ended);
       return viewOf(ended ?? (await repository.get(id))!, keys, context);
+    },
+
+    async withdraw(workspace, id, reason) {
+      const request = await repository.get(id);
+      if (!request || request.workspace !== workspace || request.state !== "waiting") return undefined;
+      // Read before it ends: those it waits on now are told it is gone, so that nobody is left asked about it.
+      const deciders = await peopleOf(request).catch(() => [] as string[]);
+      const ended = await repository.atomically(async (store) => {
+        const after = await store.end(id, { state: "cancelled", at: now(), reason: reason.trim().slice(0, 1000) });
+        if (after) await publish(systemContext(workspace), "cancelled", after);
+        return after;
+      });
+      if (!ended) return undefined;
+      await wake(ended);
+      await tell("cancelled", ended, [...deciders, ...(ended.asker.kind === "person" ? [ended.asker.id] : [])]);
+      return ended;
     },
 
     async concerns(context, id) {

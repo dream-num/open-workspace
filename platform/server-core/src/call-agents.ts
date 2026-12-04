@@ -1,10 +1,11 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
-import type { AgentBlock, AgentState, CallAgentStage, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
+import type { AgentBlock, AgentState, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 /*
@@ -81,6 +82,16 @@ export interface CallAgents {
    * nothing said before they were admitted (AGH-011).
    */
   captionsAfter(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
+  /**
+   * Final captions recorded during a call (oldest first), for grounding the hosting agent's answers (MA6; AGH-151).
+   * When `since` is set (e.g., for a private question by a late joiner), excludes anything said before `since`.
+   */
+  callCaptions?(workspace: string, call: string, options?: { since?: number; limit?: number }): Promise<Caption[]>;
+  /**
+   * Broadcasts a `sources.updated` live signaling hint to every admitted non-agent endpoint in the call so their
+   * Sources panel refreshes immediately (MA6; AGH-151). Never called for private answers.
+   */
+  notifySources?(workspace: string, call: string, answer: string, at: number): Promise<void>;
   /**
    * Whether a call can be heard now for the context's organization (AGH-105): `not_enabled` where calls are off,
    * `not_configured` where no recognition part is registered, the deployment has no call voice service or no media
@@ -238,3 +249,61 @@ export interface CallAgendaNotes {
 }
 /** Meet provides it; the minutes module names it under `optional` to enrich minutes with parked items and confirmed items. */
 export const CALL_AGENDA_NOTES = token<CallAgendaNotes>("meet.agenda-notes", "decisions, action items and parked points recorded on a call's agenda", "on-use");
+
+/**
+ * Grounded meeting Q&A provided by Copilot and invoked by Meet (MA6; AGH-150 to AGH-154, HAT-47 to HAT-50, HAT-05,
+ * HAT-06). Combines what was said in the call, attached/shared files and Knowledge passages under AX2 audience safety
+ * (for public answers) or pair intersection safety (for private answers).
+ */
+export interface CallAnswerUtterance {
+  speaker: string;
+  text: string;
+  at: number;
+  kind: "transcript" | "message";
+}
+
+export interface CallAnswerRequest {
+  call: string;
+  delegation: AgentDelegation;
+  /** The host who appointed the agent, as the reader context for Knowledge / Drive lookups. */
+  appointer: ExecutionContext;
+  /** The participant who asked the question. */
+  requester: ExecutionContext;
+  question: string;
+  private: boolean;
+  /** What was said in the call (final captions and public in-call messages). */
+  spoken: CallAnswerUtterance[];
+  /** Drive file IDs attached to the meeting or explicitly named; strictly audience/pair checked before reading. */
+  files: string[];
+  language?: string;
+  /** Re-verified right before calling the model and before returning (appointment active, not held, audience check). */
+  verify(): Promise<void>;
+}
+
+export interface CallAnswerResult {
+  status: CallAnswerStatus;
+  answer: string;
+  citations: CallSourceCitation[];
+  /** Audience-checkable resource refs backing this answer (for `meet.agent.say` / final re-check). */
+  checked: ResourceRef[];
+  revision?: string;
+  offeredOpenQuestion?: boolean;
+}
+
+export interface CallAgentAnswers {
+  available(context: ExecutionContext): Promise<Availability>;
+  answer(request: CallAnswerRequest, signal?: AbortSignal): Promise<CallAnswerResult>;
+}
+
+/** Copilot provides it; Meet looks it up on use for `meet.agent.ask` and in-call message questions (MA6). */
+export const CALL_AGENT_ANSWERS = token<CallAgentAnswers>("copilot.call-answers", "grounded, audience-safe Q&A for a meeting's hosting agent", "on-use");
+
+/**
+ * Public open questions noted during a call (MA6; AGH-153, HAT-49), provided by Meet and read by Minutes when
+ * generating or exporting meeting minutes. Never contains private answers or private questions (AGH-154, HAT-50).
+ */
+export interface CallOpenQuestions {
+  list(workspace: string, call: string): Promise<CallOpenQuestion[]>;
+}
+
+export const CALL_OPEN_QUESTIONS = token<CallOpenQuestions>("meet.open-questions", "public open questions noted in a call for its meeting minutes", "on-use");

@@ -129,6 +129,11 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         clear: (ws, id, delegation) => callVoice!.clear(ws, id, delegation),
         captions: (ctx, id, on) => captions.set(ctx, id, on),
         captionsAfter: (ctx, id, after, limit) => captions.after(ctx, id, after, limit),
+        callCaptions: async (ws, id, options) => {
+          const all = await captions.kept(ws, id, 0, options?.limit ?? 200);
+          return options?.since !== undefined ? all.filter((entry) => entry.startAt >= options.since!) : all;
+        },
+        notifySources: (ws, id, answer, at) => captions.notifySources(ws, id, answer, at),
       });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;

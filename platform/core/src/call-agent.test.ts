@@ -21,6 +21,7 @@ test("a hosting appointment starts as the owner said: speaking, muting, hands an
   assert.deepEqual(host.free, [
     "meet.agent.say", "rtc.participant.restrict", "rtc.hand.lower", "meet.message.post",
     "meet.agenda.update", "meet.agenda.advance", "meet.agenda.park", "meet.agenda.decide", "meet.hand.next",
+    "meet.openquestion.add",
   ]);
   for (const ask of ["rtc.participant.remove", "rtc.call.end", "recording.recording.start"]) assert.ok(host.ask.includes(ask), ask);
   assert.deepEqual(delegationListProblems(host, CALL_ROLE_ACTS.host), []);
@@ -114,6 +115,7 @@ test("live messages carry who hears, captions and the agent's state, and a block
   assert.ok(live({ type: "caption", caption: said("Hi") }));
   assert.ok(live({ type: "agent.state", participant: "p9", state: "speaking", utterance: "u1" }));
   assert.ok(live({ type: "agent.state", participant: "p9", state: "blocked", blocked: "no_speech" }));
+  assert.ok(live({ type: "sources.updated", answer: "a1", at: 42 }), "sources panel live update");
   assert.equal(live({ type: "agent.state", participant: "p9", state: "blocked", blocked: "Could not open salaries.xlsx" }), false);
   assert.equal(live({ type: "agent.state", participant: "p9", state: "shouting" }), false);
   assert.equal(live({ type: "caption" }), false);
@@ -153,8 +155,8 @@ test("every capability and event is named by the rules, its schemas compile, and
   assert.equal(ajv.validate(say.input, { call: "c", text: "" }), false);
   assert.ok(ajv.validate(say.input, { call: "c", text: "It is 12 percent.", sources: [{ workspace: "acme", type: "drive.file", id: "plan" }], audience: "r7" }));
   assert.deepEqual(Object.values(callAgentCapabilities).map((definition) => definition.id).sort(), [
-    "meet.agent.appoint", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
-    "meet.captions.list", "meet.captions.set", "meet.listening.set",
+    "meet.agent.appoint", "meet.agent.ask", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
+    "meet.captions.list", "meet.captions.set", "meet.listening.set", "meet.openquestion.add", "meet.sources.list",
   ]);
   for (const definition of callAgentEvents) {
     assert.match(definition.type, EVENT_TYPE);
@@ -165,8 +167,8 @@ test("every capability and event is named by the rules, its schemas compile, and
 });
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
-  const { appoint, get, update, hold, resume, stop, captions, captionList, listen, say } = callAgentCapabilities;
-  assert.deepEqual([...get.channels], ["http", "mcp", "cli", "automation"]);
+  const { appoint, ask, get, update, hold, resume, stop, captions, captionList, listen, say, sources, noteOpenQuestion } = callAgentCapabilities;
+  for (const definition of [get, ask, sources, noteOpenQuestion]) assert.deepEqual([...definition.channels], ["http", "mcp", "cli", "automation"], definition.id);
   for (const definition of [appoint, update, hold, resume, stop, listen]) {
     assert.deepEqual([...definition.channels], ["http", "mcp", "automation"], `${definition.id}: the command line signs in as an app, which is refused`);
     assert.ok(definition.leftOut.cli.length >= 30, definition.id);

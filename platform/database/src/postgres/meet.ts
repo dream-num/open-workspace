@@ -1,12 +1,13 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
-  meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues,
-  type AgendaRow, type AgentAppointmentRow, type MeetingRow, type MessageRow,
+  callAnswerColumns, callAnswerRow, callAnswerValues, callOpenQuestionColumns, callOpenQuestionRow, callOpenQuestionValues,
+  meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
+  type AgendaRow, type AgentAppointmentRow, type CallAnswerRow, type CallOpenQuestionRow, type MeetingRow, type MessageRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`;
 
 export function postgresMeet(database: PostgresDatabase): MeetRepository {
   return repositoryOf<MeetRepository>(database, {
@@ -54,7 +55,32 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
         ON CONFLICT (workspace_id, scope_key) DO UPDATE SET ${agendaUpdate}`, agendaValues(scopeKey, entry));
     },
     async putMessage(on, entry) {
-      await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));
+      await on.query(`INSERT INTO meet_messages (${messageColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, messageValues(entry));
     },
+    async putCallAnswer(on, entry) {
+      await on.query(`INSERT INTO meet_call_answers (${callAnswerColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`, callAnswerValues(entry));
+    },
+    callAnswer: async (on, workspace, call, id) => {
+      const row = (await on.query<CallAnswerRow>("SELECT * FROM meet_call_answers WHERE workspace_id = $1 AND call_id = $2 AND id = $3", [workspace, call, id])).rows[0];
+      return row && callAnswerRow(row);
+    },
+    callAnswers: async (on, workspace, call, options) => {
+      const limit = options?.limit ?? 200;
+      if (options?.visibility === "private") {
+        if (!options.privateFor) return [];
+        return (await on.query<CallAnswerRow>(`SELECT * FROM (SELECT * FROM meet_call_answers WHERE workspace_id = $1 AND call_id = $2 AND visibility = 'private' AND recipient = $3
+          ORDER BY at DESC, id DESC LIMIT $4) latest ORDER BY at, id`, [workspace, call, options.privateFor, limit])).rows.map(callAnswerRow);
+      }
+      return (await on.query<CallAnswerRow>(`SELECT * FROM (SELECT * FROM meet_call_answers WHERE workspace_id = $1 AND call_id = $2 AND visibility = 'public'
+        ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(callAnswerRow);
+    },
+    async setAnswerOpenQuestion(on, workspace, call, answerId, openQuestionId) {
+      await on.query("UPDATE meet_call_answers SET open_question_id = $1 WHERE workspace_id = $2 AND call_id = $3 AND id = $4", [openQuestionId, workspace, call, answerId]);
+    },
+    async putOpenQuestion(on, entry) {
+      await on.query(`INSERT INTO meet_open_questions (${callOpenQuestionColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, callOpenQuestionValues(entry));
+    },
+    openQuestions: async (on, workspace, call, limit = 200) => (await on.query<CallOpenQuestionRow>(`SELECT * FROM (SELECT * FROM meet_open_questions WHERE workspace_id = $1 AND call_id = $2
+      ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(callOpenQuestionRow),
   }, { lock: "meet", readJoins: ["meeting", "meetingByCode"], joinMethods: ["insertMeeting"] });
 }

@@ -169,7 +169,7 @@ export const knowledge: ServerModule = {
     // Answers given where others hear or read them (AX2): only what everyone present in the place may read.
     // Without the audience service no place has an audience, so nothing is answered there.
     const audiences = services.find(AUDIENCES) ?? { register() {}, registerReader() {}, of: async () => undefined, readable: async () => [] };
-    services.provide(AUDIENCE_ANSWERS, audienceAnswers({ search: (input, context) => index.search(input, context), get: searchSources.get }, audiences, services.find(MODELS), async reader => {
+    services.provide(AUDIENCE_ANSWERS, audienceAnswers({ search: (input, context) => index.search(input, context), get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
       if (!await host.isOn(reader.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
     }));
     const tasks = services.get(TASKS);

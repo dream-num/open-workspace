@@ -20,7 +20,10 @@ import type { CaptionRecord, RtcRepository } from "./repository.ts";
 
 /** The bus channel captions and changes of who reads them travel on. Each message names its organization and call. */
 export const CAPTIONS_CHANNEL = "rtc.captions";
-type CaptionsMessage = { type: "caption"; workspace: string; call: string; caption: Caption } | { type: "readers"; workspace: string; call: string };
+type CaptionsMessage =
+  | { type: "caption"; workspace: string; call: string; caption: Caption }
+  | { type: "readers"; workspace: string; call: string }
+  | { type: "sources"; workspace: string; call: string; answer: string; at: number };
 
 const DEFAULT_PAGE = 50;
 
@@ -140,6 +143,10 @@ export function createCaptions({ repository, bus, admit, heard, wake, now = Date
     /** The final captions after a position for the agent's loop after a takeover: everything the call kept. */
     kept: async (workspace: string, call: string, after = 0, limit: number = CAPTION_LIMITS.page) =>
       (await repository.captions(workspace, call, after, limit)).map(({ workspace: _w, call: _c, ...caption }) => caption),
+
+    /** Broadcasts a `sources.updated` live signaling hint to admitted participants in the call (MA6; AGH-151). */
+    notifySources: (workspace: string, call: string, answer: string, at: number) =>
+      send({ type: "sources", workspace, call, answer, at }),
 
     /** Forgets what a call's hearing kept: the call is over (AGH-114). */
     async forget(workspace: string, call: string) { await repository.forgetHearing(workspace, call); },

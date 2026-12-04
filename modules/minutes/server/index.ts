@@ -8,6 +8,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { PeopleSearchResult } from "@open-workspace/core/people";
 import { CALL_AGENDA_NOTES } from "@open-workspace/server-core/call-agents";
 import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TODOS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { CALL_OPEN_QUESTIONS } from "@open-workspace/server-core/call-agents";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { CALLS } from "@open-workspace/server-core/calls";
@@ -33,7 +34,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS, DOCUMENTS, AUTHORIZATION, { ...CALL_AGENDA_NOTES, lookup: "on-use" }], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS, DOCUMENTS, AUTHORIZATION, { ...CALL_AGENDA_NOTES, lookup: "on-use" }, { ...CALL_OPEN_QUESTIONS, lookup: "on-use" }], provides: [MEETING_MINUTES_SOURCE],
     configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
       label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     knowledge: { types: [{ id: confirmedSpeechType, description: "A statement cited in meeting minutes with a human-confirmed transcript speaker." }],
@@ -76,7 +77,7 @@ export const minutes: ServerModule = {
             throw error;
           }
         }
-        : undefined, () => services.find(CALL_AGENDA_NOTES));
+        : undefined, () => services.find(CALL_AGENDA_NOTES), () => services.find(CALL_OPEN_QUESTIONS));
     services.provide(MEETING_MINUTES_SOURCE, { async withOrganizerExport(context, summary, expectedRevision, deliver) {
       if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
       return services.get(MEETING_SUMMARIES).editAtomically(async () => {

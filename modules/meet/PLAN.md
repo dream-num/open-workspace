@@ -114,3 +114,9 @@ Requirements AGH-140 to AGH-147; acceptance scenarios HAT-42 to HAT-46.
 - [x] Persistence in `meet_agendas` (migration 370) on SQLite and PostgreSQL, repository contract test, and workspace move coverage (`platform/database/src/tools/move.test.ts`).
 - [x] Server implementation (`server/agenda.ts`) with Calendar agenda seeding (`CALL_EVENTS.agenda`), previous-call open items, injectable `TIME` clock, `meet.agenda` `CallPromptSource`, `CALL_AGENDA_NOTES` for Minutes confirmed/parked output, and host/AX1/AX2 security enforcement. Verified over HTTP and MCP on SQLite and PostgreSQL in [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts).
 - [x] In-call Agenda panel and stage timer pill (`client/AgendaPanel.tsx`, `Room.tsx`, `meet.css`, EN + zh-CN messages). Verified in Chrome on desktop (`1440×900`) and phone (`390×844`) in [`tests/meet-agenda.spec.ts`](../../tests/meet-agenda.spec.ts).
+
+## MA6: Answering questions in a meeting with sources
+
+1. Contracts & schema (`platform/core/src/call-agent.ts`, `platform/server-core/src/call-agents.ts`, migration 375 in `platform/database/src/schema/meet.ts`, SQLite + PostgreSQL repositories and `move.test.ts`). Done.
+2. Grounded meeting Q&A capabilities (`server/answers.ts`: `meet.agent.ask`, `meet.sources.list`, `meet.openquestion.add`, `CALL_OPEN_QUESTIONS` for `modules/minutes`, auto-reply on addressed `meet.message.post`, `answer` persistence on `meet.agent.say`, live `sources.updated` signaling). Done; proven on SQLite and PostgreSQL over HTTP and MCP in [`meet-agent-answers.test.ts`](../../apps/api/src/meet-agent-answers.test.ts) (HAT-47 to HAT-50, HAT-05, HAT-06).
+3. Meet **Sources** side panel (`client/SourcesPanel.tsx`, `Room.tsx`, `meet.css`, EN + zh-CN messages) on desktop 1440×900 and phone 390×844. Done; proven in Chrome by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) and recorded in [`docs/ui/meet.md`](../../docs/ui/meet.md#sources-panel-ma6).

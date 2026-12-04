@@ -346,6 +346,11 @@ test("a mark nobody reads is refused, and an input that is not the capability's 
 
 test("a trusted terminal never skips an asking made under an appointment, even a forced ask on a free act", async () => {
   const { registry, appoint, hosting, refused, now, done } = stand();
+  registry.registerGrantStore({
+    items: async () => [{ id: "item-1", grant: "g1", grantedBy: "ada", acts: ["edit"], resource: { kind: "test.fixture" }, confirm: false, source: "consent", createdAt: 0 }],
+    consume: async () => {},
+    bindTask: async () => {},
+  });
   const delegation = appoint();
   const trusted: ExecutionContext = { ...hosting(delegation), delegation: { client: "cli", name: "CLI", grant: "g1", trustedUntil: now() + 60_000 } };
   const asked = await refused(registry.execute("place.member.mute", { room: CALL }, askFirst(trusted, "Confirm this call act.")));

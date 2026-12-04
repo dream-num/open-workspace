@@ -308,6 +308,18 @@ export async function mediaStandIn(context: TestContext, secret: string, network
     leases: (callId: string) => Object.fromEntries(rooms.get(callId)?.leases ?? []),
     /** The endpoints of a room the workspace said are agents'. */
     agents: (callId: string) => [...rooms.get(callId)?.agents ?? []],
+    /**
+     * Whether an exit sends to this address now, as the call voice service's stand-in asks before it hears a track
+     * (MA2): resumed, and its producer not paused. A muted microphone sends nothing.
+     */
+    sendsTo(target: MediaExitTarget) {
+      for (const room of rooms.values()) for (const entry of room.objects.values()) {
+        if (entry.kind !== "exit" || entry.paused || entry.target?.ip !== target.ip || entry.target.port !== target.port) continue;
+        const producer = [...room.objects.values()].find((other) => other.kind === "producer" && other.handle === entry.producer);
+        if (producer && !producer.paused) return true;
+      }
+      return false;
+    },
     /** Ends, as services/media does every second, the media of every endpoint whose lease ran out, and says so. */
     expire() {
       let ended = 0;

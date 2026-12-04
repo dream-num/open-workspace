@@ -38,7 +38,7 @@ import { voiceSessionKey } from "./voice-session.ts";
  */
 
 const FOLLOW_MS = 1000;
-const FORMAT_WAIT_MS = 2000;
+const FORMAT_WAIT_MS = 15_000;
 const EXIT_LEASE_SECONDS = 10;
 const HEARD_BACKLOG = 1000;
 const LOOP_BACKLOG = 256;
@@ -772,7 +772,10 @@ export function createCallVoice(options: CallVoiceOptions) {
           const changed = next !== hearFormat;
           hearFormat = next;
           formatChosenResolve?.();
-          if (changed && !hSignal.aborted) await followTracksOnce(conn);
+          if (changed && !hSignal.aborted) {
+            if (followingTracks) await followingTracks.catch(() => undefined);
+            if (!hSignal.aborted) await followTracksOnce(conn);
+          }
         },
         async *heard() {
           while (!hSignal.aborted) {

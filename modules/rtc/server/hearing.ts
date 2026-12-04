@@ -36,7 +36,7 @@ import type { RtcRepository } from "./repository.ts";
 /** How often the call's tracks are looked at, and whether hearing is still needed, in milliseconds. */
 const FOLLOW_MS = 1000;
 /** How long the recognition part may take to say how it hears before tracks are opened as Opus, in milliseconds. */
-const FORMAT_WAIT_MS = 2000;
+const FORMAT_WAIT_MS = 15_000;
 /** How long an exit goes on without a renewal, in seconds: the media service ends it after that. */
 const EXIT_LEASE_SECONDS = 10;
 /** How much heard audio may wait for the recognition part before it is dropped: about 20 s of one track's frames. */
@@ -316,7 +316,10 @@ export function createHearing({ repository, exits, configuration, captions, part
         const changed = next !== format;
         format = next;
         chosen();
-        if (changed) await followOnce();
+        if (changed && !signal.aborted) {
+          if (following) await following.catch(() => undefined);
+          if (!signal.aborted) await followOnce();
+        }
       },
       async *heard() {
         while (!signal.aborted) {

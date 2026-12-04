@@ -318,8 +318,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
 
       const now = () => options.now?.() ?? Date.now();
       /** Enforces per-call unprompted turn flood & cooldown limits (AGH-032). Returns false when capped. */
-      async function admitUnprompted(acting: ExecutionContext, limits: { unpromptedPerHour: number; unpromptedCooldownSeconds: number }): Promise<boolean> {
-        const nowMs = now();
+      async function admitUnprompted(acting: ExecutionContext, limits: { unpromptedPerHour: number; unpromptedCooldownSeconds: number }, nowMs = now()): Promise<boolean> {
         while (unpromptedTurns.length && unpromptedTurns[0] < nowMs - 3_600_000) unpromptedTurns.shift();
         const last = unpromptedTurns.at(-1);
         if (last !== undefined && limits.unpromptedCooldownSeconds > 0 && nowMs - last < limits.unpromptedCooldownSeconds * 1000) return false;
@@ -446,7 +445,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         });
         if (decision.action === "ignore") return;
         const unprompted = decision.action === "ask_model";
-        if (unprompted && !await admitUnprompted(acting, limits)) return;
+        const turnAt = now();
+        if (unprompted && !await admitUnprompted(acting, limits, turnAt)) return;
 
         currentTurnAbort?.abort("replaced");
         const turnAbort = new AbortController();
@@ -596,7 +596,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
               skill: roleSkillRef,
             }).catch(() => undefined);
           }
-          if (unprompted) unpromptedTurns.push(now());
+          if (unprompted) unpromptedTurns.push(turnAt);
         } catch (error) {
           if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
           // If an unauthorized participant joined right before speaking, withhold cleanly without leaking sources (AGH-011, HAT-05).
@@ -689,7 +689,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const limits = await settingsOf();
         const appt = await appointmentSettings(acting);
         if (appt?.quiet && item.kind !== "instruct") return;
-        if (item.kind !== "instruct" && !await admitUnprompted(acting, limits)) return;
+        const turnAt = now();
+        if (item.kind !== "instruct" && !await admitUnprompted(acting, limits, turnAt)) return;
 
         currentTurnAbort?.abort("replaced");
         const turnAbort = new AbortController();
@@ -790,7 +791,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
               skill: roleSkillRef,
             }).catch(() => undefined);
           }
-          if (item.kind !== "instruct") unpromptedTurns.push(now());
+          if (item.kind !== "instruct") unpromptedTurns.push(turnAt);
         } catch (error) {
           if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
           if (!turnSignal.aborted) {

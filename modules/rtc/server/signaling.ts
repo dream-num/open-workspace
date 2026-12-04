@@ -196,8 +196,11 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
    * AGH-195 to AGH-197): each unique target language is translated and synthesized at most once per caption.
    */
   async function deliverFinalCaption(watch: Watch, caption: Caption) {
-    // Wait for any in-flight preference/reader refresh so recent language switches apply immediately.
-    if (watch.looking) await watch.looking.catch(() => undefined);
+    // Wait for every in-flight and queued preference/reader refresh so recent captions/language switches apply immediately.
+    while (watch.looking || watch.again) {
+      if (watch.looking) await watch.looking.catch(() => undefined);
+      else { watch.again = false; wake(watch); }
+    }
     if (!watch.readers || !watch.preferences) {
       if (options.captions) {
         try {

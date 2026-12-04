@@ -136,6 +136,20 @@ Needs: CA1, AX2's port (AUDIENCES, used where installed), the knowledge module's
 
 Proves: HAT-75 to HAT-78 and HAT-18 in `server/answers.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-answers.test.ts`, and HAT-75 and HAT-78 in the browser in `tests/chat-space-answers.spec.ts`.
 
+## CA3: Managing the group
+
+Needs: CA1, CA2, AX1 (`AGENT_DELEGATIONS`), AX2 (`AUDIENCES`), AP3 (`REQUESTS`).
+
+- [x] Storage on SQLite and PostgreSQL (migration 385: `chat_pins`, `chat_welcome_pending`, `chat_agent_flags`, `chat_agent_inactive`), registered in `workspaceTables` and verified in `move.test.ts` and the repository contract tests
+- [x] Batched welcomes with written rules and where to start (`chat.agent.welcome`, `WELCOME_TASK`, `chat.agents.welcomeBatchSeconds` default 600s)
+- [x] Space join approval (`SpaceSettings.joinApproval`), AP3 `CONVERSATION` managers and access provider with directory-grounded manager advice (`shown.advice` hidden from requesters), and guarded `chat.join.admit`
+- [x] AX2-safe duplicate thread linking and one-time off-topic space routing under `housekeeping`
+- [x] Pins for people (`chat.message.pin`, `chat.message.unpin`, `chat.pin.list`) with `firstPosition` isolation, agent pin/unpin proposals on `"ask"` (or direct when `"free"`), superseded pin tidy-up, and `identity.activity.undo`
+- [x] Private rule violation flags to managers only (`chat.flag.list`, `chat.flag.resolve`) and inactive member review (`chat.inactive.list`, `.scan`, `.decide` in person, `chat.agents.inactiveDays` default 90d), with permanent `never` acts enforced
+- [x] Client UI: Space rules & welcome, Managed-mode rules table, Space governance panel for managers, Pinned messages side panel, join approval setting and Request to join in Browse spaces (EN + zh-CN)
+
+Proves: HAT-79 to HAT-83 and AGH-226/AGH-227 in `server/management.test.ts`, over HTTP and MCP on SQLite and PostgreSQL with real AX1 delegations and `identity.activity.undo` in `apps/api/src/chat-space-management.test.ts`, and in Chrome at 1440×900 and 390×844 in `tests/chat-space-management.spec.ts`.
+
 ## CA5: Summaries
 
 Needs: CA1, CA2, AX2's port (AUDIENCES, used where installed), the models module (A1), Office's documents for the decision log (T1).

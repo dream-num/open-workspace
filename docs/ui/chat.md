@@ -268,3 +268,17 @@ An unencrypted space shows a **Tasks** icon button (`ListChecks`, 20px icon in t
 
 CA6 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-250 to AGH-253). Google Chat has no space-agent scheduling poll to measure, so its parts are made of Chat's measured cards, dialogs, and chips. In a space whose agent has the Meetings duty enabled, non-guest members have **Arrange meeting** in the thread header and under More options, opening a dialog with title, duration (`15`, `30`, `45`, `60` min), participant checkboxes, and optional agenda. The agent posts a time-slot poll card (`ch-meeting-poll`, max-width 440px, radius 12px) listing up to three candidate times formatted in each reader's own time zone and locale, each with a Vote toggle and vote count; only the asker sees **Confirm** and a viewer/editor access selector for post-meeting minutes. Once confirmed, the card shows the scheduled status, agenda, and direct **Join** Meet link; at start time the agent posts a rich meeting card (`ch-card.meeting.rich`) with title, time range, agenda, and Join link, and after the meeting posts the shared minutes document card (`SharedCover`). `tests/chat-space-meetings.spec.ts` keeps screenshots at 1440 × 900 and 390 × 844.
 
+### Managing the group
+
+CA3 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-220 to AGH-227). Google Chat has a pinned board in the space header ("Pinned messages") and join approval in Space settings, but no space-agent governance panel, rule flags or inactive-member proposals; those parts follow Chat's measured dialog, side-panel and header controls.
+
+Measured in Chrome on the production build (`tests/chat-space-management.spec.ts`):
+
+| Part | Desktop (1440 × 900) | Phone (390 × 844) | Notes |
+| --- | --- | --- | --- |
+| Pinned messages button (header) | 40 × 40 px | 40 × 40 px | Matches the other 40px header tool buttons (`Bookmark` icon), hidden in the conversation with oneself |
+| Pinned messages side panel (`.ch-side`) | 360 × 755 px | 390 × 687 px | Opens when pinning a message or pressing Pinned messages; shows each pin with sender, excerpt, date, optional "Pinned by agent" mark and Unpin for managers |
+| Space governance actions (`.ch-governance-actions`) | 78 × 40 px (Approve button) | 78 × 48 px (Approve button) | Rendered only for space managers inside "About this agent"; uses 48px minimum touch targets below 600px |
+
+Space rules & welcome sits inside "Agent for this space" and "About this agent" as numbered rule inputs with an "Add a rule" text button, a Welcome greeting input and a Where to start textarea. Managed-mode rules lists each governed act beside a select ("Do", "Propose", "Off"); permanent `never` acts (`chat.member.remove`, `chat.conversation.update`) render disabled with "Never by agent". In Browse spaces, a discoverable space with **Require manager approval to join** shows **Request to join**, which becomes a **Request sent** chip once requested.
+

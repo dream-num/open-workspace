@@ -3,6 +3,7 @@ import type {
 } from "@open-workspace/core/call";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
+import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -65,6 +66,8 @@ export interface Calls {
   originOf?(workspace: string, call: string): Promise<CallOrigin | undefined>;
   /** Who the context is in a call, or `undefined` when they are not in it. */
   participant(context: ExecutionContext, call: string): Promise<ParticipantView | undefined>;
+  /** All participants currently recorded on a call (for internal server services such as agenda hosting). */
+  participants?(workspace: string, call: string): Promise<ParticipantView[]>;
   /** The invitations of a call, as its participants see them. */
   invitations(context: ExecutionContext, call: string): Promise<InvitationView[]>;
   /**
@@ -136,6 +139,17 @@ export const CALL_SCHEDULES = token<OriginSchedules>("calls.schedules", "who org
 /** An event something was attached to, with the people it invites by user id. */
 export interface OriginEvent { calendar: string; event: string; attendees: string[] }
 
+export interface OriginEventAgenda {
+  calendar: string;
+  event: string;
+  title: string;
+  description?: string;
+  agenda?: CalendarEventAgenda;
+  start?: number;
+  end?: number;
+  attendees: string[];
+}
+
 export interface OriginEvents {
   /**
    * Adds `file` to the attachments of each event of `context`'s actor's own calendars that links `origin` and has an
@@ -143,6 +157,11 @@ export interface OriginEvents {
    * adds nothing twice and answers the same events. Being invited to an event gives no access to what it links.
    */
   attach(context: ExecutionContext, input: { origin: CallOrigin; at: number; file: { type: string; id: string } }): Promise<OriginEvent[]>;
+  /**
+   * Finds the organizer's Calendar event that links `origin` (around `at`, or the nearest scheduled event) and returns
+   * its title, description, optional structured agenda and attendees so Meet can seed the meeting's agenda (MA5).
+   */
+  agenda?(workspace: string, organizer: string, origin: CallOrigin, at?: number): Promise<OriginEventAgenda | undefined>;
 }
 
 /** The calendar module provides it; the recording module names it under `optional`. */

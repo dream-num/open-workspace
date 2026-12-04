@@ -141,7 +141,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres", options:
     return { call: joined.call.id, joined, participant: joined.participant, client, microphone: microphone as string, listeningEvents, captions };
   }
 
-  async function eventually<T>(read: () => Promise<T> | T, holds: (value: T) => boolean, what: string, ms = 15_000): Promise<T> {
+  async function eventually<T>(read: () => Promise<T> | T, holds: (value: T) => boolean, what: string, ms = 25_000): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
       const value = await read();

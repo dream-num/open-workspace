@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
+import type { CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* What every store of Meet does, run against each (memory here, both databases in platform/database). */
 
@@ -43,6 +44,35 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     assert.deepEqual((await store.messages("default", "c2", 10))[0], message("c", { at: 200, call: "c2" }));
   });
 
+  test(`${name}: grounded answers keep public and private entries apart, and open questions are kept in order (MA6)`, async () => {
+    const store = await make();
+    const pub: CallAnswerRecord = {
+      id: "a1", workspace: "default", call: "c1", visibility: "public", channel: "voice", status: "answered",
+      askedBy: "carol", askedByName: "Carol", agentId: "agent-ada", agentName: "Mochi · Ada's agent",
+      question: "What is pricing?", answer: "Pricing is $10.", citations: [{ id: "cit1", kind: "file", title: "Plan", excerpt: "Pricing is $10", href: "#/file/f1" }],
+      utteranceId: "u1", at: 100,
+    };
+    const priv: CallAnswerRecord = {
+      id: "a2", workspace: "default", call: "c1", visibility: "private", recipient: "bob", channel: "private", status: "answered",
+      askedBy: "bob", askedByName: "Bob", agentId: "agent-ada", agentName: "Mochi · Ada's agent",
+      question: "Private question?", answer: "Private answer.", citations: [], at: 200,
+    };
+    await store.putCallAnswer(pub);
+    await store.putCallAnswer(priv);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "public" }), [pub]);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "private", privateFor: "bob" }), [priv]);
+    assert.deepEqual(await store.callAnswers("default", "c1", { visibility: "private", privateFor: "carol" }), []);
+    assert.deepEqual(await store.callAnswer("default", "c1", "a1"), pub);
+    const oq: CallOpenQuestionRecord = {
+      id: "q1", workspace: "default", call: "c1", question: "What is Q5 budget?", askedBy: "bob", askedByName: "Bob", notedBy: "ada", notedByName: "Ada", at: 300,
+    };
+    await store.putOpenQuestion(oq);
+    await store.setAnswerOpenQuestion("default", "c1", "a1", "q1");
+    assert.equal((await store.callAnswer("default", "c1", "a1"))?.openQuestionId, "q1");
+    assert.deepEqual(await store.openQuestions("default", "c1"), [oq]);
+    assert.deepEqual(await store.openQuestions("other", "c1"), []);
+  });
+
   test(`${name}: what is changed inside atomically is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {
@@ -50,5 +80,28 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
       throw new Error("refused");
     }));
     assert.equal(await store.meeting("default", "m1"), undefined);
+  });
+
+  test(`${name}: agendas are kept per meeting and per call, and previous call agendas are recalled in recency order (MA5)`, async () => {
+    const store = await make();
+    await store.putMeeting(meeting("m1"));
+    const planned: MeetingAgenda = {
+      workspace: "default", meeting: "m1", goal: "Ship Q4", phase: "planned", autoAdvance: false,
+      items: [{ id: "i1", title: "Status", minutes: 10, status: "upcoming", decisions: [], actions: [] }],
+      parked: [], revision: 1, updatedAt: 100,
+    };
+    const call1: MeetingAgenda = {
+      ...planned, call: "c1", phase: "closed", revision: 2, updatedAt: 200,
+      parked: [{ id: "pk1", text: "Offsite dates", raisedBy: "bob", raisedByName: "Bob", at: 180 }],
+    };
+    const call2: MeetingAgenda = { ...planned, call: "c2", phase: "active", revision: 3, updatedAt: 300 };
+    await store.putAgenda("meeting:m1", planned);
+    await store.putAgenda("call:c1", call1);
+    await store.putAgenda("call:c2", call2);
+    assert.deepEqual(await store.agenda("default", "meeting:m1"), planned);
+    assert.deepEqual(await store.agendaByCall("default", "c1"), call1);
+    assert.equal(await store.agendaByCall("other", "c1"), undefined);
+    assert.deepEqual(await store.previousCallAgenda("default", "m1", "c2"), call1);
+    assert.deepEqual(await store.previousCallAgenda("default", "m1"), call2);
   });
 }

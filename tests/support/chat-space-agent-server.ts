@@ -49,8 +49,8 @@ const seed: ServerModule = {
 // With "answers" the stand-in run gives the public answer through Chat from a stand-in of Knowledge's answers (CA2), and
 // the refund policy and board minutes are named by the spec; else it posts a fixed reply in the thread (CA1).
 const files = { refund: "", board: "" };
-const answering = process.argv[3] === "answers";
 const mode = process.argv[3];
+const answering = mode === "answers" || mode === "management";
 const summariesMode = mode === "summaries";
 const todosMode = mode === "todos";
 const meetings = mode === "meetings";
@@ -89,13 +89,18 @@ const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number } | { allow: string; conversation: string }) => {
+process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number } | { allow: string; conversation: string } | { backdate: { conversation: string; user: string; days: number } }) => {
   try {
     if (command === "stop") {
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if ("backdate" in command) {
+      const { conversation, user, days } = command.backdate;
+      const member = await chat.chat.member("default", conversation, user);
+      if (member) await chat.chat.putMember({ ...member, addedAt: Date.now() - days * 86_400_000 });
+      process.send!({ ok: true });
     } else if ("allow" in command) {
       // A manager sets an act of the space's agent to be done, as AX1's My agents will let its appointer (AGH-227).
       const delegation = (await fixture.delegations().inForce("default", { type: "chat.conversation", id: command.conversation }))[0]!;

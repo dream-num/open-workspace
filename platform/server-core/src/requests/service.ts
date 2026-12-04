@@ -46,7 +46,7 @@ export interface AccessProvider {
    * and what `approve` will need. `undefined` when there is nothing to ask: the caller may do it already, or the
    * resource's rules let nobody grant it.
    */
-  route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; payload?: unknown } | undefined>;
+  route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; shown?: RequestRecord["shown"]; payload?: unknown } | undefined>;
   /** Holds the current resource authority and its grants through the request's decision. */
   withDecision?<T>(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", change: () => Promise<T>): Promise<T>;
   /** Gives what was asked, as the decider, by the resource's own sharing. A refusal leaves the request waiting. */
@@ -303,8 +303,14 @@ export function createRequests(options: RequestsOptions): Requests {
       if (current) shown.asker = { ...request.asker, ...current };
     }
     // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
-    // they once it is theirs to open.
-    const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decidersNow(request).some((key) => keys.includes(key));
+    // they once it is theirs to open. Manager-facing advice on an access request stays with its deciders alone (AGH-221).
+    const decider = decidersNow(request).some((key) => keys.includes(key)) || request.decidedBy?.id === context.actor.id;
+    const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decider;
+    if (request.kind === "access" && !decider && shown.shown?.advice) {
+      const { advice: _advice, ...restShown } = shown.shown;
+      if (Object.keys(restShown).length) shown.shown = restShown;
+      else delete shown.shown;
+    }
     return {
       ...shown, ...(request.message === organizationTaskReviewReason && reviewRun(request) ? { systemMessage: "organizationReview" as const } : {}),
       ...(decidedBy ? { decidedBy: { id: decidedBy.id, name: decidedBy.name } } : {}), ...(app ? { app: { client: app.client, name: app.name } } : {}),
@@ -473,6 +479,7 @@ export function createRequests(options: RequestsOptions): Requests {
       if (!found) return undefined;
       return service.ask(context, {
         kind: "access", key, route: found.route, action, resource: { ...resource, ...(found.name ? { name: found.name } : {}) },
+        ...(found.shown ? { shown: found.shown } : {}),
         ...(extra.capability ? { capability: extra.capability.id, description: extra.capability.description } : {}),
         ...(extra.message ? { message: extra.message } : {}), ...(found.payload !== undefined ? { payload: found.payload } : {}),
       });

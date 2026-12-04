@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Audiences } from "@open-workspace/server-core/audiences";
@@ -43,4 +43,56 @@ test("audienceAnswers rejects cross-workspace and external-source places on sear
   await assert.rejects(() => answers.answer({ question: "revenue?", evidence: [{ id: passage.id, revision: passage.revision }] }, ada, crossWorkspace), invalid);
   await assert.rejects(() => answers.answer({ question: "revenue?", evidence: [{ id: passage.id, revision: passage.revision }] }, ada, externalSource), invalid);
   assert.equal(touched(), 0);
+});
+
+test("searchBetween and answerBetween intersect reader and partner access and re-verify before returning (AGH-154, HAT-50)", async () => {
+  const bob: ExecutionContext = { workspace: "default", role: "member", actor: { id: "bob", name: "Bob", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r2" };
+  const secret: KnowledgePassage = { id: "p-secret", revision: "rev-1", resource: { workspace: "default", type: "drive.file", id: "doc-secret" }, anchor: { kind: "paragraph", start: 0 }, text: "Secret bonus is 99.", language: "en", updatedAt: 1 };
+  const shared: KnowledgePassage = { id: "p-shared", revision: "rev-1", resource: { workspace: "default", type: "drive.file", id: "doc-shared" }, anchor: { kind: "paragraph", start: 0 }, text: "Public price is 12.", language: "en", updatedAt: 1 };
+  let bobReads = new Set<string>(["p-shared"]);
+  const index = {
+    async search() { return { passages: [secret, shared] }; },
+    async get(id: string, ctx: ExecutionContext) {
+      if (ctx.actor.id === "bob" && !bobReads.has(id)) throw new WorkspaceError("forbidden", "forbidden");
+      return id === "p-secret" ? secret : shared;
+    },
+    async visible(ctx: ExecutionContext, candidates: KnowledgePassage[]) {
+      return new Set(candidates.filter((p) => ctx.actor.id === "ada" || bobReads.has(p.id)).map((p) => p.id));
+    },
+  };
+  const audiences = { register() {}, registerReader() {}, async of() { return undefined; }, async readable() { return []; } } as Audiences;
+  const models = {
+    async available() { return { state: "ready" as const }; },
+    async generate(req: { authorize?: () => Promise<void> }) {
+      await req.authorize?.();
+      return { output: { found: true, answer: "Price is 12.", used: [1] } };
+    },
+  } as unknown as ModelService;
+  const answers = audienceAnswers(index, audiences, models, async () => {});
+
+  // Search between Ada and Bob keeps only p-shared and marks p-secret as withheld.
+  const found = await answers.searchBetween!({ query: "price" }, ada, bob);
+  assert.deepEqual(found.passages.map((p) => p.id), ["p-shared"]);
+  assert.equal(found.withheld, true);
+
+  // Answer between Ada and Bob answers from p-shared only.
+  const answered = await answers.answerBetween!({ question: "What is the price?" }, ada, bob);
+  assert.equal(answered.found, true);
+  assert.equal(answered.answer, "Price is 12.");
+  assert.deepEqual(answered.sources.map((p) => p.id), ["p-shared"]);
+
+  // If Bob loses access mid-answer, answerBetween withholds.
+  const revokingModels = {
+    async available() { return { state: "ready" as const }; },
+    async generate(req: { authorize?: () => Promise<void> }) {
+      await req.authorize?.();
+      bobReads = new Set();
+      return { output: { found: true, answer: "Price is 12.", used: [1] } };
+    },
+  } as unknown as ModelService;
+  const answers2 = audienceAnswers(index, audiences, revokingModels, async () => {});
+  const revoked = await answers2.answerBetween!({ question: "What is the price?" }, ada, bob);
+  assert.equal(revoked.found, false);
+  assert.equal(revoked.withheld, true);
+  assert.deepEqual(revoked.sources, []);
 });

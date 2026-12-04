@@ -3,12 +3,13 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
-import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
+import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { ConfirmDialog, Dialog, DrivePicker } from "./Dialogs";
 import { DigestSection } from "./Digest";
 import { Avatar } from "./Message";
+import { SpaceGovernance } from "./SpaceGovernance";
 
 /*
  * A space's agent as its members see it (CA1; AGH-200 to AGH-204). Google Chat has no agent of this kind, so what is
@@ -78,6 +79,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [picking, setPicking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [contacts, setContacts] = useState<SpaceAgentContact[]>([]);
+  const [rules, setRules] = useState<string[]>([]);
+  const [welcomeIntro, setWelcomeIntro] = useState("");
+  const [welcomeStart, setWelcomeStart] = useState("");
+  const [actChanges, setActChanges] = useState<Record<string, SpaceAgentActRule["ruling"]>>({});
   const [faqs, setFaqs] = useState<FaqEntry[]>([]);
   // The frequent question a manager is editing, with its words as they type them (AGH-214).
   const [editing, setEditing] = useState<{ id: string; question: string; answer: string }>();
@@ -92,6 +97,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     setTone(agent?.tone ?? "");
     setSources(agent?.sources ?? []);
     setContacts(agent?.contacts ?? []);
+    setRules(agent?.rules ?? []);
+    setWelcomeIntro(agent?.welcome?.intro ?? "");
+    setWelcomeStart(agent?.welcome?.startHere ?? "");
+    setActChanges({});
     if (agent) void chatApi.faqs(conversation.id).then((found) => setFaqs(found.entries), () => setFaqs([]));
     setMode(undefined);
     setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
@@ -106,7 +115,58 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   }
   const agent: SpaceAgentView | undefined = read?.agent;
   const manages = may.allowed;
-  const settings = { duties, tone, sources: sources.map(({ type, id }) => ({ type, id })), contacts: contacts.filter((entry) => entry.topic.trim() && entry.person) };
+  const actRulesList: SpaceAgentActRule[] = Object.entries(actChanges).map(([capability, ruling]) => ({ capability, ruling }));
+  const settings = {
+    duties, tone, sources: sources.map(({ type, id }) => ({ type, id })),
+    contacts: contacts.filter((entry) => entry.topic.trim() && entry.person),
+    rules: rules.map((r) => r.trim()).filter(Boolean),
+    welcome: { ...(welcomeIntro.trim() ? { intro: welcomeIntro.trim() } : {}), ...(welcomeStart.trim() ? { startHere: welcomeStart.trim() } : {}) },
+    ...(actRulesList.length ? { actRules: actRulesList } : {}),
+  };
+  const actLabel = (capability: string) => {
+    const key = `chat.spaceAgent.act.${capability.replace(/\./g, "_")}`;
+    return t(key);
+  };
+  const shownActNames = new Set([
+    "agent.welcome", "message.pin", "message.unpin", "agent.decision", "join.admit", "member.remove", "conversation.update",
+  ].map((name) => "chat." + name));
+  const shownActs: SpaceAgentActView[] = (agent?.acts ?? []).filter((entry) => shownActNames.has(entry.capability));
+  const rulesSection = <section className="ch-agent-rules" aria-label={t("chat.spaceAgent.rules")}>
+    <h3>{t("chat.spaceAgent.rules")}</h3>
+    <p className="ch-note">{t("chat.spaceAgent.rulesMeans")}</p>
+    {rules.map((rule, index) => <div key={index} className="ch-agent-rule-row">
+      <input aria-label={t("chat.spaceAgent.ruleItem", { index: index + 1 })} placeholder={t("chat.spaceAgent.rulePlaceholder")} value={rule} maxLength={500} disabled={!manages || busy}
+        onChange={(event) => setRules(rules.map((each, at) => at === index ? event.target.value : each))}/>
+      {manages && <button type="button" className="ch-icon-button" disabled={busy} aria-label={t("chat.spaceAgent.removeRule", { index: index + 1 })}
+        onClick={() => setRules(rules.filter((_each, at) => at !== index))}><X size={16}/></button>}
+    </div>)}
+    {manages && <button type="button" className="text-button" disabled={busy} onClick={() => setRules([...rules, ""])}>{t("chat.spaceAgent.addRule")}</button>}
+    {(manages || welcomeIntro || welcomeStart) && <div className="ch-agent-welcome-fields">
+      <label className="ch-label">{t("chat.spaceAgent.welcomeIntro")}
+        <input value={welcomeIntro} maxLength={500} disabled={!manages || busy} placeholder={t("chat.spaceAgent.welcomeIntroPlaceholder")}
+          onChange={(event) => setWelcomeIntro(event.target.value)}/></label>
+      <label className="ch-label">{t("chat.spaceAgent.welcomeStart")}
+        <textarea value={welcomeStart} maxLength={1000} rows={2} disabled={!manages || busy} placeholder={t("chat.spaceAgent.welcomeStartPlaceholder")}
+          onChange={(event) => setWelcomeStart(event.target.value)}/></label>
+    </div>}
+  </section>;
+  const actRulesSection = agent && shownActs.length > 0 && <section className="ch-agent-act-rules" aria-label={t("chat.spaceAgent.actRules")}>
+    <h3>{t("chat.spaceAgent.actRules")}</h3>
+    <p className="ch-note">{t("chat.spaceAgent.actRulesMeans")}</p>
+    <ul className="ch-act-rule-list">{shownActs.map((entry) => {
+      const current = actChanges[entry.capability] ?? entry.ruling;
+      const lockedNever = entry.most === "never";
+      return <li key={entry.capability} className="ch-act-rule-row">
+        <span><strong>{actLabel(entry.capability)}</strong>{lockedNever && <small>{t("chat.spaceAgent.actNeverLocked")}</small>}</span>
+        <select aria-label={actLabel(entry.capability)} value={current} disabled={!manages || busy || lockedNever}
+          onChange={(event) => setActChanges({ ...actChanges, [entry.capability]: event.target.value as SpaceAgentActRule["ruling"] })}>
+          {entry.most === "free" && <option value="free">{t("chat.spaceAgent.ruling.free")}</option>}
+          {(entry.most === "free" || entry.most === "ask") && <option value="ask">{t("chat.spaceAgent.ruling.ask")}</option>}
+          <option value="never">{t("chat.spaceAgent.ruling.never")}</option>
+        </select>
+      </li>;
+    })}</ul>
+  </section>;
   const members = conversation.people.filter((person) => !person.external);
   const contactList = <section className="ch-agent-contacts" aria-label={t("chat.spaceAgent.contacts")}>
     <h3>{t("chat.spaceAgent.contacts")}</h3>
@@ -193,9 +253,12 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         : <p className="ch-agent-mode"><strong>{t(`chat.spaceAgent.mode.${agent.mode}`)}</strong> · {t(`chat.spaceAgent.mode.${agent.mode}Means`)}</p>}
       {dutyList}
       {(manages || agent.tone) && toneField}
+      {(manages || rules.length > 0 || welcomeIntro || welcomeStart) && rulesSection}
+      {actRulesSection}
       {sourceList}
       {(manages || contacts.length > 0) && contactList}
       {faqList}
+      {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
@@ -213,6 +276,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         </fieldset> : <p className="ch-note" role="note">{t("chat.spaceAgent.noOwn")}</p>}
         {dutyList}
         {toneField}
+        {rulesSection}
         {sourceList}
       </>}
       {!manages && <p className="ch-note" role="note">{t(`chat.why.${(may as { why: string }).why}`)}</p>}

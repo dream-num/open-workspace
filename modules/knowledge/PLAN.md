@@ -60,6 +60,7 @@ Each of the first 25 queries has a distinct set of search terms. No application 
 | --- | --- |
 | HAT-05, HAT-06 on the port | `apps/api/src/audience-safety.test.ts`: a passage of a file a guest in the call may not read is not readable to the room, and is once the guest left. `apps/api/src/audience-answers.test.ts`: the answer for the room is made from the other passages alone, the model stand-in is sent nothing of the file, by text, name or id, and the answer says that something was left out; with the guest gone the figure is answered with its citation; a guest who joins before the model is asked, while it answers or before the answer is spoken keeps it from being given. Both on SQLite and PostgreSQL, over HTTP and MCP |
 | HAT-07 on the port | `apps/api/src/audience-safety.test.ts`: a message written before a member was added without history is readable to no audience that member is in, as a message and as a passage |
+| HAT-05, HAT-06, HAT-50 end to end (MA6) | `modules/knowledge/server/audience.test.ts` (`searchBetween` / `answerBetween` pair intersection with pre- and post-model re-checks) and `apps/api/src/meet-agent-answers.test.ts` (end-to-end public AX2 safety, mid-answer guest withholding, and private pair isolation on SQLite and PostgreSQL over HTTP and MCP) |
 
 # Graph and ontology acceptance
 

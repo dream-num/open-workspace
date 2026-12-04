@@ -23,6 +23,10 @@ import { catchUp } from "./catch-up.ts";
 import { createTimeService } from "@open-workspace/intl/time";
 import { DIGEST_TASK, spaceSummaries, type DigestTask, type QuietTask } from "./summaries.ts";
 import { DECISION_TASK, decisionLog, type DecisionTask } from "./decision-log.ts";
+import { WELCOME_TASK, spaceManagement, type WelcomeTask } from "./management.ts";
+import { createRequests } from "@open-workspace/server-core/requests";
+import { memoryRequests } from "@open-workspace/server-core/requests/memory";
+import { requestCapabilities } from "@open-workspace/server-core/requests/capabilities";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
@@ -169,6 +173,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   review?: DocumentReview;
   /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
   endsLater?: boolean;
+  /** Group memberships by user id, and group display names by group id (CA3). */
+  groups?: Record<string, string[]>;
+  groupNames?: Record<string, string>;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -179,13 +186,21 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const roles = options.roles ?? new Map(people.map((person) => [person.id, person.role]));
   const memberships = {
     of: async () => [], admit: async () => {}, invitations: async () => [], answer: async () => undefined, local: async () => ({ id: "acme", name: "Acme", role: "owner" }),
-    groupsOf: async () => [], roles: outsideOnly(async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id)!]))),
+    groupsOf: async (_workspace: string, userId: string) => options.groups?.[userId] ?? [],
+    groupNames: async (_workspace: string, groupIds: string[]) => new Map(groupIds.flatMap((id) => options.groupNames?.[id] ? [[id, options.groupNames[id]] as const] : [])),
+    roles: outsideOnly(async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id)!]))),
     people: outsideOnly(async (_workspace: string, ids: string[]) => people.filter((person) => ids.includes(person.id) && roles.has(person.id)).map(({ id, name, email }) => ({ id, name, email }))),
   } as unknown as Memberships;
   const drive = fakeDrive();
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
-  const registry = createRegistry({ checkOutputs: true });
+  const requests = createRequests({
+    repository: memoryRequests(), events,
+    administrators: async () => [...roles.entries()].filter(([, role]) => role === "owner" || role === "admin").map(([id]) => id),
+    ...(options.now ? { now: options.now } : {}),
+  });
+  const registry = createRegistry({ checkOutputs: true, requests });
+  registry.register(requestCapabilities(requests));
   // The keeper reads the organization's rule for grants, as Identity's does, from the same settings.
   const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true,
     grants: async () => ({ maximum: settingsValues["identity.grantMaximum"] as GrantDuration | undefined, untilRevoked: settingsValues["identity.grantUntilRevoked"] === true }) });
@@ -298,6 +313,16 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     ...(summaries ? { conclusion: summaries.conclusionOf } : {}),
   });
   if (answers) registry.register(answers.capabilities);
+  const management = agents && spaceManagement({
+    chat, repository, settings, memberships, events, registry: () => registry, requests: () => requests,
+    agents, ...(options.models ? { models: () => options.models } : {}),
+    notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
+    async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+  });
+  if (management) {
+    management.link();
+    registry.register(management.capabilities(chatAvailability(settings)));
+  }
   // A reader's catch-up (CA5), against the models a test gives.
   if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, served: chatAvailability(settings) }).capability]);
   /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
@@ -321,24 +346,37 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       const event = published[handed++]!;
       if (event.type === "chat.mention.created") await agents?.mentioned(event);
       if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
-      if (event.type === "chat.message.created") { await managed?.created(event); await summaries?.replied(event); }
+      if (event.type === "chat.member.added") await management?.onMemberAdded(event);
+      if (event.type === "chat.message.created") { await managed?.created(event); await summaries?.replied(event); await management?.onMessageCreated(event); }
       if (event.type === "chat.thread.resolved") {
         const data = event.data as { conversation: string; thread: string };
         await summaries?.closed(event.workspace, data.conversation, data.thread, { id: event.id, correlationid: event.id });
+        await management?.onThreadResolved(event);
       }
       if (event.type === "chat.message.removed" || event.type === "chat.conversation.deleted") {
         const data = event.data as { conversation: string; message?: string };
         await answers?.gone(event.workspace, data.conversation, event.type === "chat.message.removed" ? data.message : undefined);
+        await management?.gone(event.workspace, data.conversation, event.type === "chat.message.removed" ? data.message : undefined);
       }
+      if (event.type === "workspace.request.approved") await management?.onRequestApproved(event);
     }
   }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
-    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, audienceReads, queued, summaries,
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry, requests,
+    agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, management, audienceReads, queued, summaries,
+    /** Runs the batched welcome tasks due by a time (CA3). */
+    async welcomesDue(at: number) {
+      const ready = queued.filter((entry) => entry.kind === WELCOME_TASK && entry.runAfter <= at);
+      for (const entry of ready) queued.splice(queued.indexOf(entry), 1);
+      const results = [];
+      for (const entry of ready) results.push(await management!.welcomeDue("acme", entry.task as WelcomeTask, { id: entry.key, correlationid: entry.key }));
+      await deliver();
+      return results;
+    },
     /** Runs the digests and quiet threads due by a time, in the order they were queued, as the task queue would (CA5). */
     async summariesDue(at: number) {
-      const ready = queued.filter((entry) => entry.runAfter <= at);
+      const ready = queued.filter((entry) => entry.kind !== WELCOME_TASK && entry.runAfter <= at);
       for (const entry of ready) queued.splice(queued.indexOf(entry), 1);
       const results = [];
       for (const entry of ready) {

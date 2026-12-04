@@ -100,6 +100,10 @@ export const chatSettings: ConfigDefinition[] = [
     description: "The day of the week the weekly open-items list is posted, 1 for Monday to 7 for Sunday: the first working day by default (AGH-233)." }),
   setting({ key: "chat.agents.todoDueDayTime", type: "string", default: "09:00", label: "When a due-date to-do reminder is sent",
     description: "The local time, as HH:MM in the organization's time zone, at which a date-only space to-do is reminded on the day it is due (AGH-232)." }),
+  setting({ key: "chat.agents.welcomeBatchSeconds", type: "integer", default: 600, minimum: 0, label: "Joins welcomed together by a space agent",
+    description: "Members who join a space within this many seconds are welcomed in one message with the space's rules: 600 (10 minutes) by default (AGH-220). Reasoned: Google publishes no figure." }),
+  setting({ key: "chat.agents.inactiveDays", type: "integer", default: 90, minimum: 1, label: "Days before a space member is counted inactive",
+    description: "How many days without reading or posting before a space's agent proposes a member to the managers for review: 90 days by default (AGH-226). The agent removes nobody." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -183,6 +187,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         quietDays: await value<number>(workspace, "chat.agents.quietDays"), quietReplies: await value<number>(workspace, "chat.agents.quietReplies"),
         todoWeeklyTime: await value<string>(workspace, "chat.agents.todoWeeklyTime"), todoWeeklyWeekday: await value<number>(workspace, "chat.agents.todoWeeklyWeekday"),
         todoDueDayTime: await value<string>(workspace, "chat.agents.todoDueDayTime"),
+        welcomeBatchSeconds: await value<number>(workspace, "chat.agents.welcomeBatchSeconds"), inactiveDays: await value<number>(workspace, "chat.agents.inactiveDays"),
       };
     },
     /**

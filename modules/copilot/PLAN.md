@@ -255,3 +255,12 @@ The Docs panel's Sources control includes other readable Docs and Smart Docs fil
 
 - [x] Pure turn-taking rules, wake-name matching (`@open-workspace/core/wake-name`), first-speech AI introduction, and speaking-share tracking (`server/call-turn.ts`, [`server/call-turn.test.ts`](server/call-turn.test.ts)).
 - [x] Call hosting loop (`server/call-loop.ts`) registered on `CALL_VOICE_SESSIONS`, `BackgroundTask.use` and `systemExtra` (`server/runs.ts`), model uses `copilot.callHost` and `copilot.callTurn`, AI feature `copilot.callHosting`, and settings `copilot.callTurnPauseMs`, `copilot.callBargeInMs` and `copilot.callSpeakingShare` documented in `skills/admin-copilot/SKILL.md`. Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts) on SQLite and PostgreSQL and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).
+
+## MA5: Agenda-driven hosting loop
+
+- [x] Wired `watchPrompts` in `server/call-loop.ts` to consume `CALL_VOICE_SESSIONS.prompts()`, enrich `systemExtra` from `meet.agenda.get`, and track off-topic discussion via `isUtteranceOffTopic`. Verified on SQLite and PostgreSQL over HTTP and MCP in [`meet-agenda.test.ts`](../../apps/api/src/meet-agenda.test.ts).
+
+## MA6: Grounded meeting Q&A and call-loop citations
+
+- [x] `CALL_AGENT_ANSWERS` provider (`server/call-answers.ts`, [`server/call-answers.test.ts`](server/call-answers.test.ts)): grounded public and pair-checked private answers combining Knowledge (`AUDIENCE_ANSWERS`), meeting-attached Drive files and call speech/messages, rejecting ungrounded model replies and catching mid-answer audience changes.
+- [x] Call-loop citation attachment (`server/call-loop.ts`, `server/shared-place.ts`, `server/runs.ts`) publishing structured citations with `meet.agent.say`. Verified end to end on SQLite and PostgreSQL in [`meet-agent-answers.test.ts`](../../apps/api/src/meet-agent-answers.test.ts).

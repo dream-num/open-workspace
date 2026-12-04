@@ -1,0 +1,324 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability as capability } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import {
+  adminReportCapabilities,
+  type ActivityRoleFilter, type AppAdoptionReport, type MemberActivityReport,
+  type OrganizationTrendReport, type ReportAppId,
+} from "@open-workspace/core/admin-reports";
+import "./org-reports.css";
+
+/*
+ * Reporting › Reports (BP16): organization trend summary, app adoption breakdown and member/administrator
+ * activity reports with OWASP-safe CSV export, linking directly into Audit and investigation.
+ */
+
+type Tab = "trends" | "apps" | "activity";
+
+const APP_KIND_PREFIX: Record<ReportAppId, string> = {
+  drive: "drive.",
+  office: "office.",
+  chat: "chat.",
+  meet: "meet.",
+  calendar: "calendar.",
+  contacts: "contacts.",
+  mail: "mail.",
+  sites: "sites.",
+  automation: "automation.",
+  copilot: "copilot.",
+  admin: "admin.",
+};
+
+function downloadFile(name: string, mediaType: string, content: string) {
+  const address = URL.createObjectURL(new Blob([content], { type: mediaType }));
+  const link = Object.assign(document.createElement("a"), { href: address, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(address), 1000);
+}
+
+function auditHref(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) search.set(key, value);
+  }
+  const encoded = search.toString();
+  return encoded ? `#/admin/p/console.audit/q?${encoded}` : "#/admin/p/console.audit";
+}
+
+export default function OrganizationReports() {
+  const t = useT();
+  const locale = useLocale();
+  const [tab, setTab] = useState<Tab>("trends");
+  const [days, setDays] = useState<number>(7);
+  const [role, setRole] = useState<ActivityRoleFilter>("all");
+  const [actorFilter, setActorFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [trends, setTrends] = useState<OrganizationTrendReport>();
+  const [apps, setApps] = useState<AppAdoptionReport>();
+  const [activity, setActivity] = useState<MemberActivityReport>();
+  const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [failure, setFailure] = useState("");
+
+  const formatDateTime = useCallback(
+    (ms: number | undefined) => ms ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms) : "—",
+    [locale],
+  );
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setFailure("");
+    try {
+      if (tab === "trends") {
+        setTrends(await capability<OrganizationTrendReport>(adminReportCapabilities.trends.id, { days }));
+      } else if (tab === "apps") {
+        setApps(await capability<AppAdoptionReport>(adminReportCapabilities.apps.id, { days }));
+      } else {
+        setActivity(await capability<MemberActivityReport>(adminReportCapabilities.activity.id, {
+          days,
+          role,
+          ...(actorFilter.trim() ? { actor: actorFilter.trim() } : {}),
+          ...(kindFilter.trim() ? { kind: kindFilter.trim() } : {}),
+          limit: 100,
+        }));
+      }
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, days, role, actorFilter, kindFilter]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function exportActivityCsv() {
+    setExporting(true);
+    setFailure("");
+    try {
+      const report = await capability<MemberActivityReport>(adminReportCapabilities.activity.id, {
+        days,
+        role,
+        ...(actorFilter.trim() ? { actor: actorFilter.trim() } : {}),
+        ...(kindFilter.trim() ? { kind: kindFilter.trim() } : {}),
+        format: "csv",
+        limit: 500,
+      });
+      if (report.csv && report.filename) {
+        downloadFile(report.filename, report.mediaType ?? "text/csv", report.csv);
+      }
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const maxDayEvents = Math.max(1, ...(trends?.series.map((bucket) => bucket.totalEvents) ?? [1]));
+
+  return <>
+    <h1>{t("admin.reports.title")}</h1>
+    <p className="ad-lead">{t("admin.reports.lead")}</p>
+
+    <div className="rp-tabs" role="tablist" aria-label={t("admin.reports.tabs")}>
+      <button type="button" role="tab" className="rp-tab" aria-selected={tab === "trends"} onClick={() => setTab("trends")}>
+        {t("admin.reports.tab.trends")}
+      </button>
+      <button type="button" role="tab" className="rp-tab" aria-selected={tab === "apps"} onClick={() => setTab("apps")}>
+        {t("admin.reports.tab.apps")}
+      </button>
+      <button type="button" role="tab" className="rp-tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>
+        {t("admin.reports.tab.activity")}
+      </button>
+    </div>
+
+    <div className="rp-toolbar">
+      <label className="ad-field">
+        {t("admin.reports.period")}
+        <select className="ad-input" aria-label={t("admin.reports.period")} value={days} onChange={(event) => setDays(Number(event.target.value))}>
+          <option value={7}>{t("admin.reports.days7")}</option>
+          <option value={14}>{t("admin.reports.days14")}</option>
+          <option value={30}>{t("admin.reports.days30")}</option>
+          <option value={90}>{t("admin.reports.days90")}</option>
+        </select>
+      </label>
+
+      {tab === "activity" && <>
+        <label className="ad-field">
+          {t("admin.reports.roleFilter")}
+          <select className="ad-input" aria-label={t("admin.reports.roleFilter")} value={role} onChange={(event) => setRole(event.target.value as ActivityRoleFilter)}>
+            <option value="all">{t("admin.reports.role.all")}</option>
+            <option value="admins">{t("admin.reports.role.admins")}</option>
+            <option value="members">{t("admin.reports.role.members")}</option>
+          </select>
+        </label>
+        <label className="ad-field">
+          {t("admin.reports.actorFilter")}
+          <input className="ad-input" aria-label={t("admin.reports.actorFilter")} placeholder={t("admin.audit.personHint")} value={actorFilter} onChange={(event) => setActorFilter(event.target.value)} />
+        </label>
+        <label className="ad-field">
+          {t("admin.reports.kindFilter")}
+          <input className="ad-input" aria-label={t("admin.reports.kindFilter")} placeholder={t("admin.reports.kindHint")} value={kindFilter} onChange={(event) => setKindFilter(event.target.value)} />
+        </label>
+      </>}
+
+      <div className="rp-toolbar-end">
+        <button type="button" className="ad-button" disabled={loading} onClick={() => void load()}>{t("admin.reports.refresh")}</button>
+        {tab === "activity" && (
+          <button type="button" className="ad-button primary" disabled={exporting || loading} onClick={() => void exportActivityCsv()}>
+            {t("admin.reports.exportCsv")}
+          </button>
+        )}
+      </div>
+    </div>
+
+    {failure && <p className="ad-error" role="alert">{failure}</p>}
+    {loading && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+
+    {tab === "trends" && trends && !loading && <>
+      <div className="rp-metrics" aria-label={t("admin.reports.summaryHeading")}>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.activeUsers")}</span><span className="rp-metric-value">{trends.totals.activeUsers}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.totalEvents")}</span><span className="rp-metric-value">{trends.totals.totalEvents}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.filesCreated")}</span><span className="rp-metric-value">{trends.totals.filesCreated}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.filesShared")}</span><span className="rp-metric-value">{trends.totals.filesShared}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.filesDownloaded")}</span><span className="rp-metric-value">{trends.totals.filesDownloaded}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.meetingsHeld")}</span><span className="rp-metric-value">{trends.totals.meetingsHeld}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.messagesSent")}</span><span className="rp-metric-value">{trends.totals.messagesSent}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.signIns")}</span><span className="rp-metric-value">{trends.totals.signIns}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.failedSignIns")}</span><span className="rp-metric-value">{trends.totals.failedSignIns}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.aiRuns")}</span><span className="rp-metric-value">{trends.totals.aiRuns}</span></div>
+        <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.adminActions")}</span><span className="rp-metric-value">{trends.totals.adminActions}</span></div>
+      </div>
+
+      <section className="ad-section">
+        <h2>{t("admin.reports.dailyHeading")}</h2>
+        <div className="rp-scroll">
+          <table className="ad-table" aria-label={t("admin.reports.dailyHeading")}>
+            <thead>
+              <tr>
+                <th>{t("admin.reports.col.date")}</th>
+                <th>{t("admin.reports.col.activity")}</th>
+                <th>{t("admin.reports.metric.activeUsers")}</th>
+                <th>{t("admin.reports.metric.filesCreated")}</th>
+                <th>{t("admin.reports.metric.filesDownloaded")}</th>
+                <th>{t("admin.reports.metric.signIns")}</th>
+                <th>{t("admin.reports.metric.failedSignIns")}</th>
+                <th>{t("admin.reports.metric.adminActions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trends.series.map((bucket) => {
+                const width = Math.round((bucket.totalEvents / maxDayEvents) * 100);
+                return (
+                  <tr key={bucket.date}>
+                    <td><code className="ad-code">{bucket.date}</code></td>
+                    <td className="rp-bar-cell">
+                      <div className="rp-bar-wrap">
+                        <div className="rp-bar-track"><div className="rp-bar-fill" style={{ width: `${width}%` }} /></div>
+                        <span className="rp-pct">{bucket.totalEvents}</span>
+                      </div>
+                    </td>
+                    <td>{bucket.activeUsers}</td>
+                    <td>{bucket.filesCreated}</td>
+                    <td>{bucket.filesDownloaded}</td>
+                    <td>{bucket.signIns}</td>
+                    <td>{bucket.failedSignIns}</td>
+                    <td>{bucket.adminActions}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>}
+
+    {tab === "apps" && apps && !loading && (
+      <section className="ad-section">
+        <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers, total: apps.totalMembers })}</p>
+        <div className="rp-scroll">
+          <table className="ad-table" aria-label={t("admin.reports.tab.apps")}>
+            <thead>
+              <tr>
+                <th>{t("admin.reports.col.app")}</th>
+                <th>{t("admin.reports.metric.activeUsers")}</th>
+                <th>{t("admin.reports.col.adoption")}</th>
+                <th>{t("admin.reports.col.actions")}</th>
+                <th>{t("admin.reports.col.refused")}</th>
+                <th>{t("admin.reports.col.lastActivity")}</th>
+                <th><span className="ad-hidden">{t("admin.reports.col.investigate")}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {apps.apps.map((row) => {
+                const pct = Math.round(row.adoptionRate * 100);
+                return (
+                  <tr key={row.app}>
+                    <td>{t(`admin.reports.app.${row.app}`)}</td>
+                    <td>{row.activeUsers}</td>
+                    <td className="rp-bar-cell">
+                      <div className="rp-bar-wrap">
+                        <div className="rp-bar-track"><div className="rp-bar-fill" style={{ width: `${pct}%` }} /></div>
+                        <span className="rp-pct">{pct}%</span>
+                      </div>
+                    </td>
+                    <td>{row.totalActions}</td>
+                    <td>{row.refusedActions}</td>
+                    <td>{formatDateTime(row.lastActivityAt)}</td>
+                    <td><a className="rp-link" href={auditHref({ kind: APP_KIND_PREFIX[row.app] })}>{t("admin.reports.investigate")}</a></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+
+    {tab === "activity" && activity && !loading && (
+      <section className="ad-section">
+        {activity.rows.length === 0 ? <p className="ad-message">{t("admin.reports.activityNone")}</p> : (
+          <div className="rp-scroll">
+            <table className="ad-table" aria-label={t("admin.reports.tab.activity")}>
+              <thead>
+                <tr>
+                  <th>{t("admin.reports.col.actor")}</th>
+                  <th>{t("admin.reports.col.role")}</th>
+                  <th>{t("admin.reports.col.actions")}</th>
+                  <th>{t("admin.reports.col.refused")}</th>
+                  <th>{t("admin.reports.metric.adminActions")}</th>
+                  <th>{t("admin.reports.col.appsUsed")}</th>
+                  <th>{t("admin.reports.col.lastActivity")}</th>
+                  <th><span className="ad-hidden">{t("admin.reports.col.investigate")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {activity.rows.map((row) => (
+                  <tr key={row.actorId}>
+                    <td>
+                      <div>{row.actorName}</div>
+                      <code className="ad-code">{row.actorId}</code>
+                    </td>
+                    <td><span className="rp-chip">{row.role}</span></td>
+                    <td>{row.totalActions}</td>
+                    <td>{row.refusedActions}</td>
+                    <td>{row.adminActions}</td>
+                    <td>
+                      <div className="rp-chips">
+                        {row.appsUsed.map((app) => <span key={app} className="rp-chip">{t(`admin.reports.app.${app}`)}</span>)}
+                      </div>
+                    </td>
+                    <td>{formatDateTime(row.lastActiveAt)}</td>
+                    <td><a className="rp-link" href={auditHref({ actor: row.actorId })}>{t("admin.reports.investigate")}</a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )}
+  </>;
+}

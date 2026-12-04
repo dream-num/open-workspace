@@ -121,10 +121,14 @@ interface ParsedWav {
   data: Uint8Array;
 }
 
+function hasRiffWaveSignature(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45;
+}
+
 function parseWav(bytes: Uint8Array): ParsedWav | undefined {
-  if (bytes.byteLength < 44) return undefined;
-  if (bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46) return undefined;
-  if (bytes[8] !== 0x57 || bytes[9] !== 0x41 || bytes[10] !== 0x56 || bytes[11] !== 0x45) return undefined;
+  if (bytes.byteLength < 44 || !hasRiffWaveSignature(bytes)) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 12;
   let fmt: { audioFormat: number; channels: number; sampleRate: number; bitsPerSample: number } | undefined;
@@ -147,11 +151,18 @@ function parseWav(bytes: Uint8Array): ParsedWav | undefined {
     offset = bodyStart + size + (size % 2);
   }
   if (!fmt || !data) return undefined;
+  // Require valid uncompressed PCM headers (format 1, 1..8 channels, positive sample rate, byte-aligned bit depth).
+  if (fmt.audioFormat !== 1 || fmt.channels < 1 || fmt.channels > 8 || fmt.sampleRate < 1 || fmt.bitsPerSample < 8 || fmt.bitsPerSample % 8 !== 0) {
+    return undefined;
+  }
   return { ...fmt, data };
 }
 
 function encodeWav(format: Omit<ParsedWav, "data">, parts: readonly Uint8Array[]): Uint8Array {
   const dataBytes = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  if (44 + dataBytes > MAX_SPOKEN_AUDIO_BYTES) {
+    throw new WorkspaceError("invalid_input", "The combined spoken audio exceeds the 25 MB limit.");
+  }
   const blockAlign = format.channels * (format.bitsPerSample / 8);
   const byteRate = format.sampleRate * blockAlign;
   const out = new Uint8Array(44 + dataBytes);
@@ -200,19 +211,32 @@ function stripId3(bytes: Uint8Array, keepLeadingId3: boolean): Uint8Array {
 export function joinAudio(clips: readonly { bytes: Uint8Array; mediaType: string }[]): { bytes: Uint8Array; mediaType: string } {
   if (!clips.length) throw new WorkspaceError("unavailable", "The speech model produced no audio.");
   const normalized = clips.map((clip) => ({ bytes: clip.bytes, mediaType: detectAudioMediaType(clip.bytes, clip.mediaType) }));
-  if (normalized.length === 1) return normalized[0];
-  const wavs = normalized.map((clip) => parseWav(clip.bytes));
+  // Reject malformed or non-PCM WAV clips cleanly rather than emitting corrupt audio.
+  const wavs = normalized.map((clip) => {
+    const expectsWav = clip.mediaType === "audio/wav" || hasRiffWaveSignature(clip.bytes);
+    if (!expectsWav) return undefined;
+    const parsed = parseWav(clip.bytes);
+    if (!parsed) throw new WorkspaceError("unavailable", "The speech model returned an invalid or unsupported WAV audio stream.");
+    return parsed;
+  });
+  if (normalized.length === 1) {
+    if (normalized[0].bytes.byteLength > MAX_SPOKEN_AUDIO_BYTES) {
+      throw new WorkspaceError("invalid_input", "The combined spoken audio exceeds the 25 MB limit.");
+    }
+    return normalized[0];
+  }
   if (wavs.every((wav): wav is ParsedWav => wav !== undefined)) {
     const first = wavs[0];
     const compatible = wavs.every((wav) => wav.audioFormat === first.audioFormat && wav.channels === first.channels
       && wav.sampleRate === first.sampleRate && wav.bitsPerSample === first.bitsPerSample);
-    if (compatible) {
-      const merged = encodeWav(first, wavs.map((wav) => wav.data));
-      if (merged.byteLength > MAX_SPOKEN_AUDIO_BYTES) {
-        throw new WorkspaceError("invalid_input", "The combined spoken audio exceeds the 25 MB limit.");
-      }
-      return { bytes: merged, mediaType: "audio/wav" };
+    if (!compatible) {
+      throw new WorkspaceError("unavailable", "The speech model returned incompatible WAV streams across sections.");
     }
+    const dataBytes = wavs.reduce((sum, wav) => sum + wav.data.byteLength, 0);
+    if (44 + dataBytes > MAX_SPOKEN_AUDIO_BYTES) {
+      throw new WorkspaceError("invalid_input", "The combined spoken audio exceeds the 25 MB limit.");
+    }
+    return { bytes: encodeWav(first, wavs.map((wav) => wav.data)), mediaType: "audio/wav" };
   }
   const mediaType = normalized[0].mediaType;
   const parts = mediaType === "audio/mpeg"
@@ -283,12 +307,15 @@ export function slideNarrationMessages(input: {
   language?: string;
 }, boundary = randomBytes(8).toString("hex")): Message[] {
   const tag = `slides-${boundary}`;
-  const payload = input.slides.map((slide) => ({
-    slideId: slide.id,
-    number: slide.number,
-    title: slideTitleOf(slide),
-    body: slideBodyOf(slide),
-  }));
+  const payload = input.slides.map((slide) => {
+    const bodyText = slideBodyOf(slide).join("\n").slice(0, MAX_SLIDE_SCRIPT_CHARS);
+    return {
+      slideId: slide.id,
+      number: slide.number,
+      title: slideTitleOf(slide).slice(0, 300),
+      body: bodyText ? bodyText.split("\n") : [],
+    };
+  });
   const system = [
     "You write concise, natural spoken narration scripts for presentation slides that have no speaker notes.",
     "Return JSON matching the requested schema with one entry per provided slideId, in order.",

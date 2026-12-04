@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, parsedSlideNarrations,
+  detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_SPOKEN_AUDIO_BYTES, parsedSlideNarrations,
   slideNarrationMessages, splitDocumentSections, splitIntoChunks,
 } from "./spoken.ts";
 import type { SlideView } from "../tools/slides.ts";
 
-function sampleWav(samples: number, sampleRate = 8000): Uint8Array {
-  const dataBytes = samples * 2;
+function sampleWav(samples: number, options: { audioFormat?: number; channels?: number; sampleRate?: number; bitsPerSample?: number } = {}): Uint8Array {
+  const audioFormat = options.audioFormat ?? 1;
+  const channels = options.channels ?? 1;
+  const sampleRate = options.sampleRate ?? 8000;
+  const bitsPerSample = options.bitsPerSample ?? 16;
+  const blockAlign = Math.max(1, channels * Math.ceil(bitsPerSample / 8));
+  const dataBytes = samples * blockAlign;
   const buf = new Uint8Array(44 + dataBytes);
   const view = new DataView(buf.buffer);
   buf.set([0x52, 0x49, 0x46, 0x46], 0);
@@ -15,12 +20,12 @@ function sampleWav(samples: number, sampleRate = 8000): Uint8Array {
   buf.set([0x57, 0x41, 0x56, 0x45], 8);
   buf.set([0x66, 0x6d, 0x74, 0x20], 12);
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
+  view.setUint16(20, audioFormat, true);
+  view.setUint16(22, channels, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
   buf.set([0x64, 0x61, 0x74, 0x61], 36);
   view.setUint32(40, dataBytes, true);
   for (let i = 0; i < dataBytes; i++) buf[44 + i] = i & 0xff;
@@ -109,4 +114,43 @@ test("slide narration prompts isolate slide content and parsedSlideNarrations fa
   const fallback = parsedSlideNarrations({ scripts: [] }, [slide]);
   assert.equal(fallback.get("s-2"), fallbackSlideScript(slide));
   assert.equal(fallback.get("s-2"), "Budget Summary. Revenue grew 12%. Costs held flat.");
+});
+
+test("joinAudio rejects malformed, non-PCM, or incompatible WAV headers cleanly", () => {
+  const cases = [
+    sampleWav(10, { audioFormat: 3 }), // IEEE float (non-PCM)
+    sampleWav(10, { channels: 0 }),
+    sampleWav(10, { channels: 9 }),
+    sampleWav(10, { sampleRate: 0 }),
+    sampleWav(10, { bitsPerSample: 0 }),
+    sampleWav(10, { bitsPerSample: 12 }),
+  ];
+  for (const bad of cases) {
+    assert.throws(() => joinAudio([{ bytes: bad, mediaType: "audio/wav" }]), /invalid or unsupported WAV/);
+  }
+  // Incompatible sample rates across sections refuse instead of concatenating raw headers.
+  assert.throws(
+    () => joinAudio([
+      { bytes: sampleWav(10, { sampleRate: 8000 }), mediaType: "audio/wav" },
+      { bytes: sampleWav(10, { sampleRate: 16000 }), mediaType: "audio/wav" },
+    ]),
+    /incompatible WAV/,
+  );
+});
+
+test("joinAudio enforces MAX_SPOKEN_AUDIO_BYTES on single-clip and multi-clip inputs before allocation", () => {
+  const oversizedMp3 = new Uint8Array(MAX_SPOKEN_AUDIO_BYTES + 1);
+  assert.throws(() => joinAudio([{ bytes: oversizedMp3, mediaType: "audio/mpeg" }]), /exceeds the 25 MB limit/);
+
+  // Two valid WAV clips whose combined data chunk exceeds MAX_SPOKEN_AUDIO_BYTES.
+  const halfSamples = Math.floor(MAX_SPOKEN_AUDIO_BYTES / 4) + 100;
+  const bigWavA = sampleWav(halfSamples);
+  const bigWavB = sampleWav(halfSamples);
+  assert.throws(
+    () => joinAudio([
+      { bytes: bigWavA, mediaType: "audio/wav" },
+      { bytes: bigWavB, mediaType: "audio/wav" },
+    ]),
+    /exceeds the 25 MB limit/,
+  );
 });

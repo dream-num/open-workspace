@@ -445,6 +445,16 @@ export function generationTools(options: GenerationOptions): Capability[] {
     if (!await documents.allowed(owner, file.id, "export")) {
       throw new WorkspaceError("forbidden", `Creating audio from ${file.name} is not allowed to you by its settings. Nothing was sent to a model.`);
     }
+    // Validate an explicitly named destination folder up front so refusals happen before calling any speech model.
+    if (typeof input.folder === "string") {
+      const targetFolder = await documents.find(owner, input.folder);
+      if (!targetFolder || (targetFolder.kind !== "folder" && targetFolder.kind !== "project")) {
+        throw new WorkspaceError("not_found", "There is no folder or shared drive with that id that you can see. Nothing was sent to a model.");
+      }
+      if (!await documents.allowed(owner, targetFolder.id, "create_child")) {
+        throw new WorkspaceError("forbidden", `You may not add files to ${targetFolder.name}. Nothing was sent to a model.`);
+      }
+    }
     const { snapshot, revision } = await options.snapshots.read(owner, file.id);
     if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
       throw new WorkspaceError("precondition_failed", "The document changed since you asked to read it aloud. Request spoken audio again.");

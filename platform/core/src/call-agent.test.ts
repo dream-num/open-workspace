@@ -39,7 +39,9 @@ test("admitting and stopping a recording are asked about until a guard has seen 
 test("the agent never changes the host, its own appointment or its own hearing, and an attending agent has no host act (AGH-013, AGH-103, AGH-192)", () => {
   for (const id of ["meet.meeting.update", ...CALL_REFUSES_AGENTS]) assert.ok(host.never.includes(id), id);
   for (const act of CALL_ROLE_ACTS.host.filter((each) => each.starts === "never")) assert.equal(act.most, "never", act.capability);
-  assert.deepEqual([...CALL_ROLE_ACTS.attendee], []);
+  assert.deepEqual(offerProblems(CALL_ROLE_ACTS.attendee), []);
+  assert.deepEqual(CALL_ROLE_ACTS.attendee.map((act) => act.capability), ["meet.agent.say"]);
+  assert.deepEqual(startingLists(CALL_ROLE_ACTS.attendee), { free: ["meet.agent.say"], ask: [], never: [] });
 });
 
 test("who may call: an agent is told apart from its person, and a person in person from an app (AGH-013, AGH-026)", () => {

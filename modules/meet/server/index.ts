@@ -169,6 +169,10 @@ export const meet: ServerModule = {
           try { acts.register({ ...act, role: "host", placeOf: callOf, when: whenHost[act.capability] ?? "Never: only a person does this." }); }
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
+        for (const act of CALL_ROLE_ACTS.attendee) {
+          try { acts.register({ ...act, role: "attendee", placeOf: callOf, when: "Speak the attending agent's brief update when explicitly given the floor (AGH-025)." }); }
+          catch (error) { context.app.log.error(error, `Registering attendee act ${act.capability} failed`); }
+        }
         presentation.registerHostActs(acts);
       }
       const found = services.find(AGENT_DELEGATIONS);
@@ -195,7 +199,7 @@ export const meet: ServerModule = {
     });
     services.provide(CALL_PRESENTATIONS, presentation.port);
     const agent = meetAgent({
-      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
+      repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, hostActs: () => services.find(HOST_ACTS), accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {

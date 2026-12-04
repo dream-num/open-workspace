@@ -105,7 +105,7 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     },
     voiceSession: async (on, workspace, id) => one((await on.query<VoiceSessionRow>("SELECT * FROM rtc_voice_sessions WHERE workspace_id = $1 AND call_id = $2", [workspace, id])).rows, voiceSessionRow),
     async putVoiceSession(on, entry) {
-      await on.query(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(7)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`, voiceSessionValues(entry));
+      await on.query(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(10)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`, voiceSessionValues(entry));
     },
     openVoiceSessions: async (on, limit) => (await on.query<VoiceSessionRow>(
       "SELECT * FROM rtc_voice_sessions WHERE state <> 'ended' ORDER BY updated_at, workspace_id, call_id LIMIT $1", [limit])).rows.map(voiceSessionRow),

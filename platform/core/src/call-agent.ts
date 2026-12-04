@@ -34,7 +34,8 @@ import { resourceRefSchema, type ResourceRef } from "./resource.ts";
  *   naming co-hosts or changing the host, and anything on its own appointment or hearing (AGH-103, AGH-013).
  *   Speaking is the role's alone (`only`): no agent says anything into a call without an appointment. The other
  *   capabilities are ones an agent also calls by its ordinary rules outside a hosting run, as its person's own agent.
- * - `attendee`. Nothing: an attending agent hears and notes. Reading its person's update out is MA10's act (AGH-192).
+ * - `attendee`. Only speaking (`meet.agent.say`, `only: true`), which RTC and Meet gate strictly on an active floor
+ *   grant (AGH-025, AGH-192); an attending agent has no host act.
  */
 export const CALL_ROLE_ACTS = {
   host: [
@@ -60,7 +61,9 @@ export const CALL_ROLE_ACTS = {
     { capability: "meet.agent.instruct", starts: "never", most: "never" },
     { capability: "meet.listening.set", starts: "never", most: "never" },
   ],
-  attendee: [],
+  attendee: [
+    { capability: "meet.agent.say", starts: "free", most: "free", only: true },
+  ],
 } as const satisfies Partial<Record<DelegationRole, readonly DelegatedAct[]>>;
 
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */

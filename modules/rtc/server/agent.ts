@@ -148,6 +148,10 @@ export function createCallAgents(options: {
         if (role === "host" && all.some((other) => other.leftAt === undefined && other.role === "host")) {
           throw new WorkspaceError("conflict", "Another agent hosts this call.");
         }
+        // The same agent account cannot occupy two roles in the same call simultaneously (AGH-025).
+        if (all.some((other) => other.leftAt === undefined && other.agent === agent.id && other.delegation !== delegation.id)) {
+          throw new WorkspaceError("conflict", "This agent is already in this call under another role.");
+        }
         const old = await store.participantOf(context.workspace, call, agent.id);
         if (old && old.kind !== "agent") throw new WorkspaceError("conflict", "That account is in the call as a person.");
         // The agent takes one of the meeting's places, as a person does (AGH-100, RTC-032).

@@ -176,19 +176,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const callId = ada.call;
 
     // 1. Ada appoints Mochi as the single hosting agent; Bob turns captions on to observe.
-    assert.equal((await ws.http("ada")("meet.agent.appoint", { call: callId })).status, 200);
+    const mochiAppointRes = await ws.http("ada")("meet.agent.appoint", { call: callId });
+    assert.equal(mochiAppointRes.status, 200);
+    const mochiDelegation = mochiAppointRes.body.delegation;
     assert.equal((await ws.http("bob")("meet.captions.set", { call: callId, on: true })).status, 200);
 
-    // 2. Attempting a 2nd hosting agent (by co-host Bob over HTTP & MCP) is cleanly refused.
+    // 2. Attempting a 2nd hosting agent (by co-host Bob over HTTP & MCP) is cleanly refused;
+    // Ada also cannot appoint her already-hosting agent as attending in the same call (B4, AGH-025).
     const dupHttp = await ws.http("bob")("meet.agent.appoint", { call: callId });
     assert.equal(dupHttp.status, 403);
     const dupMcp = await ws.mcp("bob")("meet.agent.appoint", { call: callId });
     assert.equal(dupMcp.ok, false);
+    const dualRoleHttp = await ws.http("ada")("meet.agent.appoint", { call: callId, role: "attending" });
+    assert.equal(dualRoleHttp.status, 409, JSON.stringify(dualRoleHttp.body));
 
     // 3. Carol appoints Pico and Dana appoints Kibo as attending agents in the same call (HTTP + MCP).
     const picoRes = await ws.http("carol")("meet.agent.appoint", { call: callId, role: "attending" });
     assert.equal(picoRes.status, 200, JSON.stringify(picoRes.body));
-    const picoDelegation = picoRes.body.delegation.id as string;
+    const picoDelegationObj = picoRes.body.delegation;
+    const picoDelegation = picoDelegationObj.id as string;
 
     const kiboRes = await ws.mcp("dana")("meet.agent.appoint", { call: callId, role: "attending" });
     assert.equal(kiboRes.ok, true, JSON.stringify(kiboRes.body));
@@ -233,10 +239,67 @@ for (const engine of ["sqlite", "postgres"] as const) {
       (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
     );
 
-    // Attending agent's owner cannot grant floor to themselves (only host/co-host/hosting agent).
+    // Attending agent's owner cannot grant floor to themselves (only host/co-host/unheld hosting agent).
     assert.equal((await ws.http("carol")("meet.agent.floor", { call: callId, delegation: picoDelegation })).status, 403);
 
-    // 6. Host grants floor to Pico over MCP; Pico speaks its brief update; floor automatically returns to Mochi.
+    // B1: OAuth-delegated host cannot manage the speaking floor; held hosting agent cannot manage it either.
+    const oauthHostCtx: ExecutionContext = {
+      workspace: "default", role: "owner",
+      actor: { id: "ada", name: "Ada", kind: "person" },
+      delegation: { grant: "oauth-g1", client: "ext-app", scopes: ["read", "write"] } as never,
+      scopes: ["read", "write"], channel: "http", requestId: randomUUID(),
+    };
+    await assert.rejects(
+      () => ws.registry.execute("meet.agent.floor", { call: callId, delegation: picoDelegation }, oauthHostCtx),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+    );
+    const mochiAgentCtx: ExecutionContext = withAppointment({
+      workspace: "default", role: "owner",
+      actor: { id: "ada", name: "Ada", kind: "person", agent: { id: mochiDelegation.agent.id, name: mochiDelegation.agent.name } },
+      scopes: ["read", "write"], channel: "http", requestId: randomUUID(),
+    }, mochiDelegation);
+    // While held, the hosting agent is strictly refused on meet.agent.floor (B1).
+    assert.equal((await ws.http("ada")("meet.agent.hold", { call: callId })).status, 200);
+    await assert.rejects(
+      () => ws.registry.execute("meet.agent.floor", { call: callId, delegation: picoDelegation }, mochiAgentCtx),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+    );
+    assert.equal((await ws.http("ada")("meet.agent.resume", { call: callId })).status, 200);
+
+    // B3: Attending agent calling CAPABILITIES.execute directly (actor.agent + withAppointment):
+    // refused on meet.agent.say without floor, refused on host acts, and succeeds on meet.agent.say once granted the floor.
+    const picoAgentCtx: ExecutionContext = withAppointment({
+      workspace: "default", role: "member",
+      actor: { id: "carol", name: "Carol", kind: "person", agent: { id: picoDelegationObj.agent.id, name: picoDelegationObj.agent.name } },
+      scopes: ["read", "write"], channel: "http", requestId: randomUUID(),
+    }, picoDelegationObj);
+    await assert.rejects(
+      () => ws.registry.execute("meet.agent.say", { call: callId, delegation: picoDelegation, text: "Unasked agent speech" }, picoAgentCtx),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+    );
+    await assert.rejects(
+      () => ws.registry.execute("rtc.participant.restrict", { call: callId, participant: bob.participant, stop: ["audio"] }, picoAgentCtx),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+    );
+    await assert.rejects(
+      () => ws.registry.execute("meet.agenda.advance", { call: callId }, picoAgentCtx),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+    );
+
+    // 6. Unheld hosting agent (or host over MCP) grants floor to Pico; Pico speaks as its own appointed agent via CAPABILITIES.execute; floor returns to Mochi.
+    const grantedByHostAgent = await ws.registry.execute("meet.agent.floor", { call: callId, delegation: picoDelegation }, mochiAgentCtx) as { floor?: CallAgentFloor };
+    assert.equal(grantedByHostAgent.floor?.delegation, picoDelegation);
+    assert.equal(grantedByHostAgent.floor?.role, "attending");
+    const picoAgentSaid = await ws.registry.execute("meet.agent.say", { call: callId, delegation: picoDelegation, text: "Pico speaking as attending agent." }, picoAgentCtx) as { utterance: string };
+    assert.ok(picoAgentSaid.utterance);
+    const picoAgentCaption = await eventually(
+      async () => bob.captions().find((c) => c.text.includes("Pico speaking as attending agent")),
+      "attending agent CAPABILITIES.execute caption marked byAgent",
+    );
+    assert.equal(picoAgentCaption.byAgent, true);
+    assert.equal((await ws.http("ada")("meet.agent.get", { call: callId })).body.floor?.role, "host", "floor returned after attending agent spoke");
+
+    // Host grants floor to Pico over MCP; Carol speaks on Pico's behalf; floor automatically returns to Mochi.
     const granted = await ws.mcp("ada")("meet.agent.floor", { call: callId, delegation: picoDelegation });
     assert.equal(granted.ok, true, JSON.stringify(granted.body));
     assert.equal(granted.body.floor.delegation, picoDelegation);
@@ -314,12 +377,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
     );
 
-    // 9. Stopping attending agents leaves Mochi hosting cleanly.
+    // 9. Stopping attending agents leaves Mochi hosting cleanly; stopping Mochi then appointing Mochi as attending refuses dual-role host appointment (B4).
     const stoppedPico = await ws.http("carol")("meet.agent.stop", { call: callId, role: "attending" });
     assert.equal(stoppedPico.status, 200, JSON.stringify(stoppedPico.body));
     const afterStop = (await ws.http("ada")("meet.agent.get", { call: callId })).body as { agents?: CallAgentSummary[]; delegation?: { id: string } };
     assert.ok(afterStop.delegation, "hosting agent stays active");
     assert.equal(afterStop.agents?.length, 2, "only Mochi and Kibo remain");
+    assert.equal((await ws.http("ada")("meet.agent.stop", { call: callId })).status, 200);
+    assert.equal((await ws.http("ada")("meet.agent.appoint", { call: callId, role: "attending" })).status, 200);
+    const dualReverse = await ws.http("ada")("meet.agent.appoint", { call: callId });
+    assert.equal(dualReverse.status, 409, JSON.stringify(dualReverse.body));
     assert.ok(meetingId);
   });
 

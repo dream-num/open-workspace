@@ -76,10 +76,11 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     let delegation: AgentDelegation;
     let row: AgentAppointmentRecord | undefined;
     let meeting: MeetingRecord | undefined;
-    const isAttendeeTurn = Boolean(input.delegation && input.delegation !== current?.delegation.id);
+    const requestedDelegation = input.delegation ?? appointmentMark(context);
+    const isAttendeeTurn = Boolean(requestedDelegation && requestedDelegation !== current?.delegation.id);
     if (isAttendeeTurn) {
       const inForceAll = await options.delegations?.()?.inForce(context.workspace, { type: CALL_RESOURCE, id: input.call }) ?? [];
-      const found = inForceAll.find((d) => d.id === input.delegation && d.role === "attendee");
+      const found = inForceAll.find((d) => d.id === requestedDelegation && d.role === "attendee");
       if (!found) throw new WorkspaceError("not_found", "There is no active attending agent appointment with that id in this call.");
       delegation = found;
       meeting = current?.meeting;

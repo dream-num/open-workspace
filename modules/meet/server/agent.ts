@@ -5,7 +5,7 @@ import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentCapabilities, type AgentS
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccount, AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
@@ -60,6 +60,7 @@ export interface MeetAgentOptions {
   /** Looked up when used: RTC provides the agent's place, the delegations are kept beside the grants, Copilot knows the face. */
   agents(): CallAgents | undefined;
   delegations(): AgentDelegations | undefined;
+  hostActs?(): HostActs | undefined;
   accounts(): AgentAccounts | undefined;
   models?(): ModelService | undefined;
   feed?(): InsideAgentFeed | undefined;
@@ -267,11 +268,17 @@ export function meetAgent(options: MeetAgentOptions) {
     if (!ready.ready) throw refused("no_media", ready.reason);
     const account = await ownAgent(context.workspace, context.actor.id);
     if (typeof account === "string") throw refused(account);
-    const existing = (await delegations.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id }))
-      .find((each) => each.role === "attendee" && each.agent.id === account.id);
+    const inForceCall = await delegations.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id });
+    // The same agent account cannot both host and attend the same call (AGH-025).
+    if (inForceCall.some((each) => each.agent.id === account.id && each.role !== "attendee")) {
+      throw new WorkspaceError("conflict", "Your agent is already hosting this call.");
+    }
+    const existing = inForceCall.find((each) => each.role === "attendee" && each.agent.id === account.id);
+    const attendeeActs = options.hostActs?.()?.of("attendee");
+    const lists = startingLists(attendeeActs?.length ? attendeeActs : CALL_ROLE_ACTS.attendee);
     const delegation = await delegations.appoint(context, {
       place: { type: CALL_RESOURCE, id: call.id }, role: "attendee", appointedBy: context.actor.id, source: "consent",
-      free: [], ask: [], never: [],
+      ...lists,
       agent: { kind: "personal", id: account.id, name: account.name, person: context.actor.id },
       expiresAt: now() + policy.minutes * 60_000,
     });
@@ -296,11 +303,15 @@ export function meetAgent(options: MeetAgentOptions) {
     if (input.role === "attending") return appointAttending(context, meeting, call);
     if (!meeting) throw refused("not_meeting");
     if (meeting.host !== context.actor.id) throw refused("not_host");
-    // Enforce at most one hosting agent per call (AGH-025): if another person's hosting agent already holds the role, refuse cleanly with conflict.
+    // Enforce at most one hosting agent per call and no dual role for the same agent account (AGH-025).
     if (call && !callOver(call.state)) {
-      const activeHost = (await options.delegations()?.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id }) ?? [])
-        .find((each) => each.role === "host");
+      const activeInCall = await options.delegations()?.inForce(context.workspace, { type: CALL_RESOURCE, id: call.id }) ?? [];
+      const activeHost = activeInCall.find((each) => each.role === "host");
       if (activeHost && activeHost.appointedBy !== context.actor.id) throw refused("another_agent");
+      const own = await ownAgent(context.workspace, context.actor.id);
+      if (typeof own !== "string" && activeInCall.some((each) => each.agent.id === own.id && each.role !== "host")) {
+        throw new WorkspaceError("conflict", "Your agent is already attending this call. Stop its attending appointment before appointing it to host.");
+      }
     }
     if (!(await options.policy(context.workspace)).hosting) throw refused("organization");
     if (input.hear) await requireHearing(context);
@@ -510,22 +521,25 @@ export function meetAgent(options: MeetAgentOptions) {
   async function setFloor(context: ExecutionContext, input: FloorInput): Promise<{ floor?: CallAgentFloor }> {
     const { meeting, call } = await place(context, { call: input.call });
     if (!call || callOver(call.state)) throw new WorkspaceError("conflict", "This call has ended.");
+    const agents = needs(options.agents());
     const current = await inForce(context.workspace, input.call);
-    const isHostingAgent = Boolean(
+    const isMarkedHostingAgent = Boolean(
       current
       && appointmentMark(context) === current.delegation.id
       && context.actor.agent?.id === current.delegation.agent.id
       && context.actor.id === current.delegation.appointedBy,
     );
-    if (!isHostingAgent) {
-      if (namesAgent(context)) {
-        throw new WorkspaceError("forbidden", "Only a host, co-host or the hosting agent can manage the speaking floor.");
+    if (isMarkedHostingAgent) {
+      const hostPlace = await agents.get(context.workspace, input.call, current!.delegation.id);
+      if (!hostPlace || hostPlace.held) {
+        throw new WorkspaceError("forbidden", "A host took over from this agent, so it cannot manage the speaking floor.");
       }
+    } else {
+      inPerson(context);
       if (!await runs(context, meeting, input.call)) {
         throw new WorkspaceError("forbidden", "Only a host, co-host or the hosting agent can manage the speaking floor.");
       }
     }
-    const agents = needs(options.agents());
     let nextFloor: CallAgentFloor | undefined;
     if (input.release || !input.delegation) {
       nextFloor = await agents.releaseFloor?.(context.workspace, input.call, input.delegation);

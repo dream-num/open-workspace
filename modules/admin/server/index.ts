@@ -25,9 +25,13 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
 import { setupStepChanged } from "@open-workspace/core/setup";
 import { dataExportEvents } from "@open-workspace/core/data-export";
+import { securityAlertEvents } from "@open-workspace/core/admin-reports";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { setupService } from "./setup.ts";
 import { dataExportService, dataExportSettings } from "./data-export.ts";
+import { reportCapabilities } from "./reports.ts";
+import { securityAlertService } from "./alerts.ts";
 
 /*
  * Admin (ADM-01 to ADM-06): the settings of every module, as the configuration service resolves them, for the
@@ -217,9 +221,9 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY],
     configuration: dataExportSettings,
-    events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents)],
+    events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -250,7 +254,16 @@ export const admin: ServerModule = {
       memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
     services.provide(SETUP, setup.setup);
     setup.serve(context.app);
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
+    // Organization reports (trends, app adoption, member/admin activity) and security Alert Center (BP16).
+    const reports = reportCapabilities({ audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), now: context.now });
+    const alerts = securityAlertService({
+      repository: services.find(SECURITY_ALERT_REPOSITORY),
+      audit: services.find(AUDIT_LOG),
+      events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS),
+      now: context.now,
+    });
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

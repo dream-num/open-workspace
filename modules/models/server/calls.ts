@@ -17,7 +17,7 @@ import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { drawingEngineFor as sdkDrawing, type DrawingEngine } from "./engines/draw.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
-import { MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
+import { LIVE_MAX_SECONDS, MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
@@ -97,6 +97,8 @@ export interface CallsOptions {
   drawingFor?(endpoint: Endpoint): DrawingEngine;
   /** What an organization set for reading aloud: the voice, and the most characters read at once. */
   reading?(context: ExecutionContext): Promise<{ voice?: string; maxCharacters: number }>;
+  /** The longest live utterance of a call taken, in seconds (`models.live.maxSeconds`). */
+  liveMaxSeconds?(): Promise<number>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
   budgetLimits?(context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch"): Promise<ModelBudgetLimits | undefined>;
@@ -680,7 +682,9 @@ export function createCalls(options: CallsOptions): Calls {
      */
     if ("live" in input.audio) {
       const { bytes, durationMs, authorize } = input.audio;
-      const read = input.audio.live === true && input.audio.mediaType === "audio/ogg" && maxSeconds === Infinity ? readOggOpus(bytes) : undefined;
+      // Read no further than the longest utterance taken: a stream made to be long is refused before it is all read.
+      const most = (await options.liveMaxSeconds?.() ?? LIVE_MAX_SECONDS) * 1000;
+      const read = input.audio.live === true && input.audio.mediaType === "audio/ogg" && maxSeconds === Infinity ? readOggOpus(bytes, { maxDurationMs: most }) : undefined;
       if (!read || "problem" in read || typeof authorize !== "function" || read.durationMs !== durationMs) {
         throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
       }

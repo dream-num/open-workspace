@@ -49,7 +49,7 @@ const uses = new Map([
   declared({ id: "office.illustration", kind: "image", label: "Illustrations", description: "Draws a picture for a slide." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor" | "liveMaxSeconds">> = {}) {
   const repository = options.repository ?? memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -577,6 +577,9 @@ test("a live utterance goes to the speech model as the Ogg Opus it is, at once a
     { ...audio, mediaType: "audio/flac" as never }, { ...audio, live: false as never }, { ...audio, authorize: undefined as never },
   ]) await assert.rejects(service.transcribe({ use, audio: wrong }, context), { code: "invalid_input" });
   await assert.rejects(calls.recording({ use, audio }, context, 10, () => {}), { code: "invalid_input" }, "a person's upload is never a live utterance");
+  // Longer than the deployment takes: refused before it is read to its end.
+  const { calls: bounded } = await setUp(undefined, undefined, { liveMaxSeconds: async () => 1 });
+  await assert.rejects(bounded.service.transcribe({ use, audio }, context), (error: WorkspaceError) => error.code === "invalid_input" && /longer than 1 second\./.test(error.message));
   assert.equal(authorized, 0);
   assert.deepEqual(await asked(model), []);
 

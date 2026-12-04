@@ -228,10 +228,14 @@ test("only a person who manages a shared drive lists active service accounts of 
     await execute(operations.addMember.id, { id, userId: "sol", role: "contributor" }, as("ada"));
     await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sol")), isError("forbidden"));
     await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sol", "mcp")), isError("forbidden"));
-    // Even if a service account is made a manager of the drive, it cannot enumerate the organization's service accounts.
+    // Even if a service account or an organization guest is made a manager of the drive, neither can enumerate the organization's service accounts.
     await execute(operations.addMember.id, { id, userId: "sa-invoices", role: "manager" }, as("ada"));
     await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sa-invoices")), isError("forbidden"));
     await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("sa-invoices", "mcp")), isError("forbidden"));
+    await execute(operations.update.id, { id, settings: { allowGuests: true }, expectedVersion: 0 }, as("ada"));
+    await execute(operations.addMember.id, { id, userId: "gus", role: "manager" }, as("ada"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("gus")), isError("forbidden"));
+    await assert.rejects(execute(operations.serviceAccounts.id, { id }, as("gus", "mcp")), isError("forbidden"));
   } finally {
     accounts["sa-off"].active = true;
   }

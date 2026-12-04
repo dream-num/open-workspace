@@ -271,12 +271,14 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     return { id };
   }
 
-  /** Lists active service accounts of the organization for a manager of this shared drive (K6). */
+  /** Lists active service accounts of the organization for a member who manages this shared drive (K6). */
   async function pickableServiceAccounts(id: string, context: ExecutionContext) {
     const drive = await findDrive(repository, context, id);
     if (roleOf(drive, context) !== "manager") throw managerOnly();
-    // Service accounts never enumerate the organization's directory or other service accounts (decision 0056).
-    if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "A service account cannot list the organization's service accounts.");
+    // Service accounts and organization guests never enumerate the organization's directory or service accounts (decision 0056).
+    if (context.actor.kind === "service" || context.role === "guest") {
+      throw new WorkspaceError("forbidden", "Only organization members who manage this shared drive can list the organization's service accounts.");
+    }
     const listed = await serviceAccounts?.active?.(context.workspace) ?? [];
     return { accounts: listed.map(({ id: accountId, name }) => ({ id: accountId, name })) };
   }
@@ -330,7 +332,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     }, (input, context) => removeMember(input, context)),
     onDrive<{ id: string }>({
       ...query, ...teamDriveOperations.serviceAccounts,
-      description: "Lists the active service accounts of the organization that a manager of this shared drive can add as members, returning each account's id and name only.",
+      description: "Lists the active service accounts of the organization that an organization member managing this shared drive can add as members, returning each account's id and name only.",
     }, ({ id }, context) => pickableServiceAccounts(id, context)),
 
     capability({

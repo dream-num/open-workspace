@@ -11,6 +11,7 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { installed } from "./server.ts";
 import { accountsServer, almostNothing, type Headers } from "./testing.ts";
 
@@ -28,10 +29,13 @@ const roomInput = { type: "object", required: ["room"], properties: { room: stri
 const acted = { type: "object", properties: { done: string } } as const;
 
 interface Room { workspace: string; host: string; cohosts: string[]; open: boolean; ended?: true }
+/** A space of the stand-in: who manages it, for a space agent's asking (AGH-227). */
+interface Space { workspace: string; managers: string[] }
 
 /** The stand-in place and what its tests read of it. */
 function standIn() {
   const rooms = new Map<string, Room>();
+  const spaces = new Map<string, Space>();
   const done: { act: string; room: string; by: string }[] = [];
   const heard: AgentDelegation[] = [];
   /** What the organization's policy says of an act now; a test changes it during an appointment. */
@@ -45,13 +49,20 @@ function standIn() {
     return found;
   };
   const module: ServerModule = {
-    manifest: { id: "standin", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS, HOST_ACTS, AGENT_ACCOUNTS], provides: [DELEGATION_POLICY] },
+    manifest: { id: "standin", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [CAPABILITIES, AGENT_DELEGATIONS, HOST_ACTS, AGENT_ACCOUNTS, REQUESTS], provides: [DELEGATION_POLICY] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
       const delegations = services.get(AGENT_DELEGATIONS);
       const acts = services.get(HOST_ACTS);
       const agents = services.get(AGENT_ACCOUNTS);
       services.provide(DELEGATION_POLICY, policy);
+      // A space agent's asking goes to the space's managers, whom the place says (AGH-227).
+      services.get(REQUESTS).registerManagers({
+        type: "chat.conversation",
+        managedBy: async (context) => [...spaces].filter(([, space]) => space.workspace === context.workspace && space.managers.includes(context.actor.id)).map(([id]) => id),
+        people: async (workspace, id) => spaces.get(id)?.workspace === workspace ? spaces.get(id)!.managers : [],
+      });
+      delegations.register({ place: "chat.conversation", ended: async () => undefined, mayStop: async (context, delegation) => Boolean(spaces.get(delegation.place.id)?.managers.includes(context.actor.id)) });
       delegations.register({
         place: "rtc.call",
         ended: async (delegation) => rooms.get(delegation.place.id)?.ended ? "place_ended" : rooms.get(delegation.place.id)?.host !== delegation.appointedBy ? "appointer_left" : undefined,
@@ -75,6 +86,8 @@ function standIn() {
       offered("standin.message.post", "free", "free");
       offered("standin.member.remove", "ask", "free");
       offered("standin.room.rename", "never", "never");
+      acts.register({ capability: "standin.space.post", starts: "ask", most: "free", role: "spaceAgent", when: "When a member asks in the space.",
+        placeOf: ({ space }) => typeof space === "string" ? { type: "chat.conversation", id: space } : undefined });
       const hostOnly = (context: ExecutionContext, room: unknown) => {
         const found = roomOf(context, room);
         if (found.host !== context.actor.id && !(found.open && found.cohosts.includes(context.actor.id))) throw new WorkspaceError("forbidden", "Only the room's host appoints an agent to it.");
@@ -97,15 +110,34 @@ function standIn() {
               ...(lists as DelegationLists | undefined ?? startingLists(acts.of("host"))), ...(typeof minutes === "number" && { expiresAt: Date.now() + minutes * 60_000 }),
             });
           } },
+        { definition: { ...common, id: "standin.space.open", effect: "write", acts: [{ act: "create", resource: "test.fixture" }], description: "Opens a space the caller manages, with others who manage it.",
+          input: { type: "object", required: ["space"], properties: { space: string, managers: { type: "array", items: string } } }, output: any },
+          run: ({ space, managers }, context) => { spaces.set(String(space), { workspace: context.workspace, managers: [context.actor.id, ...(managers as string[] | undefined ?? [])] }); return {}; } },
+        { definition: { ...common, id: "standin.space.post", effect: "write", acts: [{ act: "host", resource: "test.fixture" }], description: "Posts in a space the caller manages.",
+          input: { type: "object", required: ["space"], properties: { space: string, text: string } }, output: acted },
+          run: ({ space }, context) => {
+            if (!spaces.get(String(space))?.managers.includes(context.actor.id)) throw new WorkspaceError("forbidden", "Only the space's managers post here.");
+            done.push({ act: "space.post", room: String(space), by: context.actor.agent?.id ?? context.actor.id });
+            return { done: "space.post" };
+          } },
+        { definition: { ...common, id: "standin.space.appoint", effect: "write", acts: [{ act: "host", resource: "test.fixture" }], description: "Appoints the caller's own agent to a space they manage, for some days or until revoked.",
+          input: { type: "object", required: ["space"], properties: { space: string, days: { type: "integer" } } }, output: any },
+          run: async ({ space, days }, context) => {
+            if (!spaces.get(String(space))?.managers.includes(context.actor.id)) throw new WorkspaceError("forbidden", "Only a manager of the space appoints its agent.");
+            const own = await agents.open(context.workspace, { id: context.actor.id, name: context.actor.name }, `Mochi ${context.actor.id}`);
+            return delegations.appoint(context, { place: { type: "chat.conversation", id: String(space) }, role: "spaceAgent", appointedBy: context.actor.id, source: "consent",
+              agent: { kind: "personal", id: own.id, name: own.name, person: own.person }, ...startingLists(acts.of("spaceAgent")),
+              ...(typeof days === "number" && { expiresAt: Date.now() + days * 86_400_000 }) });
+          } },
         { definition: { ...common, id: "standin.room.appointment", kind: "query", effect: "none", acts: [{ act: "read", resource: "test.fixture", target: "room" }], description: "The appointments in force in a room.", input: roomInput,
           output: { type: "object", properties: { inForce: { type: "array" }, heard: { type: "array" } } } },
           run: async ({ room }, context) => ({ inForce: await delegations.inForce(context.workspace, place(room)), heard: heard.filter((each) => each.place.id === room).map(({ id, ended }) => ({ id, ended })) }) },
         { definition: { ...common, id: "standin.room.update", effect: "write", acts: [{ act: "host", resource: "test.fixture", target: "room" }], description: "Changes the lists of a room's appointment, at its revision.",
-          input: { type: "object", required: ["room", "revision"], properties: { room: string, revision: { type: "integer" }, lists: any } }, output: any },
-          run: async ({ room, revision, lists }, context) => {
-            const [current] = await delegations.inForce(context.workspace, place(room));
-            if (!current) throw new WorkspaceError("not_found", "No agent is appointed to this room.");
-            return delegations.update(context, current.id, Number(revision), lists as Partial<DelegationLists>);
+          input: { type: "object", required: ["room", "revision"], properties: { room: string, space: { type: "boolean" }, revision: { type: "integer" }, lists: any, days: { type: "integer" } } }, output: any },
+          run: async ({ room, space, revision, lists, days }, context) => {
+            const [current] = await delegations.inForce(context.workspace, space ? { type: "chat.conversation", id: String(room) } : place(room));
+            if (!current) throw new WorkspaceError("not_found", "No agent is appointed here.");
+            return delegations.update(context, current.id, Number(revision), { ...lists as Partial<DelegationLists>, ...(typeof days === "number" && { expiresAt: Date.now() + days * 86_400_000 }) });
           } },
         { definition: { ...common, id: "standin.room.stop", effect: "write", idempotent: true, acts: [{ act: "host", resource: "test.fixture" }], description: "Stops a room's appointment.",
           input: { type: "object", required: ["delegation"], properties: { delegation: string } }, output: any },
@@ -311,7 +343,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       await ok<AgentDelegation>("standin.room.update", { room: monday, revision: delegation.revision, lists: { free: delegation.free.filter((id) => id !== "standin.member.remove"), ask: ["standin.member.remove"] } });
       const waiting = (await run(delegation.id, "standin.member.remove", { room: monday, who: "fay" })).refused!;
       assert.equal(await api.confirm(waiting, ada), true);
+      // One more waits for the host when the call ends.
+      const open = (await run(delegation.id, "standin.member.remove", { room: monday, who: "gil" })).refused!.detail!.request!.id;
       await ok("standin.room.close", { room: monday });
+      // Nobody is left asked about it: it is withdrawn with the reason, and gone from the host's list (the lead's reading).
+      const gone = await ok<{ state: string; reason?: string }>("workspace.request.get", { id: open });
+      assert.deepEqual([gone.state, gone.reason], ["cancelled", "The agent's appointment here ended: its call or space ended. What it asked about can no longer happen."]);
+      assert.equal((await ok<{ id: string }[]>("workspace.request.list", { role: "decider" })).some((request) => request.id === open), false);
+      assert.equal((await ok<{ state: string }>("workspace.request.get", { id: waiting.detail!.request!.id })).state, "approved", "a decided request is left as it was");
       const state = await inForce(monday);
       assert.deepEqual([state.inForce, state.heard], [[], [{ id: delegation.id, ended: "place_ended" }]], "whoever listens is told at once");
       for (const [capability, mode] of [["standin.member.mute", "marked"], ["standin.voice.say", "marked"], ["standin.message.post", "restored"], ["standin.member.remove", "marked"]] as const) {
@@ -332,6 +371,34 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       const short = `short-${tag}`;
       await ok("standin.room.open", { room: short });
       assert.equal((await refused("standin.room.appoint", { room: short, minutes: -1 })).code, "invalid_input");
+    });
+
+    await t.test("a space agent's asking goes to the space's managers and is withdrawn from them when the appointment is stopped; the answer gives the end it got (AGH-003, AGH-227)", async () => {
+      const space = `space-${tag}`;
+      await ok("standin.space.open", { space, managers: [bobId] });
+      // Asked for a year, it gets the organization's longest grant, 90 days, and the answer says so.
+      const before = Date.now();
+      const delegation = await ok<AgentDelegation>("standin.space.appoint", { space, days: 365 });
+      assert.deepEqual([delegation.role, delegation.place, delegation.ask], ["spaceAgent", { type: "chat.conversation", id: space }, ["standin.space.post"]]);
+      assert.ok(delegation.expiresAt! >= before + 90 * 86_400_000 && delegation.expiresAt! <= Date.now() + 90 * 86_400_000, "cut to the longest grant");
+      // Asking for a later end at a change is cut the same way, and the answer gives the end it got.
+      const later = await ok<AgentDelegation>("standin.room.update", { room: space, space: true, revision: delegation.revision, days: 400 });
+      assert.deepEqual([later.revision, later.expiresAt! <= Date.now() + 90 * 86_400_000, later.expiresAt! >= delegation.expiresAt!], [delegation.revision + 1, true, true]);
+      const asked = (await run(delegation.id, "standin.space.post", { space, text: "Hello" })).refused!;
+      assert.equal(asked.detail?.request?.state, "waiting");
+      const id = asked.detail!.request!.id;
+      const view = await ok<{ deciders: object[] }>("workspace.request.get", { id }, bob);
+      assert.deepEqual(view.deciders, [{ kind: "managers", type: "chat.conversation", id: space }]);
+      assert.equal((await ok<{ id: string }[]>("workspace.request.list", { role: "decider" }, bob)).some((request) => request.id === id), true);
+      // Bob, a manager, stops it: what it asked is gone from every manager's list, with the reason.
+      assert.equal((await ok<AgentDelegation>("standin.room.stop", { delegation: delegation.id }, bob)).ended, "stopped");
+      assert.equal((await ok<{ id: string }[]>("workspace.request.list", { role: "decider" }, bob)).some((request) => request.id === id), false);
+      assert.equal((await ok<{ id: string }[]>("workspace.request.list", { role: "decider" })).some((request) => request.id === id), false);
+      const gone = await ok<{ state: string; reason?: string }>("workspace.request.get", { id });
+      assert.deepEqual([gone.state, gone.reason], ["cancelled", "The agent's appointment here ended: it was stopped. What it asked about can no longer happen."]);
+      // Its approval can no longer be given, and the act does not run.
+      assert.notEqual((await invoke("workspace.request.decide", { id, decision: "approve" }, bob)).error, undefined);
+      assert.equal(place.done.some((each) => each.act === "space.post" && each.room === space), false);
     });
 
     await t.test("HAT-03: revoked, the agent's next act is refused at once; so too when its appointer is suspended or removed, or the agent is paused (AGH-004)", async () => {

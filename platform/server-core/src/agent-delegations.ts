@@ -110,12 +110,15 @@ export interface AgentDelegations {
    * appointer's own or an organization's that the place was given (AGH-002). Its lists were checked against the role's
    * offer. A place has one delegation in force per role and agent, and one hosting or managing agent: appointing
    * again by the same appointer answers the one in force, or replaces it where the agent differs; while another
-   * person's agent holds the role it is refused as a `conflict` (AGH-025, HAT-15).
+   * person's agent holds the role it is refused as a `conflict` (AGH-025, HAT-15). Answers the delegation as it is kept:
+   * its `expiresAt` is the end it got, which may be earlier than asked, a call's a day after it starts at the latest
+   * and a space's within the organization's longest grant, and absent only where it lasts until revoked. The place's
+   * module tells the appointer that end (the lead's reading, 2026-12-04).
    */
   appoint(context: ExecutionContext, delegation: NewDelegation): Promise<AgentDelegation>;
   /** The delegations in force at a place, of every role: a call's hosting agent and its attending ones. */
   inForce(workspace: string, place: DelegationPlace): Promise<AgentDelegation[]>;
-  /** Changes the lists or the end of a delegation at the revision read, as its appointer. */
+  /** Changes the lists or the end of a delegation at the revision read, as its appointer. Answers it as kept, with the end it got, cut as `appoint` cuts it. */
   update(context: ExecutionContext, delegation: string, revision: number, change: Partial<DelegationLists> & { expiresAt?: number | null }): Promise<AgentDelegation>;
   /** Ends a delegation: its appointer, an administrator, whoever its place lets stop it, or the workspace itself with a reason. Ending twice ends once. */
   end(context: ExecutionContext, delegation: string, reason: DelegationEnd): Promise<AgentDelegation>;

@@ -16,6 +16,7 @@ import type { AppointmentRules } from "@open-workspace/server-core/capabilities"
 import type { ConfigReader } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Requests } from "@open-workspace/server-core/requests";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { DelegationRepository } from "./delegations-repository.ts";
 
@@ -61,6 +62,11 @@ const heldAlone: readonly DelegationRole[] = ["host", "spaceAgent"];
 /** The ends a person makes, which only someone who may stop the appointment makes. The others are the workspace's own findings. */
 const personsEnds: readonly DelegationEnd[] = ["stopped", "removed"];
 const HOSTING_MS = CALL_AGENT_DEFAULTS.hostingMinutes * 60_000;
+/** Why an appointment ended, in the words a withdrawn request carries to whoever it waited on. */
+const endWords: Record<DelegationEnd, string> = {
+  stopped: "it was stopped", expired: "its time ran out", place_ended: "its call or space ended", appointer_left: "whoever appointed the agent may no longer appoint there",
+  agent_paused: "the agent was paused", removed: "the agent was removed from the place", replaced: "another appointment took its place",
+};
 const SPACE_MS = MANAGED_DEFAULTS.appointmentDays * 24 * 60 * 60_000;
 
 export interface DelegationsOptions {
@@ -75,6 +81,8 @@ export interface DelegationsOptions {
   configuration?: Pick<ConfigReader, "resolve">;
   /** Looked up at each call: the module that keeps the agents' rules starts after this one, and may be absent. */
   policy?(): DelegationPolicy | undefined;
+  /** The request service, which withdraws what an ended appointment asked (the lead's reading, 2026-12-04). */
+  requests?(): Pick<Requests, "withdraw"> | undefined;
   now?(): number;
 }
 
@@ -89,7 +97,25 @@ export function agentDelegations(options: DelegationsOptions) {
   const system = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
   const unknown = () => new WorkspaceError("not_found", "There is no such appointment in this organization.");
 
-  function tell(delegation: AgentDelegation) {
+  /**
+   * Withdraws every request the appointment made that still waits, with the reason: nobody is left asked about an act
+   * that can no longer happen (the lead's reading of 2026-12-04). Its approval would let nothing through anyway, since
+   * the pipeline reads the appointment again. Asked once where the end was made and again by the worker's delivery of
+   * its event, so a failure here is made good there. Answers how many it withdrew.
+   */
+  async function withdrawFor(delegation: AgentDelegation): Promise<number> {
+    const requests = options.requests?.();
+    if (!requests || delegation.endedAt === undefined) return 0;
+    const reason = `The agent's appointment here ended: ${endWords[delegation.ended ?? "stopped"]}. What it asked about can no longer happen.`;
+    let withdrawn = 0;
+    for (const id of await repository.requests(delegation.id)) if (await requests.withdraw(delegation.workspace, id, reason)) withdrawn++;
+    return withdrawn;
+  }
+
+  /** Tells this process's listeners of an end once, and withdraws what it asked. Awaited, so that an end is told before its call answers. */
+  async function tell(delegation: AgentDelegation) {
+    // Best effort here: the worker's delivery of the end's event withdraws again what this missed.
+    await withdrawFor(delegation).catch(() => undefined);
     if (told.has(delegation.id)) return;
     told.add(delegation.id);
     // Kept small: an end is told within moments, on this machine at once and on the others by its event.
@@ -114,7 +140,7 @@ export function agentDelegations(options: DelegationsOptions) {
     let ended = 0;
     for (const delegation of delegations) {
       const after = await repository.atomically((store) => endIn(store, system(delegation.workspace), delegation, reason));
-      if (after) { tell(after); ended++; }
+      if (after) { await tell(after); ended++; }
     }
     return ended;
   }
@@ -213,7 +239,7 @@ export function agentDelegations(options: DelegationsOptions) {
           { delegation: made.id, place: made.place, role: made.role, agent: made.agent.id, appointedBy: made.appointedBy, ...(expiresAt !== undefined && { expiresAt }) }, { subject: made.id });
         return made;
       });
-      for (const each of ended) tell(each);
+      for (const each of ended) await tell(each);
       return result;
     },
 
@@ -259,7 +285,7 @@ export function agentDelegations(options: DelegationsOptions) {
       if (current.endedAt !== undefined) return current;
       const by = !workspaces && context.actor.kind === "person" && personsEnds.includes(reason) ? context.actor.id : undefined;
       const after = await repository.atomically((store) => endIn(store, context, current, reason, by));
-      if (after) tell(after);
+      if (after) await tell(after);
       // Two ending at once: the other's end stands.
       return after ?? (await repository.get(delegation))!;
     },
@@ -310,9 +336,17 @@ export function agentDelegations(options: DelegationsOptions) {
     // An end made on another machine: this one's listeners hear of it by its event.
     if (happened.type === delegationEvents.ended.type && typeof data.delegation === "string") {
       const ended = await repository.get(data.delegation);
-      if (ended?.endedAt !== undefined) tell(ended);
+      if (ended?.endedAt !== undefined) await tell(ended);
     }
     return 0;
+  }
+
+  /** The worker's delivery of an end's event: withdraws what the appointment asked, as `tell` did where it ended, and is retried until it holds. */
+  async function onEnded(happened: Pick<EventEnvelope, "type" | "data">): Promise<number> {
+    const data = (happened.data ?? {}) as Record<string, unknown>;
+    if (happened.type !== delegationEvents.ended.type || typeof data.delegation !== "string") return 0;
+    const ended = await repository.get(data.delegation);
+    return ended ? withdrawFor(ended) : 0;
   }
 
   /**
@@ -333,7 +367,7 @@ export function agentDelegations(options: DelegationsOptions) {
     }
   }
 
-  return { port, rules, onEvent, sweep, events: Object.values(delegationEvents) };
+  return { port, rules, onEvent, onEnded, sweep, events: Object.values(delegationEvents) };
 }
 
 /** Where no store keeps delegations: nobody is appointed, and an act that is a role's alone is still refused. */

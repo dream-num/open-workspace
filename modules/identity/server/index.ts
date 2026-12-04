@@ -290,7 +290,7 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   const events = services.find(EVENTS);
   const keeper = store && agentDelegations({
     repository: store, acts, agents: own.agents, serviceAccounts: own.serviceAccounts, memberships: services.find(MEMBERSHIPS), events, configuration: services.find(CONFIGURATION),
-    policy: () => services.find(DELEGATION_POLICY),
+    policy: () => services.find(DELEGATION_POLICY), requests: () => services.find(REQUESTS),
   });
   const { port, rules } = keeper ?? noDelegations(acts);
   services.provide(AGENT_DELEGATIONS, port);
@@ -298,8 +298,11 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   if (!keeper) return () => {};
   const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined));
   events?.subscribe({
-    name: "identity.delegations", types: ["organization.member.changed", "identity.agent.paused", "identity.serviceaccount.*"],
-    async handle(event) { await keeper.onEvent(event); },
+    name: "identity.delegations", types: ["organization.member.changed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
+    async handle(event) {
+      await keeper.onEvent(event);
+      await keeper.onEnded(event);
+    },
   });
   const sweeping = context.config.worker === "off" ? undefined : setInterval(() => void keeper.sweep().catch(() => undefined), DELEGATION_SWEEP_MS);
   sweeping?.unref();

@@ -163,6 +163,8 @@ export interface StoredSpaceAgent {
   ended?: { at: number; reason: DelegationEnd; agent: DelegatedAgent; appointedBy: string; by?: string };
   /** The space's digest, set by its managers (CA5, AGH-241). */
   digest?: DigestSettings;
+  /** The space's decision log, a document in Drive its agent made and posted as a card (CA5, AGH-243). */
+  decisionLog?: { file: string; message?: string; at: number };
   /** Raised by every change. */
   revision: number;
   changedAt: number;
@@ -203,6 +205,15 @@ export interface StoredDigest {
   message?: string;
   at: number;
 }
+/** A decision the agent added to the space's decision log, once per thread (AGH-243). */
+export interface StoredDecision {
+  workspace: string; conversation: string; thread: string; file: string; text: string;
+  /** Who decided, as the thread names them. */
+  by?: string;
+  /** Held for review: the addition went into the agent's worktree of the log (AGP-050). */
+  worktree?: true;
+  at: number;
+}
 /** A member who asked for the space's digest in private. */
 export interface DigestSubscriber { workspace: string; conversation: string; user: string; at: number }
 
@@ -215,6 +226,10 @@ export interface ChatRepository {
   putDigest(entry: StoredDigest): Promise<boolean>;
   /** A reader's digests of a space, newest first; the posted ones under the empty reader. */
   digests(workspace: string, conversation: string, reader: string, limit: number): Promise<StoredDigest[]>;
+  /** Keeps a decision once per thread: answers false where that thread's was kept already. */
+  putDecision(entry: StoredDecision): Promise<boolean>;
+  /** The decisions added to a space's log, oldest first. */
+  decisions(workspace: string, conversation: string): Promise<StoredDecision[]>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */

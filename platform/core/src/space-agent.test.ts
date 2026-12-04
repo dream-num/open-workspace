@@ -38,6 +38,9 @@ test("a managing agent never removes a member or another's message, changes the 
   // The public answer is the role's alone: no other run of any agent gives one (CA2).
   const answer = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.agent.answer")!;
   assert.equal(roleActRuling(answer, { listed: "outside", appointed: false }), "never");
+  // Appending to the decision log is a proposal to the managers until they set it to "do" (CA5, AGH-227).
+  assert.ok(starts.ask.includes("chat.agent.decision"));
+  assert.deepEqual(delegationListProblems({ ...starts, ask: starts.ask.filter((each) => each !== "chat.agent.decision"), free: [...starts.free, "chat.agent.decision"] }, SPACE_ROLE_ACTS), []);
 });
 
 test("a space agent acts by itself only in managed mode with a duty turned on (AGH-202)", () => {

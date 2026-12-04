@@ -22,6 +22,8 @@ import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { catchUp } from "./catch-up.ts";
 import { createTimeService } from "@open-workspace/intl/time";
 import { DIGEST_TASK, spaceSummaries, type DigestTask, type QuietTask } from "./summaries.ts";
+import { DECISION_TASK, decisionLog, type DecisionTask } from "./decision-log.ts";
+import type { DocumentReview } from "@open-workspace/server-core/document-review";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
@@ -122,6 +124,11 @@ export function fakeDrive() {
       else files.get(resource.id)?.readers.add(subject.id!);
       return { owner: "", grants: [], settings: [] };
     },
+    async revoke(_context: ExecutionContext, resource: { id: string }, subject: { kind: string; id?: string }) {
+      if (subject.kind === "chat.conversation") conversationGrants.get(resource.id)?.delete(subject.id!);
+      else files.get(resource.id)?.readers.delete(subject.id!);
+      return { owner: "", grants: [], settings: [] };
+    },
     register() {},
     registerSubjects() {},
   } as unknown as Authorization;
@@ -158,6 +165,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   answers?: SharedFileAnswers; audiences?: Audiences;
   /** The organization's language and time zone, for the digest's time and words (CA5). */
   localization?: { uiLocale: string; timeZone: string };
+  /** Whether a document's agent changes are held for review, for the decision log (CA5). */
+  review?: DocumentReview;
   /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
   endsLater?: boolean;
 } = {}) {
@@ -264,11 +273,18 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   })();
   /** The digests and quiet threads queued, as the task queue would keep them; a test runs them when it says they are due (CA5). */
   const queued: { kind: string; task: object; runAfter: number; key: string }[] = [];
+  const decisions = agents && decisionLog({
+    chat, repository, agents, registry: () => registry, documents: drive.documents, review: () => options.review, time: createTimeService(), events,
+    localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" }, ...(options.now ? { now: options.now } : {}),
+    async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+  });
+  if (decisions) registry.register([decisions.capability(chatAvailability(settings))]);
   const summaries = agents && spaceSummaries({
     chat, repository, settings, agents, models: () => options.models, audiences: () => audiences, registry: () => registry, time: createTimeService(), events,
     notifications: { notify: (_context, request) => tell(request) }, ...(options.now ? { now: options.now } : {}),
     localization: async () => options.localization ?? { uiLocale: "en-US", timeZone: "UTC" },
     async schedule(kind, task, runAfter, key) { if (!queued.some((entry) => entry.key === key)) queued.push({ kind, task, runAfter, key }); },
+    ...(decisions ? { decided: decisions.decided } : {}),
   });
   if (summaries) registry.register(summaries.capabilities(chatAvailability(settings)));
   const answers = agents && spaceAnswers({
@@ -321,8 +337,10 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       for (const entry of ready) queued.splice(queued.indexOf(entry), 1);
       const results = [];
       for (const entry of ready) {
-        results.push(entry.kind === DIGEST_TASK ? await summaries!.due("acme", entry.task as DigestTask, { id: entry.key, correlationid: entry.key })
-          : await summaries!.quiet("acme", entry.task as QuietTask, { id: entry.key, correlationid: entry.key }));
+        const cause = { id: entry.key, correlationid: entry.key };
+        results.push(entry.kind === DIGEST_TASK ? await summaries!.due("acme", entry.task as DigestTask, cause)
+          : entry.kind === DECISION_TASK ? await decisions!.due("acme", entry.task as DecisionTask, cause).catch((error: unknown) => ({ added: false, error }))
+          : await summaries!.quiet("acme", entry.task as QuietTask, cause));
       }
       await deliver();
       return results;

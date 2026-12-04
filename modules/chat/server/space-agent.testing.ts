@@ -227,6 +227,7 @@ export function standInModels() {
       } : said.includes("conclusion") ? {
         outcome: `Settled in ${((given.messages ?? []) as unknown[]).length} messages.`,
         decision: ((given.messages ?? []) as { text: string }[]).find((message) => /decid/i.test(message.text))?.text ?? "",
+        decidedBy: ((given.messages ?? []) as { from: string; text: string }[]).find((message) => /decid/i.test(message.text))?.from ?? "",
         actions: ((given.messages ?? []) as { from: string; text: string }[]).filter((message) => /\bI'll\b/i.test(message.text)).map((message) => ({ who: message.from, what: message.text })),
       } : {
         points: ((given.messages ?? []) as { number: number; from: string; text: string }[]).map((message) => ({ text: `${message.from}: ${message.text}`, messages: [message.number] })),

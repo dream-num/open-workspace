@@ -596,7 +596,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
           workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
           ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
-          ...(current?.digest ? { digest: current.digest } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
+          ...(current?.digest ? { digest: current.digest } : {}), ...(current?.decisionLog ? { decisionLog: current.decisionLog } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
           ...(delegation.expiresAt !== undefined ? { expiresAt: delegation.expiresAt } : {}), revision: (current?.revision ?? 0) + 1, changedAt: at,
         };
         await store.putSpaceAgent(next);
@@ -732,7 +732,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const own = agent.kind === "personal" ? context.actor.kind === "person" && context.actor.id === agent.person && context.actor.agent?.id === agent.id
       : context.actor.kind === "service" && context.actor.id === agent.id;
     if (!own) throw refuse();
-    return { record, delegation: answer.delegation };
+    return { record, delegation: answer.delegation, ruling: answer.ruling };
   }
 
   /**

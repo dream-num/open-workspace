@@ -118,6 +118,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.digests("default", "c1", "bob", 5)).map((entry) => entry.id), ["d3"]);
     assert.deepEqual((await store.digests("default", "c1", "", 1)).map((entry) => entry.id), ["d4"]);
     assert.deepEqual(await store.digests("other", "c1", "", 5), []);
+    // The decision log's entries, once per thread, oldest first (AGH-243).
+    const decision = (thread: string, at: number) => ({ workspace: "default", conversation: "c1", thread, file: "log", text: `Decided in ${thread}`, by: "Ada", at });
+    assert.equal(await store.putDecision(decision("t2", 20)), true);
+    assert.equal(await store.putDecision({ ...decision("t1", 10), worktree: true }), true);
+    assert.equal(await store.putDecision(decision("t2", 30)), false);
+    assert.deepEqual(await store.decisions("default", "c1"), [{ ...decision("t1", 10), worktree: true }, decision("t2", 20)]);
+    assert.deepEqual(await store.decisions("other", "c1"), []);
   });
 
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {

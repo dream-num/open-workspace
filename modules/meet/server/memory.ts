@@ -1,8 +1,9 @@
-import type { MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { AgentAppointmentRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
-  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[] };
+  let state = { meetings: new Map<string, MeetingRecord>(), messages: [] as MessageRecord[], appointments: new Map<string, AgentAppointmentRecord>() };
+  const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
   const copy = <T>(value: T): T => structuredClone(value);
   const store: Omit<MeetRepository, "atomically"> = {
     async meeting(workspace, id) { const found = state.meetings.get(id); return found && found.workspace === workspace ? copy(found) : undefined; },
@@ -26,6 +27,13 @@ export function memoryMeet(): MeetRepository {
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);
     },
     async putMessage(message) { state.messages.push(copy(message)); },
+    async agentAppointment(workspace, meeting) { const found = state.appointments.get(key(workspace, meeting)); return found && copy(found); },
+    async agentAppointmentOfCall(workspace, call) {
+      const found = [...state.appointments.values()].find((entry) => entry.workspace === workspace && entry.call === call && entry.state === "appointed");
+      return found && copy(found);
+    },
+    async putAgentAppointment(appointment) { state.appointments.set(key(appointment.workspace, appointment.meeting), copy(appointment)); },
+    async removeAgentAppointment(workspace, meeting) { state.appointments.delete(key(workspace, meeting)); },
   };
   let turn: Promise<unknown> = Promise.resolve();
   const inside: MeetRepository = { ...store, atomically: (change) => change(inside) };

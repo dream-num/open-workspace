@@ -667,11 +667,13 @@ export function createCallVoice(options: CallVoiceOptions) {
           await closeAllTracks(conn, "ended").catch(() => undefined);
           if (heardDropped) log(undefined, `${heardDropped} pieces of heard audio were dropped: the recognition part did not keep up.`);
           await recognitionLoop;
-          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; }
-          // Close the call-voice session once neither hearing nor speaking needs it (AGH-111).
+          // Close the call-voice session once neither hearing nor speaking needs it (AGH-111),
+          // before releasing hearingTask so a concurrent restart cannot bind to a closing connection.
           if (!activeSpeech && !await hearing.needed(repository, workspace, call).catch(() => false)) {
             await closeConnection("not_needed").catch(() => undefined);
           }
+          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; }
+          if (!signal.aborted && await hearing.needed(repository, workspace, call).catch(() => false)) poke();
         }
       })();
     }

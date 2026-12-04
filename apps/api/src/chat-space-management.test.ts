@@ -182,6 +182,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const routeReply = await until(async () => (await messages(grace, offTopic.id)).find((m) => m.sender.kind === "app"), "off-topic route reply");
       assert.match(routeReply.text, new RegExp(`Billing ${channel}`));
 
+      // Wait for Lee's delayed welcome batch from HAT-80 to settle before snapshotting public message count in HAT-82.
+      await until(async () => {
+        const list = await messages(ada);
+        const welcomedLee = list.some((m) => m.sender.kind === "app" && m.text.includes("Welcome to Platform!") && m.text.includes(id("lee")));
+        return welcomedLee && (await database.chat.pendingWelcomes("default", space)).length === 0;
+      }, "Lee welcome settled");
+
       // HAT-82: Rule violation flagged privately to managers; nothing posted publicly, nothing removed; non-manager refused.
       const countBeforeFlag = (await messages(ada)).length;
       const violation = await ok<Message>("chat.message.send", { conversation: space, text: "Check out our unsolicited vendor promotions!" }, bob);

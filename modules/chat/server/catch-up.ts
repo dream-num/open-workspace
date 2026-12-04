@@ -6,6 +6,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
+import type { SpaceAgents } from "./space-agent.ts";
 
 /*
  * A reader's catch-up on their unread messages (CA5; requirements-agent-host, AGH-240, AGH-306; HAT-88). In a space
@@ -52,6 +53,7 @@ const output = {
 export interface CatchUpDeps {
   chat: Pick<Chat, "within" | "messages">;
   repository: Pick<ChatRepository, "spaceAgent">;
+  agents?: Pick<SpaceAgents, "standing">;
   models(): ModelService | undefined;
   /** Whether Chat itself serves the organization: a message server is set. */
   served(context: ExecutionContext): Promise<Availability>;
@@ -99,7 +101,9 @@ export function catchUp(deps: CatchUpDeps) {
       throw new WorkspaceError("precondition_failed", "A catch-up is offered in a space that is not encrypted, whose agent makes summaries.");
     }
     const record = await deps.repository.spaceAgent(context.workspace, conversation.id);
-    if (!record?.delegation || !record.agent || !record.duties.includes("summaries")) {
+    if (!record?.delegation || !record.agent || !record.appointedBy
+      || (deps.agents && !await deps.agents.standing(context.workspace, { ...record, delegation: record.delegation }))
+      || !record.duties.includes("summaries")) {
       throw new WorkspaceError("precondition_failed", "This space's agent does not make summaries. A manager turns summaries on in the space's agent settings.");
     }
     // Read as the reader, from their history's start: what they may read, and nothing else (AGH-240, CHAT-004).

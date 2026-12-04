@@ -372,7 +372,7 @@ export const chat: ServerModule = {
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
         // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
-        catchUp({ chat: service, repository, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
+        catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
         ...summaries.capabilities(chatAvailability(settings)) as Capability[]],
       status: () => ({ ready: true }),
       async close() {

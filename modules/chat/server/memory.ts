@@ -96,7 +96,7 @@ export function memoryChat(): ChatRepository {
         for (const [name, entry] of t().resolutions) if (of(entry, entry.thread)) t().resolutions.delete(name);
         for (const [name, entry] of t().feedback) if (of(entry, entry.message)) t().feedback.delete(name);
         const removed: string[] = [];
-        for (const [name, entry] of t().faqs) if (of(entry, entry.thread)) { t().faqs.delete(name); removed.push(entry.id); }
+        for (const [name, entry] of t().faqs) if (of(entry, entry.thread) || (entry.source !== undefined && messages?.includes(entry.source))) { t().faqs.delete(name); removed.push(entry.id); }
         return removed.sort();
       },
       spaceAgent: async (workspace, conversation) => copy(t().spaceAgents.get(key(workspace, conversation))),

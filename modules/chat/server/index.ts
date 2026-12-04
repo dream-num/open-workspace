@@ -536,7 +536,7 @@ export const chat: ServerModule = {
             }
             for (const msg of batch) {
               const event = msg.removedAt ? undefined : contents.get(msg.editEvent ?? msg.eventId);
-              const text = event && "text" in event ? event.text : undefined;
+              const text = event && "message" in event ? event.message.text : undefined;
               exportedMessages.push({
                 id: msg.id, conversation: conv.id, position: msg.position,
                 ...(msg.thread ? { thread: msg.thread } : {}),

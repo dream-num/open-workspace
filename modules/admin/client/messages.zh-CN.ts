@@ -1250,6 +1250,7 @@ export default {
   "admin.admin.console.access.name": "访问权限原因",
   // K3: Apps › Workspace mail and Directory › Notices.
   "admin.module.outbound": "工作区邮件",
+  "admin.module.admin": "管理",
   "admin.admin.outbound.settings.name": "工作区邮件",
   "admin.admin.notifications.notices.name": "公告",
   "admin.mail.title": "工作区邮件",

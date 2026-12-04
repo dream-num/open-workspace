@@ -25,7 +25,7 @@ dataExportRepositoryContract("sqliteDataExports", async () => {
   const dir = mkdtempSync(join(tmpdir(), "workspace-data-export-sqlite-"));
   directories.push(dir);
   const db = openDatabase(dir, workspaceMigrations);
-  cleanups.push(() => db.close());
+  cleanups.push(() => { db.close(); });
   const now = Date.now();
   db.prepare("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES (?, ?, 'invite', ?, 'u-ada')").run("org-a", "Org A", now);
   db.prepare("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES (?, ?, 'invite', ?, 'u-bob')").run("org-b", "Org B", now);

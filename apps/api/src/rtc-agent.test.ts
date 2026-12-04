@@ -9,7 +9,7 @@ import { CALL_AGENT_BOUNDS, type SignalingLive } from "@open-workspace/core/call
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { AGENT_DELEGATIONS, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS, type CallAgents, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { CALL_ATTENDANCE, CALLS, type CallAttendance, type Calls } from "@open-workspace/server-core/calls";
@@ -216,6 +216,28 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.http("rtc.call.join", { call: other.call.id }, ws.who.bob);
     const cho = (await ws.http<JoinAnswer>("rtc.call.join", { call: other.call.id }, ws.who.cho)).participant;
     await assert.rejects(ws.registry().execute("rtc.participant.restrict", { call: other.call.id, participant: cho, stop: ["audio"] }, acting), code("not_found"));
+
+    // HAT-28 where Ada hosts: the run started under this call's appointment acts in this call alone, through the agent's
+    // participant. In another call Ada hosts, it is refused, though Ada could do it herself; a run of Ada's agent that is
+    // no appointment's is Ada's own there, by her ordinary rules (docs/design/agent-host.md, section 2).
+    const marked = withAppointment(acting, delegation);
+    const own = await ws.registry().execute("rtc.participant.restrict", { call: call.id, participant: bob.id, stop: ["video"] }, marked) as { participant: ParticipantView };
+    assert.equal(own.participant.stopped.video, true);
+    const hers = await ws.start(["ada", "cho"]);
+    await ws.http("rtc.call.join", { call: hers.call.id }, ws.who.ada);
+    const choThere = (await ws.http<JoinAnswer>("rtc.call.join", { call: hers.call.id }, ws.who.cho)).participant;
+    await assert.rejects(ws.registry().execute("rtc.participant.restrict", { call: hers.call.id, participant: choThere, stop: ["audio"] }, marked), code("not_found"));
+    await assert.rejects(ws.registry().execute("rtc.call.end", { call: hers.call.id }, marked), code("not_found"));
+    assert.equal((await ws.snapshot(hers.call.id, ws.who.ada)).call.state, "active");
+    const asAda = await ws.registry().execute("rtc.participant.restrict", { call: hers.call.id, participant: choThere, stop: ["audio"] }, acting) as { participant: ParticipantView };
+    assert.equal(asAda.participant.stopped.audio, true, "unmarked, it is Ada's own act in her own call");
+
+    // Nobody acts as the agent's participant in the agent account's own name: it neither leaves nor raises a hand.
+    const itself: ExecutionContext = { ...person(account.id), actor: { id: account.id, name: account.label, kind: "agent" } };
+    await assert.rejects(ws.registry().execute("rtc.call.leave", { call: call.id }, itself));
+    await assert.rejects(ws.registry().execute("rtc.participant.hand", { call: call.id, raised: true }, itself));
+    const still = ws.agentOf(await ws.snapshot(call.id, ws.who.ada))[0];
+    assert.deepEqual({ admission: still.admission, hand: still.hand }, { admission: "admitted", hand: undefined });
   });
 
   test(`${engine}: HAT-26: the host's tab closes and the host comes back: the agent stayed, the call went on, and the host is the same participant`, async (t) => {
@@ -244,6 +266,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(ws.media.agents(call.id), [endpoint]);
     assert.ok(ws.media.calls.filter((made) => made.method === "lease.renew").every((made) => (made.request.rooms as { endpoints: string[] }[]).every((room) => !room.endpoints.includes(endpoint))),
       "the call's own renewal never names the agent's endpoint");
+    // An agent's endpoint that is reconnecting is exempt from the grace too: no signaling connection of its can come
+    // back, and only its session's holder makes it connected again. Here it is made to look a minute old.
+    const row = (await ws.rtc.endpoint("default", endpoint))!;
+    await ws.rtc.putEndpoint({ ...row, state: "reconnecting", seenAt: Date.now() - 60_000 });
+    await wait(3000);
+    const kept = ws.agentOf(await ws.snapshot(call.id, ws.who.bob))[0];
+    assert.deepEqual({ admission: kept.admission, endpoints: kept.endpoints.map((each) => [each.id, each.state]) }, { admission: "admitted", endpoints: [[endpoint, "reconnecting"]] });
+    await ws.rtc.putEndpoint({ ...row, state: "connected" });
     // Ada comes back: the same participant, and the agent beside her as before.
     const back = await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.ada);
     assert.equal(back.participant, ada.participant);

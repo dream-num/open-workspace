@@ -5,6 +5,7 @@ import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } fr
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { CALL_AGENT_ANSWERS, CALL_AGENTS, CALL_OPEN_QUESTIONS } from "@open-workspace/server-core/call-agents";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { meetAgent } from "./agent.ts";
 import { createMeetAnswers } from "./answers.ts";
@@ -63,7 +64,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_OPEN_QUESTIONS], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, DOCUMENTS, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, AGENT_ACCOUNTS,
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_OPEN_QUESTIONS], optional: [CAPABILITIES, EVENTS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, DOCUMENTS, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, AGENT_ACCOUNTS,
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }],
     configuration: settings, events,
     models: [{
@@ -187,7 +188,7 @@ export const meet: ServerModule = {
       memberships: services.find(MEMBERSHIPS),
       events: services.find(EVENTS),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
-      speak: (caller, input, signal) => speech.speak(caller, input, signal, true),
+      capabilities: () => services.find(CAPABILITIES),
       log: (error, message) => context.app.log.error(error, message),
     });
     services.provide(CALL_OPEN_QUESTIONS, answersService.openQuestionsPort);

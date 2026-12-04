@@ -52,7 +52,7 @@ export interface SpeechCapabilityOptions {
   now?: () => number;
 }
 
-export function speechCapabilities(options: SpeechCapabilityOptions): { capabilities: Capability[]; speak(context: ExecutionContext, input: SayCapabilityInput, signal?: AbortSignal, bypassActorCheck?: boolean): Promise<{ utterance: string; answerId?: string }> } {
+export function speechCapabilities(options: SpeechCapabilityOptions): { capabilities: Capability[] } {
   const now = options.now ?? Date.now;
 
   async function availability(context: ExecutionContext): Promise<Availability> {
@@ -65,7 +65,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     return models.available(MEET_AGENT_SPEECH_USE, context);
   }
 
-  async function executeSay(context: ExecutionContext, input: SayCapabilityInput, signal?: AbortSignal, bypassActorCheck = false): Promise<{ utterance: string; answerId?: string }> {
+  async function executeSay(context: ExecutionContext, input: SayCapabilityInput, signal?: AbortSignal): Promise<{ utterance: string; answerId?: string }> {
     const agents = options.agents();
     if (!agents) throw new WorkspaceError("not_configured", "Calls are not installed, so an agent cannot speak into a call.");
     const models = options.models();
@@ -74,27 +74,36 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     if (!current) throw new WorkspaceError("not_found", "No agent is appointed to this call.");
     const { row, delegation, meeting } = current;
 
-    if (!bypassActorCheck) {
-      // Only the appointed agent's own marked run or the appointer acting in person may speak for it (AGH-002, AGH-013).
-      const isAppointedAgent =
-        appointmentMark(context) === delegation.id &&
-        context.actor.agent?.id === delegation.agent.id &&
-        context.actor.id === delegation.appointedBy;
-      const isAppointer = personInPerson(context) && context.actor.id === delegation.appointedBy;
-      if (!isAppointedAgent && !isAppointer) {
-        throw new WorkspaceError("forbidden", "Only the appointed agent or the person who appointed it may speak for it.");
-      }
+    // Only the appointed agent's own marked run or the appointer acting in person may speak for it (AGH-002, AGH-013).
+    const isAppointedAgent =
+      appointmentMark(context) === delegation.id &&
+      context.actor.agent?.id === delegation.agent.id &&
+      context.actor.id === delegation.appointedBy;
+    const isAppointer = personInPerson(context) && context.actor.id === delegation.appointedBy;
+    if (!isAppointedAgent && !isAppointer) {
+      throw new WorkspaceError("forbidden", "Only the appointed agent or the person who appointed it may speak for it.");
     }
 
     const place = await agents.get(context.workspace, input.call, delegation.id);
     if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
     if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
 
-    // Include every citation's backing resource in the AX2 check so nothing unreadable can be spoken or cited (AGH-010, AGH-011).
-    const allSources: ResourceRef[] = [
-      ...(input.sources ?? []),
-      ...(input.answer?.citations?.flatMap((c) => c.resource ? [c.resource] : []) ?? []),
-    ];
+    // Include every citation's backing resource and sourceResource (deduplicated) in the AX2 check so nothing unreadable
+    // can be spoken or cited (AGH-010, AGH-011).
+    const seenSources = new Set<string>();
+    const allSources: ResourceRef[] = [];
+    const addSource = (ref: ResourceRef | undefined) => {
+      if (!ref) return;
+      const key = `${ref.workspace}:${ref.type}:${ref.id}`;
+      if (seenSources.has(key)) return;
+      seenSources.add(key);
+      allSources.push(ref);
+    };
+    for (const ref of input.sources ?? []) addSource(ref);
+    for (const c of input.answer?.citations ?? []) {
+      addSource(c.resource);
+      addSource(c.sourceResource);
+    }
 
     const callRef: ResourceRef = { workspace: context.workspace, type: CALL_RESOURCE, id: input.call };
     const authorize = async () => {
@@ -180,8 +189,8 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
   const say: Capability<SayCapabilityInput, { utterance: string; answerId?: string }> = {
     definition: callAgentCapabilities.say,
     availability,
-    run: (input, context, signal) => executeSay(context, input, signal, false),
+    run: (input, context, signal) => executeSay(context, input, signal),
   };
 
-  return { capabilities: [say as unknown as Capability], speak: executeSay };
+  return { capabilities: [say as unknown as Capability] };
 }

@@ -189,7 +189,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
               continue;
             }
             const file = await documents.find(appointerCaller, id).catch(() => undefined);
-            if (!file?.preview?.trim()) continue;
+            if (!file || file.protected || !file.preview?.trim()) continue;
             const ref = fileRef(workspace, id);
             evidence.push({
               citation: {
@@ -217,7 +217,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
               continue;
             }
             const file = await documents.find(callerOf(request.appointer), id).catch(() => undefined);
-            if (!file?.preview?.trim()) continue;
+            if (!file || file.protected || !file.preview?.trim()) continue;
             const ref = refs[index];
             evidence.push({
               citation: {

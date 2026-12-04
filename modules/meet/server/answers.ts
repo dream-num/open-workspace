@@ -8,11 +8,11 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { addressedTask } from "@open-workspace/core/wake-name";
-import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, carryAppointment, withAppointment } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { CallAgentAnswers, CallAgents, CallAnswerUtterance, CallOpenQuestions } from "@open-workspace/server-core/call-agents";
 import type { Calls } from "@open-workspace/server-core/calls";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -47,20 +47,7 @@ export interface MeetAnswersOptions {
   memberships?: Pick<Memberships, "people" | "roles">;
   events?: Pick<Events, "publish">;
   inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
-  speak(context: ExecutionContext, input: {
-    call: string;
-    text: string;
-    sources?: ResourceRef[];
-    audience?: string;
-    language?: string;
-    answer?: {
-      question: string;
-      askedBy?: { id: string; name: string };
-      status?: CallAnswerStatus;
-      citations?: CallSourceCitation[];
-      offeredOpenQuestion?: boolean;
-    };
-  }, signal?: AbortSignal): Promise<{ utterance: string; answerId?: string }>;
+  capabilities(): Pick<CapabilityRegistry, "execute"> | undefined;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -154,9 +141,14 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
     const isAppointedAgent = Boolean(
       current &&
       appointmentMark(context) === current.delegation.id &&
-      context.actor.agent?.id === current.delegation.agent.id,
+      context.actor.agent?.id === current.delegation.agent.id &&
+      context.actor.id === current.delegation.appointedBy,
     );
-    if (!isAppointedAgent && (!call || !participant || participant.admission !== "admitted")) {
+    if (isAppointedAgent) {
+      const place = await options.agents()?.get(context.workspace, input.call, current!.delegation.id);
+      if (!place) throw new WorkspaceError("not_found", "This agent is not in the call.");
+      if (place.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot note open questions.");
+    } else if (!call || !participant || participant.admission !== "admitted") {
       throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
     }
     let askedBy = input.askedBy ?? { id: context.actor.id, name: context.actor.name };
@@ -334,13 +326,22 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
 
     const replyIn = input.replyIn ?? "message";
     if (replyIn === "voice") {
-      // Speak via `meet.agent.say` which re-verifies AX2 before TTS and records the public Sources entry.
-      const spokenContext: ExecutionContext = {
+      // Dispatch `meet.agent.say` through the capability pipeline under the appointment mark so AX1 delegation lists
+      // (`free`/`ask`/`never`), AX2 source re-checks, and `AUDIT_LOG` apply with zero bypass (AGH-001, AGH-011).
+      const registry = options.capabilities();
+      if (!registry) throw new WorkspaceError("not_configured", "Capability pipeline is unavailable, so the agent cannot speak.");
+      const marked = withAppointment({
         ...appointer,
         actor: { id: delegation.appointedBy, name: hostName, kind: "person", agent: { id: delegation.agent.id, name: delegation.agent.name } },
         scopes: ["read", "write"],
-      };
-      const said = await options.speak(spokenContext, {
+        channel: "page",
+      }, delegation);
+      const spokenContext = carryAppointment(marked, {
+        ...marked,
+        requestId: randomUUID(),
+        correlationId: context.correlationId ?? context.requestId,
+      });
+      const said = await registry.execute("meet.agent.say", {
         call: input.call,
         text: answerText,
         ...(checked.length ? { sources: checked } : {}),
@@ -353,7 +354,7 @@ export function createMeetAnswers(options: MeetAnswersOptions) {
           citations,
           ...(offeredOpenQuestion ? { offeredOpenQuestion: true } : {}),
         },
-      }, signal);
+      }, spokenContext, signal) as { utterance: string; answerId?: string };
       const saved = said.answerId ? await repository.callAnswer(context.workspace, input.call, said.answerId) : undefined;
       if (saved) {
         if (input.noteIfUnknown && status === "unknown") {

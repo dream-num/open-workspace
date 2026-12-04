@@ -167,7 +167,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
     for (const agent of await open(repository, workspace, call)) await agents.left(workspace, call, agent.delegation);
     await repository.atomically(async (store) => {
       const session = await store.voiceSession(workspace, call);
-      if (session && session.state !== "ended") await store.putVoiceSession({ ...session, state: "ended", updatedAt: now() });
+      if (session && session.state !== "ended") await store.putVoiceSession({ ...session, state: "ended", updatedAt: now(), floorDelegation: undefined, floorGrantedBy: undefined, floorGrantedAt: undefined });
     });
   }
 
@@ -194,7 +194,7 @@ export function createVoiceSessions({ repository, events, agents, media, delegat
       const current = await store.voiceSession(workspace, call);
       if (!current || current.state === "ended") return true;
       if (current.updatedAt !== session.updatedAt || current.fence !== session.fence || (await open(store, workspace, call)).length) return false;
-      await store.putVoiceSession({ ...current, state: "ended", updatedAt: now() });
+      await store.putVoiceSession({ ...current, state: "ended", updatedAt: now(), floorDelegation: undefined, floorGrantedBy: undefined, floorGrantedAt: undefined });
       return true;
     }).then((ended) => { if (ended) forget(workspace, call); return ended; });
   }

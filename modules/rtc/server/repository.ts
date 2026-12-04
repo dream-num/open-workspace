@@ -182,6 +182,10 @@ export interface VoiceSessionRecord {
   fence: number;
   takenAt?: number;
   updatedAt: number;
+  /** Delegation currently granted the speaking floor across processes (AX5, AGH-025). */
+  floorDelegation?: string;
+  floorGrantedBy?: string;
+  floorGrantedAt?: number;
 }
 
 export interface EndpointRecord {

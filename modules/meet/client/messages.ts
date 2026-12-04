@@ -387,6 +387,7 @@ export default {
   "meet.hosting.state.blocked": "Can't continue",
   "meet.hosting.state.reconnecting": "Reconnecting…",
   "meet.hosting.hosting": "Hosting",
+  "meet.hosting.attending": "Attending",
   "meet.hosting.pill": "{name} is hosting",
   "meet.hosting.title": "Hosting agent",
   "meet.hosting.explain": "Your Workspace Agent joins as a co-host, marked as AI, and stays when you close this page. You can take over or stop it at any time.",

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
 import { CONVERSATION } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
@@ -59,8 +60,17 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
     const app = event.message.app;
     const sender = app?.connector ?? event.sender ?? "";
-    if (app) context = { ...context, actor: { id: sender, name: app.name, kind: "service" }, taskId: app.task };
-    else if (sender && context.actor.kind === "system") context = { ...context, actor: { id: sender, name: sender, kind: "person" } };
+    if (app) context = { ...context, actor: { id: sender, name: app.name, kind: app.personalFace || app.organizationAgent ? "agent" : "service" }, taskId: app.task };
+    else if (namesAgent(context)) {
+      context = {
+        ...context,
+        actor: {
+          id: context.actor.agent?.id ?? context.actor.id,
+          name: context.actor.agent?.name ?? context.actor.name,
+          kind: context.actor.kind === "service" ? "service" : "agent",
+        },
+      };
+    } else if (sender && context.actor.kind === "system") context = { ...context, actor: { id: sender, name: sender, kind: "person" } };
     const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
     const rootMessage = thread ? (root?.id === thread ? root : await store.message(workspace, thread)) : undefined;
     const mentioned = mentionedPeople(event.message.mentions);
@@ -130,7 +140,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
     }
-    if (!app && sender && event.message.picked) {
+    if (!app && !namesAgent(context) && sender && event.message.picked) {
       const seen = new Set<string>();
       for (const { ref } of event.message.mentions) {
         if (ref.resource.type !== CONVERSATION || ref.resource.workspace !== workspace || ref.resource.id !== conversation.id

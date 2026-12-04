@@ -3,6 +3,7 @@ import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer, ListeningState } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -386,7 +387,7 @@ export function createMeetService(options: {
       if (call.state === "ended" || call.state === "failed") throw new WorkspaceError("precondition_failed", "This call has ended.");
       const message: MessageRecord = {
         id: randomUUID(), workspace: context.workspace, meeting: call.origin.type === MEETING_ORIGIN ? call.origin.id : "", call: callId, author: context.actor.id,
-        authorName: context.actor.name, ...(context.actor.agent ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
+        authorName: context.actor.name, ...(namesAgent(context) || participant.kind === "agent" ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
       };
       await repository.atomically(async (store) => {
         await store.putMessage(message);

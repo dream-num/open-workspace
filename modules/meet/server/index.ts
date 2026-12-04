@@ -218,6 +218,10 @@ export const meet: ServerModule = {
           }
           catch (error) { context.app.log.error(error, `Registering host act ${act.capability} failed`); }
         }
+        for (const act of CALL_ROLE_ACTS.attendee) {
+          try { acts.register({ ...act, role: "attendee", placeOf: callOf, when: "Speak the attending agent's brief update when explicitly given the floor (AGH-025)." }); }
+          catch (error) { context.app.log.error(error, `Registering attendee act ${act.capability} failed`); }
+        }
         presentation.registerHostActs(acts);
         interaction.registerHostActs(acts);
       }
@@ -334,6 +338,7 @@ export const meet: ServerModule = {
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
       audiences: () => services.find(AUDIENCES),
+      delegations: () => services.find(AGENT_DELEGATIONS),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       recordAnswer: (caller, record) => answersService!.recordPublicAnswer(caller, record),
     });

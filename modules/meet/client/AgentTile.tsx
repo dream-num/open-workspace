@@ -9,7 +9,7 @@ import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, CallAgentAdmitRule, CallAgentSettings, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
+import type { AgentState, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { Avatar } from "./common";
@@ -43,6 +43,8 @@ export interface HostingAgent {
   participant?: ParticipantView;
   state?: AgentState;
   listening?: ListeningState[];
+  agents?: CallAgentSummary[];
+  floor?: CallAgentFloor;
   settings?: CallAgentSettings;
   waiting?: boolean;
   appoint?: MayAppoint;
@@ -100,7 +102,8 @@ export function AgentTile({ person, state, phone }: { person: ParticipantView; s
   const said = useAgentStateText();
   // Its endpoint is the server's; reconnecting means the worker that held it was lost, and another is taking it over.
   const reconnecting = person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining");
-  return <div className="mc-tile mc-agent" data-participant={person.user.name} data-testid="tile" data-kind="agent">
+  const agentRole = person.agent?.role ?? (person.agent?.hosting ? "host" : "attending");
+  return <div className="mc-tile mc-agent" data-participant={person.user.name} data-testid="tile" data-kind="agent" data-agent-role={agentRole}>
     <div className="mc-agent-face"><AgentFaceOf person={person} size={phone ? 64 : 96} state={state} still={reconnecting}/></div>
     <span className="mc-agent-state" role="status" aria-live="polite">{said(state, reconnecting)}</span>
     <span className="mc-agent-mark"><AgentMark/></span>
@@ -114,10 +117,11 @@ export function AgentPerson({ person, state }: { person: ParticipantView; state?
   const t = useT();
   const said = useAgentStateText();
   const reconnecting = person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining");
-  return <li className="mp-person mp-agent" data-kind="agent">
+  const agentRole = person.agent?.role ?? (person.agent?.hosting ? "host" : "attending");
+  return <li className="mp-person mp-agent" data-kind="agent" data-agent-role={agentRole}>
     <AgentFaceOf person={person} size={32} state={state} still/>
     <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
-      <small>{[t(`meet.role.${person.role}`), person.agent?.hosting ? t("meet.hosting.hosting") : undefined, said(state, reconnecting)].filter(Boolean).join(" · ")}</small>
+      <small>{[person.role === "participant" ? "" : t(`meet.role.${person.role}`), agentRole === "host" ? t("meet.hosting.hosting") : t("meet.hosting.attending"), said(state, reconnecting)].filter(Boolean).join(" · ")}</small>
     </span>
   </li>;
 }

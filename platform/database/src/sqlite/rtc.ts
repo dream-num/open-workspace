@@ -51,7 +51,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const callAgent = sql("SELECT * FROM rtc_call_agents WHERE workspace_id = ? AND call_id = ? AND delegation_id = ?");
   const putCallAgent = sql(`INSERT INTO rtc_call_agents (${callAgentColumns}) VALUES (${marks(17)}) ON CONFLICT (workspace_id, call_id, delegation_id) DO UPDATE SET ${callAgentUpdate}`);
   const voiceSession = sql("SELECT * FROM rtc_voice_sessions WHERE workspace_id = ? AND call_id = ?");
-  const putVoiceSession = sql(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(7)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`);
+  const putVoiceSession = sql(`INSERT INTO rtc_voice_sessions (${voiceSessionColumns}) VALUES (${marks(10)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${voiceSessionUpdate}`);
   const openVoiceSessions = sql("SELECT * FROM rtc_voice_sessions WHERE state <> 'ended' ORDER BY updated_at, workspace_id, call_id LIMIT ?");
   const attendanceSetting = sql("SELECT enabled,version FROM rtc_attendance WHERE workspace_id=? AND call_id=?");
   const setAttendance = sql(`INSERT INTO rtc_attendance (workspace_id,call_id,enabled,version) VALUES (?,?,?,?)

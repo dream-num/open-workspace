@@ -201,6 +201,7 @@ export const chat: ServerModule = {
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {
+        if (event.actorkind !== undefined && event.actorkind !== "person") return;
         const { mention, author } = event.data as MentionCreated;
         if (mention.kind !== "connector" || mention.anchor?.kind !== "message" || author.kind !== "person") return;
         const tasks = services.find(MENTION_TASKS);
@@ -275,7 +276,8 @@ export const chat: ServerModule = {
       } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
-    const managedDuty = async (event: { workspace: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
+    const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
+      if (event.type === "chat.message.created" && event.actorkind !== undefined && event.actorkind !== "person") return false;
       const conversation = (event.data as { conversation?: string } | undefined)?.conversation;
       if (!conversation) return false;
       const record = await repository.spaceAgent(event.workspace, conversation);
@@ -459,6 +461,7 @@ export const chat: ServerModule = {
     events?.subscribe({
       name: "chat.spaceTodos.messages", types: ["chat.message.created"],
       async wants(event) {
+        if (event.actorkind !== undefined && event.actorkind !== "person") return false;
         const { conversation, thread } = event.data as { conversation?: string; thread?: string };
         if (!conversation) return false;
         const record = await repository.spaceAgent(event.workspace, conversation);

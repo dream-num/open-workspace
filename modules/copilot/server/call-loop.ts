@@ -93,10 +93,13 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       // Seed recent captions if this worker took over an existing call.
       const initialRoster = await session.roster().catch(() => [] as ParticipantView[]);
       const nameByParticipant = new Map(initialRoster.map((p) => [p.id, { id: p.user.id, name: p.user.name }]));
+      const agentParticipants = new Set(initialRoster.filter((p) => p.kind === "agent").map((p) => p.id));
+      agentParticipants.add(session.participant.id);
       for (const past of await session.captionsAfter(0, HISTORY_LIMIT).catch(() => [] as Caption[])) {
         const who = nameByParticipant.get(past.participant) ?? { id: past.participant, name: "Participant" };
-        history.push({ by: who, text: past.text, ...(past.byAgent ? { agent: true } : {}) });
-        if (past.byAgent && past.participant === session.participant.id) introduced = true;
+        const fromAgent = Boolean(past.byAgent || agentParticipants.has(past.participant));
+        history.push({ by: who, text: past.text, ...(fromAgent ? { agent: true } : {}) });
+        if (fromAgent && past.participant === session.participant.id) introduced = true;
       }
 
       // Measure exact `turn` latency when the first audio frame of our spoken answer hits the stream (AGH-300).
@@ -169,6 +172,15 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
 
       async function executeTurn(caption: Caption, receivedAt: number) {
         if (session.signal.aborted || session.held() || activeSpeakers.size > 0) return;
+        // Hard invariant (AGH-027, HAT-14): an agent's caption NEVER triggers any agent turn or model call.
+        if (caption.byAgent || agentParticipants.has(caption.participant)) return;
+        const roster = await session.roster().catch(() => [] as ParticipantView[]);
+        for (const p of roster) {
+          nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
+          if (p.kind === "agent") agentParticipants.add(p.id);
+        }
+        const speaker = roster.find((p) => p.id === caption.participant);
+        if (speaker?.kind === "agent") return;
         const acting = await session.acting();
         const { maxShare } = await settingsOf();
         const appt = await appointmentSettings(acting);
@@ -195,9 +207,6 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           if (!yes || turnSignal.aborted || session.held() || activeSpeakers.size > 0) return;
         }
 
-        const roster = await session.roster().catch(() => [] as ParticipantView[]);
-        for (const p of roster) nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
-        const speaker = roster.find((p) => p.id === caption.participant);
         // Only the appointer's microphone instructs the agent to use its host powers (AGH-013, HAT-08).
         const instructs = speaker?.user.id === session.delegation.appointedBy;
         const turnStart = lastVoiceEndAt.get(caption.participant) ?? receivedAt;
@@ -356,6 +365,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       const watchVoices = (async () => {
         for await (const event of session.voices()) {
           if (session.signal.aborted) break;
+          // Ignore any voice event attributed to an agent participant (AGH-026, AGH-027).
+          if (agentParticipants.has(event.participant)) continue;
           if (event.speaking) {
             activeSpeakers.add(event.participant);
             voiceStartedAt.set(event.participant, performance.now());
@@ -585,9 +596,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           if (session.signal.aborted) break;
           if (!caption.final) continue;
           const who = nameByParticipant.get(caption.participant) ?? { id: caption.participant, name: "Participant" };
-          history.push({ by: who, text: caption.text, ...(caption.byAgent ? { agent: true } : {}) });
+          const fromAgent = Boolean(caption.byAgent || agentParticipants.has(caption.participant));
+          history.push({ by: who, text: caption.text, ...(fromAgent ? { agent: true } : {}) });
           if (history.length > HISTORY_LIMIT) history.shift();
-          if (caption.byAgent) {
+          // Hard invariant (AGH-027, HAT-14): ignore any caption from this or any other agent.
+          if (fromAgent) {
             if (caption.participant === session.participant.id) introduced = true;
             continue;
           }

@@ -1,7 +1,7 @@
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
-import type { AgentParticipant, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
+import type { AgentParticipant, CallAgentRole, CallView, ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
-import type { AgentBlock, AgentState, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, CaptionTranslation, LiveTranscriptSource, SpokenInterpretation } from "@open-workspace/core/call-agent";
+import type { AgentBlock, AgentState, CallAgentFloor, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, CaptionTranslation, LiveTranscriptSource, SpokenInterpretation } from "@open-workspace/core/call-agent";
 import type { CallTranslationPreference } from "@open-workspace/core/call-translation";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
@@ -54,6 +54,14 @@ export interface CallAgents {
    * a resume changes anything.
    */
   get(workspace: string, call: string, delegation: string): Promise<CallAgentPlace | undefined>;
+  /** All active agents currently in the call (hosting and attending), with their role, state and speaking floor (AGH-025). */
+  list?(workspace: string, call: string): Promise<CallAgentEntry[]>;
+  /** Grants the speaking floor to a specific attending agent for a brief update turn, or releases it back to the host (AGH-025). */
+  grantFloor?(workspace: string, call: string, delegation: string, grantedBy: string): Promise<CallAgentFloor>;
+  /** Releases any attending-agent floor grant back to the hosting agent. */
+  releaseFloor?(workspace: string, call: string, delegation?: string): Promise<CallAgentFloor | undefined>;
+  /** The agent that currently holds the speaking floor in the call, when one does. */
+  floor?(workspace: string, call: string): Promise<CallAgentFloor | undefined>;
   /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared from the calling process (`voice.clear` with `hold`) and the service plays nothing of it until resumed. */
   hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
   /**
@@ -130,6 +138,8 @@ export interface CallAgents {
 
 /** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */
 export interface CallAgentPlace { participant: ParticipantView; state: AgentState; held: boolean; blocked?: AgentBlock }
+/** One active agent in a call with its delegation, role and floor status (AGH-025). */
+export interface CallAgentEntry extends CallAgentPlace { delegation: string; role: CallAgentRole; appointedBy: string; hasFloor?: boolean }
 
 /** How an utterance ended: played to its end, or cut by a person's voice, a hold or a stop, with how much was heard. */
 export interface Spoken { utterance: string; playedMs: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }

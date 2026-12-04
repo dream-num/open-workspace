@@ -1,5 +1,5 @@
 import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type DelegationRole } from "./agent-delegation.ts";
-import { listeningStateSchema, participantViewSchema, type CallOrigin, type ListeningState, type Transitions } from "./call.ts";
+import { callAgentRoles, listeningStateSchema, participantViewSchema, type CallAgentRole, type CallOrigin, type ListeningState, type ParticipantView, type Transitions } from "./call.ts";
 import { callReactionSchema, type CallReaction } from "./call-interaction.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
@@ -35,7 +35,8 @@ import { resourceRefSchema, type ResourceRef } from "./resource.ts";
  *   naming co-hosts or changing the host, and anything on its own appointment or hearing (AGH-103, AGH-013).
  *   Speaking is the role's alone (`only`): no agent says anything into a call without an appointment. The other
  *   capabilities are ones an agent also calls by its ordinary rules outside a hosting run, as its person's own agent.
- * - `attendee`. Nothing: an attending agent hears and notes. Reading its person's update out is MA10's act (AGH-192).
+ * - `attendee`. Only speaking (`meet.agent.say`, `only: true`), which RTC and Meet gate strictly on an active floor
+ *   grant (AGH-025, AGH-192); an attending agent has no host act.
  */
 export const CALL_ROLE_ACTS = {
   host: [
@@ -64,7 +65,9 @@ export const CALL_ROLE_ACTS = {
     { capability: "meet.agent.instruct", starts: "never", most: "never" },
     { capability: "meet.listening.set", starts: "never", most: "never" },
   ],
-  attendee: [],
+  attendee: [
+    { capability: "meet.agent.say", starts: "free", most: "free", only: true },
+  ],
 } as const satisfies Partial<Record<DelegationRole, readonly DelegatedAct[]>>;
 
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */
@@ -646,7 +649,55 @@ const appointment = {
   properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
 } as const;
 // Said without a top-level `anyOf`, which MCP clients do not take as a tool's input; the capability requires a call or a meeting.
+export interface CallAgentSummary {
+  delegation: string;
+  role: CallAgentRole;
+  appointedBy: string;
+  participant: ParticipantView;
+  state: AgentState;
+  held: boolean;
+  hasFloor?: boolean;
+}
+
+export interface CallAgentFloor {
+  delegation: string;
+  participant: string;
+  role: CallAgentRole;
+  grantedBy?: string;
+}
+
+export const callAgentSummarySchema = {
+  type: "object", required: ["delegation", "role", "appointedBy", "participant", "state", "held"], additionalProperties: false,
+  properties: {
+    delegation: { type: "string", minLength: 1, maxLength: 200 },
+    role: { enum: [...callAgentRoles] },
+    appointedBy: { type: "string", minLength: 1, maxLength: 200 },
+    participant: participantViewSchema,
+    state: { enum: [...agentStates] },
+    held: { type: "boolean" },
+    hasFloor: { type: "boolean" },
+  },
+} as const satisfies JsonSchema;
+
+export const callAgentFloorSchema = {
+  type: "object", required: ["delegation", "participant", "role"], additionalProperties: false,
+  properties: {
+    delegation: { type: "string", minLength: 1, maxLength: 200 },
+    participant: { type: "string", minLength: 1, maxLength: 64 },
+    role: { enum: [...callAgentRoles] },
+    grantedBy: { type: "string", minLength: 1, maxLength: 200 },
+  },
+} as const satisfies JsonSchema;
+
 const either = { type: "object", additionalProperties: false, properties: { call, meeting } } as const;
+const stopInput = {
+  type: "object", additionalProperties: false,
+  properties: {
+    call, meeting,
+    delegation: { type: "string", minLength: 1, maxLength: 200, description: "Optional appointment delegation id to stop, such as a specific attending agent." },
+    role: { enum: [...callAgentRoles], description: "Set to 'attending' to stop your own attending agent in the call." },
+  },
+} as const;
 const hosts: CapabilityAct[] = [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }];
 const only = { type: "object", required: ["call"], additionalProperties: false, properties: { call } } as const;
 const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
@@ -663,6 +714,7 @@ export const callAgentCapabilities = {
       type: "object", additionalProperties: false,
       properties: {
         call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
+        role: { enum: [...callAgentRoles], description: "Whether to appoint as the call's single hosting agent ('host', default) or as an attending agent for an invitee ('attending')." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         admitRule: callAgentAdmitRuleSchema,
@@ -681,6 +733,8 @@ export const callAgentCapabilities = {
       type: "object",
       properties: {
         delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema },
+        agents: { type: "array", items: callAgentSummarySchema, description: "All agents currently in the call (hosting and attending), with their role, state and speaking floor." },
+        floor: callAgentFloorSchema,
         settings: callAgentSettingsSchema, waiting: appointment.properties.waiting, appoint: mayAppointSchema,
         pending: { type: "array", items: callPendingConfirmationSchema, description: "Pending host-act confirmations waiting for the appointer in this call (AGH-171)." },
         activity: { type: "array", items: callHostActNoticeSchema, description: "Host acts performed by the appointed agent in this call, with private notices scoped to their recipient and hosts (AGH-173, AGH-176)." },
@@ -725,8 +779,21 @@ export const callAgentCapabilities = {
   },
   stop: {
     ...all, ...inPerson, id: "meet.agent.stop", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Name a meeting instead of a call to take back an appointment that waits for the meeting's next call. Answers the ended appointment." + inPersonSentence,
-    input: either, output: appointment,
+    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Name a meeting instead of a call to take back an appointment that waits for the meeting's next call. Set role to 'attending' or name a delegation id to stop an attending agent. Answers the ended appointment." + inPersonSentence,
+    input: stopInput, output: appointment,
+  },
+  floor: {
+    ...all, id: "meet.agent.floor", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
+    description: "Coordinates the speaking floor among agents in a call (AGH-025): only one agent speaks at a time, the hosting agent has priority, and an attending agent may speak only during a brief turn explicitly granted by a host, co-host or the hosting agent. Pass delegation to grant a turn to an attending agent, or release: true to return the floor to the hosting agent.",
+    input: {
+      type: "object", required: ["call"], additionalProperties: false,
+      properties: {
+        call,
+        delegation: { type: "string", minLength: 1, maxLength: 200, description: "The attending agent's delegation id to grant a speaking turn to." },
+        release: { type: "boolean", description: "True to release the floor from an attending agent back to the hosting agent." },
+      },
+    },
+    output: { type: "object", properties: { floor: callAgentFloorSchema } },
   },
   listen: {
     ...all, ...inPerson, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
@@ -768,6 +835,7 @@ export const callAgentCapabilities = {
       type: "object", required: ["call", "text"], additionalProperties: false,
       properties: {
         call, text: { type: "string", minLength: 1, maxLength: CALL_AGENT_DEFAULTS.sayCharacters, description: "What to say, as plain text everyone in the call may hear." },
+        delegation: { type: "string", minLength: 1, maxLength: 200, description: "Optional delegation id when an attending agent speaks during its granted floor turn." },
         sources: { type: "array", maxItems: 40, items: resourceRefSchema, description: "What the text was made from, beside what was said in the call. Each is checked again against everyone present before anything is said (AGH-011)." },
         audience: { type: "string", minLength: 1, maxLength: 200, description: "The audience's revision the sources were checked for; when it has changed the check is made anew." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The text's language as a tag; the appointment's when left out." },
@@ -861,6 +929,11 @@ export const callAgentEvents: EventDefinition[] = [
   event("meet.agent.stopped", "The agent appointed to a call was stopped or its appointment ended: it acts and speaks no more and leaves the call.", {
     delegation, account, by: user,
     reason: { type: "string", enum: ["stopped", "expired", "place_ended", "appointer_left", "agent_paused", "removed", "replaced"], description: "Why the appointment ended." },
+  }),
+  event("meet.agent.floor.changed", "The speaking floor among agents in a call was granted to an attending agent or returned to the hosting agent.", {
+    delegation, participant: { type: "string", description: "The participant id of the agent holding the floor, when one does." },
+    role: { type: "string", enum: [...callAgentRoles], description: "Whether the floor is held by the hosting agent or an attending agent." },
+    by: user,
   }),
   event("meet.listening.changed", "An agent's hearing of the whole room was turned on or off; everyone in the call is shown it.", {
     on: { type: "boolean" }, participant: { type: "string", description: "The listening agent's participant id in the call." }, by: user,

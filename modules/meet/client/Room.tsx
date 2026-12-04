@@ -310,7 +310,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
   const agentState = (participant: string): AgentState | undefined =>
-    liveAgentStates[participant] ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined);
+    liveAgentStates[participant]
+    ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined)
+    ?? hosting.agent?.agents?.find((entry) => entry.participant.id === participant)?.state;
   const tiles = people.map((person) => {
     // An agent publishes no video: its face is drawn here from its definition (AGH-101).
     if (person.kind === "agent") return <AgentTile key={person.id} person={person} state={agentState(person.id)} phone={phone}/>;

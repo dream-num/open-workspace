@@ -692,6 +692,26 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     return true;
   }
 
+  /**
+   * The context of one of the agent's duties done by Chat itself (CA5: a digest, a thread's conclusion): the
+   * appointment read as in force, the context marked with it and a run bound to it, as a wake's is, so that the
+   * pipeline checks the act against the delegation and the audit keeps its grant id. `undefined` where the space has
+   * no agent in force now.
+   */
+  async function underAppointment(workspace: string, conversation: string, cause: Pick<EventEnvelope, "id" | "correlationid">) {
+    const record = await repository.spaceAgent(workspace, conversation);
+    if (!appointed(record)) return undefined;
+    const why = await lapsed(workspace, conversation, record.appointedBy!);
+    if (why) { await end(workspace, conversation, why, cause.id); return undefined; }
+    const delegation = await inForce(workspace, conversation).catch(() => undefined);
+    if (!delegation || delegation.id !== record.delegation) return undefined;
+    const context = await runContext(workspace, record.agent, record.appointedBy!, cause);
+    if (!context) return undefined;
+    const run = `chat.duty:${randomUUID()}`;
+    await keeper().bind(delegation.id, { run });
+    return { context: withAppointment({ ...context, correlationId: run }, delegation), record };
+  }
+
   /** The context of the agent's run: its person with the agent named on the actor, or the organization's service account. */
   async function runContext(workspace: string, agent: DelegatedAgent, appointedBy: string, cause: Pick<EventEnvelope, "id" | "correlationid">): Promise<ExecutionContext | undefined> {
     const chain = { requestId: randomUUID(), correlationId: cause.correlationid || cause.id, causationId: cause.id };
@@ -722,7 +742,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     if (appointed(record) && record.agent.kind === "organization" && record.agent.id === account) await end(workspace, conversation, "removed", cause);
   }
 
-  return { capabilities, events: spaceAgentEvents, shown, named, availability, posting, post, mentioned, placeChanged, withdrawn, managers: managersOf, wakeFor, link: () => { delegations(); } };
+  return { capabilities, events: spaceAgentEvents, shown, named, availability, posting, post, mentioned, placeChanged, withdrawn, managers: managersOf, wakeFor, underAppointment, link: () => { delegations(); } };
 }
 
 export type SpaceAgents = ReturnType<typeof spaceAgents>;

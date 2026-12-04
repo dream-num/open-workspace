@@ -1,7 +1,8 @@
 /*
  * The pack's shared skin: the page, and the few components every page uses (messages, buttons, popover menus,
- * dialogs, the launcher, the account menu, sign-in). The products' bar and home pages are in home.css beside it; the
- * editor shell's menus and toolbar stay in platform/client-core/src/ui/ui.css, which loads with the editor.
+ * dialogs, the launcher, the account menu, sign-in). The products' bar and home pages are in home.css beside it;
+ * stylesheets for chunk-loaded components (editor.css, sharing.css, people.css, panels.css, embed.css, voice.css,
+ * knowledge.css) load on demand through skin.parts in index.ts.
  * The colors were read from the Google Drive and Google Sheets interfaces on 2026-11-19.
  */
 :root {

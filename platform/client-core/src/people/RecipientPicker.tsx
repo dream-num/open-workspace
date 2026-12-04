@@ -7,7 +7,9 @@ import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { Globe, Users, X } from "../ui/icons";
 import { Avatar } from "./PeoplePicker";
-import "./people.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("people");
 
 /*
  * One recipient picker (BRG-011; decision 0071), shared by Chat's Forward, a conversation's automatic forwarding and

@@ -5,8 +5,8 @@
  * (skin.test.ts), so that a skin cannot come to depend on how a component happens to be built. A component that gives
  * itself a new name for a skin to style lists it here.
  *
- * The check reads the client core's stylesheets (base.css, and those that load with a component's chunk) and the
- * stylesheets of every pack's `skin/` folder, Google's shell and home pages among them.
+ * The check reads the client core's stylesheets (base.css and setup/setup.css) and the stylesheets of every pack's
+ * `skin/` folder, Google's shell, home and chunk-loaded component stylesheets among them.
  */
 
 /** The class names of the components, as a skin styles them. */

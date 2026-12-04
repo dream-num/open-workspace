@@ -9,7 +9,9 @@ import { filesChanged } from "../storage";
 import { PersonName } from "../people/PersonCard";
 import { composing, embedded } from "../text";
 import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Users, X } from "../ui/icons";
-import "./sharing.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("sharing");
 
 /*
  * The Share dialog, after Google Drive's (W5; docs/design/permissions.md, section 9): who has access, adding

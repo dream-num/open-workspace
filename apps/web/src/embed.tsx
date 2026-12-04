@@ -3,7 +3,7 @@ import "@fontsource-variable/google-sans";
 import "@fontsource-variable/roboto";
 import "@open-workspace/interface-google/tokens.css";
 import { google } from "@open-workspace/interface-google";
-import { installPack } from "@open-workspace/client-core/interface";
+import { installPack, loadSkinPart } from "@open-workspace/client-core/interface";
 import "@open-workspace/client-core/base.css";
 import "@open-workspace/interface-google/skin/shell.css";
 import { EmbeddedFrame } from "@open-workspace/client-core/embed";
@@ -13,4 +13,4 @@ import "./apps";
 installPack(google);
 
 const entry = document.documentElement.dataset.entry === "editor" ? "editor" : "picker";
-void loadLocale().then(() => createRoot(document.getElementById("root")!).render(<EmbeddedFrame entry={entry}/>));
+void Promise.all([loadLocale(), loadSkinPart("embed")]).then(() => createRoot(document.getElementById("root")!).render(<EmbeddedFrame entry={entry}/>));

@@ -74,7 +74,8 @@ a.pc-action { text-decoration: none; }
   background: var(--ow-color-surface-container, #f0f4f9); color: var(--ow-color-on-surface, #1f1f1f); font: 400 14px/20px Roboto, sans-serif; }
 .rp-chip .pp-avatar { width: 24px; height: 24px; font-size: 12px; }
 .rp-chip button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.rp-field .pp-popup { width: 100%; max-width: 533px; }
+/* Keep specificity at one class so a host dialog (such as Chat's Find dialog) can override width regardless of stylesheet order. */
+:where(.rp-field) .pp-popup { width: 100%; max-width: 533px; }
 .pp-avatar.rp-space { border-radius: 8px; background: var(--ow-color-surface-container, #f0f4f9); color: var(--ow-color-on-surface, #1f1f1f); }
 .pp-option.rp-disabled { cursor: default; }
 .pp-option.rp-disabled .pp-name, .pp-option.rp-disabled .pp-detail { color: var(--ow-color-on-surface-disabled, rgb(31 31 31 / 38%)); }

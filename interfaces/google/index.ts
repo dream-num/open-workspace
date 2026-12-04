@@ -25,7 +25,19 @@ export const google: InterfacePack = {
   reference: "docs/ui/",
   tokens,
   // Loaded by the application after the client core's base.css, in this order (apps/web/src/main.tsx).
-  skin: { stylesheets: ["skin/shell.css", "skin/home.css"] },
+  // Component-specific stylesheets in `parts` load lazily alongside each component's own chunk.
+  skin: {
+    stylesheets: ["skin/shell.css", "skin/home.css"],
+    parts: {
+      editor: () => import("./skin/editor.css"),
+      sharing: () => import("./skin/sharing.css"),
+      people: () => import("./skin/people.css"),
+      panels: () => import("./skin/panels.css"),
+      embed: () => import("./skin/embed.css"),
+      voice: () => import("./skin/voice.css"),
+      knowledge: () => import("./skin/knowledge.css"),
+    },
+  },
   frames: { bar: ShellBarFrame, editor: EditorFrame, home: HomeFrame },
   arrange: { navigation },
 };

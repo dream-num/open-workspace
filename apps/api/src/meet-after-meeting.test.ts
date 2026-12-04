@@ -251,7 +251,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const bonusDocId = (bonusDoc.body as { id: string }).id;
     assert.equal((await w.as("ada")("drive.access.grant", { id: bonusDocId, subject: { kind: "user", id: "bob" }, role: "viewer" })).status, 200);
     await scriptChat("gpt-4.1", [
-      { text: JSON.stringify({ status: "answered", answer: "CONFIDENTIAL_PRIVATE_BONUS_42000", citations: [{ kind: "file", id: bonusDocId, title: "Bob Bonus Memo", passage: "CONFIDENTIAL_PRIVATE_BONUS_42000" }] }) },
+      { promptIncludes: "What is my private bonus?", text: JSON.stringify({ status: "answered", answer: "CONFIDENTIAL_PRIVATE_BONUS_42000", citations: [{ kind: "file", id: bonusDocId, title: "Bob Bonus Memo", passage: "CONFIDENTIAL_PRIVATE_BONUS_42000" }] }) },
     ]);
     const privAsk = await w.as("bob")("meet.agent.ask", {
       call: ada.call,
@@ -319,6 +319,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       ],
     });
     await scriptChat("gpt-4.1", [{
+      promptIncludes: "ship release candidate on Friday",
       text: JSON.stringify({
         items: [
           { kind: "decision", text: "Ship release candidate on Friday", segments: ["seg-1"], due: null, owner: null },
@@ -515,6 +516,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       ],
     });
     await scriptChat("gpt-4.1", [{
+      promptIncludes: "Use Postgres 16 in staging",
       text: JSON.stringify({
         items: [
           { kind: "decision", text: "Use Postgres 16 in staging", segments: ["s1"], due: null, owner: null },
@@ -680,7 +682,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
       segments: [{ segmentId: "m1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Bob" }, text: "I will send vendor quote by Dec 15.", language: "en" }],
     });
-    await scriptChat("gpt-4.1", [{ text: JSON.stringify({ items: [{ kind: "action", text: "Send vendor quote", segments: ["m1"], due: null, owner: null }] }) }]);
+    await scriptChat("gpt-4.1", [{ promptIncludes: "send vendor quote", text: JSON.stringify({ items: [{ kind: "action", text: "Send vendor quote", segments: ["m1"], due: null, owner: null }] }) }]);
     assert.equal((await w.as("ada")("minutes.summary.generate", { transcript: transcriptId })).status, 200);
 
     const followups = await w.eventually(
@@ -754,6 +756,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       ],
     });
     await scriptChat("gpt-4.1", [{
+      promptIncludes: "Acquire Acme for 50M",
       text: JSON.stringify({
         items: [
           { kind: "decision", text: "Acquire Acme for 50M", segments: ["x1"], due: null, owner: null },
@@ -836,7 +839,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
       segments: [{ segmentId: "r1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Bob" }, text: "Should never follow up.", language: "en" }],
     });
-    await scriptChat("gpt-4.1", [{ text: JSON.stringify({ items: [{ kind: "action", text: "Should never follow up", segments: ["r1"], due: null, owner: null }] }) }]);
+    await scriptChat("gpt-4.1", [{ promptIncludes: "Should never follow up", text: JSON.stringify({ items: [{ kind: "action", text: "Should never follow up", segments: ["r1"], due: null, owner: null }] }) }]);
     const revGen = await w.as("ada")("minutes.summary.generate", { transcript: revTranscriptId });
     assert.equal(revGen.status, 200);
     const revSummary = revGen.body.summary as string;
@@ -897,7 +900,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
       segments: [{ segmentId: "c1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Ada" }, text: "Decided to ship single card.", language: "en" }],
     });
-    await scriptChat("gpt-4.1", [{ text: JSON.stringify({ items: [{ kind: "decision", text: "Ship single card", segments: ["c1"], due: null, owner: null }] }) }]);
+    await scriptChat("gpt-4.1", [{ promptIncludes: "ship single card", text: JSON.stringify({ items: [{ kind: "decision", text: "Ship single card", segments: ["c1"], due: null, owner: null }] }) }]);
     assert.equal((await w.as("ada")("minutes.summary.generate", { transcript: transcriptId })).status, 200);
 
     // Wait for minutes to post, then give the embedded task worker plenty of time for CA6's queued MEETING_MINUTES_TASK to drain too!

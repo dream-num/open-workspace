@@ -144,8 +144,13 @@ test("presenting with an appointed hosting agent shows spoken narration controls
   const mediaSecret = randomBytes(32).toString("hex");
   const voiceSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(tc, mediaSecret);
-  const voice = await callVoiceStandIn(tc, voiceSecret, { fixedSpeechMs: 2200 });
+  const voice = await callVoiceStandIn(tc, voiceSecret);
   const speech = await startSpeechStub();
+  await fetch(`${speech.url}/stub/delay`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fixedSpeechMs: 12_000 }),
+  });
   const server = await freshServer(`${WITH_AI},exchange,office,rtc,meet`, "embedded", {
     WORKSPACE_TESTING: "1",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
@@ -223,6 +228,7 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     await narrateBtn.click();
     await expect(page.getByTestId("presentation-narrating")).toContainText("Narrating 1 / 2", { timeout: 15_000 });
     await expect(page.getByTestId("presentation-narration-stop")).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => voice.spoken().length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
     await page.getByTestId("presentation-narration-stop").click();
     const narrateRes = await narrateResponsePromise;
     expect(narrateRes.status(), await narrateRes.text()).toBe(200);

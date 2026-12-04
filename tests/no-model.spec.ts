@@ -85,8 +85,8 @@ test("an outside agent makes a sheet where no model is configured; Copilot says 
     await expect(hedy.getByRole("combobox", { name: "Whose cost" })).toBeVisible();
     await hedy.getByRole("tab", { name: "Policies", exact: true }).click();
     const lines = hedy.getByRole("table", { name: "This month by whose cost it is" });
-    await expect(lines.getByRole("row")).toHaveCount(4);
-    for (const line of ["Conversations with Workspace Agents", "Workspace Agents on their own", "The organization's agent", "Workspace services"]) {
+    await expect(lines.getByRole("row")).toHaveCount(6);
+    for (const line of ["Conversations with Workspace Agents", "Workspace Agents on their own", "Meeting hosting agents", "Space managing agents", "The organization's agent", "Workspace services"]) {
       await expect(lines.getByRole("row", { name: new RegExp(`^${line}`) })).toContainText("$0.00");
     }
     await test.info().attach("no-model-policies-1440.png", { body: await hedy.screenshot(), contentType: "image/png" });

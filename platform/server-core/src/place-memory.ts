@@ -36,6 +36,11 @@ export interface PlaceMemoryPolicy {
   authorize(context: ExecutionContext, placeId: string): Promise<PlaceMemoryAccess>;
   /** Optional retention window in milliseconds for notes in this place (AGH-015, CHAT-071). */
   retentionMs?(workspace: string, placeId: string): Promise<number | undefined>;
+  /**
+   * Optional live visibility filter for entries citing a source within the place (e.g. CHAT-004 history window
+   * and removed-message hiding for Chat space messages). Returns only the entries this caller may see.
+   */
+  filterVisible?(context: ExecutionContext, placeId: string, entries: readonly PlaceMemoryEntry[]): Promise<PlaceMemoryEntry[]>;
 }
 
 /** Service provided by Copilot for recalling, formatting and purging place memory without touching personal memory. */

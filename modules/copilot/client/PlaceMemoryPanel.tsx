@@ -26,6 +26,7 @@ export function PlaceMemoryPanel() {
   const [places, setPlaces] = useState<PlaceOption[]>([]);
   const [placeId, setPlaceId] = useState("");
   const [entries, setEntries] = useState<PlaceMemoryEntry[]>([]);
+  const [canManage, setCanManage] = useState(false);
   const [category, setCategory] = useState<PlaceMemoryCategory>("rule");
   const [text, setText] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string; category: PlaceMemoryCategory; version: number }>();
@@ -37,6 +38,7 @@ export function PlaceMemoryPanel() {
     setCategory(categoriesByKind[kind][0]);
     setEditing(undefined);
     setEntries([]);
+    setCanManage(false);
     setError("");
     let active = true;
     setLoading(true);
@@ -58,10 +60,10 @@ export function PlaceMemoryPanel() {
   }, [kind]);
 
   const loadEntries = useCallback(() => {
-    if (!placeId) { setEntries([]); return; }
+    if (!placeId) { setEntries([]); setCanManage(false); return; }
     setError("");
-    void callCapability<{ entries: PlaceMemoryEntry[] }>("copilot.place.memory.list", { placeKind: kind, placeId })
-      .then((found) => setEntries(found.entries), (failure) => { setEntries([]); setError(errorText(failure)); });
+    void callCapability<{ entries: PlaceMemoryEntry[]; canManage?: boolean }>("copilot.place.memory.list", { placeKind: kind, placeId })
+      .then((found) => { setEntries(found.entries); setCanManage(Boolean(found.canManage)); }, (failure) => { setEntries([]); setCanManage(false); setError(errorText(failure)); });
   }, [kind, placeId]);
 
   useEffect(loadEntries, [loadEntries]);
@@ -128,13 +130,13 @@ export function PlaceMemoryPanel() {
                 <span className="cp-place-memory-badge">{t(`copilot.placeMemory.category.${entry.category}`)}</span>
                 <span>{entry.text}</span>
               </div>
-              <div className="cp-place-memory-actions">
+              {canManage && <div className="cp-place-memory-actions">
                 <button type="button" className="secondary" disabled={busy} onClick={() => setEditing({ id: entry.id, text: entry.text, category: entry.category, version: entry.version })}>{t("copilot.placeMemory.edit")}</button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => forget(entry.id)}>{t("copilot.placeMemory.forget")}</button>
-              </div>
+              </div>}
             </li>)}
           </ul>}
-          <form className="cp-place-memory-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
+          {canManage && <form className="cp-place-memory-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
             <select aria-label={t("copilot.placeMemory.categoryLabel")} value={category} disabled={busy}
               onChange={(event) => setCategory(event.target.value as PlaceMemoryCategory)}>
               {categoriesByKind[kind].map((cat) => <option key={cat} value={cat}>{t(`copilot.placeMemory.category.${cat}`)}</option>)}
@@ -142,8 +144,8 @@ export function PlaceMemoryPanel() {
             <input id="cp-place-memory-input" aria-label={t("copilot.placeMemory.add")} value={text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
               placeholder={t(`copilot.placeMemory.placeholder.${kind}`)} onChange={(event) => setText(event.target.value)}/>
             <button type="submit" className="secondary" disabled={busy || !text.trim()}>{t("copilot.placeMemory.add")}</button>
-          </form>
-          {Boolean(entries.length) && <button type="button" className="secondary" disabled={busy} onClick={clearAll}>{t("copilot.placeMemory.clear")}</button>}
+          </form>}
+          {canManage && Boolean(entries.length) && <button type="button" className="secondary" disabled={busy} onClick={clearAll}>{t("copilot.placeMemory.clear")}</button>}
         </>}
     {error && <p className="cp-error" role="alert">{error}</p>}
   </section>;

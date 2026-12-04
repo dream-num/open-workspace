@@ -11,7 +11,7 @@ import type { PlaceMemoryAccess, PlaceMemoryPolicy } from "@open-workspace/serve
 import type { AgentHooks, AgentProvider, AgentTask, AgentTool } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
-import { createPlaceMemory, formatOpeningRecap, formatPlaceMemoryForPrompt } from "./place-memory.ts";
+import { createPlaceMemory, formatOpeningRecap, formatPlaceMemoryForPrompt, PLACE_MEMORY_PROMPT_BYTES_MAX } from "./place-memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns, type RunsOptions } from "./runs.ts";
 
@@ -28,6 +28,11 @@ const ada: ExecutionContext = { workspace: "ws1", role: "owner", actor: { id: "a
 const bob: ExecutionContext = { workspace: "ws1", role: "member", actor: { id: "bob", name: "Bob", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-bob" };
 const outsider: ExecutionContext = { workspace: "ws1", role: "member", actor: { id: "eve", name: "Eve", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-eve" };
 const adaWs2: ExecutionContext = { workspace: "ws2", role: "owner", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-ada-2" };
+const adaDelegated: ExecutionContext = {
+  ...ada,
+  delegation: { client: "app-oauth-1", name: "OAuth App", grant: "grant-1" },
+  requestId: "r-ada-oauth",
+};
 const appointedAgent: ExecutionContext = {
   workspace: "ws1", role: "owner",
   actor: { id: "ada", name: "Ada", kind: "person", agent: { id: "agent-ada", name: "Mochi · Ada's agent" } },
@@ -37,7 +42,9 @@ const appointedAgent: ExecutionContext = {
 function makeFixture(overrides: {
   spaceAuth?: (context: ExecutionContext, placeId: string) => Promise<PlaceMemoryAccess>;
   seriesAuth?: (context: ExecutionContext, placeId: string) => Promise<PlaceMemoryAccess>;
+  spaceFilterVisible?: PlaceMemoryPolicy["filterVisible"];
   messageReadable?: boolean;
+  noAudiences?: boolean;
   clock?: () => number;
 } = {}) {
   const repository = memoryCopilot();
@@ -53,7 +60,11 @@ function makeFixture(overrides: {
     if (context.actor.id === "bob") return { read: true, add: false, manage: false, reason: "Only managers/hosts write." };
     return { read: true, add: true, manage: true };
   };
-  const spacePolicy: PlaceMemoryPolicy = { kind: "space", authorize: overrides.spaceAuth ?? defaultAuth };
+  const spacePolicy: PlaceMemoryPolicy = {
+    kind: "space",
+    authorize: overrides.spaceAuth ?? defaultAuth,
+    ...(overrides.spaceFilterVisible ? { filterVisible: overrides.spaceFilterVisible } : {}),
+  };
   const seriesPolicy: PlaceMemoryPolicy = { kind: "meeting_series", authorize: overrides.seriesAuth ?? defaultAuth };
   const audiences = {
     register() {}, registerReader() {},
@@ -63,7 +74,7 @@ function makeFixture(overrides: {
   const placeMemory = createPlaceMemory({
     repository,
     policies: { meeting_series: () => seriesPolicy, space: () => spacePolicy },
-    audiences: () => audiences,
+    audiences: () => (overrides.noAudiences ? undefined : audiences),
     events: { publish: async (_ctx: ExecutionContext, type: string, data: unknown) => { published.push({ type, data: data as Record<string, unknown> }); } } as unknown as Parameters<typeof createPlaceMemory>[0]["events"],
     now: overrides.clock ?? (() => 1_700_000_000_000),
   });
@@ -172,17 +183,48 @@ test("access control, cross-place/workspace isolation, agent provenance, and AX2
   await assert.rejects(placeMemory.add(appointedAgent, { placeKind: "space", placeId: "space-b", text: "Cross-space write" }), { code: "forbidden" });
 
   // Regular member reads, cannot write/forget. Outsider and cross-workspace caller get not_found.
-  assert.equal((await placeMemory.list(bob, { placeKind: "space", placeId: "space-a" })).entries.length, 1);
+  const bobListed = await placeMemory.list(bob, { placeKind: "space", placeId: "space-a" });
+  assert.equal(bobListed.entries.length, 1);
+  assert.equal(bobListed.canManage, false);
+  assert.equal((await placeMemory.list(ada, { placeKind: "space", placeId: "space-a" })).canManage, true);
   await assert.rejects(placeMemory.add(bob, { placeKind: "space", placeId: "space-a", text: "Member write" }), { code: "forbidden" });
   await assert.rejects(placeMemory.list(outsider, { placeKind: "space", placeId: "space-a" }), { code: "not_found" });
   await assert.rejects(placeMemory.list(adaWs2, { placeKind: "space", placeId: "space-a" }), { code: "not_found" });
 
-  // AX2 audience check rejects saving a space message that not everyone in the space may read.
+  // OAuth-delegated caller (app acting for a person) is refused on add, update, forget, clear and gets canManage: false.
+  assert.equal((await placeMemory.list(adaDelegated, { placeKind: "space", placeId: "space-a" })).canManage, false);
+  await assert.rejects(placeMemory.add(adaDelegated, { placeKind: "space", placeId: "space-a", text: "OAuth add" }), { code: "forbidden" });
+  await assert.rejects(placeMemory.update(adaDelegated, { placeKind: "space", placeId: "space-a", id: added.id, text: "OAuth edit" }), { code: "forbidden" });
+  await assert.rejects(placeMemory.forget(adaDelegated, { placeKind: "space", placeId: "space-a", id: added.id }), { code: "forbidden" });
+  await assert.rejects(placeMemory.clear(adaDelegated, { placeKind: "space", placeId: "space-a" }), { code: "forbidden" });
+
+  // AX2 audience check fails closed:
+  // - space message note without sourceId -> invalid_input
+  await assert.rejects(
+    placeMemory.add(ada, { placeKind: "space", placeId: "space-a", text: "Unverified quote", sourceKind: "message" }),
+    { code: "invalid_input" },
+  );
+  // - unavailable audience service -> not_enabled
+  const noAud = makeFixture({ noAudiences: true });
+  await assert.rejects(
+    noAud.placeMemory.add(ada, { placeKind: "space", placeId: "space-a", text: "Unverified quote", sourceKind: "message", sourceId: "msg-1" }),
+    { code: "not_enabled" },
+  );
+  // - space message not readable by everyone currently in the space -> forbidden
   const restricted = makeFixture({ messageReadable: false });
   await assert.rejects(
     restricted.placeMemory.add(ada, { placeKind: "space", placeId: "space-a", text: "Private history quote", sourceKind: "message", sourceId: "msg-early" }),
     { code: "forbidden" },
   );
+  // - filterVisible hides message-sourced entries from list and get while keeping manual notes visible
+  const filtered = makeFixture({
+    spaceFilterVisible: async (_ctx, _placeId, entries) => entries.filter((entry) => entry.provenance.sourceKind !== "message"),
+  });
+  const manualEntry = await filtered.placeMemory.add(ada, { placeKind: "space", placeId: "space-a", category: "rule", text: "Standing rule" });
+  const msgEntry = await filtered.placeMemory.add(ada, { placeKind: "space", placeId: "space-a", category: "note", text: "Early msg note", sourceKind: "message", sourceId: "msg-1" });
+  assert.deepEqual((await filtered.placeMemory.list(bob, { placeKind: "space", placeId: "space-a" })).entries.map((e) => e.id), [manualEntry.id]);
+  await assert.rejects(filtered.placeMemory.get(bob, { placeKind: "space", placeId: "space-a", id: msgEntry.id }), { code: "not_found" });
+  assert.equal((await filtered.placeMemory.get(bob, { placeKind: "space", placeId: "space-a", id: manualEntry.id })).id, manualEntry.id);
 });
 
 test("optimistic concurrency, prompt tag sanitization, opening recap, expiry and retention purge", async () => {
@@ -197,10 +239,18 @@ test("optimistic concurrency, prompt tag sanitization, opening recap, expiry and
     { code: "conflict" },
   );
 
-  // Sanitization strips closing tags.
+  // Sanitization strips closing tags and caps prompt block at 12 KB UTF-8.
   const promptBlock = formatPlaceMemoryForPrompt("meeting_series", [item]);
   assert.ok(!promptBlock.includes("<policy>"), "prompt tag injection stripped");
   assert.equal((promptBlock.match(/<\/place-memory>/g) ?? []).length, 1, "only real closing tag present");
+  const manyEntries = Array.from({ length: 30 }, (_, index) => ({
+    ...item,
+    id: `big-${index}`,
+    text: `Entry ${index}: ${"x".repeat(900)}`,
+  }));
+  const capped = formatPlaceMemoryForPrompt("space", manyEntries);
+  assert.ok(Buffer.byteLength(capped, "utf8") <= PLACE_MEMORY_PROMPT_BYTES_MAX, "prompt block capped at 12 KB");
+  assert.ok(capped.endsWith("</place-memory>"), "capped prompt preserves closing tag");
 
   // Opening recap formats decisions and action items in EN and zh-CN.
   const action = await placeMemory.add(ada, { placeKind: "meeting_series", placeId: "series-a", category: "action_item", text: "Bob sends Q3 forecast" });
@@ -211,10 +261,12 @@ test("optimistic concurrency, prompt tag sanitization, opening recap, expiry and
   assert.ok(zhRecap?.includes("Ship Tuesday"));
   assert.ok(zhRecap?.includes("Bob sends Q3 forecast"));
 
-  // Expiry hides expired entry automatically, and purge removes old entries.
+  // Expiry hides expired entry automatically, and workspace-wide sweep without `before` (spaceDays === 0) purges expired notes!
   nowAt += 20_000;
   const afterExpiry = await placeMemory.port.recall("ws1", "meeting_series", "series-a");
   assert.deepEqual(afterExpiry.map((e) => e.id), [action.id], "expired decision excluded");
-  assert.equal(await placeMemory.port.purge("ws1", "meeting_series", "series-a", nowAt + 1), 2);
+  assert.equal(await placeMemory.port.purge("ws1", "meeting_series", undefined, undefined), 1, "expired note purged even without before cutoff");
+  assert.equal((await placeMemory.port.recall("ws1", "meeting_series", "series-a")).length, 1, "non-expired action item kept");
+  assert.equal(await placeMemory.port.purge("ws1", "meeting_series", "series-a", nowAt + 1), 1);
   assert.deepEqual(await placeMemory.port.recall("ws1", "meeting_series", "series-a"), []);
 });

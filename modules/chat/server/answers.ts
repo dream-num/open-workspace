@@ -88,7 +88,7 @@ export function spaceMemoryMatches<T extends { category: string; text: string }>
   if (!entries.length) return [];
   const asking = meaningfulWords(question);
   if (!asking.size) return [];
-  const wantsMemoryOverview = /\b(space memory|remembered|space rules|open items|decisions)\b/i.test(question) || /(聊天室记忆|空间记忆|记住|规则|待办)/.test(question);
+  const wantsMemoryOverview = /\b(space memory|remembered|space rules|open items|decisions)\b/i.test(question) || /(\u804a\u5929\u5ba4\u8bb0\u5fc6|\u7a7a\u95f4\u8bb0\u5fc6|\u8bb0\u4f4f|\u89c4\u5219|\u5f85\u529e)/.test(question);
   const scored = entries
     .map((entry) => {
       const words = meaningfulWords(entry.text);
@@ -316,13 +316,24 @@ export function spaceAnswers(deps: AnswerDeps) {
       if (hidden) return reply(words.cannot, [], "cannot");
     }
     // 3b. Audience-safe space memory (AX3; AGH-015, HAT-10): strictly this space's memory, never any person's personal memory.
+    // Every entry citing a space message is checked against everyone currently present (AX2) and re-verified before posting (AGH-011).
     const memory = deps.placeMemory?.();
     if (memory && question) {
-      const notes = await memory.recall(workspace, "space", id).catch(() => []);
+      const rawNotes = await memory.recall(workspace, "space", id).catch(() => []);
+      const messageRefs = rawNotes
+        .filter((entry) => entry.provenance.sourceKind === "message" && Boolean(entry.provenance.sourceId))
+        .map((entry) => messageRef(workspace, entry.provenance.sourceId!));
+      const messageReadable = messageRefs.length ? await everyone(messageRefs) : [];
+      const readableById = new Map<string, boolean>();
+      messageRefs.forEach((ref, index) => readableById.set(ref.id, Boolean(messageReadable[index])));
+      const notes = rawNotes.filter((entry) => entry.provenance.sourceKind !== "message" || Boolean(entry.provenance.sourceId && readableById.get(entry.provenance.sourceId)));
       const matched = spaceMemoryMatches(question, notes);
       if (matched.length) {
+        const memorySources = matched
+          .filter((entry) => entry.provenance.sourceKind === "message" && Boolean(entry.provenance.sourceId))
+          .map((entry) => messageRef(workspace, entry.provenance.sourceId!));
         const body = matched.length === 1 ? matched[0].text : matched.map((entry) => `- ${entry.text}`).join("\n");
-        return reply(words.memory(body), [], "memory");
+        return reply(words.memory(body), [], "memory", memorySources);
       }
     }
     // 4. Handed over to whom the managers name for the topic, mentioned once in the thread; it never guesses (AGH-213).

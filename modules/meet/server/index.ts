@@ -6,7 +6,7 @@ import { AGENT_DELEGATIONS, HOST_ACTS, type AgentDelegations, type HostActs } fr
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { CALL_AGENTS } from "@open-workspace/server-core/call-agents";
-import { MEETING_SERIES_MEMORY_POLICY, PLACE_MEMORY } from "@open-workspace/server-core/place-memory";
+import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { meetAgent } from "./agent.ts";
 import { meetPlaceMemoryPolicy } from "./place-memory.ts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
@@ -75,7 +75,6 @@ export const meet: ServerModule = {
       EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS,
       { ...CALL_AGENTS, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" },
-      PLACE_MEMORY,
     ],
     configuration: settings, events,
     models: [{

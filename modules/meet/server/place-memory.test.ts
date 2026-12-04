@@ -35,9 +35,11 @@ test("meetPlaceMemoryPolicy enforces host/cohost/invitee/outsider and appointed 
     free: [], ask: [], never: [], source: "consent", startsAt: now - 1000, expiresAt: now + 60_000, revision: 1,
   };
   let held = false;
+  let agentPresent = true;
+  let callRunning: { id: string; state: "live" | "ended" } | undefined = { id: "call-1", state: "live" };
   const delegations = { get: async (_ws: string, id: string) => id === "del-1" ? activeDelegation : undefined } as unknown as AgentDelegations;
-  const callAgents = { get: async () => ({ held, state: held ? "held" : "listening" }) } as unknown as CallAgents;
-  const calls = { running: async () => undefined, participant: async () => undefined } as unknown as Calls;
+  const callAgents = { get: async () => (agentPresent ? { held, state: held ? "held" : "listening" } : undefined) } as unknown as CallAgents;
+  const calls = { running: async () => callRunning, participant: async () => undefined } as unknown as Calls;
 
   const policy = meetPlaceMemoryPolicy({ repository, calls, delegations: () => delegations, callAgents: () => callAgents, now: () => now });
 
@@ -69,10 +71,32 @@ test("meetPlaceMemoryPolicy enforces host/cohost/invitee/outsider and appointed 
   assert.equal(allowed.manage, false);
   assert.deepEqual(allowed.appointment, { delegationId: "del-1", agentId: "agent-ada" });
 
+  // OAuth-delegated host (not in person) reads only, cannot add or manage.
+  const oauthHost: ExecutionContext = { ...person("ada"), delegation: { client: "app-1", name: "OAuth App", grant: "grant-1" } };
+  const oauthAccess = await policy.authorize(oauthHost, "series-1");
+  assert.equal(oauthAccess.read, true);
+  assert.equal(oauthAccess.add, false);
+  assert.equal(oauthAccess.manage, false);
+
   // Held agent -> refused!
   held = true;
   const heldAccess = await policy.authorize(marked, "series-1");
   assert.equal(heldAccess.read, false);
   assert.equal(heldAccess.add, false);
   assert.match(heldAccess.reason ?? "", /held/i);
+
+  // Agent left the call (`!place`) -> fail closed!
+  held = false;
+  agentPresent = false;
+  assert.equal((await policy.authorize(marked, "series-1")).read, false);
+  agentPresent = true;
+
+  // Call ended / no longer running -> fail closed!
+  callRunning = undefined;
+  assert.equal((await policy.authorize(marked, "series-1")).read, false);
+  callRunning = { id: "call-1", state: "live" };
+
+  // Mismatched appointer (`actor.id !== delegation.appointedBy`) -> refused!
+  activeDelegation.appointedBy = "grace";
+  assert.equal((await policy.authorize(marked, "series-1")).read, false);
 });

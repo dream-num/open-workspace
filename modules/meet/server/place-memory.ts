@@ -1,5 +1,5 @@
-import { delegationInForce, namesAgent } from "@open-workspace/core/agent-delegation";
-import { CALL_RESOURCE } from "@open-workspace/core/call";
+import { delegationInForce, namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
+import { CALL_RESOURCE, callOver } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { administers } from "@open-workspace/core/organization";
 import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
@@ -50,15 +50,29 @@ export function meetPlaceMemoryPolicy(deps: MeetPlaceMemoryPolicyDeps): PlaceMem
         if (!row || row.meeting !== meeting.id || row.delegation !== delegation.id) {
           return { read: false, add: false, manage: false, reason: "This agent is appointed to a different call and cannot access this meeting series's memory." };
         }
+        const running = await calls.running(context.workspace, { type: MEETING_CALLS, id: meeting.id }).catch(() => undefined);
+        if (!running || running.id !== delegation.place.id || callOver(running.state)) {
+          return { read: false, add: false, manage: false, reason: "The call for this meeting series is no longer running." };
+        }
         const own = delegation.agent.kind === "personal"
-          ? context.actor.kind === "person" && context.actor.id === delegation.agent.person && context.actor.agent?.id === delegation.agent.id
+          ? context.actor.kind === "person"
+            && context.actor.id === delegation.agent.person
+            && context.actor.id === delegation.appointedBy
+            && context.actor.agent?.id === delegation.agent.id
           : context.actor.kind === "service" && context.actor.id === delegation.agent.id;
         if (!own) {
           return { read: false, add: false, manage: false, reason: "This appointment belongs to another agent." };
         }
         const place = await deps.callAgents()?.get(context.workspace, delegation.place.id, delegation.id).catch(() => undefined);
-        if (place?.held) {
-          return { read: false, add: false, manage: false, reason: "This hosting agent is currently held and cannot read or update meeting series memory." };
+        if (!place || place.held) {
+          return {
+            read: false,
+            add: false,
+            manage: false,
+            reason: place?.held
+              ? "This hosting agent is currently held and cannot read or update meeting series memory."
+              : "This hosting agent is not currently active in the call.",
+          };
         }
         return {
           read: true,
@@ -84,12 +98,17 @@ export function meetPlaceMemoryPolicy(deps: MeetPlaceMemoryPolicyDeps): PlaceMem
       if (!(administrator || isHost || isInvitee || isAdmitted)) {
         return { read: false, add: false, manage: false, notFound: true, reason: "This meeting series is unavailable to you." };
       }
-      const canManage = (isHost || administrator) && context.role !== "guest";
+      const inPerson = personInPerson(context);
+      const canManage = inPerson && (isHost || administrator) && context.role !== "guest";
       return {
         read: true,
         add: canManage,
         manage: canManage,
-        ...(!canManage ? { reason: "Only the meeting's host, a co-host or an administrator changes this meeting series's memory." } : {}),
+        ...(!canManage ? {
+          reason: !inPerson
+            ? "An app acting for a person cannot change a meeting series's memory. A host, co-host or administrator does that in person."
+            : "Only the meeting's host, a co-host or an administrator changes this meeting series's memory.",
+        } : {}),
       };
     },
   };

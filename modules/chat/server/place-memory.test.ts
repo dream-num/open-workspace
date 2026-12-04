@@ -82,6 +82,48 @@ test("spacePlaceMemoryPolicy enforces membership, non-member guest hiding, DM/en
   assert.deepEqual(agentAccess.appointment, { delegationId: "del-space", agentId: "agent-ada" });
   assert.equal((await policy.authorize(marked, "dm-1")).read, false);
 
+  // OAuth-delegated manager (not in person) reads only, cannot add or manage.
+  const oauthManager: ExecutionContext = { ...person("ada"), delegation: { client: "app-1", name: "OAuth App", grant: "grant-1" } };
+  const oauthAccess = await policy.authorize(oauthManager, "space-1");
+  assert.equal(oauthAccess.read, true);
+  assert.equal(oauthAccess.add, false);
+  assert.equal(oauthAccess.manage, false);
+
+  // Mismatched appointer (`actor.id !== delegation.appointedBy`) -> refused!
+  activeDelegation.appointedBy = "bob";
+  assert.equal((await policy.authorize(marked, "space-1")).read, false);
+  activeDelegation.appointedBy = "ada";
+
+  // CHAT-004 & removed-message visibility filtering on list/get:
+  await repository.putMember({
+    workspace: "ws1", conversation: "space-1", user: "newbie", role: "member", state: "active", addedBy: "ada", addedAt: now + 500, changedAt: now + 500,
+    firstPosition: 5, history: { mode: "none" }, notify: "all", starred: false, muted: false,
+  });
+  await repository.putMessage({
+    workspace: "ws1", id: "msg-early", eventId: "$early", conversation: "space-1", thread: "", sender: "ada", position: 2, sentAt: now, mentions: [], everyone: false, files: [],
+  });
+  await repository.putMessage({
+    workspace: "ws1", id: "msg-late", eventId: "$late", conversation: "space-1", thread: "", sender: "ada", position: 6, sentAt: now + 600, mentions: [], everyone: false, files: [],
+  });
+  await repository.putMessage({
+    workspace: "ws1", id: "msg-removed", eventId: "$removed", conversation: "space-1", thread: "", sender: "ada", position: 7, sentAt: now + 700, removedAt: now + 800, mentions: [], everyone: false, files: [],
+  });
+  const sampleEntries = [
+    { id: "e-manual", placeKind: "space" as const, placeId: "space-1", category: "rule" as const, text: "Standing rule", provenance: { sourceKind: "manual" as const, writtenBy: "ada", writtenByKind: "person" as const }, version: 1, createdAt: now, updatedAt: now },
+    { id: "e-early", placeKind: "space" as const, placeId: "space-1", category: "note" as const, text: "From early message", provenance: { sourceKind: "message" as const, sourceId: "msg-early", writtenBy: "ada", writtenByKind: "person" as const }, version: 1, createdAt: now, updatedAt: now },
+    { id: "e-late", placeKind: "space" as const, placeId: "space-1", category: "note" as const, text: "From late message", provenance: { sourceKind: "message" as const, sourceId: "msg-late", writtenBy: "ada", writtenByKind: "person" as const }, version: 1, createdAt: now, updatedAt: now },
+    { id: "e-removed", placeKind: "space" as const, placeId: "space-1", category: "note" as const, text: "From removed message", provenance: { sourceKind: "message" as const, sourceId: "msg-removed", writtenBy: "ada", writtenByKind: "person" as const }, version: 1, createdAt: now, updatedAt: now },
+  ];
+  // Ada (firstPosition 0) sees manual, early, late; NEVER removed!
+  const adaVisible = await policy.filterVisible!(person("ada"), "space-1", sampleEntries);
+  assert.deepEqual(adaVisible.map((e) => e.id), ["e-manual", "e-early", "e-late"]);
+  // Newbie (firstPosition 5, CHAT-004) sees manual + late; NEVER early or removed!
+  const newbieVisible = await policy.filterVisible!(person("newbie"), "space-1", sampleEntries);
+  assert.deepEqual(newbieVisible.map((e) => e.id), ["e-manual", "e-late"]);
+  // Appointed agent (everyone present) sees manual + late; NEVER early (hidden from newbie) or removed!
+  const agentVisible = await policy.filterVisible!(marked, "space-1", sampleEntries);
+  assert.deepEqual(agentVisible.map((e) => e.id), ["e-manual", "e-late"]);
+
   // Retention matches Chat's spaceDays setting (CHAT-071).
   assert.equal(await policy.retentionMs?.("ws1", "space-1"), 30 * 24 * 60 * 60 * 1000);
 });

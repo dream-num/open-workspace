@@ -304,8 +304,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, gus)).status, 404);
     // Cross-workspace Ada gets 404.
     assert.equal((await app.capability("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, adaWs2)).status, 404);
-    // Regular member Bob reads Space A memory, cannot write/forget/clear.
-    const bobSpaceA = await okHttp<{ entries: { id: string; text: string }[] }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, bob);
+    // Regular member Bob reads Space A memory (`canManage: false`), cannot write/forget/clear; manager Ada has `canManage: true`.
+    const adaSpaceA = await okHttp<{ entries: { id: string; text: string }[]; canManage: boolean }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, ada);
+    assert.equal(adaSpaceA.canManage, true);
+    const bobSpaceA = await okHttp<{ entries: { id: string; text: string }[]; canManage: boolean }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, bob);
+    assert.equal(bobSpaceA.canManage, false);
     assert.deepEqual(bobSpaceA.entries.map((e) => e.text), ["All discount approvals require finance sign-off."]);
     assert.equal((await app.capability("copilot.place.memory.add", { placeKind: "space", placeId: spaceA, text: "Bob rule" }, bob)).status, 403);
     assert.equal((await app.capability("copilot.place.memory.clear", { placeKind: "space", placeId: spaceA }, bob)).status, 403);
@@ -357,7 +360,38 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [r3] = await eventually(() => agentRepliesIn(q3.id), (list) => list.length >= 1, "Pixel after forget");
     assert.ok(!r3.text.includes("finance sign-off"), "Forgotten space memory immediately removed from agent answers");
 
-    // Deleting Space B purges its space memory (CHAT-071).
+    // B2 regression: CHAT-004 (`history: { mode: "none" }`) & removed source message fail-closed in list/get & public answers!
+    const standingRule = await okHttp<{ id: string }>("copilot.place.memory.add", {
+      placeKind: "space", placeId: spaceA, category: "rule", text: "Standing space rule: weekly standup is Monday 9am.",
+    }, grace);
+    const earlyMsg = await okHttp<{ id: string }>("chat.message.send", {
+      conversation: spaceA, text: "Launch code name for Q4 campaign is Orion-77.",
+    }, grace);
+    const msgMemoryNote = await okHttp<{ id: string }>("copilot.place.memory.add", {
+      placeKind: "space", placeId: spaceA, category: "note", text: "Q4 campaign launch codename is Orion-77.",
+      sourceKind: "message", sourceId: earlyMsg.id,
+    }, grace);
+    // Before Eve joins, both standing rule and message-sourced note are visible, and Pixel can answer about Orion-77.
+    const beforeEve = await okHttp<{ entries: { id: string }[] }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, bob);
+    assert.ok(beforeEve.entries.some((e) => e.id === msgMemoryNote.id));
+    // Now add Eve with NO earlier history (CHAT-004):
+    await okHttp("chat.member.add", { conversation: spaceA, people: ["eve"], history: { mode: "none" } }, grace);
+    // Eve sees the manual standing rule, NEVER the pre-join message-sourced note (hidden on list, 404 on get)!
+    const eveVisible = await okHttp<{ entries: { id: string }[] }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, eve);
+    assert.ok(eveVisible.entries.some((e) => e.id === standingRule.id), "manual standing rule visible to new member");
+    assert.ok(!eveVisible.entries.some((e) => e.id === msgMemoryNote.id), "pre-join message note hidden by CHAT-004");
+    assert.equal((await app.capability("copilot.place.memory.get", { placeKind: "space", placeId: spaceA, id: msgMemoryNote.id }, eve)).status, 404);
+    // Pixel's public answer MUST NOT disclose Orion-77 once Eve (without earlier history) is in the space!
+    const qHidden = await mentionInSpaceA(graceAgentId, "Pixel", "what is the Q4 campaign launch codename?", eve);
+    const [rHidden] = await eventually(() => agentRepliesIn(qHidden.id), (list) => list.length >= 1, "Pixel blocks CHAT-004 hidden message note");
+    assert.ok(!rHidden.text.includes("Orion-77"), `CHAT-004 hidden message note must not leak: ${rHidden.text}`);
+    // Remove the cited message: even Grace (original manager with full history) no longer sees the removed-message note!
+    await okHttp("chat.message.remove", { conversation: spaceA, message: earlyMsg.id }, grace);
+    const graceAfterRemove = await okHttp<{ entries: { id: string }[] }>("copilot.place.memory.list", { placeKind: "space", placeId: spaceA }, grace);
+    assert.ok(!graceAfterRemove.entries.some((e) => e.id === msgMemoryNote.id), "removed source message hides its memory note");
+    assert.equal((await app.capability("copilot.place.memory.get", { placeKind: "space", placeId: spaceA, id: msgMemoryNote.id }, grace)).status, 404);
+
+    // Deleting Space B durably purges its space memory through the outbox (CHAT-071).
     await okHttp("chat.conversation.delete", { conversation: spaceB }, ada);
     await eventually(
       async () => (await app.database.copilot.placeMemories("default", "space", spaceB)).length,

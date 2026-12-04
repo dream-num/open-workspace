@@ -365,18 +365,21 @@ export const copilot: ServerModule = {
         }
         for (const person of new Set(people)) if (await rules.enabled(ctx(person))) await work.noticeChange(ctx(person));
       } });
+    // A deleted Chat space loses its shared space memory durably through the outbox (AGH-015, CHAT-071).
+    events?.subscribe({
+      name: "copilot.placeMemory.lifecycle",
+      types: ["chat.conversation.deleted"],
+      async handle(event) {
+        const conversation = (event.data as { conversation?: string }).conversation;
+        if (conversation) await placeMemory.port.purge(event.workspace, "space", conversation);
+      },
+    });
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       // What a person undid in My agents is no longer among what their agent made: identity tells, Copilot never asks it.
       if (event.type === "identity.activity.undone") {
         const undone = (event.data as { resource?: { id?: string } }).resource?.id;
         if (undone && event.actorkind === "person") void work.undone(event.workspace, event.actorid, undone, Date.parse(event.time) || Date.now()).catch(() => undefined);
-        return;
-      }
-      // A deleted Chat space loses its shared space memory (AGH-015, CHAT-071).
-      if (event.type === "chat.conversation.deleted") {
-        const conversation = (event.data as { conversation?: string }).conversation;
-        if (conversation) void placeMemory.port.purge(event.workspace, "space", conversation).catch(() => undefined);
         return;
       }
       if (event.type !== "organization.member.changed") return;

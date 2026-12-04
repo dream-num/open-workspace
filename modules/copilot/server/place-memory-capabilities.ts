@@ -17,6 +17,8 @@ import type {
 
 const base = { version: 1, module: "copilot", execution: "inline", openWorld: false } as const;
 const all = ["http", "mcp", "cli", "automation"] as const;
+const inPersonChannels = ["http", "mcp", "cli"] as const;
+const inPersonReason = "Editing, forgetting, or clearing a place's shared memory is a human host, co-host, or space manager's own act in person.";
 const query = { ...base, kind: "query", effect: "none", idempotent: true, channels: all, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", audited: true, channels: all, requires: { scopes: ["write"] } } as const;
 
@@ -158,11 +160,12 @@ export function placeMemoryCapabilities(placeMemory: PlaceMemory): Capability[] 
       },
       output: {
         type: "object",
-        required: ["placeKind", "placeId", "entries"],
+        required: ["placeKind", "placeId", "entries", "canManage"],
         properties: {
           placeKind: placeKindField,
           placeId: placeIdField,
           entries: { type: "array", items: entrySchema, description: "The place's memory notes." },
+          canManage: { type: "boolean", description: "Whether the caller may add, edit, forget, or clear notes for this place in person." },
         },
       },
     }, (input, call) => placeMemory.list(call, input)),
@@ -212,6 +215,8 @@ export function placeMemoryCapabilities(placeMemory: PlaceMemory): Capability[] 
       ...command,
       id: "copilot.place.memory.update",
       idempotent: true,
+      channels: inPersonChannels,
+      leftOut: { automation: inPersonReason },
       acts: [{ act: "edit", resource: "copilot.memory" }],
       description: "Corrects or updates an existing memory note of a meeting series or Chat space: its text, category, archive state, or expiry. Requires a human host, co-host, space manager or administrator in person; appointed agents cannot edit existing place memory notes.",
       input: {
@@ -237,6 +242,8 @@ export function placeMemoryCapabilities(placeMemory: PlaceMemory): Capability[] 
       id: "copilot.place.memory.forget",
       idempotent: true,
       effect: "destructive",
+      channels: inPersonChannels,
+      leftOut: { automation: inPersonReason },
       acts: [{ act: "delete", resource: "copilot.memory" }],
       description: "Permanently forgets and deletes one memory note from a meeting series or Chat space so it is immediately removed from future agent context. Requires a human host, co-host, space manager or administrator in person; agents cannot forget place memory.",
       input: {
@@ -263,6 +270,8 @@ export function placeMemoryCapabilities(placeMemory: PlaceMemory): Capability[] 
       id: "copilot.place.memory.clear",
       idempotent: true,
       effect: "destructive",
+      channels: inPersonChannels,
+      leftOut: { automation: inPersonReason },
       acts: [{ act: "delete", resource: "copilot.memory" }],
       description: "Permanently clears all memory notes from a meeting series or Chat space, or all notes of one category when category is specified, immediately removing them from future agent context. Requires a human host, co-host, space manager or administrator in person.",
       input: {

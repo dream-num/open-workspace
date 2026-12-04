@@ -1,7 +1,8 @@
 import { CONVERSATION } from "@open-workspace/chat-contracts";
-import { delegationInForce, namesAgent } from "@open-workspace/core/agent-delegation";
+import { delegationInForce, namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { administers } from "@open-workspace/core/organization";
+import type { PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import type { PlaceMemoryAccess, PlaceMemoryPolicy } from "@open-workspace/server-core/place-memory";
 import type { ChatRepository } from "./repository.ts";
@@ -48,11 +49,14 @@ export function spacePlaceMemoryPolicy(deps: SpacePlaceMemoryPolicyDeps): PlaceM
           return { read: false, add: false, manage: false, reason: "Only an unencrypted Chat space keeps shared space memory." };
         }
         const record = await repository.spaceAgent(context.workspace, placeId);
-        if (!record?.delegation || record.delegation !== delegation.id) {
+        if (!record?.delegation || record.delegation !== delegation.id || record.appointedBy !== delegation.appointedBy) {
           return { read: false, add: false, manage: false, reason: "This agent's appointment to this space is no longer active." };
         }
         const own = delegation.agent.kind === "personal"
-          ? context.actor.kind === "person" && context.actor.id === delegation.agent.person && context.actor.agent?.id === delegation.agent.id
+          ? context.actor.kind === "person"
+            && context.actor.id === delegation.agent.person
+            && context.actor.id === delegation.appointedBy
+            && context.actor.agent?.id === delegation.agent.id
           : context.actor.kind === "service" && context.actor.id === delegation.agent.id;
         if (!own) {
           return { read: false, add: false, manage: false, reason: "This appointment belongs to another agent." };
@@ -78,13 +82,46 @@ export function spacePlaceMemoryPolicy(deps: SpacePlaceMemoryPolicyDeps): PlaceM
       if (!orgRole) {
         return { read: false, add: false, manage: false, notFound: true, reason: "You are not an active member of this organization." };
       }
-      const isManager = orgRole !== "guest" && (entry.member.role === "manager" || administers(orgRole));
+      const inPerson = personInPerson(context);
+      const isManager = inPerson && orgRole !== "guest" && (entry.member.role === "manager" || administers(orgRole));
       return {
         read: true,
         add: isManager,
         manage: isManager,
-        ...(!isManager ? { reason: "Only a manager of this space changes its memory." } : {}),
+        ...(!isManager ? {
+          reason: !inPerson
+            ? "An app acting for a person cannot change a space's memory. A manager of this space does that in person."
+            : "Only a manager of this space changes its memory.",
+        } : {}),
       };
+    },
+    async filterVisible(context: ExecutionContext, placeId: string, entries: readonly PlaceMemoryEntry[]): Promise<PlaceMemoryEntry[]> {
+      if (!entries.some((entry) => entry.provenance.sourceKind === "message")) return [...entries];
+      let minPosition: number;
+      if (namesAgent(context)) {
+        const active = (await repository.members(context.workspace, placeId)).filter((member) => member.state === "active");
+        if (!active.length) return entries.filter((entry) => entry.provenance.sourceKind !== "message");
+        minPosition = Math.max(0, ...active.map((member) => member.firstPosition));
+      } else {
+        const membership = await repository.conversationMembership(context.workspace, placeId, context.actor.id);
+        if (!membership || membership.member.state !== "active") {
+          return entries.filter((entry) => entry.provenance.sourceKind !== "message");
+        }
+        minPosition = membership.member.firstPosition;
+      }
+      const messageIds = [...new Set(entries
+        .filter((entry) => entry.provenance.sourceKind === "message" && Boolean(entry.provenance.sourceId))
+        .map((entry) => entry.provenance.sourceId!))];
+      const messages = messageIds.length
+        ? new Map((await repository.messagesById(context.workspace, messageIds)).map((message) => [message.id, message]))
+        : new Map();
+      return entries.filter((entry) => {
+        if (entry.provenance.sourceKind !== "message") return true;
+        const sourceId = entry.provenance.sourceId;
+        if (!sourceId) return false;
+        const message = messages.get(sourceId);
+        return Boolean(message && message.conversation === placeId && !message.removedAt && message.position >= minPosition);
+      });
     },
     async retentionMs(workspace: string): Promise<number | undefined> {
       const { spaceDays } = await settings.retention(workspace);

@@ -1,8 +1,10 @@
+import type { MeetingConversationLink, MeetingPostMinutesSettings } from "@open-workspace/core/call-after-meeting";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
 import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
+import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer, ListeningState } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -61,6 +63,10 @@ export interface MeetingView {
   languages: MeetingLanguages;
   /** Drive file IDs attached to the meeting for grounding answers; still checked per participant (MA6). */
   files?: string[];
+  /** Linked Chat conversation/thread this meeting belongs to (MA9; AGH-180). */
+  conversation?: MeetingConversationLink;
+  /** Host settings for posting minutes back to the linked conversation (MA9; Owner Decision #10). */
+  postMinutes?: MeetingPostMinutesSettings;
   access: MeetingAccess;
   guests: boolean;
   createdAt: number;
@@ -74,7 +80,7 @@ export interface MeetingView {
 export interface MessageView { id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 /** What a meeting is made or changed with. */
-export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages" | "files">>;
+export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
 
 export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
@@ -138,6 +144,8 @@ export function createMeetService(options: {
   time?: ITimeService;
   /** Optional hook notified after a person posts an in-call message (MA6; HAT-48). */
   onMessagePosted?(context: ExecutionContext, call: string, message: MessageRecord): void;
+  /** Optional check verifying the caller may link a Chat conversation/thread to this meeting (MA9; AGH-180). */
+  canLinkConversation?(context: ExecutionContext, conversation: string, thread?: string): Promise<boolean>;
 }): MeetService {
   const { repository, calls } = options;
   const now = options.now ?? Date.now;
@@ -191,6 +199,8 @@ export function createMeetService(options: {
       ...(meeting.start !== undefined ? { local: { start: time.toLocal(instant(meeting.start), meeting.timeZone), ...(meeting.end !== undefined ? { end: time.toLocal(instant(meeting.end), meeting.timeZone) } : {}) } } : {}),
       ...(occurrence ? { occurrence } : {}), languages: meeting.languages ?? {},
       ...(meeting.files?.length ? { files: meeting.files } : {}),
+      ...(meeting.conversation ? { conversation: meeting.conversation } : {}),
+      ...(meeting.postMinutes ? { postMinutes: meeting.postMinutes } : {}),
       access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
       you,
       ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}), ...(running.listening?.length ? { listening: running.listening } : {}) } } : {}),
@@ -271,6 +281,18 @@ export function createMeetService(options: {
     const timeZone = zoneOf(input.timeZone ?? context.localization?.timeZone ?? "UTC");
     const languages = languagesOf(input.languages);
     const files = input.files ? [...new Set(input.files.map((id) => id.trim()).filter(Boolean))].slice(0, 20) : undefined;
+    const conversation = input.conversation?.id?.trim()
+      ? { id: input.conversation.id.trim(), ...(input.conversation.thread?.trim() ? { thread: input.conversation.thread.trim() } : {}) }
+      : undefined;
+    if (conversation && options.canLinkConversation && !await options.canLinkConversation(context, conversation.id, conversation.thread)) {
+      throw new WorkspaceError("forbidden", "You must be an active member of this unencrypted conversation to link it to a meeting.");
+    }
+    const postMinutes = input.postMinutes
+      ? {
+        ...(input.postMinutes.reviewBeforePost !== undefined ? { reviewBeforePost: Boolean(input.postMinutes.reviewBeforePost) } : {}),
+        ...(input.postMinutes.share ? { share: input.postMinutes.share } : {}),
+      }
+      : undefined;
     return async (store: MeetRepository) => {
       const made: MeetingRecord = {
         id: randomUUID(), workspace: context.workspace, code: newCode(), ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
@@ -278,6 +300,8 @@ export function createMeetService(options: {
         ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}),
         timeZone, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(languages ? { languages } : {}),
         ...(files?.length ? { files } : {}),
+        ...(conversation ? { conversation } : {}),
+        ...(postMinutes && Object.keys(postMinutes).length ? { postMinutes } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
       while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
@@ -314,12 +338,25 @@ export function createMeetService(options: {
       const defaults = await options.defaults(context.workspace);
       if (change.timeZone) zoneOf(change.timeZone);
       const languages = change.languages ? languagesOf(change.languages) : undefined;
+      const linkedConversation = change.conversation?.id?.trim()
+        ? { id: change.conversation.id.trim(), ...(change.conversation.thread?.trim() ? { thread: change.conversation.thread.trim() } : {}) }
+        : undefined;
+      if (linkedConversation && options.canLinkConversation && !await options.canLinkConversation(context, linkedConversation.id, linkedConversation.thread)) {
+        throw new WorkspaceError("forbidden", "You must be an active member of this unencrypted conversation to link it to a meeting.");
+      }
       const meeting = await repository.atomically(async (store) => {
         const current = await store.meeting(context.workspace, id);
         if (!current || standing(current, context.actor.id) === "none") throw noSuchMeeting();
         hostOnly(current, context);
         if (expectedRevision !== undefined && expectedRevision !== current.revision) throw new WorkspaceError("conflict", "Someone changed this meeting since you opened it. Reload it to see their change.");
         if (cohosts && standing(current, context.actor.id) !== "host") throw new WorkspaceError("forbidden", "Only the meeting's host names its co-hosts.");
+        const mergedPostMinutes = change.postMinutes
+          ? {
+            ...current.postMinutes,
+            ...(change.postMinutes.reviewBeforePost !== undefined ? { reviewBeforePost: Boolean(change.postMinutes.reviewBeforePost) } : {}),
+            ...(change.postMinutes.share ? { share: change.postMinutes.share } : {}),
+          }
+          : current.postMinutes;
         const next: MeetingRecord = {
           ...current, ...(change.title !== undefined ? { title: change.title.trim() } : {}), ...(change.access ? { access: change.access } : {}),
           ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}), ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
@@ -327,11 +364,14 @@ export function createMeetService(options: {
           ...(change.end !== undefined ? { end: change.end } : {}), ...(change.timeZone ? { timeZone: change.timeZone } : {}),
           ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), ...(languages ? { languages } : {}),
           ...(change.files !== undefined ? { files: [...new Set(change.files.map((fileId) => fileId.trim()).filter(Boolean))].slice(0, 20) } : {}),
+          ...(linkedConversation ? { conversation: linkedConversation } : {}),
+          ...(mergedPostMinutes ? { postMinutes: mergedPostMinutes } : {}),
           revision: current.revision + 1,
         };
         if (next.start !== undefined && next.end !== undefined && next.end <= next.start) throw new WorkspaceError("invalid_input", "A meeting ends after it starts.");
         if (!next.title) delete next.title;
         if (change.files !== undefined && !next.files?.length) delete next.files;
+        if (change.clearConversation && !linkedConversation) delete next.conversation;
         // Languages given and none chosen in them clear both.
         if (change.languages && !languages) delete next.languages;
         await store.putMeeting(next);
@@ -386,7 +426,7 @@ export function createMeetService(options: {
       if (call.state === "ended" || call.state === "failed") throw new WorkspaceError("precondition_failed", "This call has ended.");
       const message: MessageRecord = {
         id: randomUUID(), workspace: context.workspace, meeting: call.origin.type === MEETING_ORIGIN ? call.origin.id : "", call: callId, author: context.actor.id,
-        authorName: context.actor.name, ...(context.actor.agent ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
+        authorName: context.actor.name, ...(namesAgent(context) || participant.kind === "agent" ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
       };
       await repository.atomically(async (store) => {
         await store.putMessage(message);

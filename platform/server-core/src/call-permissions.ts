@@ -1,5 +1,7 @@
 import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
 import type { MinutesDocumentRequest, SummaryItem, Transcript } from "@open-workspace/core/call-artifacts";
+import type { ParkedItem } from "@open-workspace/core/call-agenda";
+import type { CallOpenQuestion } from "@open-workspace/core/call-agent";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IdempotencyRepository } from "./idempotency.ts";
@@ -160,7 +162,16 @@ export interface MeetingMinutesSource {
   /** Automatic publication rechecks the original organizer and current policy at the point the file is stored. */
   read(context: ExecutionContext, request: MinutesDocumentRequest, automatic?: boolean): Promise<string>;
   /** Metadata and items of a ready summary for posting back to its originating Chat space thread (AGH-253, AGH-180). */
-  describe?(workspace: string, summary: string): Promise<{ call: string; owner: string; revision: number; items: SummaryItem[]; document?: string } | undefined>;
+  describe?(workspace: string, summary: string): Promise<{
+    call: string;
+    owner: string;
+    revision: number;
+    items: SummaryItem[];
+    document?: string;
+    parkedItems?: ParkedItem[];
+    openQuestions?: CallOpenQuestion[];
+    actions?: MeetingActionProposal[];
+  } | undefined>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");
 
@@ -171,6 +182,8 @@ export interface MeetingActionProposal {
   title: string;
   owner?: string;
   due?: string;
+  /** True when the owner accepted this action item aloud in the meeting; still arrives as pending (AGH-182). */
+  acceptedInMeeting?: boolean;
 }
 
 /** Minutes supplies the authorized original under the same write fence as the pending to-dos. */
@@ -178,5 +191,7 @@ export interface MeetingTodos {
   enabled(context: ExecutionContext): Promise<boolean>;
   propose(context: ExecutionContext, summary: string, source: () => Promise<MeetingActionProposal[]>): Promise<number>;
   visible(context: ExecutionContext, ids: string[]): Promise<Set<string>>;
+  /** Live status of one proposed meeting action to-do, for follow-up tracking (AGH-183). Never exposes notes or private fields. */
+  status?(workspace: string, id: string): Promise<{ id: string; owner: string; title: string; state: "pending" | "open" | "done" | "dismissed"; dueDate?: string; dueAt?: number } | undefined>;
 }
 export const MEETING_TODOS = token<MeetingTodos>("todos.meeting-actions", "pending to-dos from authorized meeting minutes", "on-use");

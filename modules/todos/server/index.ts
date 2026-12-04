@@ -147,6 +147,10 @@ export const todos: ServerModule = {
         if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Tasks is turned off.");
         return source();
       }),
+      status: async (workspace, id) => {
+        if (!await server.isOn(workspace, { fresh: true })) return undefined;
+        return service.meetingTodos.status?.(workspace, id);
+      },
     });
     services.provide(SPACE_TODOS, service.spaceTodos);
     services.find(BUSY_TIME)?.register(service.busy);

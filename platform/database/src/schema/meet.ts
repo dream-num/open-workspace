@@ -1,8 +1,9 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
 import type {
-  AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
-  CallOpenQuestionRecord, MeetingRecord, MessageRecord, PollRecord, PollVoteRecord, QuestionRecord,
+  ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
+  CallOpenQuestionRecord, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord,
 } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -239,6 +240,60 @@ const hostControls = (big: string) => `
   CREATE INDEX meet_agent_acts_call ON meet_agent_acts (workspace_id, call_id, at);
 `;
 
+/*
+ * MA9: linked Chat conversation & post-minutes preferences on meetings, minutes post-back state (idempotent per
+ * summary, supporting 'show me first' review), and action-item follow-up tracking (pre-due reminders, overdue notes
+ * to host, follow-up window expiry, and owner opt-out).
+ */
+const afterMeeting = (big: string) => `
+  ALTER TABLE meet_meetings ADD COLUMN conversation TEXT;
+  ALTER TABLE meet_meetings ADD COLUMN post_minutes TEXT;
+  CREATE TABLE meet_minutes_posts (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    summary_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    call_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT,
+    host TEXT NOT NULL,
+    state TEXT NOT NULL,
+    share TEXT NOT NULL,
+    review_before_post INTEGER NOT NULL DEFAULT 0,
+    file_id TEXT,
+    message_id TEXT,
+    summary_revision INTEGER NOT NULL,
+    preview_json TEXT,
+    error TEXT,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    posted_at ${big},
+    PRIMARY KEY (workspace_id, summary_id)
+  );
+  CREATE INDEX meet_minutes_posts_meeting ON meet_minutes_posts (workspace_id, meeting_id, updated_at);
+  CREATE INDEX meet_minutes_posts_call ON meet_minutes_posts (workspace_id, call_id);
+  CREATE TABLE meet_action_followups (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    call_id TEXT NOT NULL,
+    summary_id TEXT NOT NULL,
+    todo_id TEXT NOT NULL,
+    host TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    title TEXT NOT NULL,
+    due_date TEXT,
+    state TEXT NOT NULL,
+    reminded_before_at ${big},
+    overdue_notified_at ${big},
+    follow_until ${big},
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL
+  );
+  CREATE UNIQUE INDEX meet_action_followups_todo ON meet_action_followups (workspace_id, todo_id);
+  CREATE INDEX meet_action_followups_meeting ON meet_action_followups (workspace_id, meeting_id, state);
+  CREATE INDEX meet_action_followups_owner ON meet_action_followups (workspace_id, owner, state);
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
@@ -247,12 +302,13 @@ export const meetMigrations: Migration[] = [
   { id: 375, name: "meeting grounded answers, sources, open questions and attached files", sqlite: meetingAnswers("INTEGER"), postgres: meetingAnswers("BIGINT") },
   { id: 380, name: "meet interaction: polls, quizzes, Q&A queue, breakouts and call settings", sqlite: interaction("INTEGER"), postgres: interaction("BIGINT") },
   { id: 395, name: "host controls by the agent: call host-act notices and recording attribution", sqlite: hostControls("INTEGER"), postgres: hostControls("BIGINT") },
+  { id: 410, name: "meeting conversation links, minutes post-back and action follow-ups", sqlite: afterMeeting("INTEGER"), postgres: afterMeeting("BIGINT") },
 ];
 export const meetTables = [
   "meet_meetings", "meet_messages", "meet_agent_appointments", "meet_agendas", "meet_call_answers", "meet_open_questions",
   "meet_polls", "meet_poll_voters", "meet_poll_votes",
   "meet_questions", "meet_question_votes", "meet_breakouts", "meet_call_interactions",
-  "meet_agent_acts",
+  "meet_agent_acts", "meet_minutes_posts", "meet_action_followups",
 ] as const;
 
 export interface AgendaRow {
@@ -304,14 +360,16 @@ const number = (value: number | string | null) => value === null ? undefined : N
 
 export interface MeetingRow {
   id: string; workspace_id: string; code: string; title: string | null; host: string; cohosts: string; invitees: string; start_at: number | string | null;
-  end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null; access: string; guests: number | boolean; created_by: string; created_at: number | string; revision: number;
+  end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null;
+  conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; created_by: string; created_at: number | string; revision: number;
 }
-export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files";
-export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files";
+export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes";
+export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes";
 export const meetingValues = (entry: MeetingRecord) => [
   entry.id, entry.workspace, entry.code, entry.title ?? null, entry.host, JSON.stringify(entry.cohosts), JSON.stringify(entry.invitees), entry.start ?? null, entry.end ?? null,
   entry.timeZone, entry.recurrence ?? null, entry.access, entry.guests ? 1 : 0, entry.createdBy, entry.createdAt, entry.revision,
   entry.languages ? JSON.stringify(entry.languages) : null, entry.files?.length ? JSON.stringify(entry.files) : null,
+  entry.conversation ? JSON.stringify(entry.conversation) : null, entry.postMinutes ? JSON.stringify(entry.postMinutes) : null,
 ];
 export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
@@ -319,6 +377,8 @@ export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   timeZone: row.time_zone, ...(row.recurrence !== null ? { recurrence: row.recurrence } : {}),
   ...(row.languages ? { languages: JSON.parse(row.languages) as MeetingRecord["languages"] } : {}),
   ...(row.files ? { files: JSON.parse(row.files) as string[] } : {}),
+  ...(row.conversation ? { conversation: JSON.parse(row.conversation) as MeetingConversationLink } : {}),
+  ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
   access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
   createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
 });
@@ -471,4 +531,47 @@ export const callInteractionSettingsValues = (entry: CallInteractionSettingsReco
 ];
 export const callInteractionSettingsRow = (row: CallInteractionSettingsRow): CallInteractionSettingsRecord => ({
   workspace: row.workspace_id, call: row.call_id, reactionsEnabled: Number(row.reactions_enabled) === 1, updatedAt: Number(row.updated_at),
+});
+
+export interface MinutesPostRow {
+  workspace_id: string; summary_id: string; meeting_id: string; call_id: string; conversation_id: string; thread_id: string | null;
+  host: string; state: string; share: string; review_before_post: number | boolean; file_id: string | null; message_id: string | null;
+  summary_revision: number; preview_json: string | null; error: string | null; created_at: number | string; updated_at: number | string; posted_at: number | string | null;
+}
+export const minutesPostColumns = "workspace_id, summary_id, meeting_id, call_id, conversation_id, thread_id, host, state, share, review_before_post, file_id, message_id, summary_revision, preview_json, error, created_at, updated_at, posted_at";
+export const minutesPostUpdate = "meeting_id = excluded.meeting_id, call_id = excluded.call_id, conversation_id = excluded.conversation_id, thread_id = excluded.thread_id, host = excluded.host, state = excluded.state, share = excluded.share, review_before_post = excluded.review_before_post, file_id = excluded.file_id, message_id = excluded.message_id, summary_revision = excluded.summary_revision, preview_json = excluded.preview_json, error = excluded.error, updated_at = excluded.updated_at, posted_at = excluded.posted_at";
+export const minutesPostValues = (entry: MinutesPostRecord) => [
+  entry.workspace, entry.summary, entry.meeting, entry.call, entry.conversation, entry.thread ?? null, entry.host, entry.state, entry.share,
+  entry.reviewBeforePost ? 1 : 0, entry.file ?? null, entry.message ?? null, entry.summaryRevision,
+  entry.preview ? JSON.stringify(entry.preview) : null, entry.error ?? null, entry.createdAt, entry.updatedAt, entry.postedAt ?? null,
+];
+export const minutesPostRow = (row: MinutesPostRow): MinutesPostRecord => ({
+  workspace: row.workspace_id, summary: row.summary_id, meeting: row.meeting_id, call: row.call_id, conversation: row.conversation_id,
+  ...(row.thread_id !== null ? { thread: row.thread_id } : {}), host: row.host, state: row.state as MeetingMinutesPostState,
+  share: row.share as MinutesShareRole, reviewBeforePost: Number(row.review_before_post) === 1 || row.review_before_post === true,
+  ...(row.file_id !== null ? { file: row.file_id } : {}), ...(row.message_id !== null ? { message: row.message_id } : {}),
+  summaryRevision: Number(row.summary_revision), ...(row.preview_json !== null ? { preview: JSON.parse(row.preview_json) as MeetingMinutesPostPreview } : {}),
+  ...(row.error !== null ? { error: row.error } : {}), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+  ...(row.posted_at !== null ? { postedAt: Number(row.posted_at) } : {}),
+});
+
+export interface ActionFollowupRow {
+  id: string; workspace_id: string; meeting_id: string; call_id: string; summary_id: string; todo_id: string; host: string; owner: string;
+  title: string; due_date: string | null; state: string; reminded_before_at: number | string | null; overdue_notified_at: number | string | null;
+  follow_until: number | string | null; created_at: number | string; updated_at: number | string;
+}
+export const actionFollowupColumns = "id, workspace_id, meeting_id, call_id, summary_id, todo_id, host, owner, title, due_date, state, reminded_before_at, overdue_notified_at, follow_until, created_at, updated_at";
+export const actionFollowupUpdate = "meeting_id = excluded.meeting_id, call_id = excluded.call_id, summary_id = excluded.summary_id, todo_id = excluded.todo_id, host = excluded.host, owner = excluded.owner, title = excluded.title, due_date = excluded.due_date, state = excluded.state, reminded_before_at = excluded.reminded_before_at, overdue_notified_at = excluded.overdue_notified_at, follow_until = excluded.follow_until, updated_at = excluded.updated_at";
+export const actionFollowupValues = (entry: ActionFollowupRecord) => [
+  entry.id, entry.workspace, entry.meeting, entry.call, entry.summary, entry.todoId, entry.host, entry.owner, entry.title,
+  entry.dueDate ?? null, entry.state, entry.remindedBeforeAt ?? null, entry.overdueNotifiedAt ?? null, entry.followUntil ?? null,
+  entry.createdAt, entry.updatedAt,
+];
+export const actionFollowupRow = (row: ActionFollowupRow): ActionFollowupRecord => ({
+  id: row.id, workspace: row.workspace_id, meeting: row.meeting_id, call: row.call_id, summary: row.summary_id, todoId: row.todo_id,
+  host: row.host, owner: row.owner, title: row.title, ...(row.due_date !== null ? { dueDate: row.due_date } : {}),
+  state: row.state as ActionFollowupState, ...(row.reminded_before_at !== null ? { remindedBeforeAt: Number(row.reminded_before_at) } : {}),
+  ...(row.overdue_notified_at !== null ? { overdueNotifiedAt: Number(row.overdue_notified_at) } : {}),
+  ...(row.follow_until !== null ? { followUntil: Number(row.follow_until) } : {}),
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
 });

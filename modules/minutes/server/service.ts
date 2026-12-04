@@ -77,6 +77,41 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   });
   const publish = (context: ExecutionContext, row: MeetingSummaryRecord, recording?: string) => events.publish(context, row.state === "ready" ? "minutes.summary.ready" : "minutes.summary.requested",
     { summary: row.id, revision: row.revision, ...(recording && { recording }) }, { subject: row.id });
+  async function enrich(workspace: string, call: string | undefined, items: SummaryItem[]) {
+    const notes = call ? await agendaNotes?.()?.forCall(workspace, call).catch(() => undefined) : undefined;
+    const confirmedDecisions = new Set((notes?.decisions ?? []).filter((d) => d.confirmed).map((d) => d.text.trim().toLowerCase()));
+    const agendaActions = new Map<string, { confirmed?: boolean; acceptedInMeeting?: boolean; owner?: string; dueDate?: string }>();
+    for (const action of notes?.actions ?? []) {
+      agendaActions.set(action.text.trim().toLowerCase(), {
+        confirmed: action.confirmed,
+        acceptedInMeeting: action.acceptedInMeeting,
+        owner: action.owner,
+        dueDate: action.dueDate,
+      });
+    }
+    const structuredResult = items.map((item) => {
+      const key = item.text.trim().toLowerCase();
+      const matchedAction = item.kind === "action" ? agendaActions.get(key) : undefined;
+      const confirmed = (item.kind === "decision" && confirmedDecisions.has(key)) || Boolean(matchedAction?.confirmed);
+      const accepted = item.kind === "action" && (item.acceptedInMeeting || Boolean(matchedAction?.acceptedInMeeting));
+      const agendaOwner = item.kind === "action" && !item.assigneeId && !item.ownerCleared ? matchedAction?.owner : undefined;
+      const agendaDue = item.kind === "action" && !item.dueDate && !item.dueCleared ? matchedAction?.dueDate : undefined;
+      if (!confirmed && !accepted && !agendaOwner && !agendaDue) return item;
+      return {
+        ...item,
+        ...(confirmed ? { confirmedInMeeting: true } : {}),
+        ...(accepted ? { acceptedInMeeting: true } : {}),
+        ...(agendaOwner ? { assigneeId: agendaOwner } : {}),
+        ...(agendaDue ? { dueDate: agendaDue } : {}),
+      };
+    });
+    const openQuestionsList = call ? await openQuestions?.()?.list(workspace, call).catch(() => []) ?? [] : [];
+    return {
+      structuredResult,
+      ...(notes?.parked.length ? { parkedItems: notes.parked } : {}),
+      ...(openQuestionsList.length ? { openQuestions: openQuestionsList } : {}),
+    };
+  }
   async function get(context: ExecutionContext, id: string): Promise<MeetingSummary> {
     await permissions.artifact(context, ref(context.workspace, id), "minutes.read");
     const row = await store.get(context.workspace, id);
@@ -89,21 +124,9 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       if (!task || task.state === "failed") state = "failed";
       if (task?.state === "cancelled" || task?.state === "running") state = task.state;
     }
-    const notes = row.call ? await agendaNotes?.()?.forCall(context.workspace, row.call).catch(() => undefined) : undefined;
-    const confirmedDecisions = new Set((notes?.decisions ?? []).filter((d) => d.confirmed).map((d) => d.text.trim().toLowerCase()));
-    const confirmedActions = new Set((notes?.actions ?? []).filter((a) => a.confirmed).map((a) => a.text.trim().toLowerCase()));
-    const structuredResult = row.structuredResult.map((item) => {
-      const key = item.text.trim().toLowerCase();
-      if ((item.kind === "decision" && confirmedDecisions.has(key)) || (item.kind === "action" && confirmedActions.has(key))) {
-        return { ...item, confirmedInMeeting: true };
-      }
-      return item;
-    });
-    const noted = row.call ? await openQuestions?.()?.list(context.workspace, row.call).catch(() => []) ?? [] : [];
+    const enriched = await enrich(context.workspace, row.call, row.structuredResult);
     return {
-      id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult, revision: row.revision, state,
-      ...(notes?.parked.length ? { parkedItems: notes.parked } : {}),
-      ...(noted.length ? { openQuestions: noted } : {}),
+      id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, revision: row.revision, state, ...enriched,
     };
   }
   async function find(context: ExecutionContext, id: string, revision?: number, shared?: {
@@ -249,5 +272,5 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     });
     return { summary: id };
   }
-  return { get, find, generate, authorizeGeneration, edit, exportText, process };
+  return { get, find, generate, authorizeGeneration, edit, exportText, process, enrich };
 }

@@ -15,6 +15,8 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
+import type { Skills } from "@open-workspace/server-core/skills";
 import { audienceReading } from "./everyone.ts";
 import { asksToConclude } from "./summaries.ts";
 import { systemContext } from "./projection.ts";
@@ -49,6 +51,7 @@ const phrases = {
     faq: (answer: string, link: string) => `${answer}\n\nFrom this space's frequent questions: ${link}`,
     duplicate: (link: string) => `This was asked and discussed earlier: ${link}`,
     offTopic: (spaceName: string, link: string) => `This question may fit better in ${spaceName}: ${link}`,
+    memory: (notes: string) => `${notes}\n\nFrom this space's memory.`,
   },
   zh: {
     cannot: "我无法在这里回答：能回答这个问题的资料并非本聊天室所有人都能读取。",
@@ -57,6 +60,7 @@ const phrases = {
     faq: (answer: string, link: string) => `${answer}\n\n来自本聊天室的常见问题：${link}`,
     duplicate: (link: string) => `这个问题之前已经讨论过：${link}`,
     offTopic: (spaceName: string, link: string) => `这个问题可能更适合发到「${spaceName}」：${link}`,
+    memory: (notes: string) => `${notes}\n\n来自本聊天室的记忆。`,
   },
 };
 const phrasesFor = (context: ExecutionContext) => context.localization?.uiLocale?.toLowerCase().startsWith("zh") ? phrases.zh : phrases.en;
@@ -81,6 +85,30 @@ export function faqMatches(question: string, entry: Pick<StoredFaq, "question">)
 }
 
 /**
+ * Matches audience-safe space memory notes (AX3; AGH-015, HAT-10) relevant to a member's question.
+ * Returns matched notes (newest first, up to 3) when meaningful words overlap or the question explicitly asks for
+ * this space's remembered notes/rules/open items. Never touches any person's personal memory.
+ */
+export function spaceMemoryMatches<T extends { category: string; text: string }>(question: string, entries: readonly T[]): T[] {
+  if (!entries.length) return [];
+  const asking = meaningfulWords(question);
+  if (!asking.size) return [];
+  const wantsMemoryOverview = /\b(space memory|remembered|space rules|open items|decisions)\b/i.test(question) || /(\u804a\u5929\u5ba4\u8bb0\u5fc6|\u7a7a\u95f4\u8bb0\u5fc6|\u8bb0\u4f4f|\u89c4\u5219|\u5f85\u529e)/.test(question);
+  const scored = entries
+    .map((entry) => {
+      const words = meaningfulWords(entry.text);
+      let hits = 0;
+      for (const word of asking) if (words.has(word)) hits++;
+      return { entry, hits, ratio: hits / asking.size };
+    })
+    .filter((item) => item.hits >= 2 || (asking.size <= 3 && item.hits >= 1 && item.ratio >= 0.5))
+    .sort((left, right) => right.hits - left.hits || right.ratio - left.ratio);
+  if (scored.length) return scored.slice(0, 3).map((item) => item.entry);
+  if (wantsMemoryOverview) return entries.slice(0, 5);
+  return [];
+}
+
+/**
  * Whether a message asks something, by rules alone (WSA-014, AGH-212): a question mark at its end, or a question word
  * first. A question mark elsewhere, in a link or a quotation, makes no question.
  */
@@ -97,6 +125,9 @@ export interface AnswerDeps {
   agents: Pick<SpaceAgents, "posting" | "post" | "managers">;
   answers(): SharedFileAnswers | undefined;
   audiences(): Audiences | undefined;
+  /** Place-scoped memory for this space alone (AX3; AGH-015, HAT-10). Never personal memory. */
+  placeMemory?(): PlaceMemoryService | undefined;
+  skills?(): Pick<Skills, "forRole"> | undefined;
   documents?: Documents;
   events?: Events;
   notifications?: Pick<Notifications, "notify">;
@@ -309,13 +340,24 @@ export function spaceAnswers(deps: AnswerDeps) {
       }
     }
 
-    // 2. Knowledge, over what everyone in the space may read.
+    // 2. Knowledge, over what everyone in the space may read, guided by the space's active managing skill (AGH-020, AGH-021).
     const knowledge = deps.answers();
     const files = await spaceFiles(workspace, id, record);
     let found: KnowledgeAnswer = { found: false, sources: [] };
     if (knowledge && question) {
       const each = async (resource: ResourceRef) => (await everyone([resource]))[0] === true;
-      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal);
+      const skillsPort = deps.skills?.();
+      const activeSkill = skillsPort?.forRole
+        ? (await skillsPort.forRole(workspace, "spaceAgent", record.skill).catch(() => undefined)) ?? (await skillsPort.forRole(workspace, "spaceAgent").catch(() => undefined))
+        : undefined;
+      const guidance = activeSkill || record.instructions || record.tone
+        ? {
+          ...(activeSkill ? { skill: { name: activeSkill.name, instructions: activeSkill.instructions } } : {}),
+          ...(record.instructions ? { extraInstructions: record.instructions } : {}),
+          ...(record.tone ? { tone: record.tone } : {}),
+        }
+        : undefined;
+      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
     }
     if (found.found && found.answer) {
       const cited = [...new Set(found.sources.filter((source) => source.resource.type === "drive.file").map((source) => source.resource.id))];
@@ -333,6 +375,27 @@ export function spaceAnswers(deps: AnswerDeps) {
       const page = await knowledge.search({ query: question, ranking: "keyword", limit: 10 }, context, access(workspace, conversation, files, reader, mine));
       const hidden = page.passages.length ? (await everyone(page.passages.map((passage) => passage.resource))).some((readable) => !readable) : false;
       if (hidden) return reply(words.cannot, [], "cannot");
+    }
+    // 3b. Audience-safe space memory (AX3; AGH-015, HAT-10): strictly this space's memory, never any person's personal memory.
+    // Every entry citing a space message is checked against everyone currently present (AX2) and re-verified before posting (AGH-011).
+    const memory = deps.placeMemory?.();
+    if (memory && question) {
+      const rawNotes = await memory.recall(workspace, "space", id).catch(() => []);
+      const messageRefs = rawNotes
+        .filter((entry) => entry.provenance.sourceKind === "message" && Boolean(entry.provenance.sourceId))
+        .map((entry) => messageRef(workspace, entry.provenance.sourceId!));
+      const messageReadable = messageRefs.length ? await everyone(messageRefs) : [];
+      const readableById = new Map<string, boolean>();
+      messageRefs.forEach((ref, index) => readableById.set(ref.id, Boolean(messageReadable[index])));
+      const notes = rawNotes.filter((entry) => entry.provenance.sourceKind !== "message" || Boolean(entry.provenance.sourceId && readableById.get(entry.provenance.sourceId)));
+      const matched = spaceMemoryMatches(question, notes);
+      if (matched.length) {
+        const memorySources = matched
+          .filter((entry) => entry.provenance.sourceKind === "message" && Boolean(entry.provenance.sourceId))
+          .map((entry) => messageRef(workspace, entry.provenance.sourceId!));
+        const body = matched.length === 1 ? matched[0].text : matched.map((entry) => `- ${entry.text}`).join("\n");
+        return reply(words.memory(body), [], "memory", memorySources);
+      }
     }
     // 4. Handed over to whom the managers name for the topic, mentioned once in the thread; it never guesses (AGH-213, AGH-222).
     const asking = meaningfulWords(question);
@@ -568,7 +631,7 @@ export function spaceAnswers(deps: AnswerDeps) {
       acts: [{ act: "post", resource: CONVERSATION, target: "conversation", reaches: ["people"], undo: "chat.message.remove" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Answers a member's message in its thread, as the space's appointed agent, from what every member of the space may read: an accepted frequent question, or the space's files, named sources and messages, cited as file cards. Asked to sum a thread up, where the agent makes summaries, it gives the thread's conclusion. Mentioned on a commitment, where the agent tracks to-dos, it proposes a pending to-do. Says it cannot answer there where only something not everyone may read answers it, hands over to the person the managers name for the topic, or says it does not know. Only the appointed agent's own run calls it.",
       input: object({ conversation: conversationId, message: { type: "string", minLength: 1, description: "The member's message to answer." } }, ["conversation", "message"]),
-      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal", "meeting_proposal", "duplicate", "offTopic"] } }, ["message", "kind"]),
+      output: object({ message: { type: "string", description: "The agent's answer in the thread." }, kind: { enum: ["answer", "faq", "memory", "cannot", "handover", "unknown", "earlier", "conclusion", "todo-proposal", "meeting_proposal", "duplicate", "offTopic"] } }, ["message", "kind"]),
     },
     resolve: {
       ...base, id: "chat.thread.resolve", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },

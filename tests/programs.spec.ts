@@ -162,10 +162,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
-    // The agent that hosts a meeting (MA1): appointed, read, changed, held, resumed and stopped by programs as by the page.
-    "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop",
+    // The agent that hosts a meeting (MA1) and floor coordination across several agents (AX5): appointed, read, changed, held, resumed, stopped and granted the floor by programs as by the page.
+    "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop", "meet_agent_floor",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
+    // Live caption translation preferences per listener (MA11); translated captions and spoken interpretation require configured models.
+    "meet_translation_get", "meet_translation_set",
     // Hosting by the agenda (MA5): reading, updating, advancing, parking, recording decisions/actions, calling hands in order and instructing.
     "meet_agenda_get", "meet_agenda_update", "meet_agenda_advance", "meet_agenda_park", "meet_agenda_decide", "meet_hand_next", "meet_agent_instruct",
     // Grounded meeting Q&A and Sources panel (MA6): meet_sources_list and meet_openquestion_add (meet_agent_ask appears once a model serves copilot.callHost).
@@ -175,6 +177,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_question_submit", "meet_question_list", "meet_question_vote", "meet_question_answer", "meet_question_hide",
     "meet_reaction_send", "meet_reaction_set", "meet_reaction_summary",
     "meet_breakout_create", "meet_breakout_assign", "meet_breakout_open", "meet_breakout_broadcast", "meet_breakout_help", "meet_breakout_close", "meet_breakout_get",
+    // After the meeting (MA9): posting/approving minutes, inspecting post status, listing/checking/muting action-item follow-ups.
+    "meet_minutes_post", "meet_minutes_status", "meet_followup_list", "meet_followup_check", "meet_followup_mute",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
@@ -198,15 +202,18 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
     "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
+    // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
+    "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     // Appointments (identity.delegation.*) are kept only with accounts, not in a local workspace.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
-    // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
-    // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
-    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
+    // Skills a person writes (WA6) and role skills for hosting/managing (AX4): listed, read, written, copied and turned off
+    // by an assistant; turning on, sharing and publishing are the person's or an administrator's, and a draft needs the
+    // organization's chat model.
+    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list", "copilot_skill_roles",
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",

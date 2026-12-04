@@ -14,6 +14,7 @@ import {
   type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentDuty, type SpaceAgentMode, type SpaceAgentRoute, type SpaceAgentSource, type SpaceAgentView, type SpaceAgentWelcome,
 } from "@open-workspace/core/space-agent";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
+import { BUILTIN_ROLE_SKILLS, type ActivitySkillRef } from "@open-workspace/core/skills";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import { withAppointment, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { agentLabel, type AgentAccounts } from "@open-workspace/server-core/agents";
@@ -24,6 +25,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import type { Skills } from "@open-workspace/server-core/skills";
 import type { SpaceAgentRuns, SpaceAgentWake } from "@open-workspace/server-core/space-agents";
 import { systemContext } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredSpaceAgent } from "./repository.ts";
@@ -93,6 +95,7 @@ export interface SpaceAgentDeps {
   /** The organization's agents that may be offered for this space, by service account id: each is still checked with `given`. */
   candidates?(workspace: string, conversation: string): Promise<string[]>;
   runs(): SpaceAgentRuns | undefined;
+  skills?(): Pick<Skills, "forRole" | "roleOptions"> | undefined;
   documents?: Documents;
   authorization?: Authorization;
   memberships?: Pick<Memberships, "people" | "groupsOf" | "groupExists">;
@@ -291,15 +294,43 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     }));
   }
 
+  async function resolveSpaceSkill(workspace: string, skillId?: string): Promise<ActivitySkillRef> {
+    const skills = deps.skills?.();
+    const resolved = skills?.forRole
+      ? (await skills.forRole(workspace, "spaceAgent", skillId).catch(() => undefined)) ?? (await skills.forRole(workspace, "spaceAgent").catch(() => undefined))
+      : undefined;
+    if (resolved) return { id: resolved.id, name: resolved.name, source: resolved.source };
+    return { id: BUILTIN_ROLE_SKILLS.spaceAgent.id, name: BUILTIN_ROLE_SKILLS.spaceAgent.name, source: "workspace" };
+  }
+
+  async function validateSkill(workspace: string, value: unknown): Promise<string | undefined> {
+    if (value === undefined) return undefined;
+    const trimmed = String(value).trim();
+    if (!trimmed) return "";
+    const skills = deps.skills?.();
+    if (!skills?.forRole) {
+      if (trimmed === BUILTIN_ROLE_SKILLS.spaceAgent.id) return trimmed;
+      throw new WorkspaceError("not_found", "There is no such managing skill in this organization.");
+    }
+    const found = await skills.forRole(workspace, "spaceAgent", trimmed);
+    if (!found) throw new WorkspaceError("not_found", "There is no such managing skill in this organization.");
+    return found.id;
+  }
+
   async function viewOf(context: ExecutionContext, record: StoredSpaceAgent & { agent: DelegatedAgent }, manager: boolean, delegation?: AgentDelegation): Promise<SpaceAgentView> {
     const face = await faceOf(context.workspace, record.agent);
     const activeDelegation = delegation ?? (record.delegation ? await deps.delegations()?.get(context.workspace, record.delegation).catch(() => undefined) : undefined);
     const routes = await relatedFor(context, record.relatedSpaces);
+    const activeSkill = await resolveSpaceSkill(context.workspace, record.skill);
     return {
       conversation: record.conversation,
       agent: { kind: record.agent.kind, id: record.agent.id, name: record.agent.name, ...(record.agent.person ? { person: record.agent.person } : {}), ...(face ? { face } : {}) },
       mode: record.mode, duties: record.duties, sources: await sourcesFor(context, record.conversation, record.sources, manager),
-      ...(record.tone ? { tone: record.tone } : {}), ...(record.contacts?.length ? { contacts: record.contacts } : {}),
+      ...(record.tone ? { tone: record.tone } : {}),
+      skill: activeSkill,
+      ...(record.skill ? { skillId: record.skill } : {}),
+      ...(record.instructions ? { instructions: record.instructions } : {}),
+      ...(record.contacts?.length ? { contacts: record.contacts } : {}),
       ...(record.rules?.length ? { rules: record.rules } : {}),
       ...(record.welcome && (record.welcome.intro || record.welcome.startHere) ? { welcome: record.welcome } : {}),
       ...(routes.length ? { relatedSpaces: routes } : {}),
@@ -703,11 +734,15 @@ export function spaceAgents(deps: SpaceAgentDeps) {
       throw new WorkspaceError("conflict", `This space has an agent, ${before.agent.name}, appointed by another manager. Stop it before appointing another.`, { hint: "Call chat.agent.stop for this space, then appoint.", hintCapabilities: ["chat.agent.stop"] });
     }
     const at = now();
+    const chosenSkill = await validateSkill(workspace, input.skill);
+    const chosenInstructions = input.instructions === undefined ? before?.instructions : String(input.instructions).trim() || undefined;
     const chosen = {
       contacts: input.contacts === undefined ? before?.contacts ?? [] : await chosenContacts(workspace, conversation.id, input.contacts),
       duties: duties(input.duties, before?.duties ?? []),
       sources: input.sources === undefined ? before?.sources ?? [] : await chosenSources(context, input.sources, before?.sources ?? []),
       tone: toneOf(input.tone, before?.tone),
+      skill: chosenSkill === undefined ? before?.skill : chosenSkill || undefined,
+      instructions: chosenInstructions,
       rules: input.rules === undefined ? before?.rules ?? [] : chosenRules(input.rules),
       welcome: input.welcome === undefined ? before?.welcome : chosenWelcome(input.welcome),
       relatedSpaces: input.relatedSpaces === undefined ? before?.relatedSpaces ?? [] : await chosenRelated(context, conversation.id, input.relatedSpaces),
@@ -739,7 +774,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
         if (appointed(current)) throw new WorkspaceError("conflict", "The space's agent changed meanwhile. Read it again.");
         const next: StoredSpaceAgent & { agent: DelegatedAgent } = {
           workspace, conversation: conversation.id, delegation: delegation.id, agent, mode: "mentioned", duties: chosen.duties, sources: chosen.sources,
-          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
+          ...(chosen.tone ? { tone: chosen.tone } : {}), ...(chosen.skill ? { skill: chosen.skill } : {}), ...(chosen.instructions ? { instructions: chosen.instructions } : {}),
+          ...(chosen.contacts.length ? { contacts: chosen.contacts } : {}),
           ...(chosen.rules.length ? { rules: chosen.rules } : {}), ...(chosen.welcome ? { welcome: chosen.welcome } : {}),
           ...(chosen.relatedSpaces.length ? { relatedSpaces: chosen.relatedSpaces } : {}), ...(chosen.admitGroups.length ? { admitGroups: chosen.admitGroups } : {}),
           ...(current?.digest ? { digest: current.digest } : {}), ...(current?.decisionLog ? { decisionLog: current.decisionLog } : {}), appointedBy: context.actor.id, appointedAt: delegation.startsAt,
@@ -771,7 +807,10 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const manager = member.role === "manager" && role !== "guest";
     // A manager who could appoint is told which agents the space can have: their own, and the organization's where it was given the space.
     const offers = manager && personInPerson(context) && appointPermission(conversation, member, role, await availability(context)).allowed ? { offers: await offered(context, conversation.id) } : {};
-    return { ...(appointed(record) ? { agent: await viewOf(context, record, manager) } : {}), ...offers };
+    const availableSkills = manager && deps.skills?.()?.roleOptions
+      ? await deps.skills()!.roleOptions!(context.workspace, "spaceAgent").catch(() => undefined)
+      : undefined;
+    return { ...(appointed(record) ? { agent: await viewOf(context, record, manager) } : {}), ...offers, ...(availableSkills ? { availableSkills } : {}) };
   }
 
   async function update(input: Input, context: ExecutionContext) {
@@ -786,6 +825,8 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const welcome = input.welcome === undefined ? before.welcome : chosenWelcome(input.welcome);
     const relatedSpaces = input.relatedSpaces === undefined ? before.relatedSpaces ?? [] : await chosenRelated(context, conversation.id, input.relatedSpaces);
     const admitGroups = input.admitGroups === undefined ? before.admitGroups ?? [] : await chosenAdmitGroups(workspace, input.admitGroups);
+    const chosenSkill = await validateSkill(workspace, input.skill);
+    const chosenInstructions = input.instructions === undefined ? before.instructions : String(input.instructions).trim() || undefined;
     let delegation = found;
     if (!delegation || delegation.id !== before.delegation) throw noAgent();
     if (input.duration !== undefined || input.actRules !== undefined) {
@@ -806,10 +847,12 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const record = await repository.atomically(workspace, async (store) => {
       const current = await store.spaceAgent(workspace, conversation.id);
       if (!appointed(current) || current.delegation !== renewed.id || current.revision !== input.revision) throw new WorkspaceError("conflict", "The space's agent changed since you read it. Read it again with chat.agent.get.");
-      const { tone: _tone, expiresAt: _expiresAt, contacts: _contacts, rules: _rules, welcome: _welcome, relatedSpaces: _related, admitGroups: _admit, ...rest } = current;
+      const { tone: _tone, skill: _skill, instructions: _instructions, expiresAt: _expiresAt, contacts: _contacts, rules: _rules, welcome: _welcome, relatedSpaces: _related, admitGroups: _admit, ...rest } = current;
       const tone = toneOf(input.tone, current.tone);
+      const skill = chosenSkill === undefined ? current.skill : chosenSkill || undefined;
       const next = {
-        ...rest, duties: duties(input.duties, current.duties), sources, ...(tone ? { tone } : {}), ...(contacts.length ? { contacts } : {}),
+        ...rest, duties: duties(input.duties, current.duties), sources, ...(tone ? { tone } : {}), ...(skill ? { skill } : {}), ...(chosenInstructions ? { instructions: chosenInstructions } : {}),
+        ...(contacts.length ? { contacts } : {}),
         ...(rules.length ? { rules } : {}), ...(welcome ? { welcome } : {}), ...(relatedSpaces.length ? { relatedSpaces } : {}), ...(admitGroups.length ? { admitGroups } : {}),
         ...(renewed.expiresAt !== undefined ? { expiresAt: renewed.expiresAt } : {}), revision: current.revision + 1, changedAt: now(),
       };
@@ -924,6 +967,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
    * (AGH-027), and a message it already answered is not answered twice when its event is delivered again.
    */
   async function mentioned(event: EventEnvelope) {
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { mention, author } = event.data as MentionCreated;
     if (mention.kind !== "agent" || author.kind !== "person" || mention.anchor?.kind !== "message" || mention.resource.type !== CONVERSATION) return;
     const { workspace } = event;
@@ -947,7 +991,10 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const context = await runContext(workspace, record.agent, record.appointedBy!, event);
     if (!context) return;
     const wake: SpaceAgentWake = {
-      delegation, space: { conversation: conversation.id, mode: record.mode, duties: record.duties, sources: record.sources, ...(record.tone ? { tone: record.tone } : {}) },
+      delegation, space: {
+        conversation: conversation.id, mode: record.mode, duties: record.duties, sources: record.sources,
+        ...(record.tone ? { tone: record.tone } : {}), ...(record.skill ? { skill: record.skill } : {}), ...(record.instructions ? { instructions: record.instructions } : {}),
+      },
       reason: "mentioned", message: message.id, thread, author: author.id,
     };
     await runs.wake(withAppointment(context, delegation), wake, (run) => keeper().bind(delegation.id, { run }));
@@ -969,7 +1016,10 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     const context = await runContext(workspace, record.agent, record.appointedBy!, cause);
     if (!context) return false;
     await runs.wake(withAppointment(context, delegation), {
-      delegation, space: { conversation, mode: record.mode, duties: record.duties, sources: record.sources, ...(record.tone ? { tone: record.tone } : {}) },
+      delegation, space: {
+        conversation, mode: record.mode, duties: record.duties, sources: record.sources,
+        ...(record.tone ? { tone: record.tone } : {}), ...(record.skill ? { skill: record.skill } : {}), ...(record.instructions ? { instructions: record.instructions } : {}),
+      },
       reason: "managed", message, thread: stored.thread || stored.id, author: stored.sender,
     }, (run) => keeper().bind(delegation.id, { run }));
     return true;

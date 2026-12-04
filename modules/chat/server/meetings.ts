@@ -666,6 +666,8 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
             end: endMs,
             timeZone: askerLoc.timeZone,
             invitees: guests,
+            conversation: { id: conversation.id, thread: claimed.thread },
+            postMinutes: { reviewBeforePost: reviewMinutesFirst, share: minutesShare },
           }, context) as { meeting: { id: string; code: string; link: string } };
           meetId = created.meeting.id;
           meetCode = created.meeting.code;

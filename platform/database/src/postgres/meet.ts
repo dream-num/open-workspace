@@ -1,19 +1,21 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
+  actionFollowupColumns, actionFollowupRow, actionFollowupUpdate, actionFollowupValues,
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentActColumns, agentActRow, agentActValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
   breakoutColumns, breakoutRow, breakoutUpdate, breakoutValues,
   callAnswerColumns, callAnswerRow, callAnswerValues,
   callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
   callOpenQuestionColumns, callOpenQuestionRow, callOpenQuestionValues,
   meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
+  minutesPostColumns, minutesPostRow, minutesPostUpdate, minutesPostValues,
   pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
   questionColumns, questionRow, questionUpdate, questionValues,
-  type AgendaRow, type AgentActRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
-  type CallOpenQuestionRow, type MeetingRow, type MessageRow, type PollRow, type PollVoteRow, type QuestionRow,
+  type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
+  type CallOpenQuestionRow, type MeetingRow, type MessageRow, type MinutesPostRow, type PollRow, type PollVoteRow, type QuestionRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`;
 
 export function postgresMeet(database: PostgresDatabase): MeetRepository {
   return repositoryOf<MeetRepository>(database, {
@@ -151,6 +153,45 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     },
     async putCallInteractionSettings(on, entry) {
       await on.query(`INSERT INTO meet_call_interactions (${callInteractionSettingsColumns}) VALUES ($1, $2, $3, $4) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${callInteractionSettingsUpdate}`, callInteractionSettingsValues(entry));
+    },
+    minutesPost: async (on, workspace, summary) => {
+      const row = (await on.query<MinutesPostRow>("SELECT * FROM meet_minutes_posts WHERE workspace_id = $1 AND summary_id = $2", [workspace, summary])).rows[0];
+      return row && minutesPostRow(row);
+    },
+    minutesPosts: async (on, workspace, filter) => {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter?.meeting) { params.push(filter.meeting); clauses.push(`meeting_id = $${params.length}`); }
+      if (filter?.call) { params.push(filter.call); clauses.push(`call_id = $${params.length}`); }
+      params.push(filter?.limit ?? 100);
+      return (await on.query<MinutesPostRow>(`SELECT * FROM meet_minutes_posts WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, summary_id DESC LIMIT $${params.length}`, params)).rows.map(minutesPostRow);
+    },
+    async putMinutesPost(on, entry) {
+      await on.query(`INSERT INTO meet_minutes_posts (${minutesPostColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        ON CONFLICT (workspace_id, summary_id) DO UPDATE SET ${minutesPostUpdate}`, minutesPostValues(entry));
+    },
+    actionFollowup: async (on, workspace, id) => {
+      const row = (await on.query<ActionFollowupRow>("SELECT * FROM meet_action_followups WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && actionFollowupRow(row);
+    },
+    actionFollowupByTodo: async (on, workspace, todoId) => {
+      const row = (await on.query<ActionFollowupRow>("SELECT * FROM meet_action_followups WHERE workspace_id = $1 AND todo_id = $2", [workspace, todoId])).rows[0];
+      return row && actionFollowupRow(row);
+    },
+    actionFollowups: async (on, workspace, filter) => {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter?.meeting) { params.push(filter.meeting); clauses.push(`meeting_id = $${params.length}`); }
+      if (filter?.call) { params.push(filter.call); clauses.push(`call_id = $${params.length}`); }
+      if (filter?.owner) { params.push(filter.owner); clauses.push(`owner = $${params.length}`); }
+      if (filter?.host) { params.push(filter.host); clauses.push(`host = $${params.length}`); }
+      if (filter?.state) { params.push(filter.state); clauses.push(`state = $${params.length}`); }
+      params.push(filter?.limit ?? 200);
+      return (await on.query<ActionFollowupRow>(`SELECT * FROM meet_action_followups WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT $${params.length}`, params)).rows.map(actionFollowupRow);
+    },
+    async putActionFollowup(on, entry) {
+      await on.query(`INSERT INTO meet_action_followups (${actionFollowupColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        ON CONFLICT (id) DO UPDATE SET ${actionFollowupUpdate}`, actionFollowupValues(entry));
     },
   }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom"], joinMethods: ["insertMeeting"] });
 }

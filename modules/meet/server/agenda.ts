@@ -66,6 +66,7 @@ export interface MeetAgendaOptions {
   audiences?(): Audiences | undefined;
   capabilities?(): Pick<CapabilityRegistry, "execute"> | undefined;
   inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
+  followupStatuses?(workspace: string, meeting: string): Promise<Map<string, { todoId: string; status: "pending" | "open" | "done" | "overdue" | "dismissed" }>>;
   settings(workspace: string): Promise<{ warningPercent: number; closingMinutes: number; offTopicSeconds: number }>;
   log(error: unknown, message: string): void;
   now?: () => number;
@@ -95,6 +96,7 @@ type DecideInput = WhichInput & {
   dueDate?: string;
   clearDueDate?: boolean;
   confirmed?: boolean;
+  acceptedInMeeting?: boolean;
   announce?: boolean;
 };
 
@@ -108,15 +110,22 @@ interface QueuedPrompt {
 const meetingScope = (meetingId: string) => `meeting:${meetingId}`;
 const callScope = (callId: string) => `call:${callId}`;
 
-function summarizePrevious(previous: MeetingAgenda | undefined): PreviousOpenSummary | undefined {
+function summarizePrevious(
+  previous: MeetingAgenda | undefined,
+  statuses?: Map<string, { todoId: string; status: "pending" | "open" | "done" | "overdue" | "dismissed" }>,
+): PreviousOpenSummary | undefined {
   if (!previous) return undefined;
   const decisions = previous.items.flatMap((item) => item.decisions.map((d) => d.text));
-  const actions = previous.items.flatMap((item) => item.actions.map((a) => ({
-    text: a.text,
-    ...(a.owner ? { owner: a.owner } : {}),
-    ...(a.ownerName ? { ownerName: a.ownerName } : {}),
-    ...(a.dueDate ? { dueDate: a.dueDate } : {}),
-  })));
+  const actions = previous.items.flatMap((item) => item.actions.map((a) => {
+    const live = statuses?.get(a.text.trim().toLowerCase());
+    return {
+      text: a.text,
+      ...(a.owner ? { owner: a.owner } : {}),
+      ...(a.ownerName ? { ownerName: a.ownerName } : {}),
+      ...(a.dueDate ? { dueDate: a.dueDate } : {}),
+      ...(live ? { todoId: live.todoId, status: live.status } : {}),
+    };
+  }));
   const parked = previous.parked.map((p) => ({
     text: p.text,
     ...(p.raisedByName ? { raisedByName: p.raisedByName } : {}),
@@ -257,12 +266,26 @@ export function meetAgenda(options: MeetAgendaOptions) {
 
   /** Loads the current agenda for `call` or `meeting`, seeding cleanly from planned agenda / Calendar / prior call. */
   async function loadAgenda(workspace: string, meeting: MeetingRecord, call?: CallView): Promise<{ agenda: MeetingAgenda; scopeKey: string; persisted: boolean }> {
+    const liveStatuses = await options.followupStatuses?.(workspace, meeting.id).catch(() => undefined);
+    const refreshPrevious = (agenda: MeetingAgenda): MeetingAgenda => {
+      if (!agenda.previousOpen?.actions.length || !liveStatuses?.size) return agenda;
+      return {
+        ...agenda,
+        previousOpen: {
+          ...agenda.previousOpen,
+          actions: agenda.previousOpen.actions.map((action) => {
+            const live = liveStatuses.get(action.text.trim().toLowerCase());
+            return live ? { ...action, todoId: live.todoId, status: live.status } : action;
+          }),
+        },
+      };
+    };
     if (call) {
       const existing = await repository.agendaByCall(workspace, call.id);
-      if (existing) return { agenda: existing, scopeKey: callScope(call.id), persisted: true };
+      if (existing) return { agenda: refreshPrevious(existing), scopeKey: callScope(call.id), persisted: true };
       const planned = await repository.agenda(workspace, meetingScope(meeting.id));
       const previous = await repository.previousCallAgenda(workspace, meeting.id, call.id);
-      const previousOpen = summarizePrevious(previous);
+      const previousOpen = summarizePrevious(previous, liveStatuses);
       if (planned) {
         const seeded: MeetingAgenda = {
           ...planned,
@@ -303,10 +326,10 @@ export function meetAgenda(options: MeetAgendaOptions) {
       return { agenda: seeded, scopeKey: callScope(call.id), persisted: false };
     }
     const existing = await repository.agenda(workspace, meetingScope(meeting.id));
-    if (existing) return { agenda: existing, scopeKey: meetingScope(meeting.id), persisted: true };
+    if (existing) return { agenda: refreshPrevious(existing), scopeKey: meetingScope(meeting.id), persisted: true };
     const cal = await seedFromCalendar(workspace, meeting, meeting.start);
     const previous = await repository.previousCallAgenda(workspace, meeting.id);
-    const previousOpen = summarizePrevious(previous);
+    const previousOpen = summarizePrevious(previous, liveStatuses);
     const seeded: MeetingAgenda = {
       workspace,
       meeting: meeting.id,
@@ -648,10 +671,19 @@ export function meetAgenda(options: MeetAgendaOptions) {
             found.confirmed = input.confirmed;
             if (input.confirmed) found.confirmedAt = at; else delete found.confirmedAt;
           }
+          if (input.acceptedInMeeting !== undefined) {
+            if (input.acceptedInMeeting && !found.owner) {
+              throw new WorkspaceError("invalid_input", "An action item marked accepted in the meeting must name its owner.");
+            }
+            if (input.acceptedInMeeting) found.acceptedInMeeting = true; else delete found.acceptedInMeeting;
+          }
           resultEntry = found;
         } else {
           const text = input.text?.trim();
           if (!text) throw new WorkspaceError("invalid_input", "Enter the action item text.");
+          if (input.acceptedInMeeting && !input.owner) {
+            throw new WorkspaceError("invalid_input", "An action item marked accepted in the meeting must name its owner.");
+          }
           if (item.actions.length >= AGENDA_DEFAULTS.maxActionsPerItem) {
             throw new WorkspaceError("conflict", "Too many action items on this agenda item.");
           }
@@ -661,6 +693,7 @@ export function meetAgenda(options: MeetAgendaOptions) {
             ...(input.owner ? { owner: input.owner, ownerName: ownerNames.get(input.owner) ?? input.owner } : {}),
             ...(input.dueDate ? { dueDate: input.dueDate } : {}),
             confirmed: Boolean(input.confirmed),
+            ...(input.acceptedInMeeting ? { acceptedInMeeting: true } : {}),
             ...(input.confirmed ? { confirmedAt: at } : {}),
             recordedAt: at,
             recordedBy: context.actor.id,
@@ -818,7 +851,10 @@ export function meetAgenda(options: MeetAgendaOptions) {
         : "No items set yet — propose a brief agenda from the goal for the host to approve.";
       const prevParts: string[] = [];
       if (next.previousOpen?.decisions.length) prevParts.push(`Last decisions: ${next.previousOpen.decisions.join("; ")}`);
-      if (next.previousOpen?.actions.length) prevParts.push(`Open action items: ${next.previousOpen.actions.map((a) => `${a.text}${a.ownerName ? ` (${a.ownerName})` : ""}`).join("; ")}`);
+      if (next.previousOpen?.actions.length) prevParts.push(`Action items from last time: ${next.previousOpen.actions.map((a) => {
+        const meta = [a.ownerName, a.status ? `status: ${a.status}` : undefined].filter(Boolean).join(", ");
+        return `${a.text}${meta ? ` (${meta})` : ""}`;
+      }).join("; ")}`);
       if (next.previousOpen?.parked.length) prevParts.push(`Previously parked: ${next.previousOpen.parked.map((p) => p.text).join("; ")}`);
       const prompt = [
         `Open the meeting "${meeting.title ?? meeting.code}".`,

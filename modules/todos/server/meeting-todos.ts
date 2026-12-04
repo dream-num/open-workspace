@@ -9,13 +9,27 @@ import { primaryList, PRIMARY_TITLE, type TodoCreator, type TodoListRecord, type
 
 export function meetingTodos(options: {
   repository: TodoRepository; memberships?: Memberships; events: Events; notifications?: Notifications; now(): number;
+  dueAt?(due: TodoRecord["due"]): number | undefined;
   canRead(context: ExecutionContext, id: string): Promise<boolean>;
   creatorOf(context: ExecutionContext): TodoCreator;
   keptList(store: TodoStore, list: TodoListRecord): Promise<TodoListRecord>;
   positionIn(store: TodoStore, record: Pick<TodoRecord, "workspace" | "list" | "owner">): Promise<number>;
-}): Pick<MeetingTodos, "propose" | "visible"> {
+}): Pick<MeetingTodos, "propose" | "visible" | "status"> {
   const { repository, memberships, events } = options;
   return {
+    async status(workspace, id) {
+      const row = await repository.todo(workspace, id);
+      if (!row) return undefined;
+      const dueAt = options.dueAt?.(row.due);
+      return {
+        id: row.id,
+        owner: row.assignedTo ?? row.owner,
+        title: row.title,
+        state: row.state,
+        ...(row.due ? { dueDate: row.due.date } : {}),
+        ...(dueAt !== undefined ? { dueAt } : {}),
+      };
+    },
     async visible(context, ids) {
       const visible = new Set<string>();
       for (const id of ids) if (await options.canRead(context, id)) visible.add(id);
@@ -33,11 +47,13 @@ export function meetingTodos(options: {
           const owner = action.owner && roles.has(action.owner) && roles.get(action.owner) !== "guest" ? action.owner : organizer;
           const title = action.title.trim().slice(0, 1024);
           const due = action.due as NonNullable<TodoRecord["due"]>["date"] | undefined;
-          const proposal = { owner, organizer, title, ...(due && { due }) };
+          const accepted = Boolean(action.acceptedInMeeting);
+          const proposal = { owner, organizer, title, ...(due && { due }), ...(accepted && { acceptedInMeeting: true }) };
           const link = { type: "minutes.summary", id: summary, anchor: { kind: "action", id: String(action.item), at: action.at } };
           const old = previous?.meetingProposal;
           const changed = !!old && (old.title !== title || old.owner !== owner || old.due !== due);
-          if (previous && !changed && previous.source?.id === summary && previous.source.anchor?.id === link.anchor.id) continue;
+          const acceptedChanged = !!old && Boolean(old.acceptedInMeeting) !== accepted;
+          if (previous && !changed && !acceptedChanged && previous.source?.id === summary && previous.source.anchor?.id === link.anchor.id) continue;
           const stamp = options.now();
           // A transfer in Tasks is an employee's decision; corrections to the minutes do not undo it.
           const holder = previous && (previous.assignedTo || previous.owner !== old?.owner) ? previous.owner : owner;

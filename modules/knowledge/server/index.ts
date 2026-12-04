@@ -164,7 +164,9 @@ export const knowledge: ServerModule = {
     }, async answer(question, service, shared, signal, persona, options) {
       const available = await answers.available(service);
       if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
-      return answers.answer({ ...options, question }, service, signal, sharedAccess(service, shared), persona);
+      const { skill, extraInstructions, tone, ...answerOptions } = options ?? {};
+      const guidance = skill || extraInstructions || tone ? { ...(skill ? { skill } : {}), ...(extraInstructions ? { extraInstructions } : {}), ...(tone ? { tone } : {}) } : undefined;
+      return answers.answer({ ...answerOptions, question }, service, signal, sharedAccess(service, shared), persona, guidance);
     } });
     // Answers given where others hear or read them (AX2): only what everyone present in the place may read.
     // Without the audience service no place has an audience, so nothing is answered there.

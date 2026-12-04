@@ -103,6 +103,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         repository, events: bus, media: running, meetingLimit, log,
         settle: (workspace, call) => voice.settle(workspace, call),
         clearVoice: (workspace, call, delegation, hold) => callVoice ? callVoice.clear(workspace, call, delegation, hold) : Promise.resolve(),
+        releaseFloor: (workspace, call, delegation) => callVoice ? callVoice.releaseFloor(workspace, call, delegation) : Promise.resolve(),
       });
       const keeper = services.find(KEPT_CONNECTIONS);
       const voiceLeaseMs = ((await configuration.value<number>("rtc.voiceLeaseSeconds")) ?? CALL_AGENT_DEFAULTS.leaseSeconds) * 1000;
@@ -119,6 +120,13 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       keeper?.add(voice.source);
       services.provide(CALL_AGENTS, {
         ...agents,
+        list: async (ws, id) => {
+          const [entries, activeFloor] = await Promise.all([agents.list!(ws, id), callVoice!.floor(ws, id)]);
+          return entries.map((entry) => ({ ...entry, ...(activeFloor?.delegation === entry.delegation ? { hasFloor: true } : {}) }));
+        },
+        floor: (ws, id) => callVoice!.floor(ws, id),
+        grantFloor: (ws, id, delegation, grantedBy) => callVoice!.grantFloor(ws, id, delegation, grantedBy),
+        releaseFloor: (ws, id, delegation) => callVoice!.releaseFloor(ws, id, delegation),
         hearingAvailable: async (ctx) => {
           const callsReady = await available(ctx);
           return callsReady.state === "ready" ? hearing.available() : callsReady;
@@ -134,6 +142,12 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           return options?.since !== undefined ? all.filter((entry) => entry.startAt >= options.since!) : all;
         },
         notifySources: (ws, id, answer, at) => captions.notifySources(ws, id, answer, at),
+        captionPreference: (ctx, id) => captions.preference(ctx, id),
+        setCaptionPreference: (ctx, id, pref) => captions.setPreference(ctx, id, pref),
+        admittedCaptionsAfter: (ctx, id, after, limit) => captions.admittedAfter(ctx, id, after, limit),
+        captionById: (ctx, id, captionId) => captions.captionById(ctx, id, captionId),
+        cachedCaptionTranslation: (ws, id, captionId, lang) => captions.cachedTranslation(ws, id, captionId, lang),
+        putCaptionTranslation: (ws, id, captionId, translation) => captions.putTranslation(ws, id, captionId, translation),
       });
       services.provide(CALL_VOICE_SESSIONS, voice.registry);
       let voiceSweep: Promise<void> | undefined;
@@ -156,6 +170,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
       const signaling = serveSignaling(server, { media: running, permissions, configuration, captions,
+        translator: () => voice.parts().translator,
         dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
       // Ephemeral live call messages (e.g. emoji reactions, AGH-046): fan out across processes via BUS, off the outbox.
       const LIVE_CHANNEL = "rtc.live";

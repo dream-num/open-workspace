@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { CALL_RESOURCE, callOver, type ListeningState, type ParticipantView } from "@open-workspace/core/call";
-import { CALL_AGENT_DEFAULTS, type AgentBlock, type AgentState, type CallAgentStage, type Caption } from "@open-workspace/core/call-agent";
+import { CALL_AGENT_DEFAULTS, type AgentBlock, type AgentState, type CallAgentFloor, type CallAgentStage, type Caption } from "@open-workspace/core/call-agent";
 import { VOICE_PCM, opusPacketMs, type CallVoiceNode, type VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -198,6 +198,7 @@ interface ActiveSpeech {
   num: number;
   delegation: string;
   participant: string;
+  role: CallAgentRecord["role"];
   abort: AbortController;
   interrupted?: Spoken["interrupted"];
   bargeDetectedAt?: number;
@@ -289,9 +290,25 @@ export function createCallVoice(options: CallVoiceOptions) {
     signal.addEventListener("abort", done, { once: true });
   });
 
+  /** Tracks that are heard: people's microphones only, never any agent's track or endpoint (AGH-026, AGH-027). */
   async function microphones(workspace: string, call: string, tracks: CallTrack[]) {
-    const agents = new Set((await repository.participants(workspace, call)).filter((participant) => participant.kind === "agent").map((participant) => participant.id));
-    return tracks.filter((track) => track.source === "microphone" && track.kind === "audio" && !agents.has(track.participant));
+    const [participants, endpoints, callAgents] = await Promise.all([
+      repository.participants(workspace, call),
+      repository.endpoints(workspace, call),
+      repository.callAgents(workspace, call),
+    ]);
+    const agentParticipants = new Set<string>([
+      ...participants.filter((participant) => participant.kind === "agent").map((participant) => participant.id),
+      ...callAgents.map((agent) => agent.participant),
+    ]);
+    const agentEndpoints = new Set<string>([
+      ...endpoints.filter((endpoint) => endpoint.clientKind === "agent").map((endpoint) => endpoint.id),
+      ...callAgents.map((agent) => agent.endpoint),
+    ]);
+    return tracks.filter((track) =>
+      track.source === "microphone" && track.kind === "audio"
+      && !agentParticipants.has(track.participant) && !agentEndpoints.has(track.endpoint),
+    );
   }
 
   interface ActiveCall {
@@ -299,30 +316,147 @@ export function createCallVoice(options: CallVoiceOptions) {
     cancel(delegation: string, reason: "held" | "stopped" | "replaced"): { utterance?: string; playedMs: number };
     poke(): void;
     drainQueued(): void;
+    isHostSpeaking(): boolean;
+    hasHumanSpeaking(): boolean;
   }
 
   const activeCalls = new Map<string, ActiveCall>();
 
-  // Cross-machine handoff notifications wake the holding process immediately.
+  // Cross-machine handoff and floor-cancellation notifications wake the holding process immediately.
   const stopUtterances = bus?.subscribe(UTTERANCES_CHANNEL, (raw) => {
-    let parsed: { workspace?: string; call?: string };
-    try { parsed = JSON.parse(raw) as { workspace?: string; call?: string }; } catch { return; }
-    if (typeof parsed.workspace === "string" && typeof parsed.call === "string") {
-      activeCalls.get(voiceSessionKey(parsed.workspace, parsed.call))?.drainQueued();
+    let parsed: { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced" };
+    try { parsed = JSON.parse(raw) as { workspace?: string; call?: string; cancel?: string; reason?: "held" | "stopped" | "replaced" }; } catch { return; }
+    if (typeof parsed.workspace !== "string" || typeof parsed.call !== "string") return;
+    const local = activeCalls.get(voiceSessionKey(parsed.workspace, parsed.call));
+    if (!local) return;
+    if (typeof parsed.cancel === "string") {
+      const reason = parsed.reason === "held" || parsed.reason === "replaced" ? parsed.reason : "stopped";
+      local.cancel(parsed.cancel, reason);
+    } else {
+      local.drainQueued();
     }
   });
 
-  async function checkMaySpeak(workspace: string, call: string, delegation: string): Promise<CallAgentRecord> {
+  async function clearPersistedFloor(workspace: string, call: string, onlyDelegation?: string): Promise<string | undefined> {
+    return repository.atomically(async (store) => {
+      const session = await store.voiceSession(workspace, call);
+      if (!session?.floorDelegation) return undefined;
+      if (onlyDelegation !== undefined && session.floorDelegation !== onlyDelegation) return undefined;
+      const prev = session.floorDelegation;
+      await store.putVoiceSession({
+        ...session,
+        floorDelegation: undefined,
+        floorGrantedBy: undefined,
+        floorGrantedAt: undefined,
+      });
+      return prev;
+    });
+  }
+
+  async function notifyFloorCancel(workspace: string, call: string, delegation: string, reason: "held" | "stopped" | "replaced") {
+    const key = voiceSessionKey(workspace, call);
+    const local = activeCalls.get(key);
+    if (local) {
+      local.cancel(delegation, reason);
+    } else {
+      // Stop remote playback immediately across split API + Worker processes.
+      if (bus) await bus.publish(UTTERANCES_CHANNEL, JSON.stringify({ workspace, call, cancel: delegation, reason })).catch(() => false);
+      await clear(workspace, call, delegation, reason === "held" ? true : undefined).catch(() => undefined);
+    }
+  }
+
+  async function checkMaySpeak(workspace: string, call: string, delegation: string): Promise<{ agent: CallAgentRecord; allowAttendeeTurn: boolean }> {
     const c = await repository.call(workspace, call);
     if (!c || callOver(c.state)) throw new WorkspaceError("conflict", "This call has ended.");
     const agent = await repository.callAgent(workspace, call, delegation);
     if (!agent || agent.leftAt !== undefined) throw new WorkspaceError("not_found", "This agent is not in the call.");
-    if (agent.role !== "host") throw new WorkspaceError("forbidden", "Only the hosting agent speaks in this call.");
     if (agent.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
     const participant = await repository.participant(workspace, agent.participant);
     if (!participant || participant.admission !== "admitted") throw new WorkspaceError("not_found", "This agent is not in the call.");
     if (participant.stopped.audio) throw new WorkspaceError("forbidden", "A host stopped this agent's audio.");
-    return agent;
+    if (agent.role === "host") return { agent, allowAttendeeTurn: false };
+    const session = await repository.voiceSession(workspace, call);
+    if (!session || session.floorDelegation !== delegation) {
+      throw new WorkspaceError("forbidden", "Only the hosting agent speaks on its own; an attending agent may speak only when given the floor (AGH-025).");
+    }
+    const local = activeCalls.get(voiceSessionKey(workspace, call));
+    if (local?.hasHumanSpeaking()) {
+      throw new WorkspaceError("conflict", "A human participant is speaking; an attending agent waits its turn.");
+    }
+    if (local?.isHostSpeaking()) {
+      throw new WorkspaceError("conflict", "The hosting agent is speaking right now; an attending agent waits its turn.");
+    }
+    return { agent, allowAttendeeTurn: true };
+  }
+
+  async function floor(workspace: string, call: string): Promise<CallAgentFloor | undefined> {
+    const c = await repository.call(workspace, call);
+    if (!c || callOver(c.state)) {
+      await clearPersistedFloor(workspace, call).catch(() => undefined);
+      return undefined;
+    }
+    const [session, allAgents] = await Promise.all([
+      repository.voiceSession(workspace, call),
+      repository.callAgents(workspace, call),
+    ]);
+    const activeAgents = allAgents.filter((a) => a.leftAt === undefined);
+    if (session?.floorDelegation) {
+      const holder = activeAgents.find((a) => a.delegation === session.floorDelegation && !a.held);
+      if (holder) {
+        return {
+          delegation: holder.delegation,
+          participant: holder.participant,
+          role: holder.role === "host" ? "host" : "attending",
+          ...(session.floorGrantedBy ? { grantedBy: session.floorGrantedBy } : {}),
+        };
+      }
+      await clearPersistedFloor(workspace, call, session.floorDelegation).catch(() => undefined);
+    }
+    const host = activeAgents.find((a) => a.role === "host" && !a.held);
+    if (host) return { delegation: host.delegation, participant: host.participant, role: "host" };
+    return undefined;
+  }
+
+  async function grantFloor(workspace: string, call: string, delegation: string, grantedBy: string): Promise<CallAgentFloor> {
+    const c = await repository.call(workspace, call);
+    if (!c || callOver(c.state)) throw new WorkspaceError("conflict", "This call has ended.");
+    const agent = await repository.callAgent(workspace, call, delegation);
+    if (!agent || agent.leftAt !== undefined) throw new WorkspaceError("not_found", "This agent is not in the call.");
+    if (agent.held) throw new WorkspaceError("conflict", "A host took over from this agent, so it cannot take the floor.");
+    const participant = await repository.participant(workspace, agent.participant);
+    if (!participant || participant.admission !== "admitted") throw new WorkspaceError("not_found", "This agent is not in the call.");
+    if (participant.stopped.audio) throw new WorkspaceError("forbidden", "A host stopped this agent's audio.");
+    const key = voiceSessionKey(workspace, call);
+    const local = activeCalls.get(key);
+    if (agent.role === "host") {
+      const prev = await clearPersistedFloor(workspace, call);
+      if (prev && prev !== agent.delegation) await notifyFloorCancel(workspace, call, prev, "replaced");
+      return { delegation: agent.delegation, participant: agent.participant, role: "host", grantedBy };
+    }
+    if (local?.hasHumanSpeaking()) {
+      throw new WorkspaceError("conflict", "A human participant is speaking right now; wait for them to finish before giving the floor to an attending agent.");
+    }
+    if (local?.isHostSpeaking()) {
+      throw new WorkspaceError("conflict", "The hosting agent is speaking right now; wait for it to finish before giving the floor to an attending agent.");
+    }
+    const at = now();
+    const prev = await repository.atomically(async (store) => {
+      const session = await store.voiceSession(workspace, call);
+      const previous = session?.floorDelegation;
+      const next = session
+        ? { ...session, floorDelegation: agent.delegation, floorGrantedBy: grantedBy, floorGrantedAt: at }
+        : { workspace, call, state: "waiting" as const, fence: 0, updatedAt: at, floorDelegation: agent.delegation, floorGrantedBy: grantedBy, floorGrantedAt: at };
+      await store.putVoiceSession(next);
+      return previous;
+    });
+    if (prev && prev !== delegation) await notifyFloorCancel(workspace, call, prev, "replaced");
+    return { delegation: agent.delegation, participant: agent.participant, role: "attending", grantedBy };
+  }
+
+  async function releaseFloor(workspace: string, call: string, delegation?: string): Promise<CallAgentFloor | undefined> {
+    const prev = await clearPersistedFloor(workspace, call, delegation);
+    if (prev) await notifyFloorCancel(workspace, call, prev, "stopped");
+    return floor(workspace, call);
   }
 
   /**
@@ -471,6 +605,9 @@ export function createCallVoice(options: CallVoiceOptions) {
                     if (!speakingHumans.size || activeSpeech !== targetSpeech || targetSpeech.abort.signal.aborted) return;
                     targetSpeech.bargeDetectedAt = performance.now();
                     targetSpeech.interrupted = "voice";
+                    if (targetSpeech.role === "attendee") {
+                      void clearPersistedFloor(workspace, call, targetSpeech.delegation).catch(() => undefined);
+                    }
                     if (conn.stream.open) conn.stream.send({ type: "clear" });
                     targetSpeech.abort.abort("voice");
                   };
@@ -530,6 +667,12 @@ export function createCallVoice(options: CallVoiceOptions) {
     };
 
     async function openTrack(conn: Connection, source: CallTrack, as: VoiceFormat) {
+      // Defense-in-depth (AGH-026, AGH-027): refuse feeding any agent's audio track into the call hearing/transcription loop.
+      const [participant, endpoint] = await Promise.all([
+        repository.participant(workspace, source.participant),
+        repository.endpoint(workspace, source.endpoint),
+      ]);
+      if (participant?.kind === "agent" || endpoint?.clientKind === "agent") return;
       const trackId = idOf("track", source.id, as);
       const track: Track = { source: source.id, participant: source.participant, format: as, trackId, state: "opening" };
       conn.tracks.set(source.id, track);
@@ -678,17 +821,29 @@ export function createCallVoice(options: CallVoiceOptions) {
       })();
     }
 
-    async function ensureVoiceOpen(conn: Connection, agent: CallAgentRecord): Promise<OpenedVoice> {
+    async function closeOpenedVoice(conn: Connection) {
+      const opened = conn.openedVoice;
+      if (!opened) return;
+      conn.openedVoice = undefined;
+      await media.closeEntry(workspace, call, opened.endpoint, conn.epoch, opened.entryHandle, opened.producerId).catch(() => undefined);
+    }
+
+    async function ensureVoiceOpen(conn: Connection, agent: CallAgentRecord, allowAttendeeTurn: boolean): Promise<OpenedVoice> {
       if (conn.openedVoice && conn.openedVoice.delegation === agent.delegation) return conn.openedVoice;
       if (conn.openedVoice && conn.openedVoice.delegation !== agent.delegation) {
-        throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
+        if (activeSpeech && activeSpeech.delegation !== agent.delegation) {
+          throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
+        }
+        // Previous speaker finished: close its idle entry before opening the next authorized speaker's entry (AGH-025).
+        await closeOpenedVoice(conn);
       }
       if (voiceOpening && connection === conn) return voiceOpening;
       const opening = (async (): Promise<OpenedVoice> => {
-        const opId = idOf("voice-open", workspace, call, String(conn.epoch), agent.delegation);
+        const opId = idOf("voice-open", workspace, call, String(conn.epoch), agent.delegation, String(now()));
         const opened = await conn.voice.call("voice.open", { operationId: opId, sessionId: conn.sessionId });
         const entry = await media.openEntry(workspace, call, { endpoint: agent.endpoint, participant: agent.participant }, {
-          operationId: opId, source: opened.source, trackSource: "microphone", rtpParameters: opened.rtpParameters, ...(opened.srtp ? { srtp: opened.srtp } : {}),
+          operationId: opId, source: opened.source, trackSource: "microphone", rtpParameters: opened.rtpParameters,
+          ...(opened.srtp ? { srtp: opened.srtp } : {}), ...(allowAttendeeTurn ? { allowAttendeeTurn: true } : {}),
         });
         await conn.voice.call("voice.start", { sessionId: conn.sessionId, target: entry.target, ...(entry.recvSrtp ? { srtp: entry.recvSrtp } : {}) });
         const result: OpenedVoice = {
@@ -707,10 +862,27 @@ export function createCallVoice(options: CallVoiceOptions) {
     }
 
     async function play(delegation: string, utterance: SayInput): Promise<Spoken> {
-      const agent = await checkMaySpeak(workspace, call, delegation);
+      const { agent, allowAttendeeTurn } = await checkMaySpeak(workspace, call, delegation);
       // Loop until no prior utterance is active so concurrent `play` calls never race through `voice.clear`.
       while (activeSpeech) {
-        if (activeSpeech.delegation !== delegation) throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
+        if (activeSpeech.delegation !== delegation) {
+          // Hosting agent has priority over an attending agent and preempts it cleanly (AGH-025).
+          if (agent.role === "host" && activeSpeech.role === "attendee") {
+            const prev = activeSpeech;
+            await clearPersistedFloor(workspace, call, prev.delegation).catch(() => undefined);
+            cancelLocal(prev.delegation, "replaced");
+            await Promise.race([
+              prev.done,
+              new Promise<number>((resolve) => { const t = setTimeout(() => resolve(0), CLEAR_WAIT_MS); t.unref?.(); }),
+            ]).catch(() => 0);
+            if (activeSpeech === prev) {
+              prev.resolveDone(prev.playedMs);
+              activeSpeech = undefined;
+            }
+            continue;
+          }
+          throw new WorkspaceError("conflict", "Another agent already speaks in this call.");
+        }
         if (!utterance.interrupt) throw new WorkspaceError("conflict", "This agent is already speaking.");
         const prev = activeSpeech;
         cancelLocal(delegation, "replaced");
@@ -727,7 +899,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       let resolveDone!: (playedMs: number) => void;
       const done = new Promise<number>((resolve) => { resolveDone = resolve; });
       const speech: ActiveSpeech = {
-        id: utterance.id, num: 0, delegation, participant: agent.participant,
+        id: utterance.id, num: 0, delegation, participant: agent.participant, role: agent.role,
         abort: new AbortController(), playedMs: 0, done, resolveDone,
       };
       activeSpeech = speech;
@@ -744,7 +916,7 @@ export function createCallVoice(options: CallVoiceOptions) {
         if (!conn.node.speaks.includes(utterance.format)) {
           throw new WorkspaceError("unsupported", `The call voice service cannot speak ${utterance.format} audio.`);
         }
-        await ensureVoiceOpen(conn, agent);
+        await ensureVoiceOpen(conn, agent, allowAttendeeTurn);
         if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn) return abortedOut();
         // Lift any stale hold at the call-voice service now that we verified `!agent.held`.
         await conn.voice.call("voice.clear", { sessionId: conn.sessionId, hold: false }, { timeoutMs: AGENT_REQUEST_MS }).catch(() => undefined);
@@ -776,6 +948,9 @@ export function createCallVoice(options: CallVoiceOptions) {
           if (!speakingHumans.size || activeSpeech !== speech || speech.abort.signal.aborted) return;
           speech.bargeDetectedAt = performance.now();
           speech.interrupted = "voice";
+          if (speech.role === "attendee") {
+            void clearPersistedFloor(workspace, call, speech.delegation).catch(() => undefined);
+          }
           if (conn.stream.open) conn.stream.send({ type: "clear" });
           speech.abort.abort("voice");
         };
@@ -867,6 +1042,13 @@ export function createCallVoice(options: CallVoiceOptions) {
           clearBargeTimer();
           activeSpeech = undefined;
         }
+        // An attending agent's brief floor turn ends automatically once its utterance finishes or is interrupted (AGH-025).
+        if (agent.role === "attendee") {
+          await clearPersistedFloor(workspace, call, delegation).catch(() => undefined);
+          if (connection?.openedVoice?.delegation === delegation) {
+            await closeOpenedVoice(connection).catch(() => undefined);
+          }
+        }
         speech.resolveDone(speech.playedMs);
       }
     }
@@ -911,9 +1093,9 @@ export function createCallVoice(options: CallVoiceOptions) {
       const listeningSet = new Set((await repository.listening(workspace, call)).map((row) => row.participant));
       const hosting = new Map(activeAgents.filter((a) => a.role === "host").map((a) => [a.delegation, a]));
 
-      // Cancel active speech if the agent was held or left on another process.
+      // Cancel active speech if the speaking agent was held or left on another process.
       if (activeSpeech) {
-        const currentAgent = hosting.get(activeSpeech.delegation);
+        const currentAgent = activeAgents.find((a) => a.delegation === activeSpeech!.delegation);
         if (!currentAgent) cancelLocal(activeSpeech.delegation, "stopped");
         else if (currentAgent.held) cancelLocal(activeSpeech.delegation, "held");
       }
@@ -1005,7 +1187,14 @@ export function createCallVoice(options: CallVoiceOptions) {
     const stopMedia = media.onChange((w, c) => { if (w === workspace && c === call) { poke(); if (connection && hearingAbort && !hearingAbort.signal.aborted) void followTracksOnce(connection).catch(() => false); } });
     signal.addEventListener("abort", () => poke(), { once: true });
 
-    activeCalls.set(key, { play, cancel: cancelLocal, poke, drainQueued: () => { void drainQueuedOnce(); } });
+    activeCalls.set(key, {
+      play,
+      cancel: cancelLocal,
+      poke,
+      drainQueued: () => { void drainQueuedOnce(); },
+      isHostSpeaking: () => Boolean(activeSpeech && activeSpeech.role === "host" && !activeSpeech.abort.signal.aborted),
+      hasHumanSpeaking: () => speakingHumans.size > 0,
+    });
 
     try {
       while (!signal.aborted) {
@@ -1044,7 +1233,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     if (local) return local.play(delegation, utterance);
 
     // Not held locally: validate, buffer audio for handoff (cleared on claim), and wait for the holder.
-    const agent = await checkMaySpeak(workspace, call, delegation);
+    const { agent } = await checkMaySpeak(workspace, call, delegation);
     const chunks: Uint8Array[] = [];
     let total = 0;
     for await (const chunk of utterance.audio) {
@@ -1143,7 +1332,7 @@ export function createCallVoice(options: CallVoiceOptions) {
   }
 
   return {
-    carry, say, clear, listening, speakingAvailable,
+    carry, say, clear, listening, speakingAvailable, floor, grantFloor, releaseFloor,
     poke(workspace: string, call: string) { activeCalls.get(voiceSessionKey(workspace, call))?.poke(); },
     close() { stopUtterances?.(); },
   };

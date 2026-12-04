@@ -103,7 +103,7 @@ Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a cal
 
 ## MA3: Hosting agent speaks
 
-1. `meet.agent.say` (`server/speech.ts`) with model use and AI feature `meet.agentSpeech`, AX2 audience re-checking on named sources, and streaming synthesis into RTC (`CALL_AGENTS.say`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
+1. `meet.agent.say` (`server/speech.ts`) with model use and AI feature `meet.agentSpeech`, voice/language validation, AX2 audience re-checking on named sources, and streaming synthesis into RTC (`CALL_AGENTS.say`). Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
 2. Member-name refusal on `meet.agent.update` voice selection (`server/agent.ts`), integrated with MA2's `meet.listening.set` and `hear: true`. Done; proven in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts).
 
 ## MA5: Hosting by the agenda
@@ -127,3 +127,11 @@ Requirements AGH-140 to AGH-147; acceptance scenarios HAT-42 to HAT-46.
 2. Database migration `380` on SQLite and PostgreSQL (`meet_polls`, `meet_poll_voters`, `meet_poll_votes`, `meet_questions`, `meet_question_votes`, `meet_breakouts`, `meet_call_interactions`), repository contract tests, and workspace move coverage. Done; proven in [`sqlite/meet.test.ts`](../../platform/database/src/sqlite/meet.test.ts), [`postgres/postgres.test.ts`](../../platform/database/src/postgres/postgres.test.ts) and [`move.test.ts`](../../platform/database/src/tools/move.test.ts).
 3. `server/interaction.ts` implementing all 19 `meet.{poll,question,reaction,breakout}.*` capabilities, 11 events, `meet.breakout` RTC origin rules, and AX1 `HOST_ACTS` registration. Done; proven in [`meet-interaction.test.ts`](../../apps/api/src/meet-interaction.test.ts) on SQLite and PostgreSQL over HTTP, MCP and signaling (HAT-51 to HAT-55).
 4. Meet page UI (`client/Interaction.tsx`, `Room.tsx`, `meet.css`, EN + zh-CN messages): Activities panel (Polls, Q&A, Breakouts, Quizzes), Reactions strip/overlay, Breakout banner and Host reactions toggle on desktop (`1440×900`) and phone (`390×844`). Done; proven in [`tests/meet-interaction.spec.ts`](../../tests/meet-interaction.spec.ts), [`tests/programs.spec.ts`](../../tests/programs.spec.ts) and [`tests/languages.spec.ts`](../../tests/languages.spec.ts).
+
+## MA11: Live translation
+
+Needs: MA2 (live captions and room hearing), MA3 (agent speech synthesis), A5 (`modules/translation`); requirements AGH-195 to AGH-197, AGH-303 and GLB-050.
+
+1. Contracts and ports: `platform/core/src/call-translation.ts` (`meet.translation.*`, `meet.translation.changed`), `CaptionTranslation` and `SpokenInterpretation` on `platform/core/src/call-agent.ts`, `TEXT_TRANSLATOR` in `platform/server-core/src/translation.ts`, and migration 400 (`rtc_caption_preferences`, `rtc_caption_translations`) on SQLite and PostgreSQL. Done; proven in [`call-translation.test.ts`](../../platform/core/src/call-translation.test.ts) and [`rtc-hearing.test.ts`](../../platform/database/src/testing/rtc-hearing.test.ts).
+2. Server pipeline: per-listener translation and deduplicated caching across same-language listeners (`modules/meet/server/translation.ts`, `modules/rtc/server/signaling.ts`), private spoken interpretation (`meet.interpretation` AI feature) for human and hosting-agent speech delivered only to enabled listeners, clean disabled reasons when unconfigured, and kept transcripts preserving the original spoken language. Done; proven on SQLite and PostgreSQL over HTTP, MCP and signaling in [`meet-live-translation.test.ts`](../../apps/api/src/meet-live-translation.test.ts).
+3. Client UI: caption translation popover in `.mc-controls`, translated caption band with language chip, one-click "Show original", and "Machine interpretation" indicator with remote speaker ducking (`client/Captions.tsx`, `client/Room.tsx`, `client/meet.css`). Done; proven on desktop (`1440×900`) and phone (`390×844`) in Chrome in [`meet-live-translation.spec.ts`](../../tests/meet-live-translation.spec.ts).

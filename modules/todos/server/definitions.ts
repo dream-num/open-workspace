@@ -51,6 +51,8 @@ export interface TodoView {
   assignedBy?: PersonView;
   source?: SourceView;
   sourceChanged?: boolean;
+  /** True when the owner accepted this meeting action item aloud in the meeting; still waits for confirmation (AGH-182). */
+  acceptedInMeeting?: boolean;
   ruleChanges?: { rule: TaskRule; agent: PersonView; at: Instant; canUndo: boolean }[];
   canDelegate?: boolean;
   agentWork?: Pick<TodoAgentWork, "state" | "run" | "file" | "acceptedDigest"> & { error?: string; request?: string; acceptedLink?: string };
@@ -129,6 +131,7 @@ export const todoSchema: JsonSchema = {
       properties: { type: { type: "string" }, id: { type: "string" }, anchor: { type: "object", description: "The place in it." }, available: { type: "boolean" } },
     },
     sourceChanged: { type: "boolean", description: "The meeting action changed since it was first proposed. Review the pending task before confirming." },
+    acceptedInMeeting: { type: "boolean", description: "The owner accepted this action item aloud in the meeting; it still waits for their confirmation (AGH-182)." },
     ruleChanges: { type: "array", items: { type: "object", additionalProperties: false, required: ["rule", "agent", "at", "canUndo"], properties: { rule: { enum: ["weeklyPlan", "organizedMeeting"] }, agent: person, at: instantSchema, canUndo: { type: "boolean" } } } },
     canDelegate: { type: "boolean", description: "The owner may ask their personal agent for a private editable draft." },
     agentWork: { type: "object", additionalProperties: false, required: ["state"], properties: {

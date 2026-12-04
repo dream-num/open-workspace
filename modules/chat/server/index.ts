@@ -5,6 +5,7 @@ import { AGENT_DELEGATIONS, HOST_ACTS } from "@open-workspace/server-core/agent-
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
+import { PLACE_MEMORY, SPACE_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
@@ -52,7 +53,8 @@ import { createTimeService } from "@open-workspace/intl/time";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, MEETING_CONVERSATION_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { meetingConversationPosts } from "./meeting-posts.ts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { CHAT_PRIVATE_INBOX, CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
@@ -72,6 +74,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
@@ -84,6 +87,7 @@ import { systemContext } from "./projection.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatSearch } from "./search.ts";
+import { spacePlaceMemoryPolicy } from "./place-memory.ts";
 import { createChat } from "./service.ts";
 import { chatSettings, chatSettingsOf } from "./settings.ts";
 
@@ -100,9 +104,9 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -200,6 +204,7 @@ export const chat: ServerModule = {
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {
+        if (event.actorkind !== undefined && event.actorkind !== "person") return;
         const { mention, author } = event.data as MentionCreated;
         if (mention.kind !== "connector" || mention.anchor?.kind !== "message" || author.kind !== "person") return;
         const tasks = services.find(MENTION_TASKS);
@@ -226,6 +231,7 @@ export const chat: ServerModule = {
         return [...homes, ...addressed.filter((id): id is string => Boolean(id))];
       },
       documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), notifications: services.find(NOTIFICATIONS),
+      skills: () => services.find(SKILLS),
       onChanged: async (workspace, conversation) => {
         await spaceTodos.agentChanged(workspace, conversation);
         await standups.agentChanged(workspace, conversation);
@@ -241,6 +247,8 @@ export const chat: ServerModule = {
     // Public answers (CA2): the agent's answer, resolving threads, frequent questions and feedback.
     const answers = spaceAnswers({
       chat: service, repository, agents: spaceAgent, answers: () => services.find(SHARED_FILE_ANSWERS), audiences: () => services.find(AUDIENCES),
+      placeMemory: () => services.find(PLACE_MEMORY),
+      skills: () => services.find(SKILLS),
       documents: services.find(DOCUMENTS), events, notifications: services.find(NOTIFICATIONS), log,
       // The summaries, to-dos, meetings, and polls are made below; asked for by a mention, each handles its duty (CA5, CA4, CA6, CA7).
       conclusion: (context, record, space, thread) => summaries.conclusionOf(context, record, space, thread),
@@ -273,7 +281,8 @@ export const chat: ServerModule = {
       } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
-    const managedDuty = async (event: { workspace: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
+    const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
+      if (event.type === "chat.message.created" && event.actorkind !== undefined && event.actorkind !== "person") return false;
       const conversation = (event.data as { conversation?: string } | undefined)?.conversation;
       if (!conversation) return false;
       const record = await repository.spaceAgent(event.workspace, conversation);
@@ -457,6 +466,7 @@ export const chat: ServerModule = {
     events?.subscribe({
       name: "chat.spaceTodos.messages", types: ["chat.message.created"],
       async wants(event) {
+        if (event.actorkind !== undefined && event.actorkind !== "person") return false;
         const { conversation, thread } = event.data as { conversation?: string; thread?: string };
         if (!conversation) return false;
         const record = await repository.spaceAgent(event.workspace, conversation);
@@ -503,6 +513,9 @@ export const chat: ServerModule = {
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
     const privateInbox = privateChannelInbox(service, forward, provider, isOn);
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
+    services.provide(MEETING_CONVERSATION_POSTS, meetingConversationPosts({
+      chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
+    }));
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", {
       "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"], ...spaceTodoMessages["en-US"], ...managementMessages["en-US"], ...standupMessages["en-US"] },
@@ -571,6 +584,9 @@ export const chat: ServerModule = {
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Audience safety (AX2): who is present in a conversation, and whether one of them reads a message.
+    services.provide(SPACE_MEMORY_POLICY, spacePlaceMemoryPolicy({
+      chat: service, repository, settings, delegations: () => services.find(AGENT_DELEGATIONS),
+    }));
     const audiences = services.find(AUDIENCES);
     if (audiences) {
       const mine = chatAudience(service, repository, services.find(MEMBERSHIPS));
@@ -599,7 +615,12 @@ export const chat: ServerModule = {
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
-          for (const workspace of workspaces) await service.retain(workspace).catch(log);
+          for (const workspace of workspaces) {
+            await service.retain(workspace).catch(log);
+            const { spaceDays } = await settings.retention(workspace).catch(() => ({ spaceDays: 0 }));
+            const before = spaceDays > 0 ? Date.now() - spaceDays * 24 * 60 * 60 * 1000 : undefined;
+            await services.find(PLACE_MEMORY)?.purge(workspace, "space", undefined, before).catch(log);
+          }
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();

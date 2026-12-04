@@ -589,6 +589,8 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
    * 2. In managed mode with `todos` duty on, if it looks like a commitment by rules, queue commitment extraction (AGH-230, HAT-84).
    */
   async function messageCreated(event: EventEnvelope) {
+    // Hard invariant (AGH-027, CHAT-105): agent/app messages never trigger commitment proposals or reminder completions.
+    if (event.actorkind !== undefined && event.actorkind !== "person") return;
     const { conversation, message } = event.data as { conversation: string; message: string };
     const stored = await repository.message(event.workspace, message);
     if (!stored || stored.conversation !== conversation || stored.app || stored.notice || stored.removedAt || stored.editedAt) return;

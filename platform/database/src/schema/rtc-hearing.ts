@@ -1,4 +1,4 @@
-import type { CaptionReaderRecord, CaptionRecord, ListeningRecord, VoiceUtteranceRecord } from "@open-workspace/rtc-server/repository";
+import type { CaptionPreferenceRecord, CaptionReaderRecord, CaptionRecord, CaptionTranslationRecord, ListeningRecord, VoiceUtteranceRecord } from "@open-workspace/rtc-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -70,12 +70,38 @@ const utterances = (big: string) => `
   CREATE INDEX idx_rtc_voice_utterances_queued ON rtc_voice_utterances (workspace_id, call_id, state, created_at);
 `;
 
+const liveTranslation = (big: string) => `
+  CREATE TABLE rtc_caption_preferences (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    language TEXT,
+    interpretation INTEGER NOT NULL DEFAULT 0,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, call_id, participant_id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE TABLE rtc_caption_translations (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    caption_id TEXT NOT NULL,
+    target_language TEXT NOT NULL,
+    source_language TEXT,
+    text TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, call_id, caption_id, target_language),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+`;
+
 export const rtcHearingMigrations: Migration[] = [
   { id: 332, name: "who reads a call's captions and which agents hear it", sqlite: hearers("INTEGER"), postgres: hearers("BIGINT") },
   { id: 333, name: "a call's final captions while it runs", sqlite: captions("INTEGER"), postgres: captions("BIGINT") },
   { id: 334, name: "utterances handed to a call's voice holder", sqlite: utterances("INTEGER"), postgres: utterances("BIGINT") },
+  { id: 400, name: "per-listener live caption translation preferences and per-call translation cache", sqlite: liveTranslation("INTEGER"), postgres: liveTranslation("BIGINT") },
 ];
-export const rtcHearingTables = ["rtc_caption_readers", "rtc_listening", "rtc_captions", "rtc_voice_utterances"] as const;
+export const rtcHearingTables = ["rtc_caption_readers", "rtc_caption_preferences", "rtc_caption_translations", "rtc_listening", "rtc_captions", "rtc_voice_utterances"] as const;
 
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
 
@@ -127,4 +153,32 @@ export const voiceUtteranceRow = (row: VoiceUtteranceRow): VoiceUtteranceRecord 
   ...(row.audio_base64 !== null ? { audioBase64: row.audio_base64 } : {}), interrupt: Number(row.interrupt) === 1,
   state: row.state as VoiceUtteranceRecord["state"], ...(row.interrupted !== null ? { interrupted: row.interrupted as VoiceUtteranceRecord["interrupted"] } : {}),
   playedMs: Number(row.played_ms), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface CaptionPreferenceRow {
+  workspace_id: string; call_id: string; participant_id: string; user_id: string; language: string | null; interpretation: number; updated_at: number | string;
+}
+export const captionPreferenceColumns = "workspace_id, call_id, participant_id, user_id, language, interpretation, updated_at";
+export const captionPreferenceUpdate = "user_id = excluded.user_id, language = excluded.language, interpretation = excluded.interpretation, updated_at = excluded.updated_at";
+export const captionPreferenceValues = (entry: CaptionPreferenceRecord) => [
+  entry.workspace, entry.call, entry.participant, entry.user, entry.language ?? null, entry.interpretation ? 1 : 0, entry.updatedAt,
+];
+export const captionPreferenceRow = (row: CaptionPreferenceRow): CaptionPreferenceRecord => ({
+  workspace: row.workspace_id, call: row.call_id, participant: row.participant_id, user: row.user_id,
+  ...(row.language !== null ? { language: row.language } : {}),
+  interpretation: Number(row.interpretation) === 1, updatedAt: Number(row.updated_at),
+});
+
+export interface CaptionTranslationRow {
+  workspace_id: string; call_id: string; caption_id: string; target_language: string; source_language: string | null; text: string; created_at: number | string;
+}
+export const captionTranslationColumns = "workspace_id, call_id, caption_id, target_language, source_language, text, created_at";
+export const captionTranslationUpdate = "source_language = excluded.source_language, text = excluded.text, created_at = excluded.created_at";
+export const captionTranslationValues = (entry: CaptionTranslationRecord) => [
+  entry.workspace, entry.call, entry.captionId, entry.targetLanguage, entry.sourceLanguage ?? null, entry.text, entry.createdAt,
+];
+export const captionTranslationRow = (row: CaptionTranslationRow): CaptionTranslationRecord => ({
+  workspace: row.workspace_id, call: row.call_id, captionId: row.caption_id, targetLanguage: row.target_language,
+  ...(row.source_language !== null ? { sourceLanguage: row.source_language } : {}),
+  text: row.text, createdAt: Number(row.created_at),
 });

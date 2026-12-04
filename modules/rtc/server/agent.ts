@@ -4,7 +4,7 @@ import { CALL_RESOURCE, callOver, mayMove, type AgentParticipant, type Participa
 import { agentTransitions, type AgentBlock, type AgentState } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CallAgentPlace, CallAgents } from "@open-workspace/server-core/call-agents";
+import type { CallAgentEntry, CallAgentPlace, CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
 import { putTimedEndpoint } from "./attendance.ts";
 import { participantView } from "./call-service.ts";
@@ -61,6 +61,8 @@ export function createCallAgents(options: {
   settle?(workspace: string, call: string): Promise<unknown>;
   /** Clears an agent's active voice at the call voice service immediately from this process (AGH-004, AGH-175, AGH-302). */
   clearVoice?(workspace: string, call: string, delegation: string, hold?: boolean): Promise<unknown>;
+  /** Releases any speaking floor grant held by an agent when it leaves or is held (AGH-025). */
+  releaseFloor?(workspace: string, call: string, delegation: string): Promise<unknown>;
   now?: () => number;
 }): RtcCallAgents {
   const { repository, events, media, log, now = Date.now } = options;
@@ -108,6 +110,7 @@ export function createCallAgents(options: {
     // Closed at the media service and cleared at the call voice service by this process, now and first (AGH-302):
     // nothing else this does may delay it. Out of reach, the endpoint's own three seconds end it.
     await Promise.all([
+      options.releaseFloor?.(workspace, call, delegation).catch((error) => log(error, "Releasing an agent's floor on leave failed")),
       options.clearVoice?.(workspace, call, delegation, true).catch((error) => log(error, "Clearing an agent's voice at the call voice service failed")),
       media.closeEndpoint(workspace, call, ended.endpoint).catch((error) => log(error, "Closing an agent's endpoint at the media service failed")),
     ]);
@@ -144,6 +147,10 @@ export function createCallAgents(options: {
         // One agent hosts a call; a second is refused, whoever appointed it (AGH-025).
         if (role === "host" && all.some((other) => other.leftAt === undefined && other.role === "host")) {
           throw new WorkspaceError("conflict", "Another agent hosts this call.");
+        }
+        // The same agent account cannot occupy two roles in the same call simultaneously (AGH-025).
+        if (all.some((other) => other.leftAt === undefined && other.agent === agent.id && other.delegation !== delegation.id)) {
+          throw new WorkspaceError("conflict", "This agent is already in this call under another role.");
         }
         const old = await store.participantOf(context.workspace, call, agent.id);
         if (old && old.kind !== "agent") throw new WorkspaceError("conflict", "That account is in the call as a person.");
@@ -198,6 +205,30 @@ export function createCallAgents(options: {
       });
     },
 
+    async list(workspace, call): Promise<CallAgentEntry[]> {
+      return repository.atomically(async (store) => {
+        const active = (await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined);
+        if (!active.length) return [];
+        const [participants, endpoints] = await Promise.all([store.participants(workspace, call), store.endpoints(workspace, call)]);
+        const byId = new Map(participants.map((p) => [p.id, p]));
+        return active
+          .sort((a, b) => (a.role === "host" ? -1 : b.role === "host" ? 1 : a.joinedAt - b.joinedAt))
+          .flatMap((agent): CallAgentEntry[] => {
+            const participant = byId.get(agent.participant);
+            if (!participant) return [];
+            return [{
+              delegation: agent.delegation,
+              role: agent.role === "host" ? "host" : "attending",
+              appointedBy: agent.person,
+              participant: participantView(participant, endpoints),
+              state: shownState(agent),
+              held: agent.held,
+              ...(agent.blocked !== undefined && { blocked: agent.blocked }),
+            }];
+          });
+      });
+    },
+
     async hold(workspace, call, delegation, held) {
       const changed = await repository.atomically(async (store) => {
         const agent = await store.callAgent(workspace, call, delegation);
@@ -219,6 +250,7 @@ export function createCallAgents(options: {
       });
       // The row is the hold, and the calling process clears (or unholds) the voice at the call voice service immediately (AGH-175, AGH-302).
       if (changed) {
+        if (held) await options.releaseFloor?.(workspace, call, delegation).catch((error) => log(error, "Releasing an agent's floor on hold failed"));
         await options.clearVoice?.(workspace, call, delegation, held).catch((error) => log(error, "Clearing an agent's voice for hold failed"));
         media.poke(workspace, call);
       }

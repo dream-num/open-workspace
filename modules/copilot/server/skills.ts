@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { personInPerson } from "@open-workspace/core/agent-delegation";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, contentRevision, fileRef, type WorkspaceFile } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import {
-  mentionedSkills, PERSONAL_SKILLS_SETTING, readSkillMarkdown, SKILL_KIND, SKILL_LIMITS, skillEvents, skillMarkdown, skillPreview, skillProblem, skillSlug,
-  type SkillState, type SkillTemplate, type SkillText, type SkillView, type UsedSkill,
+  agentSkillRoles, BUILTIN_ROLE_SKILLS, mentionedSkills, PERSONAL_SKILLS_SETTING, readSkillMarkdown, SKILL_KIND, SKILL_LIMITS, skillEvents, skillMarkdown, skillPreview, skillProblem, skillSlug,
+  type AgentSkillRole, type RoleSkillSummary, type SkillState, type SkillTemplate, type SkillText, type SkillView, type UsedSkill,
 } from "@open-workspace/core/skills";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -14,7 +16,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { AppliedSkill, RefusedSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
+import type { AppliedSkill, RefusedSkill, ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { skillText, type ServerSkill, type ServerSkills } from "@open-workspace/server-core/server-skills";
 import type { CopilotRepository, StoredSkill } from "./repository.ts";
 import { skillTemplates } from "./skill-templates.ts";
@@ -72,6 +74,33 @@ export interface SkillsOptions {
 /** A skill as a run may load it. */
 interface Loaded extends AppliedSkill { slug: string }
 
+/** Reads the shipped SKILL.md for a hosting or managing role once, as the single source of truth (AGH-020). */
+const shippedRoleCache = new Map<AgentSkillRole, ResolvedRoleSkill>();
+export function builtinRoleSkill(role: AgentSkillRole): ResolvedRoleSkill {
+  const cached = shippedRoleCache.get(role);
+  if (cached) return cached;
+  const meta = BUILTIN_ROLE_SKILLS[role];
+  const raw = readFileSync(new URL(`../skills/${meta.slug}/SKILL.md`, import.meta.url), "utf8").replaceAll("{{version}}", "0.1.0");
+  const parsed = readSkillMarkdown(raw);
+  const resolved: ResolvedRoleSkill = {
+    id: meta.id,
+    name: meta.name,
+    slug: meta.slug,
+    description: parsed.description,
+    instructions: skillText(parsed.instructions, "mcp"),
+    source: "workspace",
+    role,
+  };
+  shippedRoleCache.set(role, resolved);
+  return resolved;
+}
+
+function inferredRoleOf(slug: string): AgentSkillRole | undefined {
+  if (slug === BUILTIN_ROLE_SKILLS.host.slug) return "host";
+  if (slug === BUILTIN_ROLE_SKILLS.spaceAgent.slug) return "spaceAgent";
+  return undefined;
+}
+
 export function createSkills(options: SkillsOptions) {
   const { repository, configuration, events } = options;
   const now = options.now ?? Date.now;
@@ -120,6 +149,8 @@ export function createSkills(options: SkillsOptions) {
       return {
         ...common, ...text, slug: skillSlug(text.name), mine: true, state, active: state === "on", canEdit: false,
         ...(stored.publishedFrom && options.documents && await options.documents.find(callerOf(context), stored.publishedFrom) ? { publishedFrom: stored.publishedFrom } : {}),
+        ...(stored.role ? { role: stored.role } : {}),
+        ...(stored.roleDefault ? { roleDefault: true } : {}),
       };
     }
     const { text, revision } = await textOf(context, file!);
@@ -275,22 +306,44 @@ export function createSkills(options: SkillsOptions) {
   }
 
   const administering = (context: ExecutionContext) => {
+    if (!personInPerson(context)) throw new WorkspaceError("forbidden", "Only an administrator acting in person may publish or unpublish organization skills.");
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators publish skills.");
   };
 
-  async function publish(context: ExecutionContext, id: string): Promise<SkillView> {
+  async function publish(context: ExecutionContext, id: string, opts: { role?: AgentSkillRole; defaultForRole?: boolean } = {}): Promise<SkillView> {
     administering(context);
     const source = await get(context, id);
     if (source.scope !== "personal") throw new WorkspaceError("invalid_input", "This is already the organization's skill. Publish the person's skill it came from to change it.");
     const at = now();
     const text = { name: source.name, description: source.description, instructions: source.instructions };
-    const existing = (await repository.skills(context.workspace, "organization")).find((entry) => entry.publishedFrom === id);
+    const orgSkills = await repository.skills(context.workspace, "organization");
+    const existing = orgSkills.find((entry) => entry.publishedFrom === id);
+    const role = opts.role ?? existing?.role ?? inferredRoleOf(source.slug);
+    const roleDefault = role ? (opts.defaultForRole ?? existing?.roleDefault ?? true) : undefined;
     const stored: StoredSkill = existing
-      ? { ...existing, text, updatedAt: at, owner: { id: context.actor.id, name: context.actor.name } }
-      : { workspace: context.workspace, id: randomUUID(), scope: "organization", owner: { id: context.actor.id, name: context.actor.name }, createdAt: at, updatedAt: at, text, publishedFrom: id };
+      ? {
+        ...existing, text, updatedAt: at, owner: { id: context.actor.id, name: context.actor.name },
+        ...(role ? { role } : {}), ...(roleDefault ? { roleDefault: true } : {}),
+      }
+      : {
+        workspace: context.workspace, id: randomUUID(), scope: "organization", owner: { id: context.actor.id, name: context.actor.name },
+        createdAt: at, updatedAt: at, text, publishedFrom: id,
+        ...(role ? { role } : {}), ...(roleDefault ? { roleDefault: true } : {}),
+      };
+    if (!roleDefault && "roleDefault" in stored) delete stored.roleDefault;
     await repository.atomically(async (store) => {
+      if (role && roleDefault) {
+        for (const other of await store.skills(context.workspace, "organization")) {
+          if (other.id !== stored.id && other.role === role && other.roleDefault) {
+            const { roleDefault: _cleared, ...rest } = other;
+            await store.putSkill({ ...rest, updatedAt: at });
+          }
+        }
+      }
       await store.putSkill(stored);
-      await events?.publish(context, skillEvents.published, { skill: stored.id, name: text.name, from: id }, { subject: stored.id });
+      await events?.publish(context, skillEvents.published, {
+        skill: stored.id, name: text.name, from: id, ...(role ? { role } : {}), ...(roleDefault ? { roleDefault: true } : {}),
+      }, { subject: stored.id });
     });
     return get(context, stored.id);
   }
@@ -301,9 +354,67 @@ export function createSkills(options: SkillsOptions) {
     if (stored?.scope !== "organization") throw new WorkspaceError("not_found", "The organization has no such skill.");
     await repository.atomically(async (store) => {
       await store.removeSkill(context.workspace, id);
+      if (stored.role && stored.roleDefault) {
+        const remaining = (await store.skills(context.workspace, "organization")).filter((entry) => entry.role === stored.role);
+        if (remaining.length && !remaining.some((entry) => entry.roleDefault)) {
+          await store.putSkill({ ...remaining[0], roleDefault: true, updatedAt: now() });
+        }
+      }
       await events?.publish(context, skillEvents.unpublished, { skill: id, name: stored.text!.name }, { subject: id });
     });
     return { unpublished: id };
+  }
+
+  /** Resolves the active skill for hosting (`host`) or space management (`spaceAgent`) in one organization (AGH-020, AGH-021). */
+  async function forRole(workspace: string, role: AgentSkillRole, skillId?: string): Promise<ResolvedRoleSkill | undefined> {
+    const orgForRole = (await repository.skills(workspace, "organization")).filter((entry) => entry.role === role && entry.text);
+    const toResolved = (entry: StoredSkill): ResolvedRoleSkill => ({
+      id: entry.id, name: entry.text!.name, slug: skillSlug(entry.text!.name), description: entry.text!.description,
+      instructions: entry.text!.instructions, source: "organization", role,
+    });
+    if (skillId) {
+      const picked = orgForRole.find((entry) => entry.id === skillId);
+      if (picked) return toResolved(picked);
+      if (!orgForRole.length && skillId === BUILTIN_ROLE_SKILLS[role].id) return builtinRoleSkill(role);
+      return undefined;
+    }
+    if (orgForRole.length) {
+      const chosen = orgForRole.find((entry) => entry.roleDefault) ?? orgForRole[0];
+      return toResolved(chosen);
+    }
+    return builtinRoleSkill(role);
+  }
+
+  /** Lists the selectable skills for `role` in `workspace`: organization versions when published, else the shipped skill. */
+  async function roleOptions(workspace: string, role: AgentSkillRole): Promise<RoleSkillSummary[]> {
+    const orgForRole = (await repository.skills(workspace, "organization")).filter((entry) => entry.role === role && entry.text);
+    if (!orgForRole.length) {
+      const shipped = builtinRoleSkill(role);
+      return [{ id: shipped.id, name: shipped.name, slug: shipped.slug, description: shipped.description, source: "workspace", role, isDefault: true }];
+    }
+    const defaultId = (orgForRole.find((entry) => entry.roleDefault) ?? orgForRole[0]).id;
+    return orgForRole
+      .map((entry): RoleSkillSummary => ({
+        id: entry.id, name: entry.text!.name, slug: skillSlug(entry.text!.name), description: entry.text!.description,
+        source: "organization", role, isDefault: entry.id === defaultId,
+      }))
+      .sort((left, right) => Number(right.isDefault) - Number(left.isDefault) || left.name.localeCompare(right.name));
+  }
+
+  /** Summarizes shipped, active and organization-published skills for hosting and space managing (AX4; AGH-020, AGH-021). */
+  async function roles(context: ExecutionContext, filter?: AgentSkillRole) {
+    const chosenRoles = filter ? [filter] : [...agentSkillRoles];
+    const [chosen, personal] = await Promise.all([states(context), personalAllowed(context.workspace)]);
+    const orgSkills = await repository.skills(context.workspace, "organization");
+    const result = [];
+    for (const role of chosenRoles) {
+      const shipped = builtinRoleSkill(role);
+      const activeSkill = (await forRole(context.workspace, role)) ?? shipped;
+      const optionsList = await roleOptions(context.workspace, role);
+      const published = await Promise.all(orgSkills.filter((entry) => entry.role === role).map((entry) => view(context, entry, chosen, personal)));
+      result.push({ role, shipped, active: activeSkill, options: optionsList, published });
+    }
+    return { roles: result };
   }
 
   async function templates(context: ExecutionContext): Promise<SkillTemplate[]> {
@@ -411,9 +522,11 @@ export function createSkills(options: SkillsOptions) {
       }
       return { applied, refused };
     },
+    forRole,
+    roleOptions,
   };
 
-  return { list, get, create, update, turnOn: (context: ExecutionContext, id: string) => turn(context, id, "on"), turnOff: (context: ExecutionContext, id: string) => turn(context, id, "off"), share, copy, publish, unpublish, templates, draft, forRun, port };
+  return { list, get, create, update, turnOn: (context: ExecutionContext, id: string) => turn(context, id, "on"), turnOff: (context: ExecutionContext, id: string) => turn(context, id, "off"), share, copy, publish, unpublish, templates, draft, forRun, forRole, roleOptions, roles, port };
 }
 
 export type Skills = ReturnType<typeof createSkills>;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -9,8 +9,10 @@ import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
-import type { AgentState, CallAgentAdmitRule, CallAgentSettings, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
+import type { AgentState, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
+import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import { ROLE_INSTRUCTIONS_LIMIT, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
 import { Avatar } from "./common";
 
 /*
@@ -42,7 +44,11 @@ export interface HostingAgent {
   participant?: ParticipantView;
   state?: AgentState;
   listening?: ListeningState[];
+  agents?: CallAgentSummary[];
+  floor?: CallAgentFloor;
   settings?: CallAgentSettings;
+  skill?: ActivitySkillRef;
+  availableSkills?: RoleSkillSummary[];
   waiting?: boolean;
   appoint?: MayAppoint;
   pending?: CallPendingConfirmation[];
@@ -99,7 +105,8 @@ export function AgentTile({ person, state, phone }: { person: ParticipantView; s
   const said = useAgentStateText();
   // Its endpoint is the server's; reconnecting means the worker that held it was lost, and another is taking it over.
   const reconnecting = person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining");
-  return <div className="mc-tile mc-agent" data-participant={person.user.name} data-testid="tile" data-kind="agent">
+  const agentRole = person.agent?.role ?? (person.agent?.hosting ? "host" : "attending");
+  return <div className="mc-tile mc-agent" data-participant={person.user.name} data-testid="tile" data-kind="agent" data-agent-role={agentRole}>
     <div className="mc-agent-face"><AgentFaceOf person={person} size={phone ? 64 : 96} state={state} still={reconnecting}/></div>
     <span className="mc-agent-state" role="status" aria-live="polite">{said(state, reconnecting)}</span>
     <span className="mc-agent-mark"><AgentMark/></span>
@@ -113,10 +120,11 @@ export function AgentPerson({ person, state }: { person: ParticipantView; state?
   const t = useT();
   const said = useAgentStateText();
   const reconnecting = person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining");
-  return <li className="mp-person mp-agent" data-kind="agent">
+  const agentRole = person.agent?.role ?? (person.agent?.hosting ? "host" : "attending");
+  return <li className="mp-person mp-agent" data-kind="agent" data-agent-role={agentRole}>
     <AgentFaceOf person={person} size={32} state={state} still/>
     <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
-      <small>{[t(`meet.role.${person.role}`), person.agent?.hosting ? t("meet.hosting.hosting") : undefined, said(state, reconnecting)].filter(Boolean).join(" · ")}</small>
+      <small>{[person.role === "participant" ? "" : t(`meet.role.${person.role}`), agentRole === "host" ? t("meet.hosting.hosting") : t("meet.hosting.attending"), said(state, reconnecting)].filter(Boolean).join(" · ")}</small>
     </span>
   </li>;
 }
@@ -256,26 +264,101 @@ function useRefusal() {
   return (appoint: MayAppoint | undefined) => appoint && !appoint.allowed ? t(`meet.hosting.refusal.${appoint.reason ?? "not_host"}`) : undefined;
 }
 
+const seriesMemoryCategories: readonly PlaceMemoryCategory[] = ["decision", "action_item", "parked", "preference", "note"];
+
+/**
+ * Shared memory for a meeting series (AX3; AGH-015, AGH-016): decisions, open action items, parked items and
+ * host preferences recalled at the next occurrence's opening, strictly apart from personal memory.
+ */
+function SeriesMemorySection({ meeting, canManage }: { meeting: string; canManage: boolean }) {
+  const t = useT();
+  const [entries, setEntries] = useState<PlaceMemoryEntry[]>([]);
+  const [category, setCategory] = useState<PlaceMemoryCategory>("decision");
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState<{ id: string; text: string; category: PlaceMemoryCategory; version: number }>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  const load = useCallback(() => {
+    void callCapability<{ entries: PlaceMemoryEntry[] }>("copilot.place.memory.list", { placeKind: "meeting_series", placeId: meeting })
+      .then((found) => setEntries(found.entries), () => setEntries([]));
+  }, [meeting]);
+  useEffect(load, [load]);
+
+  const act = async (work: () => Promise<unknown>) => {
+    setProblem(undefined); setBusy(true);
+    try { await work(); load(); return true; }
+    catch (error) { setProblem(errorText(error)); return false; }
+    finally { setBusy(false); }
+  };
+
+  return <div className="mh-memory" role="region" aria-label={t("meet.seriesMemory.title")}>
+    <h4>{t("meet.seriesMemory.title")}</h4>
+    <p className="mh-hint">{t("meet.seriesMemory.intro")}</p>
+    {entries.length ? <ul className="mh-memory-list">{entries.map((entry) => editing?.id === entry.id ? <li key={entry.id} className="mh-memory-edit">
+      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={editing.category} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, category: event.target.value as PlaceMemoryCategory })}>
+        {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("meet.seriesMemory.editText")} value={editing.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        onChange={(event) => setEditing({ ...editing, text: event.target.value })}/>
+      <div className="mh-actions">
+        <button type="button" className="mh-action" disabled={busy || !editing.text.trim()}
+          onClick={() => void act(() => callCapability("copilot.place.memory.update", { placeKind: "meeting_series", placeId: meeting, id: entry.id, expectedVersion: editing.version, text: editing.text.trim(), category: editing.category })).then((ok) => { if (ok) setEditing(undefined); })}>{t("meet.seriesMemory.save")}</button>
+        <button type="button" className="mh-action" disabled={busy} onClick={() => setEditing(undefined)}>{t("meet.seriesMemory.cancel")}</button>
+      </div>
+    </li> : <li key={entry.id}>
+      <span className="mh-memory-text"><span className="mh-memory-chip">{t(`meet.seriesMemory.category.${entry.category}`)}</span>{entry.text}</span>
+      {canManage && <span className="mh-memory-btns">
+        <button type="button" className="mh-memory-btn" disabled={busy} onClick={() => setEditing({ id: entry.id, text: entry.text, category: entry.category, version: entry.version })}>{t("meet.seriesMemory.edit")}</button>
+        <button type="button" className="mh-memory-btn" disabled={busy} onClick={() => void act(() => callCapability("copilot.place.memory.forget", { placeKind: "meeting_series", placeId: meeting, id: entry.id }))}>{t("meet.seriesMemory.forget")}</button>
+      </span>}
+    </li>)}</ul> : <p className="mh-hint">{t("meet.seriesMemory.empty")}</p>}
+    {canManage && <div className="mh-memory-add">
+      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={category} disabled={busy}
+        onChange={(event) => setCategory(event.target.value as PlaceMemoryCategory)}>
+        {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
+      </select>
+      <input aria-label={t("meet.seriesMemory.add")} value={draft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
+        placeholder={t("meet.seriesMemory.placeholder")} onChange={(event) => setDraft(event.target.value)}/>
+      <button type="button" className="mh-memory-btn" disabled={busy || !draft.trim()}
+        onClick={() => void act(() => callCapability("copilot.place.memory.add", { placeKind: "meeting_series", placeId: meeting, text: draft.trim(), category })).then((ok) => { if (ok) setDraft(""); })}>{t("meet.seriesMemory.add")}</button>
+    </div>}
+    {canManage && entries.length > 0 && <button type="button" className="mh-memory-btn mh-stop" disabled={busy}
+      onClick={() => void act(() => callCapability("copilot.place.memory.clear", { placeKind: "meeting_series", placeId: meeting }))}>{t("meet.seriesMemory.clear")}</button>}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+  </div>;
+}
+
 /**
  * The host's controls for the agent, in the call (AGH-102, AGH-171, AGH-175): appoint where one may, and once it hosts,
  * configure host-control permissions and admission rules, take over, let it host again and stop it, and review its activity.
  */
-export function HostingAgentControls({ call, agent, listening, me, refresh }: { call: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
+export function HostingAgentControls({ call, meeting, agent, listening, me, refresh }: { call: string; meeting?: string; agent?: HostingAgent; listening?: readonly ListeningState[]; me?: string; refresh(): void }) {
   const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const said = useAgentStateText();
   const refusal = useRefusal();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [hearWhy, setHearWhy] = useState<string>();
+  const [chosenSkill, setChosenSkill] = useState("");
+  const [extraInstructions, setExtraInstructions] = useState("");
+  const [skillSaved, setSkillSaved] = useState(false);
   // Read afresh whenever the controls open: what the organization allows changes without the call changing.
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
+    setChosenSkill(agent?.settings?.skill ?? "");
+    setExtraInstructions(agent?.settings?.instructions ?? "");
+  }, [agent?.settings?.skill, agent?.settings?.instructions]);
+  useEffect(() => {
     let active = true;
-    void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || t("meet.hosting.hearUnavailable")); }, () => undefined);
+    void listeningAvailability().then((reason) => { if (active) setHearWhy(reason === undefined ? undefined : reason || tRef.current("meet.hosting.hearUnavailable")); }, () => undefined);
     return () => { active = false; };
-  }, [call, t]);
+  }, [call]);
   const act = async (work: () => Promise<unknown>) => {
-    setProblem(undefined); setBusy(true);
+    setProblem(undefined); setSkillSaved(false); setBusy(true);
     try { await work(); refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
   const person = agent?.participant;
@@ -290,6 +373,8 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
   const listenDisabledReason = agent?.delegation && agent.delegation.appointedBy !== me ? t("meet.hosting.onlyHostListen") : (!isListening ? hearWhy : undefined);
   const updateAdmitRule = (patch: Partial<CallAgentAdmitRule>) =>
     void act(() => callCapability("meet.agent.update", { call, revision: agent!.delegation!.revision, admitRule: { ...admitRule, ...patch } }));
+  const availableSkills = agent?.availableSkills ?? [];
+  const skillChanged = chosenSkill !== (agent?.settings?.skill ?? "") || extraInstructions !== (agent?.settings?.instructions ?? "");
   return <section className="mh-controls" aria-labelledby="mh-title">
     <h3 id="mh-title">{t("meet.hosting.title")}</h3>
     {person && agent?.delegation ? <>
@@ -298,6 +383,38 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
         <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
           <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
       </div>
+      {agent.skill && <div className="mh-skill">
+        <div className="mh-skill-active">
+          <span>{t("meet.hosting.skillLabel")}</span>
+          <strong>{agent.skill.name}</strong>
+          <small>{agent.skill.source === "organization" ? t("meet.hosting.skillOrg") : t("meet.hosting.skillShipped")}</small>
+        </div>
+        {!notAppointer && <>
+          {availableSkills.length > 0 && <label className="mh-field">
+            <span>{t("meet.hosting.skillChoose")}</span>
+            <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+              onChange={(event) => { setChosenSkill(event.target.value); setSkillSaved(false); }}>
+              <option value="">{t("meet.hosting.skillDefault")}</option>
+              {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
+            </select>
+          </label>}
+          <label className="mh-field">
+            <span>{t("meet.hosting.instructionsLabel")}</span>
+            <textarea rows={2} maxLength={ROLE_INSTRUCTIONS_LIMIT} value={extraInstructions} disabled={busy}
+              aria-label={t("meet.hosting.instructionsLabel")} placeholder={t("meet.hosting.instructionsPlaceholder")}
+              onChange={(event) => { setExtraInstructions(event.target.value); setSkillSaved(false); }}/>
+          </label>
+          <p className="mh-hint">{t("meet.hosting.skillSecurityHint")}</p>
+          <button type="button" className="mh-action" disabled={busy || !skillChanged}
+            onClick={() => void act(async () => {
+              await callCapability("meet.agent.update", {
+                call, revision: agent.delegation!.revision, skill: chosenSkill, instructions: extraInstructions,
+              });
+              setSkillSaved(true);
+            })}>{t("meet.hosting.skillSave")}</button>
+          {skillSaved && <p className="mh-hint" role="status">{t("meet.hosting.skillSaved")}</p>}
+        </>}
+      </div>}
       <div className="mh-hearing">
         <label className="mh-toggle" title={listenDisabledReason}>
           <span>{t("meet.hosting.hearLabel")}</span>
@@ -364,9 +481,19 @@ export function HostingAgentControls({ call, agent, listening, me, refresh }: { 
       </div>}
     </> : <>
       <p>{t("meet.hosting.explain")}</p>
-      <button type="button" className="mh-appoint" disabled={busy || !!why} title={why} onClick={() => void act(() => callCapability("meet.agent.appoint", { call }))}>{t("meet.hosting.appoint")}</button>
+      {!why && availableSkills.length > 0 && <label className="mh-field">
+        <span>{t("meet.hosting.skillChoose")}</span>
+        <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+          onChange={(event) => setChosenSkill(event.target.value)}>
+          <option value="">{t("meet.hosting.skillDefault")}</option>
+          {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
+        </select>
+      </label>}
+      <button type="button" className="mh-appoint" disabled={busy || !!why} title={why}
+        onClick={() => void act(() => callCapability("meet.agent.appoint", { call, ...(chosenSkill ? { skill: chosenSkill } : {}) }))}>{t("meet.hosting.appoint")}</button>
       {why && <p className="mh-why">{why}</p>}
     </>}
+    {meeting && <SeriesMemorySection meeting={meeting} canManage/>}
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
   </section>;
 }

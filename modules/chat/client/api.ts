@@ -1,5 +1,6 @@
 import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, FlagView, InactiveMemberView, PinView, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
+import type { RoleSkillSummary } from "@open-workspace/core/skills";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
@@ -8,6 +9,7 @@ import type {
 } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import type { KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import type { PlaceMemoryCategory, PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
@@ -31,11 +33,13 @@ export interface Draft { quote?: string; text: string; mentions?: Mention[]; eve
 const capability = (id: string) => id;
 
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
-export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers }
+export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers; availableSkills?: RoleSkillSummary[] }
 export interface SpaceAgentSettings {
   duties?: SpaceAgentDuty[];
   sources?: { type: string; id: string }[];
   tone?: string;
+  skill?: string;
+  instructions?: string;
   contacts?: SpaceAgentContact[];
   rules?: string[];
   welcome?: SpaceAgentWelcome;
@@ -56,6 +60,16 @@ export const chatApi = {
   faqs: (conversation: string) => callCapability<{ entries: FaqEntry[] }>("chat.faq.list", { conversation }),
   changeFaq: (conversation: string, faq: string, version: number, action: "accept" | "edit" | "remove", change: { question?: string; answer?: string } = {}) =>
     callCapability<{ entry?: FaqEntry }>("chat.faq.update", { conversation, faq, version, action, ...change }),
+  /** Shared space memory (AX3; AGH-015): strictly separate from any person's personal memory. */
+  spaceMemories: (conversation: string) => callCapability<{ entries: PlaceMemoryEntry[] }>("copilot.place.memory.list", { placeKind: "space", placeId: conversation }),
+  addSpaceMemory: (conversation: string, text: string, category: PlaceMemoryCategory = "note") =>
+    callCapability<PlaceMemoryEntry>("copilot.place.memory.add", { placeKind: "space", placeId: conversation, text, category }),
+  updateSpaceMemory: (conversation: string, id: string, expectedVersion: number, change: { text?: string; category?: PlaceMemoryCategory }) =>
+    callCapability<PlaceMemoryEntry>("copilot.place.memory.update", { placeKind: "space", placeId: conversation, id, expectedVersion, ...change }),
+  forgetSpaceMemory: (conversation: string, id: string) =>
+    callCapability<{ removed: boolean }>("copilot.place.memory.forget", { placeKind: "space", placeId: conversation, id }),
+  clearSpaceMemory: (conversation: string) =>
+    callCapability<{ removed: number }>("copilot.place.memory.clear", { placeKind: "space", placeId: conversation }),
   answerFeedback: (conversation: string, message: string, verdict: "helpful" | "wrong" | "corrected") =>
     callCapability<{ message: string; disputed?: true; mine?: string }>("chat.agent.feedback", { conversation, message, verdict }),
   sharedSources: (conversation: string, address: string, question: string) =>

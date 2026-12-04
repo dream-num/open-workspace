@@ -69,7 +69,7 @@ const scriptChat = (model: string, responses: Record<string, unknown>[]) =>
     body: JSON.stringify({ model, responses }),
   });
 
-async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
+async function workspace(t: TestContext, engine: "sqlite" | "postgres", opts: { knowledge?: boolean } = {}) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const matrix = await homeserver(t);
   const secret = randomBytes(32).toString("hex");
@@ -100,7 +100,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   const app = await accountsServer(t, {
     WORKSPACE_TESTING: "1",
     WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-ma9-tests",
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,chat,calendar,todos,notifications,rtc,meet,recording,models,transcription,minutes,copilot,ma9clockfixture",
+    WORKSPACE_MODULES: `organization,authorization,admin,files,drive,office,chat,calendar,todos,notifications,rtc,meet,recording,models,transcription,minutes,${opts.knowledge ? "knowledge," : ""}copilot,ma9clockfixture`,
     WORKSPACE_WORKER: "embedded",
     WORKSPACE_WORKER_INTERVAL: "50",
     WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
@@ -124,6 +124,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   who.erin = await app.person("erin", "member");
   who.frank = await app.person("frank", "member");
   who.mei = await app.person("mei", "member");
+  who.gus = await app.person("gus", "guest");
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
 
@@ -168,7 +169,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   assert.equal((await as("ada")("models.default.set", { kind: "chat", model: { connection: chatConn.body.id, model: "gpt-4.1" } })).status, 200);
   assert.equal((await as("ada")("models.default.set", { kind: "fast", model: { connection: chatConn.body.id, model: "gpt-4.1-mini" } })).status, 200);
 
-  await turnOnWithDefaults(as("ada"), ["transcription.live", "meet.agentSpeech", "copilot.callHosting", "minutes.meetings"]);
+  await turnOnWithDefaults(as("ada"), ["transcription.live", "meet.agentSpeech", "copilot.callHosting", "minutes.meetings", ...(opts.knowledge ? ["knowledge.answers"] : [])]);
 
   async function join(id: string, code: string) {
     const res = await as(id)("meet.session.join", { code, clientKind: "page" });
@@ -705,5 +706,209 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(check.status, 200);
     assert.equal(check.body.reminded, 0);
     assert.equal(check.body.overdue, 0);
+  });
+
+  test(`${engine}: B1, B2, B3, B5 — IDOR blocked on meet.minutes.post, preview/access gating on meet.minutes.status, scoped meet.followup.check, and durable revocation before follow-ups/post-back`, async (t) => {
+    const w = await workspace(t, engine);
+
+    // Space A (Ada + Bob, NOT Erin, NOT Gus) and Space B (Bob's own space for IDOR test).
+    const spaceA = (await w.as("ada")("chat.conversation.create", { kind: "space", name: "Ada Confidential", people: ["bob"] })).body as { id: string };
+    const spaceB = (await w.as("bob")("chat.conversation.create", { kind: "space", name: "Bob Space", people: ["carol"] })).body as { id: string };
+
+    // Ada's meeting A with "show me first" enabled, inviting Bob, Erin (no space access), and Gus (guest).
+    const meetingA = ((await w.as("ada")("meet.meeting.create", {
+      title: "Board Strategy",
+      invitees: ["bob", "erin", "gus"],
+      guests: true,
+      conversation: { id: spaceA.id },
+      postMinutes: { reviewBeforePost: true, share: "viewer" },
+    })).body as { meeting: { id: string; code: string } }).meeting;
+
+    // Bob's meeting B linked to Bob's own space.
+    const meetingB = ((await w.as("bob")("meet.meeting.create", {
+      title: "Bob Sync",
+      invitees: ["carol"],
+      conversation: { id: spaceB.id },
+    })).body as { meeting: { id: string; code: string } }).meeting;
+
+    const ada = await w.join("ada", meetingA.code);
+    const bob = await w.join("bob", meetingA.code);
+    const appointed = await w.as("ada")("meet.agent.appoint", { call: ada.call, hear: false, notes: true, reviewBeforePost: true });
+    assert.equal(appointed.status, 200);
+    await w.as("ada")("meet.agenda.update", { call: ada.call, items: [{ title: "Confidential M&A", minutes: 10 }] });
+    await w.as("ada")("meet.agenda.advance", { call: ada.call, action: "open" });
+    await w.as("ada")("meet.agenda.decide", { call: ada.call, kind: "decision", text: "Acquire Acme for 50M", confirmed: true });
+    await w.as("ada")("meet.agenda.decide", { call: ada.call, kind: "action", text: "Draft term sheet", owner: "bob", dueDate: "2026-12-15", confirmed: true });
+    assert.equal((await w.as("ada")("rtc.call.end", { call: ada.call })).status, 200);
+    ada.client.socket.close();
+    bob.client.socket.close();
+
+    const transcriptId = randomUUID();
+    await w.app.database.transcripts.add({
+      id: transcriptId, workspace: "default", call: ada.call, owner: "ada", task: transcriptId, source: "live",
+      liveSource: { call: ada.call, origin: { type: "meet.meeting", id: meetingA.id }, owner: "ada", delegation: appointed.body.delegation.id, startedAt: w.getNow() - 60_000, endedAt: w.getNow() },
+      state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
+      segments: [
+        { segmentId: "x1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Ada" }, text: "Acquire Acme for 50M.", language: "en" },
+        { segmentId: "x2", sourceTrack: "mic-ada", startMs: 4500, endMs: 8000, speaker: { label: "Bob" }, text: "Draft term sheet by Dec 15.", language: "en" },
+      ],
+    });
+    await scriptChat("gpt-4.1", [{
+      text: JSON.stringify({
+        items: [
+          { kind: "decision", text: "Acquire Acme for 50M", segments: ["x1"], due: null, owner: null },
+          { kind: "action", text: "Draft term sheet", segments: ["x2"], due: null, owner: null },
+        ],
+      }),
+    }]);
+    const gen = await w.as("ada")("minutes.summary.generate", { transcript: transcriptId });
+    assert.equal(gen.status, 200);
+    const summaryA = gen.body.summary as string;
+
+    // Wait for Ada's meeting A minutes to be held in pending_review.
+    await w.eventually(
+      async () => ((await w.as("ada")("meet.minutes.status", { meeting: meetingA.id, call: ada.call })).body as { posts: MeetingMinutesPostView[] }).posts[0],
+      (p) => p?.state === "pending_review",
+      "meeting A minutes held in pending_review",
+    );
+
+    // B1: Cross-meeting IDOR — Bob CANNOT post Ada's summaryA by passing his own meetingB!
+    const idorWithMeeting = await w.as("bob")("meet.minutes.post", { meeting: meetingB.id, summary: summaryA, conversation: spaceB.id });
+    assert.equal(idorWithMeeting.status, 404, "cross-meeting IDOR must fail with 404");
+    const idorDirect = await w.as("bob")("meet.minutes.post", { summary: summaryA, conversation: spaceB.id });
+    assert.equal(idorDirect.status, 403, "non-host direct post must fail with 403");
+    const spaceBMessages = ((await w.as("bob")("chat.message.list", { conversation: spaceB.id })).body as { messages: { text: string; files?: unknown[] }[] }).messages;
+    assert.equal(spaceBMessages.some((m) => m.text.includes("Acquire Acme") || (m.files ?? []).length > 0), false, "zero minutes leaked into Bob's space");
+
+    // B2(a): While pending_review, invitee Bob & Erin & guest Gus CANNOT see unapproved preview!
+    const bobPendingList = ((await w.as("bob")("meet.minutes.status", { meeting: meetingA.id, call: ada.call })).body as { posts: MeetingMinutesPostView[] }).posts;
+    assert.equal(bobPendingList.length, 0, "invitee cannot read pending_review draft before host approval");
+    const bobPendingBySum = ((await w.as("bob")("meet.minutes.status", { summary: summaryA })).body as { posts: MeetingMinutesPostView[] }).posts;
+    assert.equal(bobPendingBySum.length, 0, "invitee cannot read pending_review by summary id before host approval");
+
+    // Host Ada approves and posts minutes to Space A!
+    const postedRes = await w.as("ada")("meet.minutes.post", { meeting: meetingA.id, call: ada.call, summary: summaryA });
+    assert.equal(postedRes.status, 200, JSON.stringify(postedRes.body));
+
+    // B2(b): After posting:
+    // - Bob (in Space A -> has read access to minutes file) CAN see preview & file.
+    const bobPosted = ((await w.as("bob")("meet.minutes.status", { summary: summaryA })).body as { posts: MeetingMinutesPostView[] }).posts[0];
+    assert.ok(bobPosted?.preview?.decisions.includes("Acquire Acme for 50M"));
+    assert.ok(bobPosted?.file);
+    // - Erin (invited, absent, NOT in Space A -> NO read access) gets NO preview and NO file!
+    const erinPosted = ((await w.as("erin")("meet.minutes.status", { summary: summaryA })).body as { posts: MeetingMinutesPostView[] }).posts[0];
+    assert.equal(erinPosted?.preview, undefined, "absent invitee without minutes read access receives no preview");
+    assert.equal(erinPosted?.file, undefined, "absent invitee without minutes read access receives no file id");
+    // - Guest Gus (no read access) gets refused!
+    const gusBySum = await w.as("gus")("meet.minutes.status", { summary: summaryA });
+    assert.equal(gusBySum.status, 404, "guest without live read access is refused meet.minutes.status");
+
+    // B3: Unscoped / unauthorized meet.followup.check refused for uninvited members and guests!
+    assert.equal((await w.as("carol")("meet.followup.check", {})).status, 403, "non-admin cannot run unscoped meet.followup.check({})");
+    assert.equal((await w.as("carol")("meet.followup.check", { call: ada.call })).status, 404, "uninvited member cannot run meet.followup.check({ call })");
+    assert.equal((await w.as("gus")("meet.followup.check", {})).status, 403, "guest cannot run meet.followup.check({})");
+    assert.equal((await w.as("gus")("meet.followup.check", { call: ada.call })).status, 403, "guest cannot run meet.followup.check({ call })");
+
+    // B5: Durable call revocation guard (AGH-004) blocks BOTH follow-up registration AND auto-posting!
+    const revokedMeeting = ((await w.as("ada")("meet.meeting.create", {
+      title: "Revoked Host Sync",
+      invitees: ["bob"],
+      conversation: { id: spaceA.id },
+      postMinutes: { reviewBeforePost: false, share: "viewer" },
+    })).body as { meeting: { id: string; code: string } }).meeting;
+    const adaRev = await w.join("ada", revokedMeeting.code);
+    const bobRev = await w.join("bob", revokedMeeting.code);
+    const revAppointed = await w.as("ada")("meet.agent.appoint", { call: adaRev.call, hear: false, notes: true });
+    assert.equal(revAppointed.status, 200);
+    await w.as("ada")("meet.agenda.update", { call: adaRev.call, items: [{ title: "Revoke test", minutes: 10 }] });
+    await w.as("ada")("meet.agenda.advance", { call: adaRev.call, action: "open" });
+    await w.as("ada")("meet.agenda.decide", { call: adaRev.call, kind: "action", text: "Should never follow up", owner: "bob", dueDate: "2026-12-16", confirmed: true });
+    // Host explicitly stops/revokes Mochi BEFORE ending the call!
+    assert.equal((await w.as("ada")("meet.agent.stop", { call: adaRev.call })).status, 200);
+    assert.equal((await w.as("ada")("rtc.call.end", { call: adaRev.call })).status, 200);
+    adaRev.client.socket.close();
+    bobRev.client.socket.close();
+
+    const revTranscriptId = randomUUID();
+    await w.app.database.transcripts.add({
+      id: revTranscriptId, workspace: "default", call: adaRev.call, owner: "ada", task: revTranscriptId, source: "live",
+      liveSource: { call: adaRev.call, origin: { type: "meet.meeting", id: revokedMeeting.id }, owner: "ada", delegation: revAppointed.body.delegation.id, startedAt: w.getNow() - 60_000, endedAt: w.getNow() },
+      state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
+      segments: [{ segmentId: "r1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Bob" }, text: "Should never follow up.", language: "en" }],
+    });
+    await scriptChat("gpt-4.1", [{ text: JSON.stringify({ items: [{ kind: "action", text: "Should never follow up", segments: ["r1"], due: null, owner: null }] }) }]);
+    const revGen = await w.as("ada")("minutes.summary.generate", { transcript: revTranscriptId });
+    assert.equal(revGen.status, 200);
+    const revSummary = revGen.body.summary as string;
+
+    const revPost = await w.eventually(
+      async () => ((await w.as("ada")("meet.minutes.status", { summary: revSummary })).body as { posts: MeetingMinutesPostView[] }).posts[0],
+      (p) => p?.state === "skipped",
+      "revoked call skips automatic post-back durably (B5)",
+    );
+    assert.equal(revPost.state, "skipped");
+    assert.equal(revPost.message, undefined);
+    const revFollowups = ((await w.as("ada")("meet.followup.list", { meeting: revokedMeeting.id })).body as { followups: ActionFollowupView[] }).followups;
+    assert.equal(revFollowups.length, 0, "revoked call must NOT register action-item follow-ups (B5)");
+  });
+
+  test(`${engine}: B4 — CA6 space meeting receives exactly one minutes card when minutes.summary.ready fires and task queue drains`, async (t) => {
+    const w = await workspace(t, engine, { knowledge: true });
+
+    // Create a space, appoint Ada's agent to manage it (CA1), and arrange a meeting via CA6!
+    const space = (await w.as("ada")("chat.conversation.create", { kind: "space", name: "CA6 Sync Space", people: ["bob"] })).body as { id: string };
+    const appointedSpace = await w.as("ada")("chat.agent.appoint", { conversation: space.id, duties: ["meetings"] });
+    assert.equal(appointedSpace.status, 200, JSON.stringify(appointedSpace.body));
+
+    const proposed = await w.as("ada")("chat.meeting.propose", {
+      conversation: space.id,
+      title: "CA6 + MA9 Sync",
+      durationMinutes: 30,
+      from: new Date(w.getNow()).toISOString(),
+      to: new Date(w.getNow() + 3 * 24 * 60 * 60_000).toISOString(),
+    });
+    assert.equal(proposed.status, 200, JSON.stringify(proposed.body));
+    const spaceMeeting = (proposed.body as { meeting: { id: string; thread: string } }).meeting;
+
+    const confirmed = await w.as("ada")("chat.meeting.confirm", {
+      conversation: space.id,
+      meeting: spaceMeeting.id,
+      slot: 0,
+      minutesShare: "viewer",
+    });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    const meetId = (confirmed.body as { meeting: { meetId?: string; meetCode?: string } }).meeting.meetId!;
+    const meetCode = (confirmed.body as { meeting: { meetCode?: string } }).meeting.meetCode!;
+    assert.ok(meetId && meetCode);
+
+    // Run the Meet call, appoint Mochi, end call, and generate minutes -> BOTH MA9 and CA6 subscribe to minutes.summary.ready!
+    const ada = await w.join("ada", meetCode);
+    const bob = await w.join("bob", meetCode);
+    const callAppointed = await w.as("ada")("meet.agent.appoint", { call: ada.call, hear: false, notes: true });
+    assert.equal(callAppointed.status, 200);
+    assert.equal((await w.as("ada")("rtc.call.end", { call: ada.call })).status, 200);
+    ada.client.socket.close();
+    bob.client.socket.close();
+
+    const transcriptId = randomUUID();
+    await w.app.database.transcripts.add({
+      id: transcriptId, workspace: "default", call: ada.call, owner: "ada", task: transcriptId, source: "live",
+      liveSource: { call: ada.call, origin: { type: "meet.meeting", id: meetId }, owner: "ada", delegation: callAppointed.body.delegation.id, startedAt: w.getNow() - 60_000, endedAt: w.getNow() },
+      state: "ready", language: "en", revision: 1, originalRevision: 1, sourceRevision: 1, completedTracks: ["mic-ada"],
+      segments: [{ segmentId: "c1", sourceTrack: "mic-ada", startMs: 1000, endMs: 4000, speaker: { label: "Ada" }, text: "Decided to ship single card.", language: "en" }],
+    });
+    await scriptChat("gpt-4.1", [{ text: JSON.stringify({ items: [{ kind: "decision", text: "Ship single card", segments: ["c1"], due: null, owner: null }] }) }]);
+    assert.equal((await w.as("ada")("minutes.summary.generate", { transcript: transcriptId })).status, 200);
+
+    // Wait for minutes to post, then give the embedded task worker plenty of time for CA6's queued MEETING_MINUTES_TASK to drain too!
+    await w.eventually(
+      async () => ((await w.as("ada")("chat.message.list", { conversation: space.id, thread: spaceMeeting.thread })).body as { messages: { files?: { id: string }[] }[] }).messages,
+      (msgs) => msgs.some((m) => (m.files ?? []).length > 0),
+      "minutes card posted into CA6 space thread",
+    );
+    await wait(600);
+    const threadMsgs = ((await w.as("ada")("chat.message.list", { conversation: space.id, thread: spaceMeeting.thread })).body as { messages: { id: string; files?: { id: string }[] }[] }).messages;
+    const cardMsgs = threadMsgs.filter((m) => (m.files ?? []).length > 0);
+    assert.equal(cardMsgs.length, 1, `CA6 + MA9 must post EXACTLY ONE minutes card, got ${cardMsgs.length}`);
   });
 }

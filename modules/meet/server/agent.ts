@@ -68,7 +68,8 @@ export interface MeetAgentOptions {
   events?: Pick<Events, "publish">;
   /** Whether the organization lets agents host and hear meetings, and for how long at the most. */
   policy(workspace: string): Promise<{ hosting: boolean; minutes: number; hearing?: boolean; hearingWithGuests?: boolean }>;
-  onRevoked?(workspace: string, call: string): void;
+  onRevoked?(workspace: string, meeting: string, call: string, host: string, reason: string): void | Promise<void>;
+  onAppointed?(workspace: string, call: string): void | Promise<void>;
   log(error: unknown, message: string): void;
   now?: () => number;
 }
@@ -199,7 +200,7 @@ export function meetAgent(options: MeetAgentOptions) {
     }
     if (row) {
       if (delegation.ended && delegation.ended !== "place_ended" && delegation.ended !== "expired") {
-        options.onRevoked?.(delegation.workspace, call);
+        await options.onRevoked?.(delegation.workspace, row.meeting, call, row.host, delegation.ended);
       }
       await publish(actor, "meet.agent.stopped", call,
         { delegation: delegation.id, account: delegation.agent.id, ...((delegation.endedBy ?? by?.actor.id) && { by: delegation.endedBy ?? by?.actor.id }), reason: delegation.ended ?? "stopped" });
@@ -230,6 +231,7 @@ export function meetAgent(options: MeetAgentOptions) {
     const current = await repository.agentAppointment(as.workspace, meeting.id);
     await repository.putAgentAppointment({ workspace: as.workspace, meeting: meeting.id, host: meeting.host, state: "appointed", call: call.id, delegation: delegation.id,
       series: chosen.series, settings: chosen.settings, revision: (current?.revision ?? 0) + 1, updatedAt: now() });
+    await options.onAppointed?.(as.workspace, call.id);
     if (before?.delegation !== delegation.id) {
       await publish(as, "meet.agent.appointed", call.id, { delegation: delegation.id, account: account.id, by: meeting.host, ...(delegation.expiresAt !== undefined && { expiresAt: delegation.expiresAt }) });
     }

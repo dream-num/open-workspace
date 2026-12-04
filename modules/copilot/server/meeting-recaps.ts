@@ -100,9 +100,10 @@ export function absentMeetingRecaps(options: {
 
   async function deliverOne(workspace: string, person: string, summary: string, fileOverride?: string) {
     // Guests and removed/suspended accounts never receive an internal absent-invitee recap.
+    let role: ExecutionContext["role"] | undefined;
     if (memberships?.roles) {
       const roles = await memberships.roles(workspace, [person]);
-      const role = roles.get(person);
+      role = roles.get(person);
       if (!role || role === "guest") return;
     }
 
@@ -122,6 +123,7 @@ export function absentMeetingRecaps(options: {
     const file = fileOverride ?? described.document ?? info.minutesFile;
     const personCtx: ExecutionContext = {
       workspace,
+      ...(role ? { role } : {}),
       actor: { kind: "person", id: person, name: person },
       channel: "automation",
       requestId: randomUUID(),

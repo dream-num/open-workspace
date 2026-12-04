@@ -128,7 +128,7 @@ export const meet: ServerModule = {
       onMessagePosted: (caller, callId, message) => answersService?.onMessagePosted(caller, callId, message),
       canLinkConversation: async (caller, conversation, thread) => {
         const port = services.find(MEETING_CONVERSATION_POSTS);
-        return port ? port.canLink(caller, conversation, thread) : true;
+        return port ? port.canLink(caller, conversation, thread) : false;
       },
       async defaults(workspace) {
         return {
@@ -224,6 +224,8 @@ export const meet: ServerModule = {
       minutesSource: () => services.find(MEETING_MINUTES_SOURCE),
       meetingTodos: () => services.find(MEETING_TODOS),
       conversationPosts: () => services.find(MEETING_CONVERSATION_POSTS),
+      documents: () => services.find(DOCUMENTS),
+      delegations,
       capabilities: () => services.find(CAPABILITIES),
       isOn: (workspace) => context.isOn(workspace, { fresh: true }),
       log: (error, message) => context.app.log.error(error, message),
@@ -270,7 +272,8 @@ export const meet: ServerModule = {
     const agent = meetAgent({
       repository, calls, events: services.find(EVENTS), agents: () => services.find(CALL_AGENTS), delegations, accounts: () => services.find(AGENT_ACCOUNTS),
       models: () => services.find(MODELS), feed: () => services.find(INSIDE_AGENT_FEED), audiences: () => services.find(AUDIENCES), memberships: services.find(MEMBERSHIPS),
-      onRevoked: (workspace, call) => afterMeeting.markRevoked(workspace, call),
+      onRevoked: (workspace, meeting, call, host, reason) => afterMeeting.markRevoked(workspace, meeting, call, host, reason),
+      onAppointed: (workspace, call) => afterMeeting.clearRevoked(workspace, call),
       log: (error, message) => context.app.log.error(error, message),
       async policy(workspace) {
         return {

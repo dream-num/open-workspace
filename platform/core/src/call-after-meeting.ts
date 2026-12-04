@@ -352,8 +352,15 @@ export const callAfterMeetingCapabilities = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
-const event = (type: string, description: string, resource: string, required: string[], properties: Record<string, unknown>): EventDefinition =>
-  ({ type, version: 1, description, resource, data: { type: "object", required, properties } });
+const event = (
+  type: string,
+  description: string,
+  resource: string,
+  required: string[],
+  properties: Record<string, unknown>,
+  extra?: { flowSubjectRead?: true },
+): EventDefinition =>
+  ({ type, version: 1, description, resource, ...extra, data: { type: "object", required, properties } });
 
 export const callAfterMeetingEvents: EventDefinition[] = [
   event("meet.minutes.held", "A meeting's minutes are ready and held for the host's review before posting to the linked Chat conversation ('show me first').", "meet.meeting", ["meeting", "call", "summary", "conversation"], {
@@ -362,7 +369,7 @@ export const callAfterMeetingEvents: EventDefinition[] = [
     summary: { type: "string", description: "The minutes summary id." },
     conversation: { type: "string", description: "The target Chat conversation id." },
     thread: { type: "string", description: "The target thread root message id, when linked to a thread." },
-  }),
+  }, { flowSubjectRead: true }),
   event("meet.minutes.posted", "The hosting agent posted a meeting's minutes back to its linked Chat conversation as a shared Drive file card.", "meet.meeting", ["meeting", "call", "summary", "conversation", "message", "file", "share"], {
     meeting: { type: "string", description: "The meeting's id." },
     call: { type: "string", description: "The call's id." },
@@ -378,14 +385,14 @@ export const callAfterMeetingEvents: EventDefinition[] = [
     meeting: { type: "string" },
     todoId: { type: "string" },
     owner: { type: "string" },
-  }),
+  }, { flowSubjectRead: true }),
   event("meet.followup.overdue", "The hosting agent notified the meeting host that a tracked action item is overdue.", "meet.meeting", ["followup", "meeting", "todoId", "host", "owner"], {
     followup: { type: "string" },
     meeting: { type: "string" },
     todoId: { type: "string" },
     host: { type: "string" },
     owner: { type: "string" },
-  }),
+  }, { flowSubjectRead: true }),
   event("meet.followup.stopped", "Follow-up on a meeting action item ended (completed, dismissed, muted by owner, expired, or stopped).", "meet.meeting", ["followup", "meeting", "todoId", "reason"], {
     followup: { type: "string" },
     meeting: { type: "string" },

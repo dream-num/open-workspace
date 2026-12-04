@@ -7,9 +7,10 @@ import {
 import { minutesDocumentCommand } from "@open-workspace/core/call-artifacts";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { createTimeService, epochMilliseconds, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
+import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import type { CallMeetingInfo } from "@open-workspace/server-core/call-agents";
@@ -18,6 +19,7 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { MeetingConversationPosts } from "@open-workspace/server-core/chat-posts";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -96,6 +98,8 @@ export interface MeetAfterMeetingOptions {
   minutesSource(): MeetingMinutesSource | undefined;
   meetingTodos(): MeetingTodos | undefined;
   conversationPosts(): MeetingConversationPosts | undefined;
+  documents?(): Pick<Documents, "allowed"> | undefined;
+  delegations?(): AgentDelegations | undefined;
   capabilities(): Pick<CapabilityRegistry, "execute" | "definitions"> | undefined;
   settings(workspace: string): Promise<{ followUpDays: number; reminderLeadHours: number }>;
   isOn(workspace: string): Promise<boolean>;
@@ -172,17 +176,98 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
   const time = options.time ?? createTimeService();
   const now = () => epochMilliseconds(time.now());
 
-  // Track calls whose hosting appointment was explicitly revoked/stopped (AGH-004): auto-post does not run for those.
-  const revokedCalls = new Set<string>();
+  const REVOKED_PREFIX = "revoked:";
+  const revokedKey = (call: string) => `${REVOKED_PREFIX}${call}`;
+  const isRevokedSentinel = (summary: string) => summary.startsWith(REVOKED_PREFIX);
+  const REVOKED_REASONS = new Set(["stopped", "removed", "agent_paused", "appointer_left"]);
   // In-flight deduplication per (workspace, summary) to prevent duplicate posts under concurrent event delivery.
   const inFlight = new Map<string, Promise<unknown>>();
 
-  function markRevoked(workspace: string, call: string) {
-    revokedCalls.add(`${workspace}:${call}`);
+  // Durable revocation record (AGH-004): persisted in meet_minutes_posts so split API/Worker processes and restarts
+  // honor revocation before both follow-up registration and automatic minutes posting.
+  async function markRevoked(workspace: string, meeting: string, call: string, host: string, reason = "stopped") {
+    const at = now();
+    const key = revokedKey(call);
+    const existing = await repository.minutesPost(workspace, key).catch(() => undefined);
+    await repository.putMinutesPost({
+      workspace,
+      summary: key,
+      meeting,
+      call,
+      conversation: "",
+      host,
+      state: "skipped",
+      share: "viewer",
+      reviewBeforePost: false,
+      summaryRevision: 0,
+      error: `Hosting appointment was revoked (${reason}).`,
+      createdAt: existing?.createdAt ?? at,
+      updatedAt: at,
+    });
   }
 
-  function isRevoked(workspace: string, call: string) {
-    return revokedCalls.has(`${workspace}:${call}`);
+  async function clearRevoked(workspace: string, call: string) {
+    const key = revokedKey(call);
+    const existing = await repository.minutesPost(workspace, key).catch(() => undefined);
+    if (!existing || existing.summaryRevision !== 0) return;
+    await repository.putMinutesPost({
+      ...existing,
+      summaryRevision: 1,
+      error: undefined,
+      updatedAt: now(),
+    });
+  }
+
+  async function isRevoked(workspace: string, call: string): Promise<boolean> {
+    const sentinel = await repository.minutesPost(workspace, revokedKey(call)).catch(() => undefined);
+    if (sentinel?.summaryRevision === 0) return true;
+    const appointment = await repository.agentAppointmentOfCall(workspace, call).catch(() => undefined);
+    if (appointment?.delegation) {
+      const del = await options.delegations?.()?.get(workspace, appointment.delegation).catch(() => undefined);
+      if (del?.ended && REVOKED_REASONS.has(del.ended)) return true;
+    }
+    return false;
+  }
+
+  async function canReadMinutesPost(context: ExecutionContext, row: MinutesPostRecord): Promise<boolean> {
+    const source = options.minutesSource();
+    if (source?.checkRead) {
+      try {
+        await source.checkRead(context, row.summary);
+        return true;
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "not_configured", "conflict"].includes(error.code)) {
+          throw error;
+        }
+      }
+    }
+    if (row.file) {
+      const docs = options.documents?.();
+      if (docs?.allowed) return docs.allowed(callerOf(context), row.file, "read");
+    }
+    return false;
+  }
+
+  async function projectPostForCaller(
+    context: ExecutionContext,
+    row: MinutesPostRecord,
+    meeting: MeetingRecord,
+    isAdmin: boolean,
+  ): Promise<MeetingMinutesPostView | undefined> {
+    if (isRevokedSentinel(row.summary)) return undefined;
+    const isHostOrAdmin = isAdmin || meeting.host === context.actor.id;
+    // Never expose unapproved ("show me first") previews or non-posted drafts to non-host callers.
+    if (row.state !== "posted") {
+      return isHostOrAdmin ? postViewOf(row) : undefined;
+    }
+    if (isHostOrAdmin) return postViewOf(row);
+    const readable = await canReadMinutesPost(context, row);
+    if (context.role === "guest" && !readable) return undefined;
+    if (!readable) {
+      const { preview: _dropPreview, file: _dropFile, ...redacted } = postViewOf(row);
+      return redacted;
+    }
+    return postViewOf(row);
   }
 
   async function resolveNames(workspace: string, ids: readonly string[]): Promise<Map<string, string>> {
@@ -396,6 +481,34 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
       const hostCtx = await hostContextFor(workspace, meeting.host);
       const cfg = await options.settings(workspace);
 
+      // Respect AGH-004 durably BEFORE BOTH agent-driven follow-up registration and automatic minutes posting:
+      // if the hosting appointment for this call was explicitly revoked/stopped, do neither.
+      if (await isRevoked(workspace, described.call)) {
+        if (meeting.conversation) {
+          const existingPost = await repository.minutesPost(workspace, summaryId);
+          if (existingPost?.state !== "posted") {
+            const at = now();
+            await repository.putMinutesPost({
+              workspace,
+              summary: summaryId,
+              meeting: meeting.id,
+              call: described.call,
+              conversation: meeting.conversation.id,
+              ...(meeting.conversation.thread ? { thread: meeting.conversation.thread } : {}),
+              host: meeting.host,
+              state: "skipped",
+              share: meeting.postMinutes?.share ?? "viewer",
+              reviewBeforePost: Boolean(meeting.postMinutes?.reviewBeforePost),
+              summaryRevision: described.revision,
+              error: "Hosting appointment was revoked.",
+              createdAt: existingPost?.createdAt ?? at,
+              updatedAt: at,
+            });
+          }
+        }
+        return;
+      }
+
       // 1. Propose action items that have an explicit owner as pending to-dos (AGH-182, CAL-010: NEVER ownerless!)
       //    and register action-item follow-ups (AGH-183).
       const ownedActions = (described.actions ?? []).filter((action) => Boolean(action.owner));
@@ -450,28 +563,6 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
       const existingPost = await repository.minutesPost(workspace, summaryId);
       if (existingPost?.state === "posted") return; // Strictly idempotent!
       if (!hostCtx) return;
-
-      // Respect AGH-004: if the hosting agent was explicitly revoked/stopped during this call, do not auto-post.
-      if (isRevoked(workspace, described.call)) {
-        const at = now();
-        await repository.putMinutesPost({
-          workspace,
-          summary: summaryId,
-          meeting: meeting.id,
-          call: described.call,
-          conversation: meeting.conversation.id,
-          ...(meeting.conversation.thread ? { thread: meeting.conversation.thread } : {}),
-          host: meeting.host,
-          state: "skipped",
-          share: meeting.postMinutes?.share ?? "viewer",
-          reviewBeforePost: Boolean(meeting.postMinutes?.reviewBeforePost),
-          summaryRevision: described.revision,
-          error: "Hosting appointment was revoked.",
-          createdAt: existingPost?.createdAt ?? at,
-          updatedAt: at,
-        });
-        return;
-      }
 
       const agent = await hostAgent(workspace, meeting.host);
       if (!agent) return;
@@ -648,53 +739,94 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
 
       if (dueEnd !== undefined) {
         const remindAt = dueEnd - cfg.reminderLeadHours * HOUR;
-        // Overdue: notify the host once (AGH-183, HAT-64).
+        // Overdue: atomically claim overdueNotifiedAt before notifying so concurrent checks never double-notify.
         if (at >= dueEnd && updated.overdueNotifiedAt === undefined) {
-          const names = await resolveNames(workspace, [effectiveOwner]);
-          const ownerName = names.get(effectiveOwner) ?? effectiveOwner;
-          await notifications?.notify(hostCtx, {
-            recipients: [row.host],
-            includeActor: true,
-            app: "meet",
-            category: "reminder",
-            key: `meet:followup:overdue:${row.id}`,
-            resource: { type: MEETING_ORIGIN, id: row.meeting },
-            link: `/#/calendar/tasks/item/${row.todoId}`,
-            title: { id: "meet.notify.followupOverdue", params: { agent: agent.label, title: effectiveTitle, owner: ownerName, due: effectiveDueDate ?? "" } },
+          const claimed = await repository.atomically(async (store) => {
+            const latest = await store.actionFollowup(workspace, row.id);
+            if (!latest || latest.state !== "following" || latest.overdueNotifiedAt !== undefined) return false;
+            await store.putActionFollowup({
+              ...latest,
+              owner: effectiveOwner,
+              title: effectiveTitle,
+              ...(effectiveDueDate ? { dueDate: effectiveDueDate } : {}),
+              followUntil,
+              overdueNotifiedAt: at,
+              updatedAt: at,
+            });
+            return true;
           });
-          updated = { ...updated, overdueNotifiedAt: at, updatedAt: at };
-          dirty = true;
-          overdue++;
-          await events?.publish(hostCtx, "meet.followup.overdue", {
-            followup: row.id, meeting: row.meeting, todoId: row.todoId, host: row.host, owner: effectiveOwner,
-          }, { subject: row.meeting });
-        } else if (at >= remindAt && at < dueEnd && updated.remindedBeforeAt === undefined) {
-          // Pre-due private reminder to the owner (AGH-183, HAT-63).
-          const ownerRoles = await memberships?.roles?.(workspace, [effectiveOwner]).catch(() => undefined);
-          const ownerActive = !memberships || (ownerRoles?.has(effectiveOwner) && ownerRoles.get(effectiveOwner) !== "guest");
-          if (ownerActive) {
+          if (claimed) {
+            const names = await resolveNames(workspace, [effectiveOwner]);
+            const ownerName = names.get(effectiveOwner) ?? effectiveOwner;
             await notifications?.notify(hostCtx, {
-              recipients: [effectiveOwner],
+              recipients: [row.host],
               includeActor: true,
               app: "meet",
               category: "reminder",
-              key: `meet:followup:due:${row.id}`,
+              key: `meet:followup:overdue:${row.id}`,
               resource: { type: MEETING_ORIGIN, id: row.meeting },
               link: `/#/calendar/tasks/item/${row.todoId}`,
-              title: { id: "meet.notify.followupDue", params: { agent: agent.label, title: effectiveTitle, due: effectiveDueDate ?? "" } },
+              title: { id: "meet.notify.followupOverdue", params: { agent: agent.label, title: effectiveTitle, owner: ownerName, due: effectiveDueDate ?? "" } },
             });
-            updated = { ...updated, remindedBeforeAt: at, updatedAt: at };
-            dirty = true;
-            reminded++;
-            await events?.publish(hostCtx, "meet.followup.reminded", {
-              followup: row.id, meeting: row.meeting, todoId: row.todoId, owner: effectiveOwner,
+            dirty = false;
+            overdue++;
+            await events?.publish(hostCtx, "meet.followup.overdue", {
+              followup: row.id, meeting: row.meeting, todoId: row.todoId, host: row.host, owner: effectiveOwner,
             }, { subject: row.meeting });
+          }
+        } else if (at >= remindAt && at < dueEnd && updated.remindedBeforeAt === undefined) {
+          // Pre-due private reminder to the owner (AGH-183, HAT-63): atomically claim remindedBeforeAt first.
+          const ownerRoles = await memberships?.roles?.(workspace, [effectiveOwner]).catch(() => undefined);
+          const ownerActive = !memberships || (ownerRoles?.has(effectiveOwner) && ownerRoles.get(effectiveOwner) !== "guest");
+          if (ownerActive) {
+            const claimed = await repository.atomically(async (store) => {
+              const latest = await store.actionFollowup(workspace, row.id);
+              if (!latest || latest.state !== "following" || latest.remindedBeforeAt !== undefined) return false;
+              await store.putActionFollowup({
+                ...latest,
+                owner: effectiveOwner,
+                title: effectiveTitle,
+                ...(effectiveDueDate ? { dueDate: effectiveDueDate } : {}),
+                followUntil,
+                remindedBeforeAt: at,
+                updatedAt: at,
+              });
+              return true;
+            });
+            if (claimed) {
+              await notifications?.notify(hostCtx, {
+                recipients: [effectiveOwner],
+                includeActor: true,
+                app: "meet",
+                category: "reminder",
+                key: `meet:followup:due:${row.id}`,
+                resource: { type: MEETING_ORIGIN, id: row.meeting },
+                link: `/#/calendar/tasks/item/${row.todoId}`,
+                title: { id: "meet.notify.followupDue", params: { agent: agent.label, title: effectiveTitle, due: effectiveDueDate ?? "" } },
+              });
+              dirty = false;
+              reminded++;
+              await events?.publish(hostCtx, "meet.followup.reminded", {
+                followup: row.id, meeting: row.meeting, todoId: row.todoId, owner: effectiveOwner,
+              }, { subject: row.meeting });
+            }
           }
         }
       }
 
       if (dirty) {
-        await repository.putActionFollowup({ ...updated, updatedAt: at });
+        await repository.atomically(async (store) => {
+          const latest = await store.actionFollowup(workspace, row.id);
+          if (!latest || latest.state !== "following") return;
+          await store.putActionFollowup({
+            ...latest,
+            owner: effectiveOwner,
+            title: effectiveTitle,
+            ...(effectiveDueDate ? { dueDate: effectiveDueDate } : {}),
+            followUntil,
+            updatedAt: at,
+          });
+        });
       }
     }
 
@@ -719,26 +851,32 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
       }
       return;
     }
-    // Confirmed or changed: sync due date & owner and reschedule checks.
+    // Confirmed or changed: sync due date & owner atomically against the latest row so reminder timestamps are never clobbered.
     const live = await options.meetingTodos()?.status?.(event.workspace, todoId).catch(() => undefined);
     if (!live) return;
     const meeting = await repository.meeting(event.workspace, row.meeting);
     const cfg = await options.settings(event.workspace);
     const endMs = live.dueAt ?? dueEndMs(live.dueDate, meeting?.timeZone ?? "UTC");
-    const followUntil = endMs !== undefined ? endMs + cfg.followUpDays * DAY : row.followUntil;
-    const updated: ActionFollowupRecord = {
-      ...row,
-      owner: live.owner,
-      title: live.title,
-      ...(live.dueDate ? { dueDate: live.dueDate } : {}),
-      ...(followUntil !== undefined ? { followUntil } : {}),
-      updatedAt: at,
-    };
-    await repository.putActionFollowup(updated);
+    const updated = await repository.atomically(async (store) => {
+      const latest = await store.actionFollowupByTodo(event.workspace, todoId);
+      if (!latest || latest.state !== "following") return undefined;
+      const followUntil = endMs !== undefined ? endMs + cfg.followUpDays * DAY : latest.followUntil;
+      const next: ActionFollowupRecord = {
+        ...latest,
+        owner: live.owner,
+        title: live.title,
+        ...(live.dueDate ? { dueDate: live.dueDate } : {}),
+        ...(followUntil !== undefined ? { followUntil } : {}),
+        updatedAt: at,
+      };
+      await store.putActionFollowup(next);
+      return next;
+    });
+    if (!updated) return;
     if (endMs !== undefined) {
       await scheduleFollowupCheck(event.workspace, updated, endMs - cfg.reminderLeadHours * HOUR, "due");
       await scheduleFollowupCheck(event.workspace, updated, endMs + 1000, "overdue");
-      if (followUntil !== undefined) await scheduleFollowupCheck(event.workspace, updated, followUntil + 1000, "expire");
+      if (updated.followUntil !== undefined) await scheduleFollowupCheck(event.workspace, updated, updated.followUntil + 1000, "expire");
     }
   }
 
@@ -773,17 +911,20 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
         throw new WorkspaceError("forbidden", "Only the meeting host acting in person may review and post minutes to the conversation.");
       }
 
-      let existing: MinutesPostRecord | undefined;
+      let lookupExisting: MinutesPostRecord | undefined;
       if (input.summary) {
-        existing = await repository.minutesPost(context.workspace, input.summary);
+        if (isRevokedSentinel(input.summary)) {
+          throw new WorkspaceError("not_found", "These meeting minutes are not ready or are unavailable.");
+        }
+        lookupExisting = await repository.minutesPost(context.workspace, input.summary);
       } else if (input.call) {
-        existing = (await repository.minutesPosts(context.workspace, { call: input.call, limit: 1 }))[0];
+        lookupExisting = (await repository.minutesPosts(context.workspace, { call: input.call, limit: 10 })).find((row) => !isRevokedSentinel(row.summary));
       } else if (input.meeting) {
-        existing = (await repository.minutesPosts(context.workspace, { meeting: input.meeting, limit: 1 }))[0];
+        lookupExisting = (await repository.minutesPosts(context.workspace, { meeting: input.meeting, limit: 10 })).find((row) => !isRevokedSentinel(row.summary));
       }
 
-      const summaryId = input.summary ?? existing?.summary;
-      if (!summaryId) {
+      const summaryId = input.summary ?? lookupExisting?.summary;
+      if (!summaryId || isRevokedSentinel(summaryId)) {
         throw new WorkspaceError("not_found", "No ready meeting minutes were found to post.");
       }
 
@@ -793,16 +934,25 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
         throw new WorkspaceError("not_found", "These meeting minutes are not ready or are unavailable.");
       }
 
+      // Always bind authorization strictly to the summary's own call & meeting origin (prevents cross-meeting IDOR).
       const origin = await calls.originOf?.(context.workspace, described.call);
-      const meetingId = input.meeting ?? existing?.meeting ?? (origin?.type === MEETING_ORIGIN ? origin.id : undefined);
-      if (!meetingId) {
+      const originMeetingId = origin?.type === MEETING_ORIGIN ? origin.id : undefined;
+      if (!originMeetingId) {
         throw new WorkspaceError("not_found", "No meeting is linked to these minutes.");
       }
-      const meeting = await repository.meeting(context.workspace, meetingId);
+      if (input.meeting && input.meeting !== originMeetingId) {
+        throw new WorkspaceError("not_found", "These meeting minutes do not belong to the specified meeting.");
+      }
+      if (input.call && input.call !== described.call) {
+        throw new WorkspaceError("not_found", "These meeting minutes do not belong to the specified call.");
+      }
+      const meeting = await repository.meeting(context.workspace, originMeetingId);
       if (!meeting) throw new WorkspaceError("not_found", "This meeting is unavailable.");
       if (meeting.host !== context.actor.id) {
         throw new WorkspaceError("forbidden", "Only the meeting's host may approve or post its minutes to a conversation.");
       }
+
+      const existing = lookupExisting?.summary === summaryId ? lookupExisting : await repository.minutesPost(context.workspace, summaryId);
 
       // Strictly idempotent: if already posted, return existing post without duplicating.
       if (existing?.state === "posted") {
@@ -846,13 +996,19 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
     async run(input, context) {
       const isAdmin = context.role === "owner" || context.role === "admin";
       if (input.summary) {
+        if (isRevokedSentinel(input.summary)) return { posts: [] };
         const found = await repository.minutesPost(context.workspace, input.summary);
         if (!found) return { posts: [] };
         const meeting = await repository.meeting(context.workspace, found.meeting);
         if (!meeting || !(isAdmin || meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id) || meeting.invitees.includes(context.actor.id))) {
           throw new WorkspaceError("not_found", "This meeting is unavailable to you.");
         }
-        return { posts: [postViewOf(found)] };
+        const projected = await projectPostForCaller(context, found, meeting, isAdmin);
+        if (!projected) {
+          if (context.role === "guest") throw new WorkspaceError("not_found", "This meeting is unavailable to you.");
+          return { posts: [] };
+        }
+        return { posts: [projected] };
       }
       if (input.meeting) {
         const meeting = await repository.meeting(context.workspace, input.meeting);
@@ -864,14 +1020,16 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
         ...(input.meeting ? { meeting: input.meeting } : {}),
         ...(input.call ? { call: input.call } : {}),
       });
-      const visible: MinutesPostRecord[] = [];
+      const visible: MeetingMinutesPostView[] = [];
       for (const row of rows) {
+        if (isRevokedSentinel(row.summary)) continue;
         const meeting = await repository.meeting(context.workspace, row.meeting);
         if (meeting && (isAdmin || meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id) || meeting.invitees.includes(context.actor.id))) {
-          visible.push(row);
+          const projected = await projectPostForCaller(context, row, meeting, isAdmin);
+          if (projected) visible.push(projected);
         }
       }
-      return { posts: visible.map(postViewOf) };
+      return { posts: visible };
     },
   };
 
@@ -914,17 +1072,36 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
   const followupCheckCap: Capability<{ meeting?: string; call?: string }, { checked: number; reminded: number; overdue: number; ended: number }> = {
     definition: callAfterMeetingCapabilities.followupCheck,
     async run(input, context) {
+      if (context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Guests cannot run meeting action follow-up checks.");
+      }
       const isAdmin = context.role === "owner" || context.role === "admin";
-      if (input.meeting) {
-        const meeting = await repository.meeting(context.workspace, input.meeting);
+      let callMeetingId: string | undefined;
+      if (input.call) {
+        const origin = await calls.originOf?.(context.workspace, input.call);
+        if (!origin || origin.type !== MEETING_ORIGIN) {
+          throw new WorkspaceError("not_found", "This call is unavailable to you.");
+        }
+        if (input.meeting && input.meeting !== origin.id) {
+          throw new WorkspaceError("not_found", "This call does not belong to the specified meeting.");
+        }
+        callMeetingId = origin.id;
+      }
+      const scopedMeetingId = input.meeting ?? callMeetingId;
+      if (scopedMeetingId) {
+        const meeting = await repository.meeting(context.workspace, scopedMeetingId);
         if (!meeting || !(isAdmin || meeting.host === context.actor.id || meeting.cohosts.includes(context.actor.id) || meeting.invitees.includes(context.actor.id))) {
           throw new WorkspaceError("not_found", "This meeting is unavailable to you.");
         }
+        return evaluateFollowups(context.workspace, {
+          meeting: scopedMeetingId,
+          ...(input.call ? { call: input.call } : {}),
+        });
       }
-      return evaluateFollowups(context.workspace, {
-        ...(input.meeting ? { meeting: input.meeting } : {}),
-        ...(input.call ? { call: input.call } : {}),
-      });
+      if (!isAdmin) {
+        throw new WorkspaceError("forbidden", "Only an organization administrator can evaluate follow-ups across all meetings; pass a meeting or call id.");
+      }
+      return evaluateFollowups(context.workspace, {});
     },
   };
 
@@ -982,8 +1159,8 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
       if (!origin || origin.type !== MEETING_ORIGIN) return undefined;
       const meeting = await repository.meeting(workspace, origin.id);
       if (!meeting) return undefined;
-      const posts = await repository.minutesPosts(workspace, { call, limit: 1 });
-      const minutesFile = posts[0]?.file;
+      const posts = await repository.minutesPosts(workspace, { call, limit: 10 });
+      const minutesFile = posts.find((row) => !isRevokedSentinel(row.summary))?.file;
       return {
         meeting: meeting.id,
         ...(meeting.title ? { title: meeting.title } : {}),
@@ -1001,6 +1178,7 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
     evaluateFollowups,
     onTodoChanged,
     markRevoked,
+    clearRevoked,
     followupStatusesForMeeting,
     meetingInfoPort,
   };

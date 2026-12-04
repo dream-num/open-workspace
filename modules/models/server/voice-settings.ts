@@ -24,8 +24,10 @@ export const voiceKeys = {
   maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
   companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
   onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService", tidy: "models.voice.tidy",
-  speechVoice: "models.speech.voice", speechMaxCharacters: "models.speech.maxCharacters",
+  speechVoice: "models.speech.voice", speechMaxCharacters: "models.speech.maxCharacters", liveMaxSeconds: "models.live.maxSeconds",
 } as const;
+/** The longest live utterance of a call the models module takes, by default: the 30 minutes a recorded track's window has. */
+export const LIVE_MAX_SECONDS = 1800;
 
 /** One request of OpenAI's speech API takes at most 4096 characters (VOI-022). */
 export const MAX_SPEECH_CHARACTERS = 4096;
@@ -74,6 +76,10 @@ export const voiceSettings: ServerConfigDefinition[] = [{
   key: voiceKeys.messageMaxSeconds, version: 1, type: "integer", minimum: 5, maximum: 3600, label: "Voice messages: longest recording",
   description: "The longest voice message, in seconds. Google Chat's limit is 10 minutes.",
   default: 600, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: voiceKeys.liveMaxSeconds, version: 1, type: "integer", minimum: 1, maximum: LIVE_MAX_SECONDS, label: "Live speech: longest utterance",
+  description: "The longest one utterance heard in a call may be when it is sent to a speech model whole, in seconds. A longer one is refused before it is read to its end. 30 minutes is the longest window of a recorded track.",
+  default: LIVE_MAX_SECONDS, scopes: [], effect: "live",
 }, {
   key: voiceKeys.language, version: 1, type: "string", label: "Voice input: language",
   description: "The language a person speaks into composers, as a tag such as en-US or zh-CN. Without it, their interface language.",

@@ -6,7 +6,7 @@ import { OGG_OPUS_MAX_BYTES, readOggOpus, writeOggOpus } from "./ogg-opus.ts";
 const silence = new Uint8Array(OPUS_SILENCE);
 /** A packet of 20 ms with `length` bytes: a valid first byte, then anything. */
 const packet = (length: number, stereo = false) => { const bytes = new Uint8Array(length).fill(0x5a); bytes[0] = stereo ? 0xfc : 0xf8; return bytes; };
-const problem = (bytes: Uint8Array) => { const read = readOggOpus(bytes); return "problem" in read ? read.problem : undefined; };
+const problem = (bytes: Uint8Array | { problem: string } | object) => { const read = bytes instanceof Uint8Array ? readOggOpus(bytes) : bytes; return "problem" in read ? read.problem as string : undefined; };
 
 test("Opus packets are wrapped in Ogg pages and read back as they were, with the duration their first bytes add up to", () => {
   // Packets of every awkward length: one byte, exactly one and two lacing values' worth, and longer than a datagram.
@@ -89,4 +89,26 @@ test("what is not one whole Ogg Opus stream is refused, with the reason", () => 
   const vorbis = writeOggOpus([silence]).bytes.slice();
   vorbis.set(Buffer.from("VorbHead"), 28);
   assert.match(problem(vorbis) ?? "", /checksum|OpusHead/);
+});
+
+test("a stream is read only as far as its caller takes it: the first packet that is wrong or past the duration given stops the reading", () => {
+  // Two hours of one-byte packets of 20 ms each: 360,000 packets, read no further than half an hour.
+  const long = writeOggOpus(Array.from({ length: 360_000 }, () => new Uint8Array([0xf8]))).bytes;
+  const started = performance.now();
+  assert.match(problem(readOggOpus(long, { maxDurationMs: 30 * 60_000 }) as never) ?? "", /longer than 1800 seconds/);
+  assert.ok(performance.now() - started < 2000, "refused without reading the rest");
+  const half = readOggOpus(writeOggOpus(Array.from({ length: 90_000 }, () => new Uint8Array([0xf8]))).bytes, { maxDurationMs: 30 * 60_000 });
+  assert.ok(!("problem" in half) && half.durationMs === 1_800_000, "exactly the duration given is taken");
+
+  // The third audio packet announces no frame: the reading stops there.
+  const stream = Buffer.from(writeOggOpus([silence, silence, new Uint8Array([0xf8, 0x00]), silence]).bytes);
+  const last = stream.lastIndexOf("OggS");
+  const at = last + 27 + stream[last + 26] + 3 + 3;
+  assert.deepEqual([...stream.subarray(at, at + 2)], [0xf8, 0x00]);
+  stream[at] = 0xfb;
+  stream.writeUInt32LE(0, last + 22);
+  let value = 0;
+  for (const byte of stream.subarray(last)) { value ^= byte << 24; for (let bit = 0; bit < 8; bit++) value = value & 0x80000000 ? (value << 1) ^ 0x04c11db7 : value << 1; }
+  stream.writeUInt32LE(value >>> 0, last + 22);
+  assert.match(problem(stream) ?? "", /no Opus packet/);
 });

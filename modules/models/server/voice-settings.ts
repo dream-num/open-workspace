@@ -1,6 +1,7 @@
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { OGG_OPUS_MAX_DURATION_MS } from "@open-workspace/core/ogg-opus";
 import { voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -26,8 +27,11 @@ export const voiceKeys = {
   onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService", tidy: "models.voice.tidy",
   speechVoice: "models.speech.voice", speechMaxCharacters: "models.speech.maxCharacters", liveMaxSeconds: "models.live.maxSeconds",
 } as const;
-/** The longest live utterance of a call the models module takes, by default: the 30 minutes a recorded track's window has. */
-export const LIVE_MAX_SECONDS = 1800;
+/**
+ * The longest live utterance of a call the models module takes, by default and at most: the 30 minutes a recorded
+ * track's window has, which is also the ceiling readOggOpus keeps whatever its caller asks.
+ */
+export const LIVE_MAX_SECONDS = OGG_OPUS_MAX_DURATION_MS / 1000;
 
 /** One request of OpenAI's speech API takes at most 4096 characters (VOI-022). */
 export const MAX_SPEECH_CHARACTERS = 4096;

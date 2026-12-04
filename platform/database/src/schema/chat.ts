@@ -1,7 +1,7 @@
 import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
-  UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback,
+  UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -275,6 +275,39 @@ const publicAnswers = (big: string) => `
   );
 `;
 
+// A space agent's summaries (CA5): who asked for the space's digest in private, each digest made once per reader and
+// period (the posted one under the empty reader), and the decisions the agent added to the space's decision log, once
+// per thread.
+const summaries = (big: string) => `
+  CREATE TABLE chat_digest_subscribers (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, user_id)
+  );
+  CREATE TABLE chat_agent_digests (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    reader_id TEXT NOT NULL,
+    period TEXT NOT NULL,
+    record TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX chat_agent_digests_once ON chat_agent_digests (workspace_id, conversation_id, reader_id, period);
+  CREATE INDEX chat_agent_digests_reader ON chat_agent_digests (workspace_id, conversation_id, reader_id, at);
+  CREATE TABLE chat_agent_decisions (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, thread_id)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -290,11 +323,13 @@ export const chatMigrations: Migration[] = [
   { id: 336, name: "chat: a space's agent, its mode, duties and sources", sqlite: spaceAgents("INTEGER"), postgres: spaceAgents("BIGINT") },
   { id: 337, name: "chat: the unprompted messages of a space's agent, for its limits", sqlite: unpromptedMessages("INTEGER"), postgres: unpromptedMessages("BIGINT") },
   { id: 338, name: "chat: resolved threads, a space's frequent questions and feedback on answers", sqlite: publicAnswers("INTEGER"), postgres: publicAnswers("BIGINT") },
+  { id: 339, name: "chat: a space agent's digests, who asks for them, and its decision log", sqlite: summaries("INTEGER"), postgres: summaries("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
-  "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback"] as const;
+  "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
+  "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -413,6 +448,31 @@ export const chatStatements: ChatStatements = {
   *putFeedback(entry) {
     yield q(`INSERT INTO chat_agent_feedback (workspace_id, message_id, user_id, conversation_id, verdict, at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, message_id, user_id) DO UPDATE SET verdict = excluded.verdict, at = excluded.at`, entry.workspace, entry.message, entry.user, entry.conversation, entry.verdict, entry.at);
+  },
+  *digestSubscribers(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_digest_subscribers WHERE workspace_id = ? AND conversation_id = ? ORDER BY at, user_id", workspace, conversation)).map((row): DigestSubscriber => ({
+      workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), at: Number(row.at),
+    }));
+  },
+  *putDigestSubscriber(entry) {
+    yield q("INSERT INTO chat_digest_subscribers (workspace_id, conversation_id, user_id, at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, conversation_id, user_id) DO NOTHING",
+      entry.workspace, entry.conversation, entry.user, entry.at);
+  },
+  *removeDigestSubscriber(workspace, conversation, user) {
+    yield q("DELETE FROM chat_digest_subscribers WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?", workspace, conversation, user);
+  },
+  *putDigest(entry) {
+    const { workspace, conversation, id, reader, period, at, ...record } = entry;
+    const made = yield q(`INSERT INTO chat_agent_digests (workspace_id, id, conversation_id, reader_id, period, record, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, reader_id, period) DO NOTHING RETURNING id`, workspace, id, conversation, reader, period, JSON.stringify(record), at);
+    return made.length > 0;
+  },
+  *digests(workspace, conversation, reader, limit) {
+    return (yield q("SELECT * FROM chat_agent_digests WHERE workspace_id = ? AND conversation_id = ? AND reader_id = ? ORDER BY at DESC, id DESC LIMIT ?", workspace, conversation, reader, limit))
+      .map((row): StoredDigest => ({
+        workspace: String(row.workspace_id), conversation: String(row.conversation_id), id: String(row.id), reader: String(row.reader_id), period: String(row.period),
+        ...(JSON.parse(String(row.record)) as Omit<StoredDigest, "workspace" | "conversation" | "id" | "reader" | "period" | "at">), at: Number(row.at),
+      }));
   },
   *spaceAgent(workspace, conversation) {
     const [row] = yield q("SELECT * FROM chat_space_agents WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);

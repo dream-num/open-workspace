@@ -84,6 +84,29 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.feedback("other", ["m1"]), []);
   });
 
+  test(`${name}: who asks for a space's digest is kept once each, and a digest once per reader and period, newest first`, async () => {
+    const store = await make();
+    await store.putDigestSubscriber({ workspace: "default", conversation: "c1", user: "mei", at: 20 });
+    await store.putDigestSubscriber({ workspace: "default", conversation: "c1", user: "bob", at: 10 });
+    await store.putDigestSubscriber({ workspace: "default", conversation: "c1", user: "bob", at: 30 });
+    await store.putDigestSubscriber({ workspace: "default", conversation: "c2", user: "ada", at: 5 });
+    assert.deepEqual((await store.digestSubscribers("default", "c1")).map((entry) => [entry.user, entry.at]), [["bob", 10], ["mei", 20]]);
+    await store.removeDigestSubscriber("default", "c1", "bob");
+    assert.deepEqual((await store.digestSubscribers("default", "c1")).map((entry) => entry.user), ["mei"]);
+    assert.deepEqual(await store.digestSubscribers("other", "c1"), []);
+    const digest = (id: string, reader: string, period: string, at: number) => ({
+      workspace: "default", conversation: "c1", id, reader, period, through: at * 2, items: [{ kind: "decision" as const, text: "Ship on Friday.", thread: "t1" }], files: ["f1"], at,
+    });
+    assert.equal(await store.putDigest({ ...digest("d1", "", "2026-12-04", 100), message: "m9" }), true);
+    assert.equal(await store.putDigest(digest("d2", "", "2026-12-04", 101)), false, "a period is made once for a reader");
+    assert.equal(await store.putDigest(digest("d3", "bob", "2026-12-04", 102)), true);
+    assert.equal(await store.putDigest(digest("d4", "", "2026-12-05", 200)), true);
+    assert.deepEqual(await store.digests("default", "c1", "", 5), [digest("d4", "", "2026-12-05", 200), { ...digest("d1", "", "2026-12-04", 100), message: "m9" }]);
+    assert.deepEqual((await store.digests("default", "c1", "bob", 5)).map((entry) => entry.id), ["d3"]);
+    assert.deepEqual((await store.digests("default", "c1", "", 1)).map((entry) => entry.id), ["d4"]);
+    assert.deepEqual(await store.digests("other", "c1", "", 5), []);
+  });
+
   test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {
     const store = await make();
     for (const [message, at] of [["m1", 100], ["m2", 200], ["m3", 300]] as const) await store.putUnprompted({ workspace: "default", conversation: "c1", message, thread: message === "m3" ? "t1" : "", at });

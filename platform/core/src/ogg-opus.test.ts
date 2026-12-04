@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OPUS_SILENCE } from "./call-voice-service.ts";
-import { OGG_OPUS_MAX_BYTES, readOggOpus, writeOggOpus } from "./ogg-opus.ts";
+import { OGG_OPUS_MAX_BYTES, OGG_OPUS_MAX_DURATION_MS, readOggOpus, writeOggOpus } from "./ogg-opus.ts";
 
 const silence = new Uint8Array(OPUS_SILENCE);
 /** A packet of 20 ms with `length` bytes: a valid first byte, then anything. */
@@ -99,6 +99,11 @@ test("a stream is read only as far as its caller takes it: the first packet that
   assert.ok(performance.now() - started < 2000, "refused without reading the rest");
   const half = readOggOpus(writeOggOpus(Array.from({ length: 90_000 }, () => new Uint8Array([0xf8]))).bytes, { maxDurationMs: 30 * 60_000 });
   assert.ok(!("problem" in half) && half.durationMs === 1_800_000, "exactly the duration given is taken");
+  // A caller that gives no bound, or one past it, still has the ceiling: half an hour (OGG_OPUS_MAX_DURATION_MS).
+  assert.equal(OGG_OPUS_MAX_DURATION_MS, 1_800_000);
+  assert.match(problem(readOggOpus(long) as never) ?? "", /longer than 1800 seconds/);
+  assert.match(problem(readOggOpus(long, { maxDurationMs: 3 * 60 * 60_000 }) as never) ?? "", /longer than 1800 seconds/);
+  assert.ok(!("problem" in readOggOpus(writeOggOpus(Array.from({ length: 90_000 }, () => new Uint8Array([0xf8]))).bytes)));
 
   // The third audio packet announces no frame: the reading stops there.
   const stream = Buffer.from(writeOggOpus([silence, silence, new Uint8Array([0xf8, 0x00]), silence]).bytes);

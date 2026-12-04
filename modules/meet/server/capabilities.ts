@@ -1,7 +1,7 @@
 import { attendanceChange, attendanceReport, attendanceSelection, type AttendanceChange, type AttendanceSelection } from "@open-workspace/core/call-attendance";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { attendanceCsv } from "./attendance.ts";
-import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema } from "@open-workspace/core/call";
+import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema, listeningStateSchema } from "@open-workspace/core/call";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { instantSchema, localDateTimeSchema, localeTagSchema } from "@open-workspace/core/localization";
@@ -53,7 +53,7 @@ const meetingSchema = {
     languages: languagesSchema,
     access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
-    call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" } } },
+    call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
   },
 } as const;
 const messageSchema = {

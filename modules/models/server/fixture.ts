@@ -6,8 +6,15 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. No module declares
  * a use of a model yet, and the models module's acceptance needs one whose feature an administrator turns off (AI-03)
  * and which works with nothing but its kind's default (AI-01). It summarizes a text, embeds texts, and declares a use
- * of speech recognition for voice input (V1).
+ * of speech recognition for voice input (V1) and one of image generation (BP19, GEN-010).
  */
+
+/** The width and height a PNG file says it has, so a test sees the shape that was drawn without the picture. */
+function pngSize(bytes: Uint8Array) {
+  const png = bytes.length >= 24 && Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return png ? { width: view.readUInt32BE(16), height: view.readUInt32BE(20) } : {};
+}
 
 const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
   id, version: 1, module: "modelsfixture", kind: "command", effect: "external", idempotent: false, execution: "inline",
@@ -26,6 +33,8 @@ export const modelsFixture: ServerModule = {
       { id: "modelsfixture.document", kind: "chat", label: "Test document summaries", description: "Summarizes a document in a sentence. Declared by the models module's test fixture.", sends: ["documents"] },
       // Voice input has no composer of a module's own until Copilot's and Chat's (V2, V3): the tests speak into this use.
       { id: "modelsfixture.voice", kind: "transcription", label: "Test voice input", description: "Turns what a person says into text for a composer. Declared by the models module's test fixture.", sends: ["recordings"] },
+      // No module drew a picture before Office's illustrations (BP19): the tests of the kind `image` draw through this use.
+      { id: "modelsfixture.picture", kind: "image", label: "Test pictures", description: "Draws a picture from a description. Declared by the models module's test fixture.", sends: ["typed"] },
     ],
     // One feature proposed ticked, one that runs by itself and one that is not proposed: what the quick set-up shows (AI-01).
     aiFeatures: [
@@ -37,6 +46,8 @@ export const modelsFixture: ServerModule = {
         description: "Turns what a person says into text. Declared by the models module's test fixture." },
       { id: "modelsfixture.documents", name: "Test document summaries", uses: ["modelsfixture.document"], runs: "asked",
         description: "Summarizes a document a person gives. Declared by the models module's test fixture." },
+      { id: "modelsfixture.pictures", name: "Test pictures", uses: ["modelsfixture.picture"], runs: "asked",
+        description: "Draws a picture a person describes. Declared by the models module's test fixture." },
     ],
   },
   start(_context, services) {
@@ -78,6 +89,16 @@ export const modelsFixture: ServerModule = {
           { type: "object", required: ["vectors"], properties: { vectors: { type: "array", items: { type: "array", items: { type: "number" } } } } }),
         availability: (context) => models.available("modelsfixture.index", context),
         run: async (input, context) => ({ vectors: (await models.embed({ use: "modelsfixture.index", values: (input as { texts: string[] }).texts }, context)).embeddings }),
+      }, {
+        definition: definition("modelsfixture.picture.draw", "Draws one picture from a description with the image model the organization chose for test pictures, and answers its media type, its size in bytes and, for a PNG, its width and height: never the picture itself. A fixture of the tests.",
+          { type: "object", required: ["prompt"], additionalProperties: false, properties: { prompt: { type: "string" }, shape: { enum: ["square", "landscape", "portrait"] } } },
+          { type: "object", required: ["mediaType", "bytes"], properties: { mediaType: { type: "string" }, bytes: { type: "integer" }, width: { type: "integer" }, height: { type: "integer" }, notices: { type: "array", items: { type: "string" } } } }),
+        availability: (context) => models.available("modelsfixture.picture", context),
+        async run(input, context) {
+          const { prompt, shape } = input as { prompt: string; shape?: "square" | "landscape" | "portrait" };
+          const picture = await models.draw({ use: "modelsfixture.picture", prompt, ...(shape ? { shape } : {}) }, context);
+          return { mediaType: picture.mediaType, bytes: picture.bytes.byteLength, ...pngSize(picture.bytes), ...(picture.notices?.length ? { notices: picture.notices } : {}) };
+        },
       }],
     };
   },

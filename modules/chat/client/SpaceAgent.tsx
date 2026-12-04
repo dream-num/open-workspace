@@ -56,8 +56,8 @@ export function SpaceAgentMember({ agent, onOpen }: { agent: ConversationAgent; 
 }
 
 type Source = { type: string; id: string; name?: string; restricted?: true; unreadableBy?: number };
-/** A Drive file named as a source, by its resource type. */
-const FILE_SOURCE = spaceSourceTypes[1];
+/** A Drive folder or file named as a source, by its resource type. */
+const sourceType = (file: WorkspaceFile) => file.kind === "folder" ? spaceSourceTypes[0] : spaceSourceTypes[1];
 
 /**
  * "Agent for this space": about the agent for everyone, and for a manager who may, appointing it, its mode, duties,
@@ -210,8 +210,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {!agent && read && <button type="button" className="text-button" disabled={!manages || busy || choice === undefined} title={manages ? undefined : t(`chat.why.${(may as { why: string }).why}`)}
         onClick={() => void act(() => chatApi.appointAgent(conversation.id, { ...settings, ...(choice ? { agent: choice } : {}) }), true)}>{t("chat.spaceAgent.appoint")}</button>}
     </div>
-    {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
-      setSources([...sources, ...files.filter((file) => !sources.some((source) => source.id === file.id)).map((file) => ({ type: FILE_SOURCE, id: file.id, name: file.name }))]);
+    {picking && <DrivePicker catalog={catalog} folders onClose={() => setPicking(false)} onPick={(files) => {
+      setSources([...sources, ...files.filter((file) => !sources.some((source) => source.id === file.id)).map((file) => ({ type: sourceType(file), id: file.id, name: file.name }))]);
       setPicking(false);
     }}/>}
     {stopping && agent && <ConfirmDialog title={t("chat.spaceAgent.stopTitle", { name: agent.agent.name })} text={t("chat.spaceAgent.stopText")} action={t("chat.spaceAgent.stop")}

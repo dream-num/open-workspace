@@ -7,6 +7,7 @@ import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { GrantDuration } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
@@ -148,6 +149,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
   /** Knowledge's answers, and the audience service, where a test gives them (CA2). */
   answers?: SharedFileAnswers; audiences?: Audiences;
+  /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
+  endsLater?: boolean;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -165,7 +168,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const registry = createRegistry({ checkOutputs: true });
-  const delegations = standInDelegations(options.now ? { now: options.now } : {});
+  // The keeper reads the organization's rule for grants, as Identity's does, from the same settings.
+  const delegations = standInDelegations({ ...(options.now ? { now: options.now } : {}), later: options.endsLater === true,
+    grants: async () => ({ maximum: settingsValues["identity.grantMaximum"] as GrantDuration | undefined, untilRevoked: settingsValues["identity.grantUntilRevoked"] === true }) });
   const runs = standInRuns();
   const agentNotices: NotificationRequest[] = [];
   // The agents of spaces are built on the service that shows them, as in the module's own start.
@@ -176,6 +181,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     ...(options.agents ? { spaceAgents: {
       shown: async (context, conversations) => agents!.shown(context, conversations), availability: async (context) => agents!.availability(context),
       named: async (workspace, conversation) => agents!.named(workspace, conversation),
+      mentionNames: async (workspace, conversation, ids) => agents!.mentionNames(workspace, conversation, ids),
     } } : {}),
   });
   if (options.agents) {
@@ -185,7 +191,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       accounts: () => standInAccounts(named), runs: () => runs.port, ...(options.serviceAccounts ? { serviceAccounts: options.serviceAccounts } : {}),
       ...(options.given ? { given: options.given } : {}),
       notifications: { async notify(_context, request) { agentNotices.push(request); return { told: request.recipients }; } },
-      ...(options.now ? { now: options.now } : {}),
+      ...(options.now ? { now: options.now } : {}), retryDelays: [10, 10],
     });
     agents.link();
     // The directory's cards, as the organization module answers them: members' agents by id, for a mention of one that is no longer a space's.

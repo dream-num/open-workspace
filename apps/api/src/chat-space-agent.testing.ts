@@ -38,7 +38,8 @@ export async function homeserver(context: TestContext) {
  * makes its calls as a run restored from storage makes them, with no mark and known by its binding alone.
  */
 export function spaceAgentFixture(options: { answers?: SharedFileAnswers } = {}) {
-  const delegations = standInDelegations();
+  // Ends are told after the call that made them, as on a machine other than the one that ended them.
+  const delegations = standInDelegations({ later: true });
   const runs = standInRuns();
   const state: { answers?: (wake: SpaceAgentWake) => string | undefined; restored?: boolean; failures: unknown[] } = { failures: [] };
   const module: ServerModule = {

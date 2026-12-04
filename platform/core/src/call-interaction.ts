@@ -408,7 +408,7 @@ export const interactionCapabilities = {
 
   questionSubmit: {
     ...write, id: "meet.question.submit", idempotent: false, acts: participateAct,
-    description: "Submits a question to the call's Q&A queue, as an admitted participant.",
+    description: "Submits a named or anonymous question to the call's Q&A queue as an admitted participant, returning the created question item.",
     input: {
       type: "object", required: ["call", "text"], additionalProperties: false,
       properties: {

@@ -8,7 +8,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
+  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, ListChecks, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +22,7 @@ import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
 import { SpaceQuestion } from "./SpaceQuestion";
 import { SpaceAgentDialog, SpaceAgentEntry } from "./SpaceAgent";
+import { SpaceTasksPanel } from "./SpaceTasks";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -169,7 +170,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent">();
-  const [side, setSide] = useState<"threads" | "files">();
+  const [side, setSide] = useState<"threads" | "files" | "tasks">();
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
@@ -563,6 +564,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
         <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
         <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>
+        {view.kind === "space" && !view.encrypted && <button type="button" className={`ch-icon-button ${side === "tasks" ? "on" : ""}`} aria-label={t("chat.tasks.title")} title={t("chat.tasks.title")} aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}><ListChecks size={20}/></button>}
         <button type="button" className="ch-icon-button" aria-label={t("chat.addPeople")} title={refused(view.may.addMembers) ?? t("chat.addPeople")} disabled={!view.may.addMembers.allowed} onClick={() => setDialog("add")}><UserPlus size={20}/></button>
         <button type="button" className="ch-icon-button" aria-label={view.starred ? t("chat.unstar") : t("chat.star")} title={view.starred ? t("chat.unstar") : t("chat.star")} aria-pressed={view.starred}
           onClick={() => void chatApi.preference({ conversation: id, starred: !view.starred }).then(() => { void refreshView(); onChanged(); })}>{view.starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>
@@ -629,7 +631,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}
-      {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
+      {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}
+      {side && side !== "tasks" && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>

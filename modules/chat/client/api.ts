@@ -1,4 +1,4 @@
-import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry } from "@open-workspace/chat-contracts";
+import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
@@ -119,6 +119,17 @@ export const chatApi = {
   setDigest: (conversation: string, input: { frequency: DigestFrequency | "off"; delivery?: DigestDelivery }) => callCapability<DigestView>("chat.digest.set", { conversation, ...input }),
   subscribeDigest: (conversation: string, subscribed: boolean) => callCapability<DigestView>("chat.digest.subscribe", { conversation, subscribed }),
   digestAvailability: () => chatApi.availabilityOf(capability("chat.digest.set")),
+  /** A space's shared task board, reminder preference, and direct to-do actions (CA4; AGH-230 to AGH-234). */
+  spaceTodos: (conversation: string) => callCapability<SpaceTodoBoardView>("chat.todos.board", { conversation }),
+  setSpaceTodoPreferences: (conversation: string, remindInPrivate: boolean) =>
+    callCapability<{ conversation: string; remindInPrivate: boolean }>("chat.todos.preferences.set", { conversation, remindInPrivate }),
+  createSpaceTodo: (input: { list: string; title: string; due?: string }) =>
+    callCapability<SpaceTodoBoardItem>("todos.item.create", input),
+  confirmTodo: (item: string, expectedVersion?: number) =>
+    callCapability<SpaceTodoBoardItem>("todos.item.confirm", { item, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }),
+  dismissTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.dismiss", { item }),
+  completeTodo: (item: string) => callCapability<{ item: SpaceTodoBoardItem }>("todos.item.complete", { item }),
+  reopenTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.reopen", { item }),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),

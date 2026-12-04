@@ -1,109 +1,157 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
-import { createAudiences } from "@open-workspace/authorization-server/audiences";
-import { createAuthorization } from "@open-workspace/authorization-server/service";
-import { AUDIENCE_DEFAULTS, audienceChecks, type AudiencePrincipal } from "@open-workspace/core/audience";
-import type { ExecutionContext } from "@open-workspace/core/context";
-import type { ResourceRef } from "@open-workspace/core/resource";
-import { openWorkspaceDatabase } from "@open-workspace/database/open";
-import { removeTestDirectory } from "@open-workspace/database/testing/directory";
+import { spawn } from "node:child_process";
+import { setTimeout as wait } from "node:timers/promises";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { AUDIENCE_DEFAULTS, type AudiencePrincipal } from "@open-workspace/core/audience";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { resourceRefSchema, type ResourceRef } from "@open-workspace/core/resource";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import type { Placement } from "@open-workspace/server-core/authorization";
+import { AUDIENCES } from "@open-workspace/server-core/audiences";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./server.ts";
+import { accountsServer, type Headers } from "./testing.ts";
 
 /*
- * What an audience check costs (AX2; docs/design/agent-host.md, section 9), with the authorization service over each
- * database's own grants: one check is principals × candidates decisions, made in one read of the grants per person
- * present; what was found is used again for five seconds while the same people are present; and the design's bounds
- * hold, 40 candidates and 500 people. The decisions and the reads are counted and asserted. The times are this
- * machine's, printed for the record in the authorization module's design, and held only to a generous ceiling so
- * that a slow runner does not fail the suite.
+ * What an audience check costs (AX2; docs/design/agent-host.md, section 9), through the readers the modules
+ * registered: Drive's for files and Chat's for messages, over each database, in the server. One check is principals ×
+ * candidates decisions, made in one question per person and kind; what was found is used again while the same people
+ * are present; the design's bounds hold, 40 candidates and 500 people. The decisions are counted in the authorization
+ * module's own tests (server/audiences.test.ts). Here the times are this machine's, printed for the record in the
+ * design, and held only to a generous ceiling so that a slow runner does not fail the suite.
  */
 
-const WORKSPACE = "default";
-const FILES = AUDIENCE_DEFAULTS.candidates;
-const file = (id: string): ResourceRef => ({ workspace: WORKSPACE, type: "drive.file", id });
-const owner: ExecutionContext = { workspace: WORKSPACE, role: "owner", actor: { id: "owner", name: "owner", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "seed" };
+const KEY = "audience-cost-test-key";
 const percentile = (values: number[], share: number) => [...values].sort((left, right) => left - right)[Math.min(values.length - 1, Math.ceil(values.length * share) - 1)];
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an audience check is principals × candidates decisions in one read per person, reused for five seconds, within the design's bounds", async t => {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) t.after(() => pg.stop());
-  const directory = mkdtempSync(join(tmpdir(), "workspace-audience-cost-"));
-  t.after(() => removeTestDirectory(directory));
-  const database = await openWorkspaceDatabase(engine, { directory, ...(pg ? { url: await pg.database() } : {}) });
-  t.after(() => database.close());
-
-  // Forty files in eight folders, as a meeting's material lies in Drive: half shared with every member at the folder,
-  // half with each person by name on the file, so that a decision reads inherited grants and direct ones.
-  const people = Array.from({ length: AUDIENCE_DEFAULTS.principals + 1 }, (_unused, position) => `person-${String(position).padStart(3, "0")}`);
-  const placements = new Map<string, Placement>();
-  for (let folder = 0; folder < 8; folder++) placements.set(`folder-${folder}`, { owner: "owner", parents: [] });
-  for (let position = 0; position < FILES; position++) placements.set(`file-${position}`, { owner: "owner", parents: [`folder-${position % 8}`] });
-  const authorization = createAuthorization({ repository: database.access, groupsOf: async () => [], isMember: async () => true, policy: async () => ({ floors: {}, shareWithMembers: true }) });
-  authorization.register({ type: "drive.file", async resolve(_workspace, ids) { return new Map(ids.filter(id => placements.has(id)).map(id => [id, placements.get(id)!])); } });
-  for (let folder = 0; folder < 4; folder++) await authorization.grant(owner, file(`folder-${folder}`), { kind: "members" }, "viewer");
-  const direct = Array.from({ length: FILES }, (_unused, position) => position).filter(position => position % 8 >= 4);
-  // Sixteen people are named on each file: the call's own. The large audience reads by the folders alone, below.
-  for (const position of direct) for (const person of people.slice(0, 16)) await authorization.grant(owner, file(`file-${position}`), { kind: "user", id: person }, "viewer");
-
-  let reads = 0, decisions = 0;
-  const audiences = createAudiences({
-    authorization: {
-      resolves: authorization.resolves,
-      async readableAmong(context, type, ids) { reads++; decisions += ids.length; return authorization.readableAmong(context, type, ids); },
-    },
+async function homeserver(context: TestContext) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", MATRIX_JWT_KEY: KEY, MATRIX_JWT_ISSUER: "open-workspace", MATRIX_JWT_AUDIENCE: "open-workspace-chat", MATRIX_SERVER_NAME: "chat.test" },
+    stdio: ["ignore", "pipe", "inherit"],
   });
-  const calls = new Map<string, AudiencePrincipal[]>();
-  audiences.register({ place: "rtc.call", present: async (workspace, id) => calls.has(id) ? { workspace, place: { type: "rtc.call", id }, revision: "", principals: calls.get(id)! } : undefined });
-  const room = (id: string, count: number) => { calls.set(id, people.slice(0, count).map(person => ({ id: person, role: "member" }))); return { workspace: WORKSPACE, type: "rtc.call", id }; };
-  const candidates = Array.from({ length: FILES }, (_unused, position) => file(`file-${position}`));
-  async function check(place: ResourceRef, resources: ResourceRef[]) {
-    const before = { reads, decisions, at: performance.now() };
-    const audience = await audiences.of(place);
-    const verdicts = await audiences.readable(audience!, resources);
-    return { audience: audience!, verdicts, ms: performance.now() - before.at, reads: reads - before.reads, decisions: decisions - before.decisions };
-  }
+  context.after(() => new Promise<void>(resolve => { child.once("exit", () => resolve()); child.kill(); }));
+  return new Promise<string>((resolve, reject) => {
+    child.stdout.on("data", (chunk: Buffer) => { const found = /(http:\/\/\S+)/.exec(chunk.toString()); if (found) resolve(found[1]); });
+    child.once("exit", code => reject(new Error(`The stand-in stopped with ${code}.`)));
+  });
+}
 
-  // A call of 16 with 40 candidates: 640 decisions, in 16 reads, every source readable.
-  const times: number[] = [];
-  for (let round = 0; round < 25; round++) {
-    const done = await check(room(`call-${round}`, 16), candidates);
-    assert.equal(done.verdicts.every(verdict => verdict.readable), true);
-    assert.deepEqual([done.reads, done.decisions], [16, audienceChecks(done.audience, FILES)]);
-    assert.equal(done.decisions, 640);
-    times.push(done.ms);
-  }
-  // Immediately before the answer, the same people present: who is present is read, and nobody is asked again.
-  const again = await check(room("call-0", 16), candidates);
-  assert.deepEqual([again.reads, again.decisions, again.verdicts.every(verdict => verdict.readable)], [0, 0, true]);
-  // The passages an answer kept, eight by default, when someone joined meanwhile: 17 reads of 8.
-  const kept = await check(room("call-0", 17), candidates.slice(0, 8));
-  assert.deepEqual([kept.reads, kept.decisions], [17, 136]);
-  // The seventeenth person is named on no file: what is shared by name is not readable to the room, and the
-  // people after the one who could not read are asked about what is left alone.
-  assert.deepEqual(kept.verdicts.map(verdict => verdict.readable), candidates.slice(0, 8).map((_file, position) => position % 8 < 4));
+interface Measured { times: number[]; readable: number; reused: number; joined: number }
 
-  // The bound: 500 people are checked, for what every member reads; one more and nothing is, with nobody asked.
-  const shared = candidates.filter((_file, position) => position % 8 < 4);
-  const large = await check(room("all-hands", AUDIENCE_DEFAULTS.principals), candidates);
-  assert.deepEqual(large.verdicts.map(verdict => verdict.readable), candidates.map((_file, position) => position % 8 < 4));
-  // Sixteen people read all forty; the seventeenth ends the question for the twenty named files; the rest read twenty.
-  assert.deepEqual([large.reads, large.decisions], [500, 16 * 40 + 40 + 483 * 20]);
-  const most = await check(room("town-hall", AUDIENCE_DEFAULTS.principals), shared);
-  assert.deepEqual([most.reads, most.decisions], [500, 500 * 20]);
-  const over = await check(room("too-large", AUDIENCE_DEFAULTS.principals + 1), candidates);
-  assert.deepEqual([over.reads, over.verdicts.some(verdict => verdict.readable)], [0, false]);
-
-  const figures = {
-    engine, call: { people: 16, candidates: FILES, decisions: 640, medianMs: Math.round(percentile(times, 0.5)), p95Ms: Math.round(percentile(times, 0.95)) },
-    reusedMs: Number(again.ms.toFixed(2)), joinedMs: Math.round(kept.ms),
-    bound: { people: AUDIENCE_DEFAULTS.principals, candidates: FILES, decisions: large.decisions, ms: Math.round(large.ms) },
+/** Calls of people the test names, and a capability that times checks of the port inside the server. */
+function costFixture(): ServerModule {
+  const calls = new Map<string, string[]>();
+  const definition: CapabilityDefinition = {
+    id: "audiencefixture.cost.measure", version: 1, module: "audiencefixture", kind: "command", effect: "write", idempotent: false, execution: "inline", openWorld: false,
+    acts: [{ act: "edit", resource: "test.fixture" }], channels: ["http"], requires: { scopes: ["write"] },
+    description: "Times checks of sources for calls of the people named, each in a call of its own so that nothing found is used again, then once more in the last call, then after one more person joined. A fixture of the tests.",
+    input: { type: "object", required: ["people", "resources", "rounds"], additionalProperties: false, properties: {
+      people: { type: "array", items: { type: "string" } }, resources: { type: "array", items: resourceRefSchema }, rounds: { type: "integer", minimum: 1 }, joins: { type: "string" },
+    } },
+    output: { type: "object", required: ["times", "readable", "reused", "joined"], properties: {} },
   };
+  return {
+    manifest: { id: "audiencefixture", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [AUDIENCES], optional: [MEMBERSHIPS] },
+    start(_host, services) {
+      const audiences = services.get(AUDIENCES), memberships = services.find(MEMBERSHIPS);
+      audiences.register({ place: "rtc.call", async present(workspace, id) {
+        const people = calls.get(id);
+        if (!people) return undefined;
+        const roles = await memberships?.roles?.(workspace, people);
+        return { workspace, place: { type: "rtc.call", id }, revision: "", principals: people.map((person): AudiencePrincipal => ({ id: person, role: roles?.get(person) ?? "guest" })) };
+      } });
+      return { capabilities: [{
+        definition,
+        async run(input, context) {
+          const { people, resources, rounds, joins } = input as { people: string[]; resources: ResourceRef[]; rounds: number; joins?: string };
+          const times: number[] = [];
+          let readable = 0;
+          const check = async (id: string) => {
+            const place = { workspace: context.workspace, type: "rtc.call", id };
+            const start = performance.now();
+            const audience = await audiences.of(place);
+            const verdicts = await audiences.readable(audience!, resources);
+            const ms = performance.now() - start;
+            readable = verdicts.filter(verdict => verdict.readable).length;
+            return ms;
+          };
+          const prefix = `cost-${Date.now()}-${Math.random()}`;
+          for (let round = 0; round < rounds; round++) {
+            calls.set(`${prefix}-${round}`, people);
+            times.push(await check(`${prefix}-${round}`));
+          }
+          const last = `${prefix}-${rounds - 1}`;
+          const all = readable;
+          const reused = await check(last);
+          assert.equal(readable, all);
+          let joined = 0;
+          if (joins) {
+            calls.set(last, [...people, joins]);
+            joined = await check(last);
+          }
+          return { times, readable: all, reused, joined } satisfies Measured;
+        },
+      }] };
+    },
+  };
+}
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an audience check through the readers of Drive and Chat stays within a turn's time at the design's bounds", async t => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const matrix = await homeserver(t);
+  const { database, capability, person } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,audiencefixture",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+    WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: KEY,
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  }, [...installed, costFixture()]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const ada = await person("ada", "owner");
+  const call = async (id: string, input: object, actor: Headers = ada) => {
+    const response = await capability(id, input, actor);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  };
+  // Sixteen people in a call and in a space; the rest of five hundred are members of the organization only.
+  const people = ["ada", ...Array.from({ length: AUDIENCE_DEFAULTS.principals - 1 }, (_unused, position) => `p${String(position + 1).padStart(3, "0")}`)];
+  const now = Date.now();
+  for (const id of people.slice(1)) {
+    await database.accounts.putUser({ id, name: id, email: `${id}@example.com` }, now, true);
+    await database.organization.putMember("default", id, "member", "active", "test", now);
+  }
+  const sixteen = people.slice(0, 16);
+
+  // Forty folders shared with every member, and forty messages of a space the sixteen are in.
+  const files: ResourceRef[] = [];
+  for (let position = 0; position < AUDIENCE_DEFAULTS.candidates; position++) {
+    const folder = await call("drive.folder.create", { name: `Material ${position}` });
+    await call("drive.access.grant", { id: folder.id, subject: { kind: "members" }, role: "viewer" });
+    files.push({ workspace: "default", type: "drive.file", id: folder.id });
+  }
+  const space = await call("chat.conversation.create", { kind: "space", name: "Weekly", people: sixteen.slice(1) });
+  const messages: ResourceRef[] = [];
+  for (let position = 0; position < AUDIENCE_DEFAULTS.candidates; position++) {
+    const sent = await call("chat.message.send", { conversation: space.id, text: `Point ${position}` });
+    messages.push({ workspace: "default", type: "chat.message", id: sent.id });
+  }
+  await wait(100);
+
+  const measure = (input: object) => call("audiencefixture.cost.measure", input) as Promise<Measured>;
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const summary = (measured: Measured) => ({ medianMs: round(percentile(measured.times, 0.5)), p95Ms: round(percentile(measured.times, 0.95)), reusedMs: round(measured.reused), joinedMs: round(measured.joined) });
+
+  // A call of 16 with 40 files, then with 40 messages: 640 decisions each, every source readable.
+  const onFiles = await measure({ people: sixteen, resources: files, rounds: 20, joins: people[16] });
+  const onMessages = await measure({ people: sixteen, resources: messages, rounds: 20 });
+  assert.deepEqual([onFiles.readable, onMessages.readable], [40, 40]);
+  // The bound: 500 people are checked for the files every member reads; one more and nothing is.
+  const bound = await measure({ people, resources: files, rounds: 2 });
+  assert.equal(bound.readable, 40);
+  const over = await measure({ people: [...people, "nobody"], resources: files, rounds: 1 });
+  assert.equal(over.readable, 0);
+
+  const figures = { engine, files16x40: summary(onFiles), messages16x40: summary(onMessages), files500x40Ms: round(percentile(bound.times, 0.5)), over500Ms: round(over.times[0]) };
   t.diagnostic("audience check cost " + JSON.stringify(figures));
-  // Generous ceilings: a check for a call must not take a turn's time, and the bound must stay answerable.
-  assert.ok(percentile(times, 0.95) < 2_000, `A call's check took ${figures.call.p95Ms} ms at the 95th percentile.`);
-  assert.ok(large.ms < 30_000, `The largest audience took ${figures.bound.ms} ms.`);
+  assert.ok(percentile(onFiles.times, 0.95) < 2_000 && percentile(onMessages.times, 0.95) < 2_000, JSON.stringify(figures));
+  assert.ok(percentile(bound.times, 0.5) < 30_000, JSON.stringify(figures));
 });

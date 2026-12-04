@@ -140,6 +140,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-catchup-card li + li { margin-top: 4px; }
 .ch-catchup-link { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-inline-start: 4px; padding: 0 4px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface); color: var(--ow-color-primary); font-size: var(--ow-font-size-12); text-decoration: none; vertical-align: 1px; }
 .ch-catchup-card footer { display: flex; flex-direction: column; gap: 2px; }
+.ch-agent-digest { display: flex; flex-direction: column; gap: 8px; }
+.ch-agent-digest > h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-digest-kind { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-notice { margin: 8px 24px; text-align: center; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-message { position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 6px 24px; }
 .ch-message.compact { padding-top: 0; }

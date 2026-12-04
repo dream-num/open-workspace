@@ -1,4 +1,4 @@
-import type { CatchUp, FaqEntry } from "@open-workspace/chat-contracts";
+import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry } from "@open-workspace/chat-contracts";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView } from "@open-workspace/core/space-agent";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
@@ -114,6 +114,11 @@ export const chatApi = {
   /** A private catch-up on the caller's unread messages in a space whose agent makes summaries (CA5). */
   catchUp: (conversation: string) => callCapability<CatchUp>("chat.agent.catchup", { conversation }),
   catchUpAvailability: () => chatApi.availabilityOf(capability("chat.agent.catchup")),
+  /** The space's digest, whether the caller asked for it in private, and their own (CA5). */
+  digest: (conversation: string) => callCapability<DigestView>("chat.digest.get", { conversation }),
+  setDigest: (conversation: string, input: { frequency: DigestFrequency | "off"; delivery?: DigestDelivery }) => callCapability<DigestView>("chat.digest.set", { conversation, ...input }),
+  subscribeDigest: (conversation: string, subscribed: boolean) => callCapability<DigestView>("chat.digest.subscribe", { conversation, subscribed }),
+  digestAvailability: () => chatApi.availabilityOf(capability("chat.digest.set")),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),

@@ -120,3 +120,19 @@ test("two decisions are in the log with their threads; Ada's edit is kept when t
   await world.summariesDue(Infinity);
   assert.equal(log.lines.length + log.worktree.length, 3);
 });
+
+test("a person shares a post's files with the conversation as they send it, only files they may share (CHAT-041)", async () => {
+  const world = chatFor(homeserver.url);
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  world.drive.add("f-plan", "grace", "Plan");
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-plan", "read"), false);
+  const sent = await world.call<ChatMessage>("chat.message.send", { conversation: sales.id, text: "The plan", files: ["f-plan"], share: "viewer" }, as("grace"));
+  assert.deepEqual(sent.files.map((card) => [card.state, card.shared]), [["ok", "viewer"]]);
+  // Bob can open it now, through the conversation, and reads the card so.
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-plan", "read"), true);
+  const [seen] = (await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.files.length);
+  assert.deepEqual(seen.files.map((card) => card.shared), ["viewer"]);
+  // Bob may open it but not share it: sending it shared is refused, and nothing is posted.
+  await assert.rejects(world.call("chat.message.send", { conversation: sales.id, text: "Again", files: ["f-plan"], share: "editor" }, as("bob")), /cannot share/);
+  assert.equal((await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.files.length).length, 1);
+});

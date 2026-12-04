@@ -395,10 +395,10 @@
 .cp-role-card { border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; padding: 16px; background: var(--ow-color-surface); display: flex; flex-direction: column; gap: 10px; }
 .cp-role-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cp-role-head h3 { margin: 0; font-size: 16px; }
-.cp-role-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.cp-role-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .cp-role-badge[data-source="organization"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .cp-role-active { margin: 0; font-size: 13px; color: var(--ow-color-on-surface-variant); }
 .cp-role-preview summary { cursor: pointer; font-size: 13px; color: var(--ow-color-primary); }
-.cp-role-instructions { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.cp-role-instructions { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .cp-role-actions { display: flex; gap: 8px; }
 .cp-role-form { margin-top: 12px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface); display: flex; flex-direction: column; gap: 12px; }

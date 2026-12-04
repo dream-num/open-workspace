@@ -324,7 +324,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
       ).join("\n");
 
       const hostingSkill = options.skills?.forRole
-        ? await options.skills.forRole(workspace, "host").catch(() => undefined)
+        ? await options.skills.forRole(workspace, "host", request.skill).catch(() => undefined)
         : undefined;
       const systemLines = [
         request.private
@@ -337,7 +337,7 @@ export function createCallAnswers(options: CallAnswersOptions): CallAgentAnswers
           ? "Note: some other matching sources were omitted because not everyone allowed here may read them. If the provided sources do not answer the question, set status to \"withheld\", answer to \"\", and used to []."
           : "If the provided sources do not answer the question, set status to \"unknown\", answer to \"\", and used to [].",
         ...(request.language ? [`Write the answer in language ${request.language}.`] : []),
-        ...(hostingSkill ? [roleSkillBlock(hostingSkill)] : []),
+        ...(hostingSkill ? [roleSkillBlock(hostingSkill, request.instructions)] : []),
       ];
 
       let audienceBlocked = false;

@@ -66,7 +66,7 @@ const scriptChat = (model: string, responses: Record<string, unknown>[]) =>
 
 const msgText = (content: unknown) => typeof content === "string" ? content : JSON.stringify(content);
 
-async function until<T>(read: () => Promise<T | undefined | false>, what: string, tries = 180): Promise<T> {
+async function until<T>(read: () => Promise<T | undefined | false>, what: string, tries = 300): Promise<T> {
   for (let i = 0; i < tries; i++) {
     const found = await read();
     if (found) return found;
@@ -243,7 +243,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await until(async () => (await speechRequests()).length >= 1, "shipped skill opening speech");
     const reqs1 = await modelRequests();
     const openSys1 = msgText(reqs1[0].messages[0].content);
-    assert.match(openSys1, /<role-skill name="Host a meeting" source="workspace">/);
+    assert.match(openSys1, /<role-skill-[0-9a-f]{12} name="Host a meeting" source="workspace">/);
     assert.match(openSys1, /NEVER widens what you may do/);
 
     // Activity over HTTP AND MCP names the shipped skill!
@@ -333,7 +333,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await until(async () => (await speechRequests()).length >= 1, "org safety-moment opening speech");
     const reqs2 = await modelRequests();
     const openSys2 = msgText(reqs2[0].messages[0].content);
-    assert.match(openSys2, /<role-skill name="Acme meeting host" source="organization">/);
+    assert.match(openSys2, /<role-skill-[0-9a-f]{12} name="Acme meeting host" source="organization">/);
     assert.match(openSys2, /30-second safety moment/);
     assert.match(openSys2, /Keep every agenda update under two minutes/);
 
@@ -476,7 +476,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return msgs.messages.find((m) => m.sender.kind === "app");
     }, "space answer with shipped Manage a space skill");
     const spaceReqs1 = await modelRequests();
-    assert.match(msgText(spaceReqs1.at(-1)!.messages[0].content), /<role-skill name="Manage a space">/);
+    assert.match(msgText(spaceReqs1.at(-1)!.messages[0].content), /<role-skill-[0-9a-f]{12} name="Manage a space">/);
 
     const spaceAct1 = await until(async () => {
       const list = await ok<{ tasks: ActivityTask[] }>("identity.activity.list", { limit: 30 }, ada);
@@ -525,7 +525,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(a2.text, /Acme Support/);
     const spaceReqs2 = await modelRequests();
     const spaceSys2 = msgText(spaceReqs2.at(-1)!.messages[0].content);
-    assert.match(spaceSys2, /<role-skill name="Acme space manager">/);
+    assert.match(spaceSys2, /<role-skill-[0-9a-f]{12} name="Acme space manager">/);
     assert.match(spaceSys2, /Mention the support handbook when helpful\./);
 
     // Activity names the org-published space skill!

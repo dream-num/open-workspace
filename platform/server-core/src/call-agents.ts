@@ -276,6 +276,10 @@ export interface CallAnswerRequest {
   /** Drive file IDs attached to the meeting or explicitly named; strictly audience/pair checked before reading. */
   files: string[];
   language?: string;
+  /** Optional chosen hosting skill id for this meeting (AX4; falls back to org default / shipped). */
+  skill?: string;
+  /** Optional extra host instructions for this meeting (AX4; instructions only, never widens authority). */
+  instructions?: string;
   /** Re-verified right before calling the model and before returning (appointment active, not held, audience check). */
   verify(): Promise<void>;
 }

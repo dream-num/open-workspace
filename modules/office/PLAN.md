@@ -118,7 +118,7 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 3. A document from instructions and by a sample's style (GEN-005, GEN-006): `office.doc.draft`, `office.doc.place`, `server/generate/doc-draft.ts`, `modules/copilot/client/DocDraft.tsx`. Done
 4. The spoken document and narration per slide (GEN-007, GEN-008). Planned
 5. Illustrations in slides and images in documents, on the models module's kind `image` (GEN-009). Planned
-6. Google's allowances as settings (GEN-013). Planned
+6. Google's allowances as settings (GEN-013, GEN-014): `models.allowance.docStyleImitation` (30/month), `models.allowance.imageGeneration` (30/month), `models.allowance.presentationGeneration` (20/day), `models.allowances.get`, Admin › Apps › AI models › Policies, wired into `office.doc.draft` (with `sample`), `office.presentation.generate` and `ModelService.draw`. Done
 
 | Id | Scenario | Requirements | Held by |
 | --- | --- | --- | --- |
@@ -129,6 +129,7 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 | GEN-AT-05 | A text box's paragraphs become bullets, and a second version goes below the original, which keeps its words | GEN-004 | The same API test and `tests/slide-draft.spec.ts` |
 | GEN-AT-06 | A document drafted from instructions and a source is shown as headings and paragraphs before anything changes, and inserted on a click as one change at the saved revision; stale revisions, readers, protected docs and agent-review holds are enforced | GEN-005, GEN-011, GEN-012, GEN-014, GEN-015 | `apps/api/src/office-doc-drafts.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/doc-draft.test.ts`, `tests/doc-draft.spec.ts` |
 | GEN-AT-07 | With a sample document, the proposal keeps the sample's headings in exact order and leaves the sample unchanged; unreadable or protected samples are refused with no model call | GEN-006, GEN-012 | The same API test, unit test and `tests/doc-draft.spec.ts` |
+| GEN-AT-11 | With an allowance of one, the second request of the month is refused with the allowance's name, its number and the day it starts again, in the page and over HTTP and MCP | GEN-013, GEN-014 | `apps/api/src/bp19-allowances.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `modules/models/server/allowances.test.ts`, `tests/bp19-allowances.spec.ts` |
 
 ## Every step
 

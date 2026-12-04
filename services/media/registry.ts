@@ -135,6 +135,12 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     for (const wake of [...waiting]) wake();
   }
 
+  /** An endpoint's lease from its first object: the room's, or an agent's bound for an endpoint named an agent's. */
+  function startLease(room: Room, endpointId: string) {
+    const ms = room.agents.has(endpointId) ? CALL_AGENT_BOUNDS.agentMediaLeaseSeconds * 1000 : room.leaseMs;
+    if (ms && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + ms);
+  }
+
   /** Takes an object and what hangs on it out of the registry, then closes it in the engine. Answers how many. */
   function drop(room: Room, entry: Entry): number {
     if (!room.objects.delete(entry.handle)) return 0;
@@ -289,8 +295,9 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already has that transport.");
         }
         room.objects.set(entry.handle, entry);
-        // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking.
-        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
+        // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking. An agent's
+        // takes the agent's bound, never the room's lease, which may be minutes.
+        startLease(room, endpointId);
         return { transportHandle: entry.handle, iceParameters: entry.engine.iceParameters, iceCandidates: entry.engine.iceCandidates, dtlsParameters: entry.engine.dtlsParameters };
       });
     },
@@ -411,7 +418,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         }
         room.objects.set(made.id, { kind: "exit", handle: made.id, endpointId, release, producer: producer.handle, engine: made });
         // A recorder session is leased from its first exit, as a device from its first transport.
-        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
+        startLease(room, endpointId);
         return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
       });
     },

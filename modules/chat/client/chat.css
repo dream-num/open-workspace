@@ -517,3 +517,49 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-agent-faq li > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ch-agent-faq small { color: var(--ow-color-on-surface-variant); }
 .ch-agent-faq li.ch-agent-faq-edit { flex-direction: column; align-items: stretch; }
+
+/* Managing the group (CA3): space rules, welcome config, managed-mode act rules, pins and manager governance. */
+.ch-agent-rules h3, .ch-agent-act-rules h3, .ch-agent-governance h3 {
+  display: flex; align-items: center; gap: 6px; margin-block: 14px 4px;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+.ch-agent-rule-row { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; }
+.ch-agent-rule-row input { flex: 1; min-width: 0; height: var(--ow-control-height-36); }
+.ch-agent-welcome-fields { display: flex; flex-direction: column; gap: 8px; margin-block-start: 8px; }
+.ch-act-rule-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ch-act-rule-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 10px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal);
+}
+.ch-act-rule-row > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ch-act-rule-row small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-act-rule-row select { height: var(--ow-control-height-32); min-width: 112px; }
+.ch-agent-governance { border-top: 1px solid var(--ow-color-divider-soft); margin-top: 12px; padding-top: 8px; }
+.ch-governance-block { margin-block: 10px; }
+.ch-governance-block h4 { margin: 0 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ch-governance-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ch-governance-head h4 { margin: 0; }
+.ch-governance-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.ch-governance-item {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container);
+}
+.ch-governance-main { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px; }
+.ch-governance-excerpt {
+  margin: 0; padding: 6px 8px; border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18);
+}
+.ch-governance-advice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 6px 8px; border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16);
+}
+.ch-governance-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ch-pin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ch-pin-row > a { flex: 1; min-width: 0; }
+@media (max-width: 600px) {
+  .ch-governance-actions .text-button, .ch-act-rule-row select, .ch-pin-row .text-button { min-height: var(--ow-control-height-48); }
+  .ch-act-rule-row { flex-direction: column; align-items: stretch; }
+}

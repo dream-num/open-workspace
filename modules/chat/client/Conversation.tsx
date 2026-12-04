@@ -1,4 +1,4 @@
-import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -8,7 +8,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
+  ArrowLeft, Bell, BellOff, Bookmark, Check, EllipsisVertical, File, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -169,7 +169,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent">();
-  const [side, setSide] = useState<"threads" | "files">();
+  const [side, setSide] = useState<"threads" | "files" | "pins">();
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
@@ -521,6 +521,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       await refreshMessage(entry.id, entry.thread ?? null);
     },
     forward: setForwarding,
+    pin: (entry) => void chatApi.pin(id, entry.id).then(() => setSide("pins"), (failure) => setError(errorText(failure))),
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
   async function edit(entry: ChatMessage, draft: Draft) {
@@ -563,6 +564,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
         <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
         <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>
+        {view.kind !== "self" && <button type="button" className={`ch-icon-button ${side === "pins" ? "on" : ""}`} aria-label={t("chat.pins")} title={t("chat.pins")} aria-pressed={side === "pins"} onClick={() => setSide(side === "pins" ? undefined : "pins")}><Bookmark size={20}/></button>}
         <button type="button" className="ch-icon-button" aria-label={t("chat.addPeople")} title={refused(view.may.addMembers) ?? t("chat.addPeople")} disabled={!view.may.addMembers.allowed} onClick={() => setDialog("add")}><UserPlus size={20}/></button>
         <button type="button" className="ch-icon-button" aria-label={view.starred ? t("chat.unstar") : t("chat.star")} title={view.starred ? t("chat.unstar") : t("chat.star")} aria-pressed={view.starred}
           onClick={() => void chatApi.preference({ conversation: id, starred: !view.starred }).then(() => { void refreshView(); onChanged(); })}>{view.starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>
@@ -652,15 +654,18 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 /** The threads of the conversation, filtered as Google Chat's, or the files sent in it (CHAT-022, CHAT-045). */
 const replyEvents = ["message.created", "message.edited", "message.removed", "member.removed", "membership.changed", "preference.changed"].map(type => "chat." + type);
 
-function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files"; conversation: ConversationView; onClose(): void }) {
+const pinEvents = ["message.pinned", "message.unpinned", "message.removed"].map(type => "chat." + type);
+
+function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files" | "pins"; conversation: ConversationView; onClose(): void }) {
   const t = useT();
   const locale = useLocale();
   const [filter, setFilter] = useState<"all" | "following" | "mentions" | "awaitingReply">("all");
   const [threads, setThreads] = useState<ChatMessage[]>();
   const [files, setFiles] = useState<Awaited<ReturnType<typeof chatApi.files>>>();
+  const [pins, setPins] = useState<PinView[]>();
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(value => value + 1);
-  useLiveEvents(kind === "threads" && filter === "awaitingReply" ? replyEvents : [], event => {
+  useLiveEvents(kind === "threads" && filter === "awaitingReply" ? replyEvents : kind === "pins" ? pinEvents : [], event => {
     if ((event.data as { conversation?: string }).conversation === conversation.id) refresh();
   }, refresh);
   useEffect(() => {
@@ -668,12 +673,16 @@ function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files";
     if (kind === "threads") {
       setThreads(undefined);
       void chatApi.threads({ conversation: conversation.id, filter }).then(result => { if (current) setThreads(result); }, () => { if (current) setThreads([]); });
+    } else if (kind === "pins") {
+      setPins(undefined);
+      void chatApi.pins(conversation.id).then(result => { if (current) setPins(result.pins); }, () => { if (current) setPins([]); });
     } else void chatApi.files(conversation.id).then(result => { if (current) setFiles(result); }, () => { if (current) setFiles([]); });
     return () => { current = false; };
   }, [kind, filter, conversation.id, revision]);
   const people = new Map(conversation.people.map((person) => [person.id, person]));
-  return <aside className="ch-side" aria-label={kind === "threads" ? t("chat.threads") : t("chat.files")}>
-    <header><h2>{kind === "threads" ? t("chat.threads") : t("chat.files")}</h2>
+  const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.files");
+  return <aside className="ch-side" aria-label={title}>
+    <header><h2>{title}</h2>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
       {(["all", "following", "mentions", "awaitingReply"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
@@ -689,7 +698,19 @@ function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files";
         <Card card={entry.file} message={{ id: entry.message, conversation: conversation.id, ...(entry.thread ? { thread: entry.thread } : {}) } as ChatMessage}/>
         <small>{people.get(entry.sender.id)?.name ?? entry.sender.name} · {displayDate(entry.sentAt, locale, { month: "short", day: "numeric" })}</small>
       </li>)}
-      {(kind === "threads" ? threads : files)?.length === 0 && <li className="ch-empty">{kind === "threads" ? t("chat.noThreads") : t("chat.noFiles")}</li>}
+      {kind === "pins" && pins?.map((pin) => <li key={pin.message} className="ch-pin-row">
+        <a href={`#${chatRoute({ conversation: conversation.id, ...(pin.thread ? { thread: pin.thread } : {}), message: pin.message })}`}>
+          <Avatar person={pin.sender} size={24}/>
+          <span>
+            <strong><AuthorName author={pin.sender}/></strong>
+            <small>{pin.text.slice(0, 160)}</small>
+            {pin.note && <small className="ch-note">{pin.note}</small>}
+            <small>{displayDate(pin.pinnedAt, locale, { month: "short", day: "numeric" })}{pin.byAgent ? ` · ${t("chat.pin.byAgent")}` : ""}</small>
+          </span>
+        </a>
+        {conversation.role === "manager" && <button type="button" className="text-button" onClick={() => void chatApi.unpin(conversation.id, pin.message).then(refresh)}>{t("chat.pin.unpin")}</button>}
+      </li>)}
+      {(kind === "threads" ? threads : kind === "pins" ? pins : files)?.length === 0 && <li className="ch-empty">{kind === "threads" ? t("chat.noThreads") : kind === "pins" ? t("chat.noPins") : t("chat.noFiles")}</li>}
     </ul>
   </aside>;
 }

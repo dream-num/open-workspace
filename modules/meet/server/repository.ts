@@ -1,6 +1,7 @@
 import type { DelegationLists } from "@open-workspace/core/agent-delegation";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { CallAnswerChannel, CallAnswerStatus, CallSourceCitation } from "@open-workspace/core/call-agent";
+import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -47,6 +48,10 @@ export interface MeetingRecord {
   languages?: MeetingLanguages;
   /** Drive file IDs attached to the meeting for grounding answers; still checked against every participant (MA6). */
   files?: string[];
+  /** Linked Chat conversation/thread this meeting belongs to, for posting minutes back (MA9; AGH-180). */
+  conversation?: MeetingConversationLink;
+  /** Host settings for posting minutes back: reviewBeforePost ('show me first') and viewer/editor share (MA9). */
+  postMinutes?: MeetingPostMinutesSettings;
   /** Whether the organization's guests may ask to join. */
   guests: boolean;
   createdBy: string;
@@ -124,9 +129,51 @@ export interface AgentAppointmentRecord {
   delegation?: string;
   /** For a recurring meeting: every occurrence's call gets an appointment of its own (AGH-003). */
   series: boolean;
-  /** What the host chose: the lists, and what the agent's hearing and voice follow once they exist (MA2, MA3). */
-  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean };
+  /** What the host chose: the lists, and what the agent's hearing, voice and post-meeting rules follow (MA2, MA3, MA9). */
+  settings: { lists?: DelegationLists; hear?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; reviewBeforePost?: boolean; minutesShare?: MinutesShareRole };
   revision: number;
+  updatedAt: number;
+}
+
+/** Tracks posting a meeting's ONE set of minutes back to its linked Chat conversation (MA9; AGH-180, HAT-61). */
+export interface MinutesPostRecord {
+  workspace: string;
+  summary: string;
+  meeting: string;
+  call: string;
+  conversation: string;
+  thread?: string;
+  host: string;
+  state: MeetingMinutesPostState;
+  share: MinutesShareRole;
+  reviewBeforePost: boolean;
+  file?: string;
+  message?: string;
+  summaryRevision: number;
+  preview?: MeetingMinutesPostPreview;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+  postedAt?: number;
+}
+
+/** Tracks one meeting action item followed by the hosting agent until done, dismissed, muted, or expired (MA9; AGH-183). */
+export interface ActionFollowupRecord {
+  id: string;
+  workspace: string;
+  meeting: string;
+  call: string;
+  summary: string;
+  todoId: string;
+  host: string;
+  owner: string;
+  title: string;
+  dueDate?: string;
+  state: ActionFollowupState;
+  remindedBeforeAt?: number;
+  overdueNotifiedAt?: number;
+  followUntil?: number;
+  createdAt: number;
   updatedAt: number;
 }
 
@@ -161,6 +208,15 @@ export interface MeetRepository {
   /** Notes a public open question for a call's minutes (MA6; AGH-153, HAT-49). */
   putOpenQuestion(entry: CallOpenQuestionRecord): Promise<void>;
   openQuestions(workspace: string, call: string, limit?: number): Promise<CallOpenQuestionRecord[]>;
+  /** Minutes post-back state per summary (MA9; AGH-180). */
+  minutesPost(workspace: string, summary: string): Promise<MinutesPostRecord | undefined>;
+  minutesPosts(workspace: string, filter?: { meeting?: string; call?: string; limit?: number }): Promise<MinutesPostRecord[]>;
+  putMinutesPost(record: MinutesPostRecord): Promise<void>;
+  /** Action-item follow-up tracker records (MA9; AGH-183). */
+  actionFollowup(workspace: string, id: string): Promise<ActionFollowupRecord | undefined>;
+  actionFollowupByTodo(workspace: string, todoId: string): Promise<ActionFollowupRecord | undefined>;
+  actionFollowups(workspace: string, filter?: { meeting?: string; call?: string; owner?: string; host?: string; state?: ActionFollowupState; limit?: number }): Promise<ActionFollowupRecord[]>;
+  putActionFollowup(record: ActionFollowupRecord): Promise<void>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

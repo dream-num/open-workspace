@@ -1,5 +1,5 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { ActionFollowupRecord, AgentAppointmentRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord } from "./repository.ts";
 
 /* Meetings and their messages in memory: the repository's second implementation, for tests. */
 export function memoryMeet(): MeetRepository {
@@ -10,6 +10,8 @@ export function memoryMeet(): MeetRepository {
     agendas: new Map<string, { scopeKey: string; agenda: MeetingAgenda }>(),
     answers: [] as CallAnswerRecord[],
     openQuestions: [] as CallOpenQuestionRecord[],
+    minutesPosts: new Map<string, MinutesPostRecord>(),
+    actionFollowups: new Map<string, ActionFollowupRecord>(),
   };
   const key = (workspace: string, meeting: string) => JSON.stringify([workspace, meeting]);
   const copy = <T>(value: T): T => structuredClone(value);
@@ -85,6 +87,47 @@ export function memoryMeet(): MeetRepository {
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))
         .slice(-limit)
         .map(copy);
+    },
+    async minutesPost(workspace, summary) {
+      const found = state.minutesPosts.get(key(workspace, summary));
+      return found && copy(found);
+    },
+    async minutesPosts(workspace, filter) {
+      const limit = filter?.limit ?? 100;
+      return [...state.minutesPosts.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter?.meeting || entry.meeting === filter.meeting)
+          && (!filter?.call || entry.call === filter.call))
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.summary.localeCompare(left.summary))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putMinutesPost(record) {
+      state.minutesPosts.set(key(record.workspace, record.summary), copy(record));
+    },
+    async actionFollowup(workspace, id) {
+      const found = state.actionFollowups.get(key(workspace, id));
+      return found && copy(found);
+    },
+    async actionFollowupByTodo(workspace, todoId) {
+      const found = [...state.actionFollowups.values()].find((entry) => entry.workspace === workspace && entry.todoId === todoId);
+      return found && copy(found);
+    },
+    async actionFollowups(workspace, filter) {
+      const limit = filter?.limit ?? 200;
+      return [...state.actionFollowups.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter?.meeting || entry.meeting === filter.meeting)
+          && (!filter?.call || entry.call === filter.call)
+          && (!filter?.owner || entry.owner === filter.owner)
+          && (!filter?.host || entry.host === filter.host)
+          && (!filter?.state || entry.state === filter.state))
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putActionFollowup(record) {
+      state.actionFollowups.set(key(record.workspace, record.id), copy(record));
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

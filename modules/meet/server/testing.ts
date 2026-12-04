@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
-import type { CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord } from "./repository.ts";
+import type { ActionFollowupRecord, CallAnswerRecord, CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord } from "./repository.ts";
 
 /* What every store of Meet does, run against each (memory here, both databases in platform/database). */
 
@@ -103,5 +103,40 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     assert.equal(await store.agendaByCall("other", "c1"), undefined);
     assert.deepEqual(await store.previousCallAgenda("default", "m1", "c2"), call1);
     assert.deepEqual(await store.previousCallAgenda("default", "m1"), call2);
+  });
+
+  test(`${name}: linked conversation, post-minutes settings, minutes posts and action follow-ups are persisted (MA9)`, async () => {
+    const store = await make();
+    const linked = meeting("m9", {
+      conversation: { id: "space-1", thread: "root-1" },
+      postMinutes: { reviewBeforePost: true, share: "editor" },
+    });
+    await store.putMeeting(linked);
+    assert.deepEqual(await store.meeting("default", "m9"), linked);
+
+    const post: MinutesPostRecord = {
+      workspace: "default", summary: "sum-1", meeting: "m9", call: "c9",
+      conversation: "space-1", thread: "root-1", host: "ada", state: "pending_review",
+      share: "editor", reviewBeforePost: true, file: "file-1", summaryRevision: 1,
+      preview: { title: "Weekly", decisions: ["Ship Friday"], actionItems: [{ text: "Write checklist", owner: "bob", acceptedInMeeting: true }] },
+      createdAt: 100, updatedAt: 100,
+    };
+    await store.putMinutesPost(post);
+    assert.deepEqual(await store.minutesPost("default", "sum-1"), post);
+    assert.deepEqual(await store.minutesPosts("default", { meeting: "m9" }), [post]);
+    assert.deepEqual(await store.minutesPosts("default", { call: "c9" }), [post]);
+    assert.deepEqual(await store.minutesPosts("other", { meeting: "m9" }), []);
+
+    const fu: ActionFollowupRecord = {
+      id: "fu-1", workspace: "default", meeting: "m9", call: "c9", summary: "sum-1",
+      todoId: "todo-1", host: "ada", owner: "bob", title: "Write checklist", dueDate: "2026-12-15",
+      state: "following", followUntil: 9_000, createdAt: 100, updatedAt: 100,
+    };
+    await store.putActionFollowup(fu);
+    assert.deepEqual(await store.actionFollowup("default", "fu-1"), fu);
+    assert.deepEqual(await store.actionFollowupByTodo("default", "todo-1"), fu);
+    assert.deepEqual(await store.actionFollowups("default", { meeting: "m9" }), [fu]);
+    assert.deepEqual(await store.actionFollowups("default", { owner: "bob", state: "following" }), [fu]);
+    assert.deepEqual(await store.actionFollowups("default", { owner: "carol" }), []);
   });
 }

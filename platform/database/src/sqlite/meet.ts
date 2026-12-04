@@ -1,13 +1,15 @@
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import {
+  actionFollowupColumns, actionFollowupRow, actionFollowupUpdate, actionFollowupValues,
   agendaColumns, agendaRow, agendaUpdate, agendaValues, agentAppointmentColumns, agentAppointmentRow, agentAppointmentUpdate, agentAppointmentValues,
   callAnswerColumns, callAnswerRow, callAnswerValues, callOpenQuestionColumns, callOpenQuestionRow, callOpenQuestionValues,
   meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
-  type AgendaRow, type AgentAppointmentRow, type CallAnswerRow, type CallOpenQuestionRow, type MeetingRow, type MessageRow,
+  minutesPostColumns, minutesPostRow, minutesPostUpdate, minutesPostValues,
+  type ActionFollowupRow, type AgendaRow, type AgentAppointmentRow, type CallAnswerRow, type CallOpenQuestionRow, type MeetingRow, type MessageRow, type MinutesPostRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const sql = (text: string) => database.prepare(text);
@@ -37,6 +39,13 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const setAnswerOpenQuestion = sql("UPDATE meet_call_answers SET open_question_id = ? WHERE workspace_id = ? AND call_id = ? AND id = ?");
   const putOpenQuestion = sql(`INSERT INTO meet_open_questions (${callOpenQuestionColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const listOpenQuestions = sql("SELECT * FROM (SELECT * FROM meet_open_questions WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
+  const getMinutesPost = sql("SELECT * FROM meet_minutes_posts WHERE workspace_id = ? AND summary_id = ?");
+  const putMinutesPost = sql(`INSERT INTO meet_minutes_posts (${minutesPostColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, summary_id) DO UPDATE SET ${minutesPostUpdate}`);
+  const getFollowup = sql("SELECT * FROM meet_action_followups WHERE workspace_id = ? AND id = ?");
+  const getFollowupByTodo = sql("SELECT * FROM meet_action_followups WHERE workspace_id = ? AND todo_id = ?");
+  const putFollowup = sql(`INSERT INTO meet_action_followups (${actionFollowupColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET ${actionFollowupUpdate}`);
   return repositoryOf<MeetRepository>(database, {
     agentAppointment: (workspace, id) => { const row = appointment.get(workspace, id) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
     agentAppointmentOfCall: (workspace, call) => { const row = appointmentOfCall.get(workspace, call) as AgentAppointmentRow | undefined; return row && agentAppointmentRow(row); },
@@ -69,5 +78,29 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
     setAnswerOpenQuestion: (workspace, call, answerId, openQuestionId) => void setAnswerOpenQuestion.run(openQuestionId, workspace, call, answerId),
     putOpenQuestion: (entry) => void putOpenQuestion.run(...callOpenQuestionValues(entry)),
     openQuestions: (workspace, call, limit = 200) => (listOpenQuestions.all(workspace, call, limit) as CallOpenQuestionRow[]).map(callOpenQuestionRow),
+    minutesPost: (workspace, summary) => { const row = getMinutesPost.get(workspace, summary) as MinutesPostRow | undefined; return row && minutesPostRow(row); },
+    minutesPosts: (workspace, filter) => {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter?.meeting) { clauses.push("meeting_id = ?"); params.push(filter.meeting); }
+      if (filter?.call) { clauses.push("call_id = ?"); params.push(filter.call); }
+      params.push(filter?.limit ?? 100);
+      return (sql(`SELECT * FROM meet_minutes_posts WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, summary_id DESC LIMIT ?`).all(...params) as MinutesPostRow[]).map(minutesPostRow);
+    },
+    putMinutesPost: (entry) => void putMinutesPost.run(...minutesPostValues(entry)),
+    actionFollowup: (workspace, id) => { const row = getFollowup.get(workspace, id) as ActionFollowupRow | undefined; return row && actionFollowupRow(row); },
+    actionFollowupByTodo: (workspace, todoId) => { const row = getFollowupByTodo.get(workspace, todoId) as ActionFollowupRow | undefined; return row && actionFollowupRow(row); },
+    actionFollowups: (workspace, filter) => {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter?.meeting) { clauses.push("meeting_id = ?"); params.push(filter.meeting); }
+      if (filter?.call) { clauses.push("call_id = ?"); params.push(filter.call); }
+      if (filter?.owner) { clauses.push("owner = ?"); params.push(filter.owner); }
+      if (filter?.host) { clauses.push("host = ?"); params.push(filter.host); }
+      if (filter?.state) { clauses.push("state = ?"); params.push(filter.state); }
+      params.push(filter?.limit ?? 200);
+      return (sql(`SELECT * FROM meet_action_followups WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...params) as ActionFollowupRow[]).map(actionFollowupRow);
+    },
+    putActionFollowup: (entry) => void putFollowup.run(...actionFollowupValues(entry)),
   }, { readJoins: ["meeting", "meetingByCode"], joinMethods: ["insertMeeting"] });
 }

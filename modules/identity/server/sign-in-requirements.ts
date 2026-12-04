@@ -41,7 +41,8 @@ export const requirementSettings: ConfigDefinition[] = [{
 }];
 
 /** What a session still owes before it counts. */
-export type Owed = "second-step" | "security-key";
+/** `password-change` is the password policy's (password-policy.ts), asked after the requirements here. */
+export type Owed = "second-step" | "security-key" | "password-change";
 /** What a session owes, nothing, or `"unknown"` where the requirement could not be read: then it does not count either. */
 export type OwedAnswer = Owed | undefined | "unknown";
 

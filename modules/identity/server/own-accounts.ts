@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
-  ACCOUNT_RESOURCE, accountCapabilities, accountEvents, accountRoutes, secondStepReset,
-  type AccountError, type AccountStep, type LinkSummary, type PasskeyAssertion, type PasskeyAttestation, type PasskeyCreation, type PasskeyRequest, type SignInOwed, type WaysIn,
+  ACCOUNT_RESOURCE, accountCapabilities, accountEvents, accountRoutes, passwordReport, secondStepReset,
+  type AccountError, type AccountStep, type LinkSummary, type PasskeyAssertion, type PasskeyAttestation, type PasskeyCreation, type PasskeyRequest, type PasswordReportRow, type SignInOwed, type WaysIn,
 } from "@open-workspace/core/accounts";
 import type { Principal, User } from "@open-workspace/core/api";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
@@ -22,9 +22,10 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { AppsRepository } from "./apps-repository.ts";
 import { addressKey, attemptLimits, Blocked } from "./attempts.ts";
-import { hashPassword, passwordProblem, verifyPassword } from "./password.ts";
+import { hashPassword, verifyPassword } from "./password.ts";
 import type { AccountsRepository, SessionHolder, SignInWay, StoredLink } from "./repository.ts";
 import { isSecurityKey, type Owed, type OwedAnswer } from "./sign-in-requirements.ts";
+import { DEFAULT_POLICY, expired, lengthAgainst, passwordPolicies } from "./password-policy.ts";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import { isRecoveryCode, keyUri, matchingStep, newRecoveryCodes, newSecret, recoveryHash } from "./totp.ts";
 import { ALGORITHMS, challengeOf, PasskeyError, verifyAssertion, verifyRegistration } from "./webauthn.ts";
@@ -250,6 +251,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
    * has a passkey the session did not use, the person signs in again with it.
    */
   async function nextFor(holder: SessionHolder, owed: Owed): Promise<SignInOwed["next"]> {
+    if (owed === "password-change") return "change";
     const [passkeys, second] = await Promise.all([repository.passkeys(holder.user.id), repository.secondStep(holder.user.id)]);
     if (owed === "security-key" && passkeys.some(isSecurityKey)) return "sign-in";
     if (strong.includes(holder.method)) return "enroll";
@@ -260,7 +262,30 @@ export function ownAccounts(options: OwnAccountsOptions) {
   async function owedView(holder: SessionHolder, owed: Owed): Promise<SignInOwed> {
     const { principal } = await options.principalOf(holder);
     const email = await repository.ownAccountOf(holder.user.id);
-    return { requirement: owed, name: holder.user.name, ...(email ? { email } : {}), organization: principal.workspace?.name ?? "", next: await nextFor(holder, owed) };
+    const because = owed === "password-change" ? await passwordOwedBecause(holder.user.id) : undefined;
+    return { requirement: owed, name: holder.user.name, ...(email ? { email } : {}), organization: principal.workspace?.name ?? "", next: await nextFor(holder, owed), ...(because ? { because } : {}) };
+  }
+
+  const policies = passwordPolicies(configuration, repository);
+  /** The password policy that holds for a person: the strictest of their organizations'. */
+  const policyOf = async (userId: string) => policies.forOrganizations((await memberships.of(userId)).map((entry) => entry.id));
+  /** The ways of signing in that gave the password, which its policy asks about. */
+  const withPassword: readonly (SignInWay | undefined)[] = ["password", "code", "link"];
+  /**
+   * Whether a session that gave the password owes a new one under the strictest policy of the person's organizations
+   * (ADP-020): expired, or a length no longer allowed where the policy is enforced at the next sign-in.
+   */
+  async function passwordOwed(holder: SessionHolder, organizations: string[], now: number): Promise<OwedAnswer> {
+    if (!withPassword.includes(holder.method)) return undefined;
+    try {
+      const policy = await policies.forOrganizations(organizations);
+      return policies.owed(policy, await repository.password(holder.user.id), now) ? "password-change" : undefined;
+    } catch {
+      return "unknown";
+    }
+  }
+  async function passwordOwedBecause(userId: string) {
+    return policies.owed(await policyOf(userId), await repository.password(userId), clock());
   }
 
   async function waysIn(userId: string): Promise<WaysIn> {
@@ -377,6 +402,16 @@ export function ownAccounts(options: OwnAccountsOptions) {
       }
       return found.holder;
     };
+    /**
+     * The session of someone who changes their password: one that counts, or one that owes a new password under its
+     * organization's policy and nothing before it. Such a session must give its current password, as any other does.
+     */
+    const changingHolder = async (request: FastifyRequest) => {
+      const found = await options.sessionOf(request.raw);
+      if (found?.owed !== "password-change") return { ...await signedInHolder(request), owing: false };
+      if (!(await repository.ownAccountOf(found.holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      return { ...found.holder, owing: false };
+    };
     /** The session a recovery link started, whatever it owes: to choose the password its ticket allows, and nothing else. */
     const recoveringHolder = async (request: FastifyRequest) => {
       const found = await options.sessionOf(request.raw);
@@ -439,6 +474,9 @@ export function ownAccounts(options: OwnAccountsOptions) {
           throw WRONG();
         }
         if (stale) await repository.putPassword(account.userId, await hashPassword(password), stored!.changedAt);
+        // The length of a password chosen before lengths were kept, for its policy and its report (ADP-021).
+        const length = [...password].length;
+        if (stored!.length !== length) await repository.notePasswordLength(account.userId, length);
         const blocked = await ownSignInRefused(account.userId);
         if (blocked) throw blocked;
         await limits.clear(named);
@@ -631,11 +669,16 @@ export function ownAccounts(options: OwnAccountsOptions) {
         if (await repository.ownAccount(email)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
         let id = await newAccountId(link.own);
         let password: string | undefined;
+        let passwordLength: number | undefined;
         let passkey: Awaited<ReturnType<typeof registered>>["passkey"] | undefined;
         if (typeof request.body?.password === "string") {
-          const problem = passwordProblem(request.body.password, { email, name });
+          // The policy of the organization the invitation is to; the workspace's own for the first administrator.
+          const policy = link.invitation ? await policies.of(link.invitation.workspace).catch(() => undefined) : DEFAULT_POLICY;
+          if (!policy) throw new Refusal(503, { message: "The organization's password policy could not be read now. Try again." });
+          const problem = await policies.problem(request.body.password, policy, { email, name });
           if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
           password = await hashPassword(request.body.password);
+          passwordLength = [...request.body.password].length;
         } else if (request.body?.credential) {
           const answer = await registered(request.body.credential, "create", now);
           if (answer.memo.link !== link.hash) throw new Refusal(400, { message: "The passkey was made for another link.", reason: "wrong" });
@@ -649,7 +692,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         await repository.atomically(async (store) => {
           await store.putUser(user, now, verified);
           if (!await store.createOwnAccount(email, id, now)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
-          if (password) await store.putPassword(id, password, now);
+          if (password) await store.putPassword(id, password, now, passwordLength);
           if (passkey) await store.putPasskey({ ...passkey, userId: id, name: passkeyName(request.body?.passkeyName), createdAt: now });
           if (link.own && !(await store.takeAccountLink(link.hash, now))) throw USED();
         });
@@ -712,11 +755,15 @@ export function ownAccounts(options: OwnAccountsOptions) {
       async (request, _reply, now) => {
         // A recovery link's session may owe its organization a second step and still has to choose a password first:
         // it is let through here alone, and only with the ticket that link gave, which is checked below.
-        const holder = typeof request.body?.reset === "string" ? await recoveringHolder(request) : { ...await signedInHolder(request), owing: false };
+        // A session that owes a new password under its organization's policy changes it here, with its current one.
+        const holder = typeof request.body?.reset === "string" ? await recoveringHolder(request) : await changingHolder(request);
         await canAddWayIn(holder, repository, now);
         const email = (await repository.ownAccountOf(holder.user.id))!;
         const next = typeof request.body?.password === "string" ? request.body.password : "";
-        const problem = passwordProblem(next, { email, name: holder.user.name });
+        // The strictest policy of the person's organizations, read afresh: one that cannot be read takes no password.
+        const policy = await policyOf(holder.user.id).catch(() => undefined);
+        if (!policy) throw new Refusal(503, { message: "The organization's password policy could not be read now. Try again." });
+        const problem = await policies.problem(next, policy, { userId: holder.user.id, email, name: holder.user.name });
         if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
         const stored = await repository.password(holder.user.id);
         // The ticket a recovery link gave works for twice a ceremony's life: time to read the page and choose.
@@ -734,7 +781,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         }
         const hash = await hashPassword(next);
         await saveWayIn(holder, async (store) => {
-          await store.putPassword(holder.user.id, hash, now);
+          await store.putPassword(holder.user.id, hash, now, [...next].length);
           await store.removeSessionsOf(holder.user.id, options.sessionId(holder.token));
         });
         await changed(await ownContext(holder), holder.user.id, "password.set");
@@ -960,6 +1007,30 @@ export function ownAccounts(options: OwnAccountsOptions) {
       await repository.putAccountLink({ id: sha256(token), kind: "recovery", userId, issuedBy: context.actor.id, createdAt: now, expiresAt });
       return { link: `${page.origin}/#/recover/${token}`, expiresAt };
     }),
+    capability<Record<string, never>>(passwordReport, async (_input, context) => {
+      if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators read its password report.");
+      if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "A service account reads no password report. An administrator does.");
+      const catalog = options.catalog;
+      if (!catalog) throw new WorkspaceError("unavailable", "The directory of members is not offered here.");
+      const policy = await policies.of(context.workspace);
+      const members = await catalog.execute("organization.member.list", {}, context) as { userId: string; name: string; role: string }[];
+      const now = clock();
+      const accounts: PasswordReportRow[] = [];
+      for (const member of members) {
+        // Guests and those who sign in through the company's service are not the organization's to report on here.
+        if (member.role === "guest") continue;
+        const email = await repository.ownAccountOf(member.userId);
+        if (!email) continue;
+        const [password, second, passkeys] = await Promise.all([repository.password(member.userId), repository.secondStep(member.userId), repository.passkeys(member.userId)]);
+        accounts.push({
+          userId: member.userId, name: member.name, email, password: Boolean(password),
+          ...(password ? { length: lengthAgainst(policy, password.length), changedAt: password.changedAt } : {}),
+          expired: Boolean(password && expired(policy, password, now)), secondStep: Boolean(second?.confirmedAt),
+          securityKey: passkeys.some(isSecurityKey), passkeys: passkeys.length,
+        });
+      }
+      return { policy, accounts };
+    }),
     capability<{ userId: string }>(secondStepReset, async ({ userId }, context) => {
       // The same people who may issue a member's recovery link, by the same rules: it loosens how that member signs in.
       if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "An administrator takes a member's second step off in person.");
@@ -1009,7 +1080,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
     }
   }
 
-  return { serve, capabilities, bindable, bound, installLink, setupSession, owedView };
+  return { serve, capabilities, bindable, bound, installLink, setupSession, owedView, passwordOwed };
 }
 
 /** Who opened the set-up link, until they give their name. */
@@ -1021,8 +1092,9 @@ const SETUP_ONLY_REFUSAL = () => new Refusal(403, { message: "The set-up's sessi
 interface AdministratorInput { name: string; email: string; organization: string; uiLocale?: string; formatLocale?: string; timeZone?: string }
 
 const problemText: Record<string, string> = {
-  short: "Use at least 12 characters. A few words together are easy to remember.",
-  long: "Use at most 128 characters.",
+  short: "This password is too short for your organization. A few words together are easy to remember.",
+  long: "This password is too long for your organization.",
+  reused: "You used this password before. Choose a new one.",
   common: "That password is too common. Choose one that others would not guess.",
   personal: "Don't use your name or address as your password.",
 };

@@ -326,7 +326,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
       };
       if (task.grantId) {
         // A trusted terminal's work is trusted at each step only while that trust holds, read again here (K1).
-        const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }, reach?.trust) ?? null;
+        // Work queued at or before an administrator signed its person out stops with the sign-out (BP18).
+        const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }, reach?.trust, task.createdAt) ?? null;
         if (!principal?.via || principal.workspace?.id !== task.workspace) throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back.");
         return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
       }
@@ -735,7 +736,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const embed = serveEmbedding(app, {
       sessions: database.embedding, receipts: database.work.idempotency, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
       editorInstalled: host.started.some(({ module }) => module.manifest.id === "office" || module.manifest.id === "exchange"),
-      delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
+      delegation: async (grant, user, since) => await identity?.delegation?.(grant, user, undefined, since) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
     registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);

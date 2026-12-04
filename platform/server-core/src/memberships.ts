@@ -19,6 +19,12 @@ export interface Memberships {
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**
+   * A person's role and state in an organization whatever the state, active or suspended: for an administrator's act
+   * on a member that must know the member's place even while they are suspended (BP18). `undefined` for someone who
+   * is not a member at all.
+   */
+  membership?(workspace: string, userId: string): Promise<{ role: WorkspaceRole; state: "active" | "suspended" } | undefined>;
+  /**
    * The mail addresses among these that belong to an active member of the organization, each with that member's
    * role, in lower case. An address counts only where an account holds it verified (`ACCOUNT_ADDRESSES`), so that an
    * address nobody proved is never taken for a member's. For a grant limited to the organization (AGP-020, AGP-025).

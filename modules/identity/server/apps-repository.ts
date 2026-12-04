@@ -82,6 +82,8 @@ export interface AppCode {
   nonce?: string;
   /** For a sign-in app's code (K8): when the person signed in, the ID token's `auth_time`. */
   authTime?: number;
+  /** For a device code: when its person approved it, from when its sign-in counts (BP18). */
+  approvedAt?: number;
 }
 
 /** A mention task's access token, stored by hash. Ending the task revokes it even before expiresAt. */
@@ -104,6 +106,8 @@ export interface TokenHolder {
   trust?: TerminalTrust;
   expiresAt: number;
   revokedAt?: number;
+  /** When the person approved the sign-in this token descends from (BP18, ADP-002). Absent for a token that is no person's sign-in. */
+  signedInAt?: number;
   grant: AppGrant;
   client: AppClient;
   user: User;
@@ -263,12 +267,13 @@ export interface AppsRepository {
   code(id: string): Promise<AppCode | undefined>;
   codeByUserCode(userCode: string): Promise<AppCode | undefined>;
   /** Changes a code's state, only from the state it is expected in, and answers whether it did. */
-  moveCode(id: string, from: AppCode["state"], to: AppCode["state"], grantId?: string): Promise<boolean>;
+  moveCode(id: string, from: AppCode["state"], to: AppCode["state"], grantId?: string, approvedAt?: number): Promise<boolean>;
   pollCode(id: string, now: number): Promise<void>;
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
   /** `trust` is the terminal trust the token is issued under: a device sign-in's, carried on by its refreshes. */
-  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string, trust?: string): Promise<void>;
+  /** `signedInAt` is when the person approved the sign-in the token descends from, carried on by its refreshes (BP18, ADP-002); a service account's token has none. */
+  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string, trust?: string, signedInAt?: number): Promise<void>;
   taskDecision(workspace: string, task: string): Promise<"approved" | "ended" | undefined>;
   approveTaskOnce(workspace: string, task: string): Promise<boolean>;
   /** Return the nonce of the standing dispatch, renewing only an expired, unspent reference. Use inside atomically. */
@@ -308,6 +313,19 @@ export interface AppsRepository {
   touchServiceCredential(id: string, now: number): Promise<void>;
   /** Ends every token of a grant without ending the grant, as disabling a service account does. */
   revokeTokensOf(grantId: string, now: number): Promise<void>;
+  /**
+   * Ends a grant's tokens as if their time had run out, and answers how many it ended (BP18, ADP-003). Unlike a
+   * revocation, a refresh token ended this way is not taken for a copied one when its app presents it: the app is told
+   * to sign in again and the grant stands.
+   */
+  expireTokensOf(grantId: string, now: number): Promise<number>;
+  /** Notes that a person signed the grant's app in at `at` (BP18). A later time replaces an earlier one, never the reverse. */
+  noteSignIn(grantId: string, at: number): Promise<void>;
+  /**
+   * The latest sign-in of the grant's app (BP18): what work the app queued, or a session it opened for a WebView,
+   * stands on once its tokens are gone. `undefined` for a grant nobody signed in through.
+   */
+  lastSignInOf(grantId: string): Promise<number | undefined>;
 
   /** The failed attempts counted under a key. */
   credentialAttempts(key: string): Promise<CredentialAttempts | undefined>;

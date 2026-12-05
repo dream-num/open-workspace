@@ -1,3 +1,4 @@
+import type { Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
 import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core/group-administration";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
@@ -97,6 +98,35 @@ export interface OrganizationRepository {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Every group that holds a group, directly or further up: a group may not join one of these. */
   groupsHolding(workspace: string, group: string): Promise<string[]>;
+
+  /** Lists departments in an organization, ordered by depth, sortOrder, name, id. */
+  departments(workspace: string, options?: { includeArchived?: boolean }): Promise<Department[]>;
+  /** Returns a single department by id within an organization. */
+  department(workspace: string, id: string): Promise<Department | undefined>;
+  /** Returns a department and all of its descendants by indexed ancestor-id path prefix. */
+  departmentSubtree(workspace: string, path: string): Promise<Department[]>;
+  /** Creates a department row. */
+  createDepartment(department: Omit<Department, "displayPath" | "heads" | "directMemberCount">): Promise<void>;
+  /** Updates a department's name, code, sortOrder, state, updatedAt and version. */
+  updateDepartment(workspace: string, id: string, fields: { name: string; code?: string; sortOrder: number; state: DepartmentState; updatedAt: number; version: number }): Promise<void>;
+  /** Re-parents a department and atomically rewrites the ancestor-id path of its whole subtree. */
+  moveDepartmentSubtree(workspace: string, id: string, newParentId: string | null, newSortOrder: number, oldPath: string, newPath: string, now: number): Promise<string[]>;
+  /** Lists ordered heads of one department, or all departments in a workspace when departmentId is omitted. */
+  departmentHeads(workspace: string, departmentId?: string): Promise<DepartmentHead[]>;
+  /** Replaces the ordered heads of a department. */
+  setDepartmentHeads(workspace: string, departmentId: string, memberIds: string[]): Promise<void>;
+  /** Counts direct primary and secondary members of a department. */
+  departmentMemberCount(workspace: string, departmentId: string): Promise<number>;
+  /** Lists members of a department, optionally including all descendant departments. */
+  departmentMembers(workspace: string, departmentId: string, includeDescendants: boolean): Promise<DepartmentMember[]>;
+  /** Returns a member's primary and secondary department ids. */
+  memberDepartments(workspace: string, userId: string): Promise<{ primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>;
+  /** Returns primary and secondary department ids for members in a workspace. */
+  allMemberDepartments(workspace: string, userIds?: string[]): Promise<Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>>;
+  /** Replaces a member's primary and secondary departments atomically. */
+  setMemberDepartments(workspace: string, userId: string, primaryDepartmentId: string | null, secondaryDepartmentIds: string[], now: number): Promise<void>;
+  /** Updates a member's profile fields (title, managerId, employeeId, costCenter). Returns whether the member exists. */
+  updateMemberProfile(workspace: string, userId: string, profile: MemberProfileFields): Promise<boolean>;
 
   /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes

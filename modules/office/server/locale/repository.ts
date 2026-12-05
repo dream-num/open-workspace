@@ -53,6 +53,28 @@ export interface SpokenDocumentRecord {
   createdBy: string;
 }
 
+/** Provenance of one `=AI()` cell or batch range evaluation on a spreadsheet (BP28; SAI-001). */
+export interface AiCellProvenanceEntry {
+  cell: string;
+  prompt: string;
+  contextRange?: string;
+  value: string;
+}
+
+export interface AiCellProvenanceRecord {
+  workspace: string;
+  id: string;
+  file: string;
+  sheet: string;
+  targetRange: string;
+  capability: string;
+  sourceRevision: number;
+  resultRevision: number;
+  cells: AiCellProvenanceEntry[];
+  createdAt: number;
+  createdBy: string;
+}
+
 export interface OfficeRepository extends ReviewRepository {
   locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
   /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
@@ -71,6 +93,10 @@ export interface OfficeRepository extends ReviewRepository {
   latestSpokenDocument(workspace: string, source: string): Promise<SpokenDocumentRecord | undefined>;
   /** Spoken audio record by its id, or undefined. */
   spokenDocument(workspace: string, id: string): Promise<SpokenDocumentRecord | undefined>;
+  /** Records provenance for an `=AI()` cell or range evaluation (idempotent by id). */
+  saveAiProvenance(record: AiCellProvenanceRecord): Promise<AiCellProvenanceRecord>;
+  /** Lists recent AI cell provenance records for a file, newest first. */
+  listAiProvenance(workspace: string, file: string, limit?: number): Promise<AiCellProvenanceRecord[]>;
   atomically<T>(change: (store: OfficeRepository) => Promise<T>): Promise<T>;
 }
 

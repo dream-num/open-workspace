@@ -1,7 +1,7 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
 import {
-  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
-  type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
+  aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
+  type AiProvenanceRow, type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
 } from "../schema/office.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -30,9 +30,14 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
   const spokenById = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND id = ?");
   const latestSpoken = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND source_id = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const saveProvenance = sql(`INSERT INTO office_ai_provenance (workspace_id, id, file_id, sheet_name, target_range, capability, source_revision, result_revision, cells, created_at, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
+  const provenanceById = sql("SELECT * FROM office_ai_provenance WHERE workspace_id = ? AND id = ?");
+  const listProvenance = sql("SELECT * FROM office_ai_provenance WHERE workspace_id = ? AND file_id = ? ORDER BY created_at DESC, id DESC LIMIT ?");
   const read = (workspace: string, file: string) => { const row = locale.get(workspace, file) as LocaleRow | undefined; return row && localeRow(row); };
   const readExport = (workspace: string, id: string) => { const row = exported.get(workspace, id) as ExportRow | undefined; return row && exportRow(row); };
   const readSpoken = (workspace: string, id: string) => { const row = spokenById.get(workspace, id) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); };
+  const readProvenance = (workspace: string, id: string) => { const row = provenanceById.get(workspace, id) as AiProvenanceRow | undefined; return row && aiProvenanceRow(row); };
   return repositoryOf<OfficeRepository>(database, {
     locale: read,
     fixLocale: (record) => { fixLocale.run(...localeValues(record)); return read(record.workspace, record.file)!; },
@@ -57,5 +62,7 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     saveSpokenDocument: (record) => { saveSpoken.run(...spokenDocumentValues(record)); return readSpoken(record.workspace, record.id)!; },
     latestSpokenDocument: (workspace, source) => { const row = latestSpoken.get(workspace, source) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); },
     spokenDocument: readSpoken,
+    saveAiProvenance: (record) => { saveProvenance.run(...aiProvenanceValues(record)); return readProvenance(record.workspace, record.id)!; },
+    listAiProvenance: (workspace, file, limit = 50) => (listProvenance.all(workspace, file, limit) as AiProvenanceRow[]).map(aiProvenanceRow),
   });
 }

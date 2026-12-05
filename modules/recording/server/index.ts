@@ -90,9 +90,14 @@ export const recording: ServerModule = {
     bindStopGuard();
     const unlistenGuard = services.get(EVENTS).listen(() => bindStopGuard());
     const registry = services.get(CAPABILITIES);
+    const callsPort = services.find(CALLS);
     services.provide(MEETING_CAPTURE, { async hostJoined(context, call) {
-      if (!await configuration.value<boolean>("recording.autoStart", placesOf(context.workspace))) return;
-      await registry.execute("recording.recording.start", { call, mode: "tracks", oncePerCall: true },
+      const orgAuto = await configuration.value<boolean>("recording.autoStart", placesOf(context.workspace));
+      const origin = await callsPort?.originOf?.(context.workspace, call);
+      const schedule = origin ? await schedules.of(context.workspace, origin, Date.now()).catch(() => undefined) : undefined;
+      if (!orgAuto && !schedule?.autoCapture?.recording) return;
+      const quality = schedule?.autoCapture?.quality ?? await configuration.value<"standard" | "high" | "screen_hd">("recording.quality", placesOf(context.workspace)) ?? "standard";
+      await registry.execute("recording.recording.start", { call, mode: "tracks", quality, oncePerCall: true },
         { ...context, idempotencyKey: undefined });
     } });
     services.provide(RECORDING_SPEECH_SOURCE, {

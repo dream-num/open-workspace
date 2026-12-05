@@ -51,6 +51,10 @@ export default {
     label: "会议中的访客",
     description: "允许组织访客请求加入会议。关闭后，访客无法加入任何会议。",
   },
+  "meet.mediaApiAccess": {
+    label: "允许程序化访问会议媒体",
+    description: "允许授权程序通过 HTTP、MCP 和命令行读取会议媒体概览、录制内容与转写记录（仍严格遵守每项内容的权限并记录审计日志）。",
+  },
   "meet.presentationThrottleMs": {
     label: "演示视图节流间隔（毫秒）",
     description: "演示者向跟随者发送同类视图操作的最小间隔（毫秒），默认 200 毫秒。",

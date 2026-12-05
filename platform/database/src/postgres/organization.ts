@@ -391,6 +391,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     removeAdminScope: async (on, workspace, id) => ((await on.query(
       "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

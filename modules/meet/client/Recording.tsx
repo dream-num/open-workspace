@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { errorText } from "@open-workspace/client-core/shell";
-import { recordingNotesCommand, type CallRecordingStatus, type RecordingView } from "@open-workspace/core/call-artifacts";
+import { recordingNotesCommand, recordingQualities, type CallRecordingStatus, type RecordingQuality, type RecordingView } from "@open-workspace/core/call-artifacts";
 
 import { RecordingPlayback } from "./RecordingPlayback";
 
@@ -44,8 +44,9 @@ export function RecordingPill({ status }: { status?: CallRecordingStatus }) {
   return <div className="mr-pill" role="status" aria-live="polite"><span className="mr-dot" aria-hidden="true"/>{t("meet.recording.pill")}</div>;
 }
 
-export function RecordingPanel({ status, refresh, organizer, requested, onRequest }: {
+export function RecordingPanel({ status, refresh, organizer, requested, onRequest, defaultQuality = "standard", onQualityChange }: {
   status: CallRecordingStatus; refresh(): Promise<void>; organizer: boolean; requested?: string; onRequest(recording: string): void;
+  defaultQuality?: RecordingQuality; onQualityChange?(quality: RecordingQuality): void;
 }) {
   const t = useT();
   // With Drive, a recording is saved in the organizer's Drive as Google Meet saves one (R5); without it, it stays its starter's.
@@ -54,13 +55,15 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
   const drive = modules && "files" in modules;
   const minutes = modules && "minutes" in modules;
   const [includeVideo, setIncludeVideo] = useState(false);
+  const [quality, setQuality] = useState<RecordingQuality>(defaultQuality);
+  useEffect(() => { setQuality(defaultQuality); }, [defaultQuality]);
   const [asking, setAsking] = useState<"start" | "stop">();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const on = !!status.recording && recordingStates.has(status.recording.state);
   const act = async (what: "start" | "stop") => {
     setBusy(true); setProblem(undefined);
-    try { await callCapability(`recording.recording.${what}`, { call: status.call, ...(what === "start" && { mode: includeVideo ? "tracks" : "audio" }) }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
+    try { await callCapability(`recording.recording.${what}`, { call: status.call, ...(what === "start" && { mode: includeVideo ? "tracks" : "audio", quality }) }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
   const requestNotes = async (recording: string) => {
     setBusy(true);
@@ -75,6 +78,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
   return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
     <p>{t(on && status.recording?.mode === "tracks" ? "meet.recording.videoTracks" : "meet.recording.tracks")}</p>
+    {on && status.recording?.quality && <p className="mr-quality-badge" data-testid="recording-active-quality">{t("meet.recording.qualityLabel")}: {t(`meet.recording.quality.${status.recording.quality}`)}</p>}
     <p>{t(drive ? "meet.recording.drive" : "meet.recording.private")}</p>
     <p className="mr-note">{t("meet.recording.encryption")}</p>
     {status.recording?.state === "finalizing" && <p role="status">{t("meet.recording.saving")}</p>}
@@ -89,6 +93,21 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
       <h2>{t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}</h2>
       <p>{t(asking === "start" ? "meet.recording.confirmText" : "meet.recording.stopText")}</p>
       {asking === "start" && <label className="mr-source"><input type="checkbox" checked={includeVideo} onChange={event => setIncludeVideo(event.target.checked)}/>{t("meet.recording.includeVideo")}</label>}
+      {asking === "start" && <label className="mr-quality">
+        <span>{t("meet.recording.qualityLabel")}</span>
+        <select
+          data-testid="recording-quality-select"
+          aria-label={t("meet.recording.qualityLabel")}
+          value={quality}
+          onChange={event => {
+            const next = event.target.value as RecordingQuality;
+            setQuality(next);
+            onQualityChange?.(next);
+          }}
+        >
+          {recordingQualities.map(option => <option key={option} value={option}>{t(`meet.recording.quality.${option}`)}</option>)}
+        </select>
+      </label>}
       <div className="mr-buttons">
         <button type="button" onClick={() => setAsking(undefined)}>{t("meet.recording.cancel")}</button>
         <button type="button" className="mr-confirm" disabled={busy} onClick={() => void act(asking)}>{t(asking === "start" ? "meet.recording.confirmStart" : "meet.recording.confirmStop")}</button>
@@ -115,7 +134,7 @@ export function MeetingRecordings({ origin, call }: { origin: { type: string; id
     {!found.length && <p className="mr-note">{t("meet.recording.none")}</p>}
     {found.map((recording) => <article key={recording.id} className="mr-item">
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
-        <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
+        <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}{recording.quality ? ` · ${t(`meet.recording.quality.${recording.quality}`)}` : ""}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
         <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} compact/>
       </article>)}

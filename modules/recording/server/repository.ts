@@ -1,4 +1,4 @@
-import type { RecordingMark, RecordingObject, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
+import type { RecordingMark, RecordingObject, RecordingQuality, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -40,6 +40,7 @@ export interface RecordingRecord {
   origin: { type: string; id: string };
   title?: string;
   mode: "audio" | "tracks";
+  quality?: RecordingQuality;
   state: RecordingState;
   startedBy: { id: string; name: string };
   /** Present when an appointed agent started this recording (AGH-171, AGH-176). */

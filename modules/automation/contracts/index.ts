@@ -166,6 +166,19 @@ export interface FlowFinding {
 }
 
 export interface FlowVerification extends FlowRevision { findings: FlowFinding[] }
+export interface FlowExportView {
+  id: string;
+  name: string;
+  revision: number;
+  format: "yaml" | "json";
+  mediaType: "application/yaml" | "application/json";
+  content: string;
+  definition: FlowDocument;
+}
+export interface FlowImportResult {
+  flow: FlowView;
+  findings: FlowFinding[];
+}
 
 export type FlowRunInput =
   | { id: string; mode: "live"; input?: unknown; reportProposal?: { service: string; revision: number } }
@@ -481,6 +494,28 @@ export const flowOperations = {
     }, ["cron", "timeZone", "dst", "defaults", "tzdb", "occurrences"]),
   },
   listStarters: { id: "automation.starter.list", input: shape({}, []), output: list(starterEntry) },
+  export: {
+    id: "automation.flow.export",
+    description: "Exports a visible flow's Open Workflow DSL 1.0 document as YAML (default) or JSON at its current draft revision or a named revision, along with its parsed definition.",
+    input: shape({
+      id,
+      revision,
+      format: { enum: ["yaml", "json"], description: "Serialization format: yaml (default) or json." },
+    }, ["id"]),
+    output: shape({
+      id, name: text, revision, format: { enum: ["yaml", "json"] }, mediaType: text, content: text, definition: flowDocumentSchema,
+    }, ["id", "name", "revision", "format", "mediaType", "content", "definition"]),
+  },
+  import: {
+    id: "automation.flow.import",
+    description: "Imports an Open Workflow DSL 1.0 document serialized as YAML or JSON, verifies it against the workspace's schema, capability catalog and limits, and saves it as an inactive draft flow. Refuses documents containing unknown or disallowed calls or tasks, naming every task at fault.",
+    input: shape({
+      content: { type: "string", minLength: 1, maxLength: 524_288, description: "An Open Workflow DSL 1.0 document serialized as YAML or JSON." },
+      format: { enum: ["auto", "yaml", "json"], description: "Input format: auto (default, accepts YAML and JSON), yaml, or json." },
+      name: { type: "string", minLength: 1, maxLength: 200, description: "Optional name for the imported flow file; defaults to document.title or document.name." },
+    }, ["content"]),
+    output: shape({ flow: flowView, findings: list(finding) }, ["flow", "findings"]),
+  },
   adminList: { id: "automation.admin.flow.list", input: shape({}, []), output: list(adminFlow) },
   adminPause: { id: "automation.admin.flow.pause", input: shape({ id, reason: text }, ["id"]), output: adminFlow },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "id" | "input" | "output"> & Partial<Pick<CapabilityDefinition, "description">>>;
@@ -514,6 +549,7 @@ const runEvent = (verb: string, description: string): EventDefinition => ({
 
 export const flowEvents = {
   created: flowEvent("created", "A flow document and its first revision were saved."),
+  imported: flowEvent("imported", "An Open Workflow DSL 1.0 document was imported and saved as an inactive draft flow."),
   updated: flowEvent("updated", "A new draft of a flow was saved."),
   enabled: flowEvent("enabled", "A verified revision of a flow was turned on."),
   taskOwnerChanged: {

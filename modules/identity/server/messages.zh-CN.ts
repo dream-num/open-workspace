@@ -9,6 +9,7 @@ export default {
   "identity.platformLink.privateRefused": "机器人无法私下给你发送关联账号的消息。请先允许该机器人给你发私信（在 Teams 中需为自己添加它的应用），然后再次提及它。",
   "identity.platformLink.privateRefused.googlechat": "应用无法私下给你发送关联账号的消息。请在与该应用的私信中给它发消息，然后再次提及它。",
   "identity.platformLink.privateRefused.dingtalk": "机器人无法私下给你发送关联账号的消息。请联系管理员确认你在该钉钉应用的可使用范围内，然后再次 @ 机器人。",
+  "identity.platformLink.privateRefused.wecom": "应用无法私下给你发送关联账号的消息。请联系管理员确认你在该企业微信应用的可见范围内，然后再次提及它。",
   "identity.platformAgent.defaultName": "你的工作区智能助理",
   "identity.platformAgent.queued": "{agent}正在排队。",
   "identity.platformAgent.running": "{agent}正在处理。",

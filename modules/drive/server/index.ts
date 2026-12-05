@@ -47,6 +47,8 @@ import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } 
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { DRIVE_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
+import { createDriveImportPort } from "./import-port.ts";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { sanitizeExportPathSegment } from "@open-workspace/core/data-export";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
@@ -165,7 +167,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -303,6 +305,18 @@ export const files: ServerModule = {
     const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)), services.find(SERVICE_ACCOUNTS));
     /** The most bytes of a mounted file that are read from its source: the largest file the organization takes. */
     const largest = async ({ workspace, user }: Caller) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024;
+    services.provide(DRIVE_IMPORT_PORT, createDriveImportPort({
+      repository,
+      putNewFile,
+      access,
+      blobs,
+      announce,
+      largest,
+      release,
+      checkCreation,
+      checkQuota,
+      readSharedDriveLimits: readLimits,
+    }));
     // Audience safety (AX2): whether one person present in a shared place may read a file, by the rule search uses.
     services.find(AUDIENCES)?.registerReader(fileReader(repository, access));
     const passages = services.find(PASSAGE_SOURCES);

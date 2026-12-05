@@ -379,18 +379,18 @@ function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal,
     const minutes = Math.floor((click.nativeEvent.offsetY / HOUR) * 2) * 30;
     onNew({ date: day, minutes: Math.min(minutes, 23 * 60) });
   };
-  return <div className="cal-time" style={{ "--days": days.length } as CSSProperties}>
+  return <div className="cal-time" role="grid" aria-label={t("calendar.calendar")} style={{ "--days": days.length } as CSSProperties}>
     <div className="cal-heads" role="row">
-      <span className="cal-gutter cal-zone">{offsetLabel(zone, new Date(now))}</span>
+      <span className="cal-gutter cal-zone" role="columnheader">{offsetLabel(zone, new Date(now))}</span>
       {days.map((day) => <div key={day} role="columnheader" className={`cal-head ${day === today ? "today" : ""}`}>
         <span className="cal-weekday">{dateText(day, locale, { weekday: "short" })}</span>
         <button type="button" className="cal-date" aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} aria-current={day === today ? "date" : undefined}
           onClick={() => onDay(day)}>{parsePlainDate(day).day}</button>
       </div>)}
     </div>
-    <div className="cal-allday" style={{ minHeight: Math.max(1, rows) * 24 + 4 }} aria-label={t("calendar.allDayRow")}>
-      <span className="cal-gutter"/>
-      <div className="cal-allday-days">
+    <div className="cal-allday" role="row" style={{ minHeight: Math.max(1, rows) * 24 + 4 }} aria-label={t("calendar.allDayRow")}>
+      <span className="cal-gutter" aria-hidden/>
+      <div className="cal-allday-days" role="gridcell">
         {days.map((day, index) => <div key={day} className="cal-allday-cell" style={{ gridColumn: index + 1 }} onClick={() => onNew({ date: day, allDay: true })}/>)}
         {bars.map((bar) => "todo" in bar.occurrence ? null : <button key={`${bar.occurrence.id}`} type="button" className="cal-bar" onClick={() => onOpen(bar.occurrence as Occurrence)}
           style={{ gridColumn: `${bar.first + 1} / span ${bar.span}`, gridRow: bar.lane + 1, "--event": bar.occurrence.color } as CSSProperties}
@@ -399,11 +399,11 @@ function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal,
           style={{ gridColumn: mark.column + 1, gridRow: lanes + mark.row + 1 }} onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
       </div>
     </div>
-    <div className="cal-scroll" ref={scroller}>
+    <div className="cal-scroll" ref={scroller} role="rowgroup" tabIndex={0} aria-label={t("calendar.timeGrid")}>
       <div className="cal-hours" aria-hidden>{Array.from({ length: 24 }, (_, hour) => <span key={hour}>{hour ? hourText(hour, locale) : ""}</span>)}</div>
-      <div className="cal-columns" ref={columns}>
+      <div className="cal-columns" ref={columns} role="row">
         {days.map((day) => <div key={day} className="cal-column" role="gridcell" aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={slot(day)}>
-          {busyLayout.blocks.filter((block) => block.day === day).map((block) => <div key={block.occurrence.id} className="cal-busy" style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 }}
+          {busyLayout.blocks.filter((block) => block.day === day).map((block) => <div key={block.occurrence.id} className="cal-busy" role="note" style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 }}
             aria-label={t("calendar.personBusy", { name: (block.occurrence as unknown as { who: string }).who })}>{(block.occurrence as unknown as { who: string }).who}</div>)}
           {blocks.filter((block) => block.day === day).map((block) => {
             if ("todo" in block.occurrence) {

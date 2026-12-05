@@ -196,8 +196,8 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
  * Dialogs, measured on Google Drive's "New folder" dialog: 405px wide, 28px corners, 24px padding, a 24px
  * title, a 56px outlined field and text buttons over a 32% scrim.
  */
-.app-dialog { position: fixed; top: 50%; left: 50%; /* physical: centred with translate */ z-index: 101; translate: -50% -50%; box-sizing: border-box; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); box-shadow: var(--ow-elevation-dialog); }
-:where(.app-dialog) { width: min(405px, calc(100vw - 32px)); padding: 24px; }
+.app-dialog { position: fixed; top: 50%; left: 50%; /* physical: centred with translate */ z-index: 101; translate: -50% -50%; box-sizing: border-box; overflow: auto; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); box-shadow: var(--ow-elevation-dialog); }
+:where(.app-dialog) { width: min(405px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; }
 .app-dialog-backdrop { position: fixed; inset: 0; z-index: 100; background: var(--ow-color-scrim); }
 .app-dialog * { box-sizing: border-box; }
 .app-dialog h2 { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; }

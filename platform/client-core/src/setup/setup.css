@@ -43,7 +43,7 @@
 .setup-tabs { display: flex; gap: 16px; margin-bottom: 12px; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .setup-tabs button { border: 0; border-bottom: 3px solid transparent; background: transparent; color: inherit; font: inherit; padding: 10px 8px; cursor: pointer; }
 .setup-tabs button[aria-selected="true"] { border-color: var(--ow-color-primary); color: var(--ow-color-primary); }
-.setup-page { animation: setup-turn var(--ow-motion-duration-medium) var(--ow-motion-easing) both; }
+.setup-page { animation: setup-turn 240ms var(--ow-motion-easing) both; }
 @keyframes setup-turn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
 
 .setup-step { display: grid; gap: 16px; padding: 32px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }

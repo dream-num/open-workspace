@@ -20,6 +20,8 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { SECRETS } from "@open-workspace/server-core/config/secrets";
+import { WORKSPACE_CONNECTOR_PORT } from "@open-workspace/server-core/workspace-connectors";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -77,6 +79,13 @@ import { CALL_HOST_USE, CALL_HOSTING_FEATURE, CALL_TURN_USE, callAgentLoop, call
 import { createCallAnswers } from "./call-answers.ts";
 import { createPlaceMemory } from "./place-memory.ts";
 import { placeMemoryCapabilities, placeMemoryEvents } from "./place-memory-capabilities.ts";
+import { createWorkspaceConnectors, workspaceConnectorEvents } from "./workspace-connectors.ts";
+import { createGems, gemEvents } from "./gems.ts";
+import { createResearch, researchEvents } from "./research.ts";
+import { createBriefings, briefingEvents } from "./briefing.ts";
+import { copilotImageEvents, copilotImageFeatureDeclaration, copilotImageUseDeclaration, createCopilotImages } from "./images.ts";
+import { createCopilotDecks } from "./decks.ts";
+import { createAppsStatus } from "./apps-status.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -154,8 +163,8 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY],
-    setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT],
+    setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...workspaceConnectorEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -184,7 +193,7 @@ export const copilot: ServerModule = {
     }, {
       id: CALL_HOST_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Call hosting agent", sends: ["typed", "documents", "messages"],
       description: "Runs a hosting agent's spoken turn in a live call, restricted to sources everyone in the call may read and to the host's delegated acts.",
-    }],
+    }, copilotImageUseDeclaration],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
     // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read. Each
     // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
@@ -204,7 +213,7 @@ export const copilot: ServerModule = {
     }, {
       id: CALL_HOSTING_FEATURE, name: "Hosting meetings as an agent", uses: [CALL_HOST_USE, CALL_TURN_USE], runs: "itself", meter: "meetingHost",
       description: "Runs an appointed Workspace Agent in a live call so it takes turns, answers questions from shared sources and speaks through the call's voice.",
-    }], { "zh-CN": featuresZhCN }),
+    }, copilotImageFeatureDeclaration], { "zh-CN": featuresZhCN }),
   },
   async start({ app, allow, config, isOn }, services) {
     registerFaceImages(app);
@@ -291,6 +300,15 @@ export const copilot: ServerModule = {
       events,
     });
     services.provide(PLACE_MEMORY, placeMemory.port);
+    // BP29: workspace-wide CRM and code connectors (GitHub or uploaded local code folders), Gems, research reports, daily spoken briefings, image generation/editing, deck creation and connected apps overview.
+    const workspaceConnectors = createWorkspaceConnectors({ repository, secrets: services.find(SECRETS), events, testing: config.testing });
+    services.provide(WORKSPACE_CONNECTOR_PORT, workspaceConnectors.port);
+    const gems = createGems({ repository, models, documents: services.find(DOCUMENTS), connectors: workspaceConnectors.port, events });
+    const research = createResearch({ repository, registry, models, documents: services.find(DOCUMENTS), connectors: workspaceConnectors.port, events });
+    const briefings = createBriefings({ repository, registry, models, events });
+    const copilotImages = createCopilotImages({ models, events });
+    const copilotDecks = createCopilotDecks({ registry, models, connectors: workspaceConnectors.port });
+    const appsStatus = createAppsStatus({ registry, models, configuration, connectors: workspaceConnectors.port });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
@@ -517,7 +535,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), ...workspaceConnectors.capabilities, ...gems.capabilities, ...research.capabilities, ...briefings.capabilities, ...copilotImages.capabilities, ...copilotDecks, ...appsStatus, finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

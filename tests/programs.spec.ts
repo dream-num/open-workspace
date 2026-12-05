@@ -206,6 +206,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
+    // Workspace connectors, Gems, research report history, daily briefings, and connected apps overview (BP29; model-gated tools appear once configured).
+    "copilot_connector_list", "copilot_connector_save", "copilot_connector_upload", "copilot_connector_delete", "copilot_connector_test", "copilot_connector_query",
+    "copilot_gem_list", "copilot_gem_get", "copilot_gem_create", "copilot_gem_update", "copilot_gem_delete",
+    "copilot_research_get", "copilot_research_list",
+    "copilot_briefing_daily", "copilot_briefing_list",
+    "copilot_apps_status",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_agent_voice_get", "copilot_agent_voice_send",

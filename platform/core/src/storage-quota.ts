@@ -181,7 +181,7 @@ export interface StorageQuotaCheckInput {
   driveId?: string;
   app: StorageApp;
   deltaBytes: number;
-  operation?: "write" | "upload" | "copy" | "delete";
+  operation?: "write" | "upload" | "copy" | "move" | "delete";
 }
 
 export interface StorageQuotaDecision {

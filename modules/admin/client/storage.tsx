@@ -19,8 +19,9 @@ import "./storage.css";
  *   - Storage cleanup recommendations (reclaimable Trash, drafts and largest files).
  */
 
-type SizeUnit = "KB" | "MB" | "GB" | "TB";
+type SizeUnit = "B" | "KB" | "MB" | "GB" | "TB";
 const unitMultiplier: Record<SizeUnit, number> = {
+  B: 1,
   KB: BYTES_PER_KB,
   MB: BYTES_PER_MB,
   GB: BYTES_PER_GB,
@@ -34,10 +35,11 @@ function decomposeBytes(bytes: number | null | undefined): { value: string; unit
   if (bytes >= BYTES_PER_GB && bytes % BYTES_PER_GB === 0) return { value: String(bytes / BYTES_PER_GB), unit: "GB" };
   if (bytes >= BYTES_PER_MB && bytes % BYTES_PER_MB === 0) return { value: String(bytes / BYTES_PER_MB), unit: "MB" };
   if (bytes >= BYTES_PER_KB && bytes % BYTES_PER_KB === 0) return { value: String(bytes / BYTES_PER_KB), unit: "KB" };
+  if (bytes < BYTES_PER_KB) return { value: String(bytes), unit: "B" };
   if (bytes >= BYTES_PER_TB) return { value: String(Math.round((bytes / BYTES_PER_TB) * 100) / 100), unit: "TB" };
   if (bytes >= BYTES_PER_GB) return { value: String(Math.round((bytes / BYTES_PER_GB) * 100) / 100), unit: "GB" };
   if (bytes >= BYTES_PER_MB) return { value: String(Math.round((bytes / BYTES_PER_MB) * 100) / 100), unit: "MB" };
-  return { value: String(Math.max(1, Math.round(bytes / BYTES_PER_KB))), unit: "KB" };
+  return { value: String(Math.round((bytes / BYTES_PER_KB) * 100) / 100), unit: "KB" };
 }
 
 function parseBytesInput(raw: string, unit: SizeUnit): number | null {
@@ -65,10 +67,13 @@ export default function Storage() {
   // Org policy form state
   const [perSeatValue, setPerSeatValue] = useState("5");
   const [perSeatUnit, setPerSeatUnit] = useState<SizeUnit>("TB");
+  const [perSeatDirty, setPerSeatDirty] = useState(false);
   const [extraPoolValue, setExtraPoolValue] = useState("0");
   const [extraPoolUnit, setExtraPoolUnit] = useState<SizeUnit>("TB");
+  const [extraPoolDirty, setExtraPoolDirty] = useState(false);
   const [defaultUserValue, setDefaultUserValue] = useState("");
   const [defaultUserUnit, setDefaultUserUnit] = useState<SizeUnit>("GB");
+  const [defaultUserDirty, setDefaultUserDirty] = useState(false);
   const [warningPercent, setWarningPercent] = useState("80");
   const [criticalPercent, setCriticalPercent] = useState("95");
   const [enforceHardLimit, setEnforceHardLimit] = useState(true);
@@ -79,17 +84,21 @@ export default function Storage() {
   const [overrideValue, setOverrideValue] = useState("");
   const [overrideUnit, setOverrideUnit] = useState<SizeUnit>("GB");
   const [overrideNote, setOverrideNote] = useState("");
+  const [dialogFailure, setDialogFailure] = useState("");
 
   const syncForm = useCallback((data: StoragePoolOverview) => {
     const perSeat = decomposeBytes(data.limits.perSeatBytes);
     setPerSeatValue(perSeat.value);
     setPerSeatUnit(perSeat.unit);
+    setPerSeatDirty(false);
     const extra = decomposeBytes(data.limits.extraPoolBytes);
     setExtraPoolValue(extra.value);
     setExtraPoolUnit(data.limits.extraPoolBytes === 0 ? "TB" : extra.unit);
+    setExtraPoolDirty(false);
     const defUser = decomposeBytes(data.limits.defaultUserLimitBytes);
     setDefaultUserValue(defUser.value);
     setDefaultUserUnit(defUser.unit);
+    setDefaultUserDirty(false);
     setWarningPercent(String(data.limits.warningPercent));
     setCriticalPercent(String(data.limits.criticalPercent));
     setEnforceHardLimit(data.limits.enforceHardLimit);
@@ -116,9 +125,9 @@ export default function Storage() {
 
   async function saveOrgPolicy(event: React.FormEvent) {
     event.preventDefault();
-    const perSeatBytes = parseBytesInput(perSeatValue, perSeatUnit);
-    const extraPoolBytes = parseBytesInput(extraPoolValue, extraPoolUnit);
-    const defaultUserLimitBytes = parseBytesInput(defaultUserValue, defaultUserUnit);
+    const perSeatBytes = !perSeatDirty && overview ? overview.limits.perSeatBytes : parseBytesInput(perSeatValue, perSeatUnit);
+    const extraPoolBytes = !extraPoolDirty && overview ? overview.limits.extraPoolBytes : parseBytesInput(extraPoolValue, extraPoolUnit);
+    const defaultUserLimitBytes = !defaultUserDirty && overview ? overview.limits.defaultUserLimitBytes : parseBytesInput(defaultUserValue, defaultUserUnit);
     const warn = Number(warningPercent);
     const crit = Number(criticalPercent);
     if (perSeatBytes === null || Number.isNaN(perSeatBytes) || perSeatBytes < 1) {
@@ -166,6 +175,7 @@ export default function Storage() {
     setOverrideValue(user.hasOverride ? initial.value : "");
     setOverrideUnit(initial.unit);
     setOverrideNote(user.overrideNote ?? "");
+    setDialogFailure("");
   }
 
   function openDriveEditor(drive: StorageDriveUsage) {
@@ -175,17 +185,18 @@ export default function Storage() {
     setOverrideValue(drive.limitBytes !== null ? initial.value : "");
     setOverrideUnit(initial.unit);
     setOverrideNote(drive.note ?? "");
+    setDialogFailure("");
   }
 
   async function saveOverride(event: React.FormEvent) {
     event.preventDefault();
     const parsed = parseBytesInput(overrideValue, overrideUnit);
     if (parsed !== null && Number.isNaN(parsed)) {
-      setFailure(t("admin.storage.invalidUserLimit"));
+      setDialogFailure(t("admin.storage.invalidUserLimit"));
       return;
     }
     setBusy(true);
-    setFailure("");
+    setDialogFailure("");
     setNotice("");
     try {
       const note = overrideNote.trim();
@@ -205,7 +216,7 @@ export default function Storage() {
       setNotice(t("admin.storage.limitSavedNotice"));
       await load();
     } catch (error) {
-      setFailure(errorText(error));
+      setDialogFailure(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -287,8 +298,10 @@ export default function Storage() {
             <div className="ad-field">
               <label htmlFor="stg-per-seat">{t("admin.storage.perSeatLabel")}</label>
               <div className="stg-amount">
-                <input id="stg-per-seat" className="ad-input" type="number" min={0} step="any" value={perSeatValue} onChange={(e) => setPerSeatValue(e.target.value)} disabled={busy}/>
-                <select aria-label={t("admin.storage.perSeatUnit")} className="ad-input" value={perSeatUnit} onChange={(e) => setPerSeatUnit(e.target.value as SizeUnit)} disabled={busy}>
+                <input id="stg-per-seat" className="ad-input" type="number" min={0} step="any" value={perSeatValue} onChange={(e) => { setPerSeatValue(e.target.value); setPerSeatDirty(true); }} disabled={busy}/>
+                <select aria-label={t("admin.storage.perSeatUnit")} className="ad-input" value={perSeatUnit} onChange={(e) => { setPerSeatUnit(e.target.value as SizeUnit); setPerSeatDirty(true); }} disabled={busy}>
+                  <option value="B">B</option>
+                  <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
                   <option value="TB">TB</option>
@@ -298,8 +311,10 @@ export default function Storage() {
             <div className="ad-field">
               <label htmlFor="stg-extra-pool">{t("admin.storage.extraPoolLabel")}</label>
               <div className="stg-amount">
-                <input id="stg-extra-pool" className="ad-input" type="number" min={0} step="any" value={extraPoolValue} onChange={(e) => setExtraPoolValue(e.target.value)} disabled={busy}/>
-                <select aria-label={t("admin.storage.extraPoolUnit")} className="ad-input" value={extraPoolUnit} onChange={(e) => setExtraPoolUnit(e.target.value as SizeUnit)} disabled={busy}>
+                <input id="stg-extra-pool" className="ad-input" type="number" min={0} step="any" value={extraPoolValue} onChange={(e) => { setExtraPoolValue(e.target.value); setExtraPoolDirty(true); }} disabled={busy}/>
+                <select aria-label={t("admin.storage.extraPoolUnit")} className="ad-input" value={extraPoolUnit} onChange={(e) => { setExtraPoolUnit(e.target.value as SizeUnit); setExtraPoolDirty(true); }} disabled={busy}>
+                  <option value="B">B</option>
+                  <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
                   <option value="TB">TB</option>
@@ -309,8 +324,9 @@ export default function Storage() {
             <div className="ad-field">
               <label htmlFor="stg-default-user">{t("admin.storage.defaultUserLabel")}</label>
               <div className="stg-amount">
-                <input id="stg-default-user" className="ad-input" type="number" min={0} step="any" placeholder={t("admin.storage.unlimited")} value={defaultUserValue} onChange={(e) => setDefaultUserValue(e.target.value)} disabled={busy}/>
-                <select aria-label={t("admin.storage.defaultUserUnit")} className="ad-input" value={defaultUserUnit} onChange={(e) => setDefaultUserUnit(e.target.value as SizeUnit)} disabled={busy}>
+                <input id="stg-default-user" className="ad-input" type="number" min={0} step="any" placeholder={t("admin.storage.unlimited")} value={defaultUserValue} onChange={(e) => { setDefaultUserValue(e.target.value); setDefaultUserDirty(true); }} disabled={busy}/>
+                <select aria-label={t("admin.storage.defaultUserUnit")} className="ad-input" value={defaultUserUnit} onChange={(e) => { setDefaultUserUnit(e.target.value as SizeUnit); setDefaultUserDirty(true); }} disabled={busy}>
+                  <option value="B">B</option>
                   <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
@@ -475,9 +491,10 @@ export default function Storage() {
         title={editingUser
           ? t("admin.storage.editUserLimitTitle", { name: editingUser.name })
           : t("admin.storage.editDriveLimitTitle", { name: editingDrive!.name })}
-        onClose={() => { setEditingUser(undefined); setEditingDrive(undefined); }}
+        onClose={() => { setEditingUser(undefined); setEditingDrive(undefined); setDialogFailure(""); }}
       >
         <form className="stg-dialog-form" onSubmit={(event) => void saveOverride(event)}>
+          {dialogFailure && <p className="ad-message" role="alert">{dialogFailure}</p>}
           <div className="ad-field">
             <label htmlFor="stg-override-val">{t("admin.storage.overrideLimitLabel")}</label>
             <div className="stg-amount">
@@ -493,6 +510,7 @@ export default function Storage() {
                 disabled={busy}
               />
               <select aria-label={t("admin.storage.overrideUnit")} className="ad-input" value={overrideUnit} onChange={(e) => setOverrideUnit(e.target.value as SizeUnit)} disabled={busy}>
+                <option value="B">B</option>
                 <option value="KB">KB</option>
                 <option value="MB">MB</option>
                 <option value="GB">GB</option>
@@ -506,7 +524,7 @@ export default function Storage() {
             <input id="stg-override-note" className="ad-input" type="text" value={overrideNote} onChange={(e) => setOverrideNote(e.target.value)} disabled={busy}/>
           </div>
           <div className="stg-dialog-actions">
-            <button type="button" className="ad-button" onClick={() => { setEditingUser(undefined); setEditingDrive(undefined); }}>{t("admin.storage.cancel")}</button>
+            <button type="button" className="ad-button" onClick={() => { setEditingUser(undefined); setEditingDrive(undefined); setDialogFailure(""); }}>{t("admin.storage.cancel")}</button>
             <button type="submit" className="ad-primary" disabled={busy}>{t("admin.storage.saveLimit")}</button>
           </div>
         </form>

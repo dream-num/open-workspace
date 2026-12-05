@@ -298,6 +298,61 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await call("DELETE", routes.file(driveFileId), undefined, ada)).status, 200);
     const driveUpRecovered = await uploadFile(ada, "asset-2.bin", Buffer.alloc(2_000, 0x65), driveId);
     assert.equal(driveUpRecovered.status, 200, JSON.stringify(driveUpRecovered.body));
+    const driveRecoveredFileId = driveUpRecovered.id!;
+
+    // 5b. Move across quota boundaries (My Drive -> capped Shared Drive AND Shared Drive -> capped My Drive) MUST be refused!
+    // Shared drive currently has 2,000 / 4,000 bytes. Moving a 3,000-byte My Drive file into it -> 5,000 > 4,000 -> REFUSED!
+    const adaPersonalFile = await uploadFile(ada, "ada-move-in.bin", Buffer.alloc(3_000, 0x66));
+    assert.equal(adaPersonalFile.status, 200, JSON.stringify(adaPersonalFile.body));
+    const moveIntoDriveRefused = await capability("drive.file.update", { id: adaPersonalFile.id!, folder: driveId }, ada);
+    assert.equal(moveIntoDriveRefused.status, 403, JSON.stringify(moveIntoDriveRefused.body));
+    assert.equal((moveIntoDriveRefused.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
+    assert.equal((moveIntoDriveRefused.body.detail as { scope?: string })?.scope, "drive");
+
+    // Moving the 2,000-byte file OUT of the shared drive into Ada's My Drive when Ada has a tight personal cap -> REFUSED!
+    const adaBeforeMoveOut = (await capability("drive.storage.summary", {}, ada)).body as PersonalStorageSummary;
+    assert.equal((await capability("admin.storage.limits.set", {
+      userLimit: { userId: adaId, limitBytes: adaBeforeMoveOut.usedBytes + 500, note: "Tight move-out cap" },
+    }, ada)).status, 200);
+    const moveOutOfDriveRefused = await capability("drive.file.update", { id: driveRecoveredFileId, folder: null }, ada);
+    assert.equal(moveOutOfDriveRefused.status, 403, JSON.stringify(moveOutOfDriveRefused.body));
+    assert.equal((moveOutOfDriveRefused.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
+    assert.equal((moveOutOfDriveRefused.body.detail as { scope?: string })?.scope, "user");
+
+    // 5c. Quota enforcement on imported snapshots (`PUT /files/:id/imported`) and conflict drafts (`drive.draft.keep` / `drive.draft.copy`).
+    const docCreated = await call("POST", routes.files, { kind: "doc", name: "Quota Doc", parentId: null }, ada);
+    assert.equal(docCreated.status, 201, JSON.stringify(docCreated.body));
+    const docQuotaId = (docCreated.body as { id: string }).id;
+    const importedTooBig = await call("PUT", routes.importedSnapshot(docQuotaId), { text: "x".repeat(1_500) }, ada);
+    assert.equal(importedTooBig.status, 403, JSON.stringify(importedTooBig.body));
+    assert.equal((importedTooBig.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
+
+    const draftTooBig = await capability("drive.draft.keep", { id: docQuotaId, content: { text: "y".repeat(1_500) } }, ada);
+    assert.equal(draftTooBig.status, 403, JSON.stringify(draftTooBig.body));
+    assert.equal((draftTooBig.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
+
+    // Clear Ada's personal cap, create a 2,500-byte draft on a shared-drive doc, then verify `drive.draft.copy` into the capped shared drive is refused!
+    assert.equal((await capability("admin.storage.limits.set", { userLimit: { userId: adaId, limitBytes: null } }, ada)).status, 200);
+    const driveDoc = await call("POST", routes.files, { kind: "doc", name: "Drive Doc", parentId: driveId }, ada);
+    assert.equal(driveDoc.status, 201, JSON.stringify(driveDoc.body));
+    const driveDocId = (driveDoc.body as { id: string }).id;
+    const keptDraft = await capability("drive.draft.keep", { id: driveDocId, content: { text: "z".repeat(2_500) } }, ada);
+    assert.equal(keptDraft.status, 200, JSON.stringify(keptDraft.body));
+    // Shared drive has 2,000 / 4,000 bytes; copying 2,500-byte draft into it -> 4,500 > 4,000 -> REFUSED!
+    const copyDraftRefused = await capability("drive.draft.copy", { id: driveDocId, name: "Draft Copy" }, ada);
+    assert.equal(copyDraftRefused.status, 403, JSON.stringify(copyDraftRefused.body));
+    assert.equal((copyDraftRefused.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
+    assert.equal((copyDraftRefused.body.detail as { scope?: string })?.scope, "drive");
+
+    // 5d. Foreign / non-existent userId and driveId are rejected with 404 not_found by `admin.storage.limits.set`.
+    const unknownUserLimit = await capability("admin.storage.limits.set", {
+      userLimit: { userId: "non-existent-user-id", limitBytes: 10_000 },
+    }, ada);
+    assert.equal(unknownUserLimit.status, 404, JSON.stringify(unknownUserLimit.body));
+    const unknownDriveLimit = await capability("admin.storage.limits.set", {
+      driveLimit: { driveId: "non-existent-drive-id", limitBytes: 10_000 },
+    }, ada);
+    assert.equal(unknownDriveLimit.status, 404, JSON.stringify(unknownDriveLimit.body));
 
     // 6. Non-admin receives 403 on ALL admin.storage.* capabilities over HTTP and MCP!
     for (const def of Object.values(adminStorageCapabilities)) {
@@ -308,11 +363,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(mcpRes.refused, true, `${def.id} must refuse non-admin over MCP`);
     }
 
-    // 7. Strict cross-organization isolation.
+    // 7. Strict cross-organization isolation (including rejecting Org A's user/drive IDs when administering Org B!).
     const orgBCreated = await capability("organization.organization.create", { name: "Isolated Org B" }, ada);
     assert.equal(orgBCreated.status, 200, JSON.stringify(orgBCreated.body));
     const orgB = (orgBCreated.body as { id: string }).id;
     assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: orgB }, ada)).status, 200);
+
+    const foreignUserLimit = await capability("admin.storage.limits.set", {
+      userLimit: { userId: graceId, limitBytes: 10_000 },
+    }, ada);
+    assert.equal(foreignUserLimit.status, 404, "Org A userId must be rejected with 404 in Org B");
+    const foreignDriveLimit = await capability("admin.storage.limits.set", {
+      driveLimit: { driveId, limitBytes: 10_000 },
+    }, ada);
+    assert.equal(foreignDriveLimit.status, 404, "Org A driveId must be rejected with 404 in Org B");
 
     const orgBOverview = (await capability("admin.storage.overview", {}, ada)).body as StoragePoolOverview;
     assert.equal(orgBOverview.workspace, orgB);
@@ -325,5 +389,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(!orgBUsers.some((u) => u.userId === graceId), "Org A members never leak into Org B storage list");
     const orgBDrives = (await capability("admin.storage.drives.list", {}, ada)).body as StorageDriveUsage[];
     assert.equal(orgBDrives.length, 0, "Org A shared drives never leak into Org B storage list");
+
+    // Verify `POST /files/import` (`routes.catalogImport`) enforces quota on an empty workspace catalog.
+    assert.equal((await capability("admin.storage.limits.set", {
+      userLimit: { userId: adaId, limitBytes: 1_000 },
+    }, ada)).status, 200);
+    const importRefused = await call("POST", routes.catalogImport, {
+      files: [{
+        id: "imp-big-1", kind: "upload", name: "imported-big.bin", parentId: null,
+        size: 5_000, createdAt: Date.now(), modifiedAt: Date.now(),
+      }],
+    }, ada);
+    assert.equal(importRefused.status, 403, JSON.stringify(importRefused.body));
+    assert.equal((importRefused.body.detail as { reason?: string })?.reason, STORAGE_QUOTA_EXCEEDED);
   });
 }

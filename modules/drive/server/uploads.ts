@@ -211,8 +211,13 @@ export function uploadsOf(options: UploadOptions) {
       if (entry) {
         await options.checkQuota?.(caller, { parentId: entry.parentId }, facts.size, "upload");
       } else {
-        const existing = await repository.content(workspace, fileId);
-        await options.checkQuota?.(caller, { fileId }, Math.max(0, facts.size - (existing?.size ?? 0)), "upload");
+        const file = (await repository.catalog(workspace, [fileId])).find((candidate) => candidate.id === fileId);
+        const prevContent = await repository.content(workspace, fileId);
+        const existingBytes = Math.max(
+          file?.size ?? 0,
+          prevContent ? (prevContent.kind === "snapshot" ? Buffer.byteLength(prevContent.body ?? "", "utf8") : (prevContent.size ?? 0)) : 0,
+        );
+        await options.checkQuota?.(caller, { fileId }, Math.max(0, facts.size - existingBytes), "upload");
       }
       await repository.atomically(async (store) => {
         if (!await store.finishUpload(workspace, id, writer, now())) throw new WorkspaceError("conflict", "The upload was given up while it was finishing.");

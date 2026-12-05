@@ -314,7 +314,7 @@ export const files: ServerModule = {
       if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
       for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
-        ? await prepareMove(repository, access, caller, id, fields, hold) : undefined;
+        ? await prepareMove(repository, access, caller, id, fields, hold, checkQuota) : undefined;
       if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
         await access.check(caller, id, "edit");
         required.push("edit");
@@ -704,6 +704,35 @@ export const files: ServerModule = {
         for (const file of request.body.files) {
           if (file.kind !== "project") await checkCreation(caller, file.kind);
         }
+        // Enforce storage quota for imported catalog bytes before writing entries (BP26).
+        const byImportId = new Map(request.body.files.map((file) => [file.id, file]));
+        const inImportedProject = (file: WorkspaceFile): boolean => {
+          let cursor: WorkspaceFile | undefined = file;
+          const seen = new Set<string>();
+          while (cursor?.parentId && !seen.has(cursor.parentId)) {
+            seen.add(cursor.parentId);
+            const parent = byImportId.get(cursor.parentId);
+            if (!parent) break;
+            if (parent.kind === "project") return true;
+            cursor = parent;
+          }
+          return false;
+        };
+        let personalImportBytes = 0;
+        let projectImportBytes = 0;
+        for (const file of request.body.files) {
+          if (file.kind === "folder" || file.kind === "project" || file.source) continue;
+          const bytes = typeof file.size === "number" && Number.isFinite(file.size) && file.size > 0 ? Math.round(file.size) : 0;
+          if (bytes <= 0) continue;
+          if (inImportedProject(file)) projectImportBytes += bytes;
+          else personalImportBytes += bytes;
+        }
+        if (personalImportBytes > 0) {
+          await checkQuota(caller, { owner: caller.user }, personalImportBytes, "write");
+        }
+        if (projectImportBytes > 0) {
+          await checkQuota(caller, { driveId: "__catalog_import__" }, personalImportBytes + projectImportBytes, "write");
+        }
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
         const ids = new Map<string, string>();
@@ -728,7 +757,15 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const file = await allowed(caller, request.params.id, "edit");
-        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
+        const body = JSON.stringify(request.body);
+        const nextBytes = Buffer.byteLength(body, "utf8");
+        const prev = await repository.content(caller.workspace, file.id);
+        const prevBytes = Math.max(
+          file.size ?? 0,
+          prev ? (prev.kind === "snapshot" ? Buffer.byteLength(prev.body ?? "", "utf8") : (prev.size ?? 0)) : 0,
+        );
+        await checkQuota(caller, { fileId: file.id }, Math.max(0, nextBytes - prevBytes), "write");
+        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body });
         return reply.code(204).send();
       });
 
@@ -1076,7 +1113,7 @@ export const files: ServerModule = {
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
-    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation }).capabilities);
+    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

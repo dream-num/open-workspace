@@ -650,9 +650,16 @@ export function createMail(deps: {
         + Buffer.byteLength(effectiveMessage.html ?? "", "utf8")
         + (effectiveMessage.attachments ?? []).reduce((sum, file) => sum + ("bytes" in file ? file.bytes.byteLength : file.size), 0);
       if (sentBytes > 0) {
-        const subjectKind = target.mailbox.kind === "personal" ? "user" : "organization";
-        const subjectId = target.mailbox.kind === "personal" ? context.actor.id : target.mailbox.address;
-        await deps.storageQuota.addUsageDelta(context.workspace, "mail", subjectKind, subjectId, sentBytes, 1).catch(() => undefined);
+        const isPersonal = target.mailbox.kind === "personal";
+        let subjectId = target.mailbox.address;
+        if (isPersonal) {
+          const personalOwner = target.access.owner
+            ?? (await repository.bindings(context.workspace))
+              .find((binding) => binding.address === from && binding.state === "active" && (!binding.kind || binding.kind === "personal"))?.user
+            ?? context.actor.id;
+          subjectId = personalOwner;
+        }
+        await deps.storageQuota.addUsageDelta(context.workspace, "mail", isPersonal ? "user" : "organization", subjectId, sentBytes, 1).catch(() => undefined);
       }
     }
     // E2: the draft it was written in goes once it went (MAIL-023); one gone already is not an error.

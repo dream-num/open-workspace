@@ -120,12 +120,13 @@ export type DriveQuotaCheck = (
   caller: Caller,
   target: { parentId?: string | null; fileId?: string; driveId?: string; owner?: string },
   deltaBytes: number,
-  operation?: "write" | "upload" | "copy",
+  operation?: "write" | "upload" | "copy" | "move",
 ) => Promise<void>;
 
 export function createDriveQuotaCheck(storageQuota: StorageQuotaPort | undefined, repository: FilesRepository): DriveQuotaCheck {
   return async (caller, target, deltaBytes, operation = "write") => {
-    if (!storageQuota || deltaBytes <= 0) return;
+    if (!storageQuota) return;
+    if (Number.isFinite(deltaBytes) && deltaBytes <= 0) return;
     let driveId = target.driveId;
     let owner = target.owner ?? caller.user;
     if (driveId === undefined && (target.fileId || target.parentId)) {

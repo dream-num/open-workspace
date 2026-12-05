@@ -6,9 +6,13 @@
 .cb-panel p { margin: 8px 0 16px; }
 .cb-description { white-space: pre-wrap; }
 .cb-panel label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 500; }
-.cb-panel input, .cb-panel select { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 12px; min-height: 44px; border: 1px solid var(--ow-color-outline); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+.cb-panel input:where(:not([type="checkbox"], [type="radio"])), .cb-panel select { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 12px; height: var(--ow-control-height-44); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.cb-panel select { padding-inline-end: 36px; }
+@supports (appearance: base-select) {
+  .cb-panel select { padding-inline-end: 10px; }
+}
 .cb-panel button { min-height: 44px; padding: 7px 16px; border: 1px solid var(--ow-color-outline); border-radius: 22px; background: transparent; color: var(--ow-color-primary, #0b57d0); font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
-.cb-panel button:focus-visible, .cb-panel input:focus-visible, .cb-panel select:focus-visible { outline: 2px solid var(--ow-color-primary, #0b57d0); outline-offset: 2px; }
+.cb-panel button:focus-visible, .cb-panel input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--ow-color-primary, #0b57d0); outline-offset: 2px; }
 .cb-panel .cb-primary { border-color: transparent; background: var(--ow-color-primary, #0b57d0); color: var(--ow-color-on-primary, #fff); }
 .cb-panel button:disabled { opacity: .55; cursor: default; }
 .cb-panel form { display: grid; gap: 16px; max-width: 500px; }

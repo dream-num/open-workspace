@@ -27,7 +27,7 @@ export const google: InterfacePack = {
   // Loaded by the application after the client core's base.css, in this order (apps/web/src/main.tsx).
   // Component-specific stylesheets in `parts` load lazily alongside each component's own chunk.
   skin: {
-    stylesheets: ["skin/shell.css", "skin/home.css"],
+    stylesheets: ["skin/controls.css", "skin/shell.css", "skin/home.css"],
     parts: {
       editor: () => import("./skin/editor.css"),
       sharing: () => import("./skin/sharing.css"),

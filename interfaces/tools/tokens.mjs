@@ -7,9 +7,13 @@ const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
 const reference = /^\{([^{}]+)\}$/;
 const property = (name) => `--ow-${name.replaceAll(".", "-")}`;
 const migrated = [
+  "interfaces/google/skin/controls.css",
   "interfaces/google/skin/shell.css",
   "interfaces/google/skin/home.css",
   "interfaces/google/skin/editor.css",
+  "interfaces/google/skin/sharing.css",
+  "interfaces/google/skin/people.css",
+  "interfaces/google/skin/knowledge.css",
   "modules/drive/client/drive.css",
 ];
 
@@ -97,7 +101,8 @@ function cssValue({ type, value }, name) {
     if (value.hex !== undefined && value.hex !== hex) throw new Error(`The hex fallback for "${name}" differs from its sRGB value.`);
     return value.alpha === undefined ? hex : `rgb(${rgb.join(" ")} / ${value.alpha})`;
   }
-  if (type === "dimension") return dimension(value);
+  if (type === "dimension" || type === "duration") return dimension(value);
+  if (type === "cubicBezier") return `cubic-bezier(${value.join(", ")})`;
   if (type === "fontFamily") return value.map((family) => family.includes(" ") ? JSON.stringify(family) : family).join(", ");
   if (type === "shadow") {
     return value.map(({ offsetX, offsetY, blur, spread, color }) =>
@@ -125,11 +130,19 @@ export function contrast(foreground, background) {
 
 const pairs = [
   ["on-surface", "page"], ["on-surface", "surface"], ["on-surface", "surface-tonal"],
-  ["on-surface", "surface-container"], ["on-surface-variant", "surface"],
-  ["on-surface-variant", "surface-tonal"], ["on-surface-muted", "surface"],
+  ["on-surface", "surface-container"], ["on-surface", "surface-container-lowest"],
+  ["on-surface", "surface-container-low"], ["on-surface", "surface-container-high"],
+  ["on-surface", "surface-container-highest"], ["on-surface-variant", "surface"],
+  ["on-surface-variant", "surface-tonal"], ["on-surface-variant", "surface-container-low"],
+  ["on-surface-muted", "surface"],
   ["primary", "surface"], ["primary", "page"], ["primary", "surface-tonal"],
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
-  ["on-secondary-container", "secondary-container"], ["error", "surface"],
+  ["secondary", "surface"], ["on-secondary", "secondary"],
+  ["on-secondary-container", "secondary-container"],
+  ["success", "surface"], ["on-success", "success"], ["on-success-container", "success-container"],
+  ["warning", "surface"], ["on-warning", "warning"], ["on-warning-container", "warning-container"],
+  ["tertiary", "surface"], ["on-tertiary-container", "tertiary-container"],
+  ["error", "surface"],
   ["on-error-container", "error-container"], ["on-inverse-surface", "inverse-surface"],
   ["settings-detail", "page"], ["settings-detail", "surface"],
   ["on-paper-tab", "paper-tab"], ["inverse-primary", "inverse-surface"],

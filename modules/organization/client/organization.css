@@ -3,50 +3,54 @@
  * page's buttons at its end, tables of people, groups and domains, and the dialogs that add to them.
  */
 .og-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; max-width: 1040px; }
-.og-heading-actions { display: flex; flex: none; gap: 8px; }
+.og-heading-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; }
 .og-heading .ad-button { display: inline-flex; align-items: center; gap: 8px; }
 .og-table td { vertical-align: middle; }
-.og-table th:last-child, .og-row-actions { text-align: right; white-space: nowrap; }
+.og-table th:last-child, .og-row-actions { text-align: end; white-space: nowrap; }
 .og-row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.og-person { display: inline-flex; align-items: center; gap: 12px; }
-.og-person em { margin-left: 8px; font-style: normal; color: #5f6368; font-size: 12px; }
-.og-suspended td { color: #5f6368; }
-.ad-status.og-suspended { background: #fce8e6; color: #b3261e; }
-.og-select { height: 32px; padding: 0 8px; }
+.og-person { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
+.og-person em { margin-inline-start: 8px; font-style: normal; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
+.og-suspended td { color: var(--ow-color-on-surface-muted); }
+.ad-status.og-suspended { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.og-select { height: var(--ow-control-height-32); padding-inline: 10px 28px; }
+@supports (appearance: base-select) {
+  .og-select { padding-inline: 10px 8px; }
+}
 .og-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
 .og-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .og-section { margin-top: 40px; max-width: 1040px; }
-.og-section h2 { margin: 0 0 8px; font: 400 18px/24px var(--ph-heading); }
-.ph a.og-link { color: #0b57d0; text-decoration: none; font-weight: 500; }
-.ph a.og-link:hover { text-decoration: underline; }
-.ph a.og-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: #0b57d0; text-decoration: none; font: 500 14px/20px var(--ph-heading); }
-.og-inline { display: flex; gap: 8px; max-width: 1040px; margin: 8px 0; }
+.og-section h2 { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ph a.og-link, a.og-link { color: var(--ow-color-primary); text-decoration: none; font-weight: var(--ow-font-weight-medium); }
+.ph a.og-link:hover, a.og-link:hover { text-decoration: underline; }
+.ph a.og-back, a.og-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--ow-color-primary); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.og-inline { display: flex; flex-wrap: wrap; gap: 8px; max-width: 1040px; margin: 8px 0; }
 .og-inline .ad-input { flex: 1; max-width: 480px; }
 .og-card { max-width: 1040px; }
 .og-card .ad-setting { max-width: none; }
 .og-choices { margin: 0; padding: 0; border: 0; gap: 12px; }
-.og-choice { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; line-height: 20px; }
-.og-choice input { margin-top: 3px; }
+.og-choice { display: flex; align-items: flex-start; gap: 12px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface); }
+.og-choice input { margin-top: 2px; }
 .og-choice span { display: grid; gap: 2px; }
-.og-choice strong { font-weight: 500; }
-.og-choice small { color: #5f6368; font-size: 12px; line-height: 16px; }
-.og-choice:has(input:disabled) { color: #80868b; }
+.og-choice strong { font-weight: var(--ow-font-weight-medium); }
+.og-choice small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.og-choice:has(input:disabled) { color: var(--ow-color-on-surface-disabled); }
 .og-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 16px; }
 .og-record { display: inline-flex; align-items: center; gap: 8px; }
-.og-record code { padding: 4px 8px; border-radius: 4px; background: #f1f3f4; font-size: 12px; word-break: break-all; }
-.og-record .og-icon { width: 32px; height: 32px; }
-/* The dialogs: the fields under each other, as the console's dialogs set them. */
-.og-dialog form { min-width: min(480px, calc(100vw - 48px)); }
-.og-dialog p { margin: 0 0 16px; color: #444746; font-size: 14px; line-height: 20px; }
-.og-field { display: grid; gap: 4px; margin-bottom: 16px; color: #444746; font-size: 12px; line-height: 16px; }
-.og-field input, .og-field select, .og-field textarea { height: 40px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading, inherit); color: #1f1f1f; background: #fff; }
+.og-record code { padding: 4px 8px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-12); word-break: break-all; }
+.og-record .og-icon { width: 32px; height: var(--ow-control-height-32); }
+/* The dialogs: bounded width, vertical scrolling when needed, inline checkbox rows. */
+.app-dialog.og-dialog { width: min(520px, calc(100vw - 32px)); }
+.og-dialog form { width: 100%; min-width: 0; }
+.og-dialog p { margin: 0 0 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.og-field { display: grid; gap: 6px; margin-bottom: 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.og-field input, .og-field select, .og-field textarea { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
 .og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
-.og-dialog .text-button.destructive { color: #b3261e; }
-.og-check { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 14px; line-height: 20px; }
+.og-dialog .text-button.destructive { color: var(--ow-color-error); }
+.og-check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 /* Removing a member: the "Transfer data" step of Google's Delete user dialog (ENT-014). */
-.og-transfer { margin: 8px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid #c4c7c5; }
-.og-transfer legend { padding: 0; margin-bottom: 12px; color: #1f1f1f; font: 500 14px/20px var(--ph-heading, inherit); }
-.og-hint { margin: 0 0 8px; color: #444746; font-size: 12px; line-height: 16px; }
+.og-transfer { margin: 8px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
+.og-transfer legend { padding: 0; margin-bottom: 12px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.og-hint { margin: 0 0 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 /* The reading under a name (PE1), in the console's secondary text. */
-.og-reading { display: block; color: #5f6368; font-size: 12px; line-height: 16px; }
+.og-reading { display: block; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .og-inline .pp-field { min-width: 320px; }

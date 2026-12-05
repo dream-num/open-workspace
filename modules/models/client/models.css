@@ -3,72 +3,73 @@
  * tables of connections, models, features and usage, and the dialogs that add to them. Not measured against the Google
  * Admin console yet (docs/ui/admin.md, "AI models").
  */
-.md-tabs { display: flex; gap: 0; max-width: 1040px; margin: 0 0 16px; border-bottom: 1px solid #dadce0; }
-.ph a.md-tab, .md-tab { display: inline-flex; align-items: center; height: 48px; padding: 0 16px; color: #444746; text-decoration: none;
-  font: 500 14px/20px var(--ph-heading); border-bottom: 3px solid transparent; margin-bottom: -1px; }
-.ph a.md-tab:hover { background: #f1f3f4; }
-.ph a.md-tab[aria-selected="true"] { color: #0b57d0; border-bottom-color: #0b57d0; }
-.md-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1040px; }
+.md-tabs { display: flex; flex-wrap: wrap; gap: 0; max-width: 1040px; margin: 0 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ph a.md-tab, .md-tab { display: inline-flex; align-items: center; height: var(--ow-control-height-48); padding: 0 16px; color: var(--ow-color-on-surface-variant); text-decoration: none;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.ph a.md-tab:hover, .md-tab:hover { background: var(--ow-color-state-hover); }
+.ph a.md-tab[aria-selected="true"], .md-tab[aria-selected="true"] { color: var(--ow-color-primary); border-bottom-color: var(--ow-color-primary); }
+.md-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; max-width: 1040px; }
 .md-heading .ad-message { margin: 0; max-width: 720px; }
 .md-icon-button { display: inline-flex; align-items: center; gap: 8px; }
 .md-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
 .md-table td { vertical-align: top; }
-.md-table td strong { font-weight: 500; }
+.md-table td strong { font-weight: var(--ow-font-weight-medium); }
 .md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
-.md-sub { display: block; margin-top: 2px; color: #5f6368; font-size: 12px; line-height: 16px; word-break: break-word; }
-.md-warn { color: #b06000; }
-.md-off td { color: #5f6368; }
+.md-sub { display: block; margin-top: 2px; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); word-break: break-word; }
+.md-warn { color: var(--ow-color-warning); }
+.md-off td { color: var(--ow-color-on-surface-muted); }
 /* The month's cost by line, under the budget: a narrow two-column table, the line's name as its row header. */
 .md-meters { max-width: 480px; margin: 0 0 16px; }
-.md-meters th { width: 70%; text-align: left; font-weight: 400; color: #1f1f1f; }
-.md-meters td { text-align: right; font-variant-numeric: tabular-nums; }
-.md-problem { display: flex; flex-direction: column; gap: 4px; max-width: 280px; color: #444746; font-size: 12px; line-height: 16px; }
+.md-meters th { width: 70%; text-align: start; font-weight: var(--ow-font-weight-regular); color: var(--ow-color-on-surface); }
+.md-meters td { text-align: end; font-variant-numeric: tabular-nums; }
+.md-problem { display: flex; flex-direction: column; gap: 4px; max-width: 280px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .md-problem .ad-status { align-self: flex-start; }
 .md-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.md-chip { padding: 2px 8px; border-radius: 8px; background: #f1f3f4; color: #444746; font-size: 12px; line-height: 16px; }
-.md-kind { width: 40%; text-align: left; font: 500 14px/20px var(--ph-heading); color: #1f1f1f; padding: 12px 24px; }
-.md-select { height: 36px; width: 100%; max-width: 320px; padding: 0 8px; }
+.md-chip { padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.md-kind { width: 40%; text-align: start; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); padding: 12px 16px; }
+.md-select { height: var(--ow-control-height-36); width: 100%; max-width: 320px; }
 .md-fallbacks { display: flex; flex-direction: column; gap: 6px; }
-.md-fallbacks ol { margin: 0; padding-left: 18px; font-size: 13px; line-height: 20px; }
+.md-fallbacks ol { margin: 0; padding-inline-start: 18px; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
 .md-fallbacks li { display: flex; align-items: center; gap: 4px; }
-.md-unlink { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 12px;
-  background: transparent; color: #444746; cursor: pointer; }
-.md-unlink:hover { background: #f1f3f4; }
-.md-hint { margin: 4px 0 12px; color: #5f6368; font-size: 12px; line-height: 16px; max-width: 720px; }
-/* The dialogs: the fields under each other, as the console's dialogs set them. */
-.md-dialog form { min-width: min(480px, calc(100vw - 48px)); max-width: 560px; }
-.md-dialog p { margin: 0 0 16px; color: #444746; font-size: 14px; line-height: 20px; }
+.md-unlink { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: var(--ow-control-height-24); padding: 0; border: 0; border-radius: var(--ow-radius-circle);
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.md-unlink:hover { background: var(--ow-color-state-hover); }
+.md-hint { margin: 4px 0 12px; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); max-width: 720px; }
+/* The dialogs: comfortably wide, never overflowing horizontally or clipping vertically. */
+.app-dialog.md-dialog { width: min(560px, calc(100vw - 32px)); }
+.md-dialog form { width: 100%; min-width: 0; max-width: none; }
+.md-dialog p { margin: 0 0 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .md-dialog .md-hint { margin-top: -8px; }
-.md-field { display: grid; gap: 4px; margin-bottom: 16px; color: #444746; font-size: 12px; line-height: 16px; }
-.md-field input, .md-field select { height: 40px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading, inherit);
-  color: #1f1f1f; background: #fff; }
+.md-field { display: grid; gap: 6px; margin-bottom: 14px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.md-field input, .md-field select { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
 .md-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 12px; }
-.md-check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #1f1f1f; font-size: 14px; line-height: 20px; }
-.md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0 0 12px; padding: 0; border: 0; }
-.md-choices legend { margin-bottom: 8px; color: #444746; font-size: 12px; }
+.md-check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0 0 14px; padding: 0; border: 0; }
+.md-choices legend { margin-bottom: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 :root[data-form-factor="mobile"] .md-table { display: block; overflow-x: auto; }
 /*
  * Features (A6). The notice of new features and the set-up's offer are the console's information strip, as measured on
  * Domain-wide delegation (docs/ui/admin.md): #e8f0fe, radius 3px, 14px/20px text and a text button at its end.
  */
 .md-notice { display: flex; align-items: center; gap: 16px; max-width: 1040px; min-height: 68px; box-sizing: border-box; margin: 0 0 16px; padding: 12px 16px;
-  border-radius: 3px; background: #e8f0fe; color: #1f1f1f; font-size: 14px; line-height: 20px; }
+  border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .md-notice p { flex: 1; margin: 0; }
-.ph a.md-notice-link { color: #0b57d0; font-weight: 500; text-decoration: none; }
+.ph a.md-notice-link, a.md-notice-link { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); text-decoration: none; }
 .md-offer .ad-button { text-decoration: none; white-space: nowrap; }
 .md-declared { margin-top: 6px; }
-.md-chip.md-new { background: #0b57d0; color: #fff; font-weight: 500; }
-.md-link { display: inline-block; margin-top: 6px; padding: 0; border: 0; background: none; color: #0b57d0; font: 500 12px/16px var(--ph-heading, inherit); cursor: pointer; }
-.md-use { display: block; font-size: 13px; line-height: 20px; }
-.md-use-row td { background: #f8fafd; }
-.md-indent { display: block; padding-left: 16px; border-left: 2px solid #dadce0; }
+.md-chip.md-new { background: var(--ow-color-primary); color: var(--ow-color-on-primary); font-weight: var(--ow-font-weight-medium); }
+.md-link { display: inline-block; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); cursor: pointer; }
+.md-use { display: block; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.md-use-row td { background: var(--ow-color-surface-container-low); }
+.md-indent { display: block; padding-inline-start: 16px; border-inline-start: 2px solid var(--ow-color-outline-variant); }
 .md-setup { margin: 0 0 8px; padding: 0; list-style: none; max-height: min(60vh, 520px); overflow-y: auto; }
-.md-setup li { padding: 8px 0; border-bottom: 1px solid #e0e0e0; }
+.md-setup li { padding: 8px 0; border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .md-setup .md-check { align-items: flex-start; margin: 0; }
-.md-setup input { margin-top: 3px; }
+.md-setup input { margin-top: 2px; }
 :root[data-form-factor="mobile"] .md-notice { flex-wrap: wrap; }
 /* The Policies tab: a budget's fields side by side, and where it stands beside the amount spent. */
 .md-budget { max-width: 720px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
 .md-budget .md-field { min-width: 0; }
 .md-budget input, .md-budget select { box-sizing: border-box; min-width: 0; width: 100%; }
-.md-state { margin-left: 8px; }
+.md-state { margin-inline-start: 8px; }

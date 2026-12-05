@@ -97,6 +97,7 @@
   },
   "radius": {
     "0": {"$value": {"value": 0, "unit": "px"}},
+    "2": {"$value": {"value": 2, "unit": "px"}},
     "3": {"$value": {"value": 3, "unit": "px"}},
     "4": {"$value": {"value": 4, "unit": "px"}},
     "6": {"$value": {"value": 6, "unit": "px"}},
@@ -119,6 +120,7 @@
     "14": {"$value": {"value": 14, "unit": "px"}},
     "18": {"$value": {"value": 18, "unit": "px"}},
     "20": {"$value": {"value": 20, "unit": "px"}},
+    "22": {"$value": {"value": 22, "unit": "px"}},
     "24": {"$value": {"value": 24, "unit": "px"}},
     "26": {"$value": {"value": 26, "unit": "px"}},
     "28": {"$value": {"value": 28, "unit": "px"}},
@@ -131,6 +133,7 @@
     "46": {"$value": {"value": 46, "unit": "px"}},
     "47": {"$value": {"value": 47, "unit": "px"}},
     "48": {"$value": {"value": 48, "unit": "px"}},
+    "52": {"$value": {"value": 52, "unit": "px"}},
     "56": {"$value": {"value": 56, "unit": "px"}},
     "60": {"$value": {"value": 60, "unit": "px"}},
     "64": {"$value": {"value": 64, "unit": "px"}},
@@ -178,5 +181,16 @@
     "drawer": {"$value": [{"color": "{palette.overlay.shadow}", "offsetX": {"value": 0, "unit": "px"}, "offsetY": {"value": 0, "unit": "px"}, "blur": {"value": 16, "unit": "px"}, "spread": {"value": 0, "unit": "px"}}]},
     "compact-menu": {"$value": [{"color": "{palette.overlay.shadow-faint}", "offsetX": {"value": 0, "unit": "px"}, "offsetY": {"value": 2, "unit": "px"}, "blur": {"value": 4, "unit": "px"}, "spread": {"value": 0, "unit": "px"}}, {"color": "{palette.overlay.shadow-faint}", "offsetX": {"value": 0, "unit": "px"}, "offsetY": {"value": 0, "unit": "px"}, "blur": {"value": 1, "unit": "px"}, "spread": {"value": 0, "unit": "px"}}]},
     "switch-thumb": {"$value": [{"color": "{palette.overlay.shadow-deep}", "offsetX": {"value": 0, "unit": "px"}, "offsetY": {"value": 1, "unit": "px"}, "blur": {"value": 3, "unit": "px"}, "spread": {"value": 0, "unit": "px"}}]}
+  },
+  "motion": {
+    "duration": {
+      "$type": "duration",
+      "short": {"$value": {"value": 150, "unit": "ms"}},
+      "medium": {"$value": {"value": 250, "unit": "ms"}}
+    },
+    "easing": {
+      "$type": "cubicBezier",
+      "$value": [0.2, 0, 0, 1]
+    }
   }
 }

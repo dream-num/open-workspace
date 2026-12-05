@@ -11,7 +11,8 @@
 .emb-picker button, .emb-editor button { font: inherit; cursor: pointer; }
 .emb-picker button:disabled { cursor: default; color: var(--ow-color-on-surface-disabled); }
 .emb-search { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 48px; border-radius: var(--ow-radius-pill); background: color-mix(in srgb, var(--ow-color-on-surface) 6%, var(--ow-color-surface-container)); }
-.emb-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; }
+.emb-search input { min-width: 0; flex: 1; border: 0; outline: 0; box-shadow: none; background: transparent; color: inherit; font: inherit; }
+.emb-search input:focus { border: 0; box-shadow: none; }
 .emb-tabs { display: flex; gap: 24px; height: 48px; margin-bottom: -16px; color: var(--ow-color-primary); }
 .emb-tabs strong, .emb-tabs button { position: relative; display: inline-grid; place-items: center; padding: 0 16px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .emb-tabs strong::after { content: ""; position: absolute; inset: auto 16px 0; height: 3px; border-radius: 3px 3px 0 0; background: currentColor; }

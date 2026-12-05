@@ -20,7 +20,7 @@
 .editor-name > span { visibility: hidden; overflow: hidden; white-space: pre; }
 .editor-name > input { width: 100%; background: transparent; color: var(--ow-color-on-surface); text-overflow: ellipsis; }
 .editor-name > input:hover { border-color: var(--ow-color-divider); }
-.editor-name > input:focus { border-color: var(--ow-color-primary); outline: 1px solid var(--ow-color-primary) !important; outline-offset: 0 !important; }
+.editor-name > input:focus { border-color: var(--ow-color-primary); outline: 1px solid var(--ow-color-primary) !important; outline-offset: 0 !important; box-shadow: none; }
 .editor-tool { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: var(--ow-control-height-28); translate: 0 1.5px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .editor-tool.starred svg { color: var(--ow-color-on-surface-variant); }
 .editor-tool:disabled { color: var(--ow-color-on-surface-disabled); }

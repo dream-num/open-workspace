@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, normalize, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -62,11 +62,27 @@ export function backupKey(passphrase: string, salt: Buffer, cost = SCRYPT): Buff
   return scryptSync(passphrase.trim(), salt, 32, { N: cost.n, r: cost.r, p: cost.p, maxmem: 128 * cost.n * cost.r * 2 });
 }
 
-/** A path inside a set, refused when it would leave it. */
-function inside(set: string, path: string): string {
-  const full = resolve(set, normalize(path));
-  if (full !== resolve(set) && !full.startsWith(resolve(set) + sep)) throw new Error(`${path} is outside the backup set.`);
+/**
+ * Resolves a forward-slash relative path strictly inside `root`, rejecting backslashes, NUL bytes,
+ * leading/trailing slashes, empty segments, `.` and `..` traversal segments.
+ */
+export function safeSubpath(root: string, relativePath: string): string {
+  if (!relativePath || relativePath.includes("\\") || relativePath.includes("\0") || relativePath.startsWith("/") || relativePath.endsWith("/")) {
+    throw new Error(`${relativePath} is not a safe relative path.`);
+  }
+  const segments = relativePath.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new Error(`${relativePath} contains unsafe path traversal segments.`);
+  }
+  const base = resolve(root);
+  const full = resolve(base, ...segments);
+  if (!full.startsWith(base + sep)) throw new Error(`${relativePath} escapes ${base}.`);
   return full;
+}
+
+/** A path inside a set, refused when it would leave it or contain traversal segments. */
+function inside(set: string, path: string): string {
+  return safeSubpath(set, path);
 }
 
 /** Counts and hashes what passes through. */

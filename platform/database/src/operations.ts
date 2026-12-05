@@ -12,7 +12,7 @@ import type { Subject } from "@open-workspace/core/access";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import type { Config } from "@open-workspace/server-core/config";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
-import { configurationOf, createSet, extractPart, openSet, readManifest, readPart, type BackupManifest } from "@open-workspace/server-core/operations/backup";
+import { configurationOf, createSet, extractPart, openSet, readManifest, readPart, safeSubpath, type BackupManifest } from "@open-workspace/server-core/operations/backup";
 import { checkJournal, journalKey } from "@open-workspace/server-core/operations/journal";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { openWorkspaceDatabase, type DatabaseKind, type WorkspaceDatabase } from "./open.ts";
@@ -79,12 +79,22 @@ function restoreDump(dump: string, url: string): Promise<void> {
     const writer = spawn("pg_restore", ["--no-owner", "--no-privileges", "--file=-", dump], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
     const runner = spawn("psql", ["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"], { env: environment, stdio: ["pipe", "ignore", "pipe"] });
     let said = "";
+    let stdinError: Error | undefined;
+    let settled = false;
+    const rejectOnce = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      fail(error);
+    };
     for (const child of [writer, runner]) {
       child.stderr!.on("data", (chunk: Buffer) => { said += chunk.toString("utf8"); });
-      child.on("error", (error) => fail(new Error(`${child === writer ? "pg_restore" : "psql"} could not be started: ${error.message}. Install PostgreSQL's client tools, of the server's version or newer.`)));
+      child.on("error", (error) => {
+        (child === writer ? runner : writer).kill();
+        rejectOnce(new Error(`${child === writer ? "pg_restore" : "psql"} could not be started: ${error.message}. Install PostgreSQL's client tools, of the server's version or newer.`));
+      });
     }
     let rest = "";
-    runner.stdin!.on("error", () => undefined);
+    runner.stdin!.on("error", (error: Error) => { stdinError ??= error; });
     writer.stdout!.setEncoding("utf8");
     writer.stdout!.on("data", (chunk: string) => {
       const lines = (rest + chunk).split("\n");
@@ -95,8 +105,13 @@ function restoreDump(dump: string, url: string): Promise<void> {
     writer.stdout!.on("end", () => { if (rest && !runner.stdin!.destroyed) runner.stdin!.write(rest); runner.stdin!.end(); });
     const closed = (child: import("node:child_process").ChildProcess) => new Promise<number | null>((ended) => child.on("close", ended));
     void Promise.all([closed(writer), closed(runner)]).then(([written, ran]) => {
-      if (written === 0 && ran === 0) done();
-      else fail(new Error(`pg_restore failed: ${said.trim() || `exit ${written}, ${ran}`}`));
+      if (settled) return;
+      if (written === 0 && ran === 0 && !stdinError) {
+        settled = true;
+        done();
+      } else {
+        rejectOnce(new Error(`pg_restore failed: ${said.trim() || stdinError?.message || `exit ${written}, ${ran}`}`));
+      }
     });
   });
 }
@@ -341,13 +356,16 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
       await rm(work, { recursive: true, force: true });
     }
   } else {
-    for (const part of database) await extractPart(options.from, part, key, join(directory, part.path.slice("database/".length)));
+    for (const part of database) {
+      if (!part.path.startsWith("database/")) throw new Error(`Unexpected database part path in manifest: ${part.path}`);
+      await extractPart(options.from, part, key, safeSubpath(directory, part.path.slice("database/".length)));
+    }
   }
   options.progress?.("database restored");
   if (hasManagedMail) await mkdir(join(directory, "mail"), { mode: 0o700 });
   for (const part of manifest.parts.filter((entry) => entry.role === "originals")) {
     if (part.path.startsWith("data/")) {
-      const file = join(directory, part.path.slice("data/".length));
+      const file = safeSubpath(directory, part.path.slice("data/".length));
       await extractPart(options.from, part, key, file);
       // Only this installed upstream binary needs executable permission after its authenticated part has opened.
       if (key && MAIL_EXECUTABLE.test(part.path)) await chmod(file, 0o700);
@@ -364,20 +382,28 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
         await pending.abort().catch(() => undefined);
         throw error;
       }
+    } else {
+      throw new Error(`Unexpected originals part path in manifest: ${part.path}`);
     }
   }
   if (mailParts.length > 0) {
     const mailDestination = mailTarget ?? join(directory, "restored", "mail-archive");
     await mkdir(mailDestination, { recursive: true, mode: 0o700 });
     for (const part of mailParts) {
-      const relativeMail = part.path.startsWith("mail-archive/") ? part.path.slice("mail-archive/".length) : part.path;
-      await extractPart(options.from, part, key, join(mailDestination, relativeMail));
+      if (!part.path.startsWith("mail-archive/")) {
+        throw new Error(`Unexpected mail archive part path in manifest: ${part.path}`);
+      }
+      const relativeMail = part.path.slice("mail-archive/".length);
+      await extractPart(options.from, part, key, safeSubpath(mailDestination, relativeMail));
     }
     options.progress?.("mail archive restored");
   }
   for (const part of manifest.parts.filter((entry) => entry.role === "configuration")) {
+    if (!part.path.startsWith("configuration/")) {
+      throw new Error(`Unexpected configuration part path in manifest: ${part.path}`);
+    }
     // Kept for the administrators to compare with the new deployment's own; nothing applies it by itself.
-    await extractPart(options.from, part, key, join(directory, "restored", part.path));
+    await extractPart(options.from, part, key, safeSubpath(join(directory, "restored"), part.path));
   }
   const sealed = manifest.parts.find((part) => part.role === "secret-key");
   let deploymentKey = options.secretKey;
@@ -430,33 +456,60 @@ async function emptyPostgres(url: string) {
 }
 
 /**
- * Empties the public schema of a PostgreSQL database before a verified rollback restore (BP44; BKP-003).
- * Drops views, tables, sequences and enum types owned in `public` without requiring superuser `DROP SCHEMA`.
+ * Empties the public schema of a PostgreSQL database transactionally before a verified rollback restore (BP44; BKP-003).
+ * Drops non-extension relations, routines and types owned in `public` without requiring superuser `DROP SCHEMA`.
  */
 export async function clearPostgresDatabase(url: string): Promise<void> {
   const { default: pg } = await import("pg");
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    const { rows: matviews } = await client.query<{ matviewname: string }>("SELECT matviewname FROM pg_matviews WHERE schemaname = 'public'");
-    for (const { matviewname } of matviews) await client.query(`DROP MATERIALIZED VIEW IF EXISTS "public"."${matviewname.replaceAll('"', '""')}" CASCADE`);
-    const { rows: views } = await client.query<{ viewname: string }>("SELECT viewname FROM pg_views WHERE schemaname = 'public'");
-    for (const { viewname } of views) await client.query(`DROP VIEW IF EXISTS "public"."${viewname.replaceAll('"', '""')}" CASCADE`);
-    const { rows: tables } = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
-    for (const { tablename } of tables) await client.query(`DROP TABLE IF EXISTS "public"."${tablename.replaceAll('"', '""')}" CASCADE`);
-    const { rows: sequences } = await client.query<{ sequencename: string }>("SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'");
-    for (const { sequencename } of sequences) await client.query(`DROP SEQUENCE IF EXISTS "public"."${sequencename.replaceAll('"', '""')}" CASCADE`);
+    await client.query("BEGIN");
+    const { rows: relations } = await client.query<{ ident: string; relkind: string }>(
+      `SELECT quote_ident(c.relname) AS ident, c.relkind
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public'
+         AND c.relkind IN ('m', 'v', 'r', 'p', 'S')
+         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`,
+    );
+    const kindOrder: [string, string][] = [
+      ["m", "MATERIALIZED VIEW"],
+      ["v", "VIEW"],
+      ["r", "TABLE"],
+      ["p", "TABLE"],
+      ["S", "SEQUENCE"],
+    ];
+    for (const [relkind, sqlKind] of kindOrder) {
+      for (const row of relations) {
+        if (row.relkind === relkind) await client.query(`DROP ${sqlKind} IF EXISTS "public".${row.ident} CASCADE`);
+      }
+    }
     const { rows: routines } = await client.query<{ signature: string; prokind: string }>(
-      "SELECT p.oid::regprocedure::text AS signature, p.prokind FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')",
+      `SELECT quote_ident(n.nspname) || '.' || quote_ident(p.proname) || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature,
+              p.prokind
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public'
+         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')`,
     );
     for (const { signature, prokind } of routines) {
-      const kind = prokind === "p" ? "PROCEDURE" : "FUNCTION";
+      const kind = prokind === "a" ? "AGGREGATE" : prokind === "p" ? "PROCEDURE" : "FUNCTION";
       await client.query(`DROP ${kind} IF EXISTS ${signature} CASCADE`);
     }
-    const { rows: types } = await client.query<{ typname: string }>(
-      "SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')",
+    const { rows: types } = await client.query<{ ident: string }>(
+      `SELECT quote_ident(t.typname) AS ident
+       FROM pg_type t
+       JOIN pg_namespace n ON n.oid = t.typnamespace
+       WHERE n.nspname = 'public'
+         AND t.typtype IN ('e', 'd')
+         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')`,
     );
-    for (const { typname } of types) await client.query(`DROP TYPE IF EXISTS "public"."${typname.replaceAll('"', '""')}" CASCADE`);
+    for (const { ident } of types) await client.query(`DROP TYPE IF EXISTS "public".${ident} CASCADE`);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
   } finally {
     await client.end();
   }

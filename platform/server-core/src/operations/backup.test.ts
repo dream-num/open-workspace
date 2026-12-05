@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Readable } from "node:stream";
-import { configurationOf, createSet, MANIFEST, openSet, readManifest, readPart, verifySet } from "./backup.ts";
+import { configurationOf, createSet, MANIFEST, openSet, readManifest, readPart, safeSubpath, verifySet } from "./backup.ts";
 
 /*
  * A backup set (EN3; ENT-041): its parts with their sizes and hashes, a key the customer holds, and `backup verify`
@@ -77,4 +77,23 @@ test("the configuration a set keeps leaves every secret out", () => {
     WORKSPACE_AUTH: "oidc", WORKSPACE_OIDC_CLIENT_SECRET: "x", WORKSPACE_DATABASE_URL: "postgres://u:p@h/d", WORKSPACE_SECRET_KEY: "k",
     WORKSPACE_S3_ACCESS_KEY_ID: "id", WORKSPACE_S3_SECRET_ACCESS_KEY: "s", WORKSPACE_URL: "https://workspace.example.com", OTHER: "x",
   }), { WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "https://workspace.example.com" });
+});
+
+test("safeSubpath and backup verification reject crafted traversal paths", async (t) => {
+  const root = temporary(t);
+  for (const bad of ["mail-archive/../evil.txt", "data/../evil.txt", "data/..\\evil.txt", "/etc/passwd", "data/./file", "data//file", "data/file/"]) {
+    assert.throws(() => safeSubpath(root, bad), /unsafe path traversal|not a safe relative path/);
+  }
+  const set = join(root, "crafted");
+  const writer = await createSet(set);
+  await writer.add("database/workspace.sqlite", "database", "rows");
+  const manifest = await writer.finish({ ...facts });
+  // Craft a traversal path inside the manifest that would normalize inside `set` yet escape a target root after stripping its prefix.
+  const crafted = {
+    ...manifest,
+    parts: [...manifest.parts, { path: "mail-archive/../evil.txt", role: "mail", bytes: 4, sha256: "0".repeat(64) }],
+  };
+  writeFileSync(join(set, MANIFEST), JSON.stringify(crafted));
+  await assert.rejects(verifySet(set), /unsafe path traversal/);
+  await assert.rejects(readPart(set, crafted.parts[1] as never, undefined), /unsafe path traversal/);
 });

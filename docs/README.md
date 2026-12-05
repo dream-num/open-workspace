@@ -26,8 +26,9 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How does an administrator install, secure, monitor, back up, upgrade and troubleshoot one machine | [guides/administrator.md](guides/administrator.md) | How the code works today |
 | How is a deployment backed up, restored, watched in its logs and metrics and upgraded | [guides/operations.md](guides/operations.md) | How the code works today |
 | How are schema migrations, API compatibility gates and the v1.0 release cutover run | [guides/stability.md](guides/stability.md) | How the code works today |
+| What security controls are verified against OWASP ASVS Level 2 | [security/asvs-l2-review.md](security/asvs-l2-review.md) | Self-review control matrix (`SEC-001` to `SEC-002`), ready for outside review |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |
-| What does the default client look like and why | [ui/](ui/README.md) | Behavior of the default suite and the measures taken from Google's products |
+| What does the default client look like and why | [ui/](ui/README.md) (including [accessibility](ui/accessibility.md)) | Behavior of the default suite, WCAG 2.2 AA compliance and Univer canvas limits, and the measures taken from Google's products |
 | How do I work in this repository | [AGENTS.md](../AGENTS.md) | Rules for people and agents. `CLAUDE.md` points to it |
 | How do I run it | [README.md](../README.md) | Set-up, commands, settings |
 

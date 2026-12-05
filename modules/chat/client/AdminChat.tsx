@@ -5,6 +5,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { AdminForwardRules } from "./ForwardRules";
 import { ForwardPolicy } from "./ForwardPolicy";
+import { ChatPolicyPanel } from "./ChatPolicyPanel";
 import "./chat.css";
 
 /*
@@ -55,6 +56,7 @@ export default function AdminChat() {
       <dt>{t("chat.adminHolds")}</dt><dd>{t("chat.adminCounts", { conversations: overview.conversations, messages: overview.messages })}</dd>
       <dt>{t("chat.adminBackup")}</dt><dd>{overview.lastBackup ? formatWhen(overview.lastBackup, locale) : t("chat.adminNoBackup")}</dd>
     </dl>}
+    <ChatPolicyPanel/>
     <ForwardPolicy conversations={(conversations ?? []).map(room => ({ ...room, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}
       onBind={(id, department) => setConversations(rooms => rooms?.map(room => room.id === id ? { ...room, department: department ?? undefined } : room))}
       onConflict={() => void readConversations()}/>

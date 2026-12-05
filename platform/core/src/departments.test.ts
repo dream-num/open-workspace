@@ -73,6 +73,6 @@ test("runtime schemas and audience defaults validate core department models", ()
   assert.equal(isValidDepartmentAudience({ departmentId: "d-1", includeDescendants: false }), true);
   assert.equal(isValidDepartmentAudience({ departmentId: "" }), false);
 
-  assert.equal(Object.keys(departmentCapabilities).length, 9);
-  assert.equal(Object.keys(departmentEvents).length, 4);
+  assert.equal(Object.keys(departmentCapabilities).length, 10);
+  assert.equal(Object.keys(departmentEvents).length, 6);
 });

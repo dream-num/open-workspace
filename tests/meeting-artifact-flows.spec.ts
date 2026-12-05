@@ -32,7 +32,7 @@ test("RAT-27: a person opens cited minutes and reviews their proposed calendar b
       await page.goto(server.origin + "/#/flows");
       const card = page.locator(".fl-template").filter({ has: page.getByRole("heading", { name, exact: true }) });
       await expect(card).toBeVisible();
-      const use = card.getByRole("button", { name: "Use the template " + name });
+      const use = card.getByRole("button", { name: "Use template " + name });
       const cardBox = await card.boundingBox(), useBox = await use.boundingBox();
       if (!measures.length) await capture("meeting-artifact-templates-desktop");
       await use.click();

@@ -25,7 +25,7 @@
 .ph .ad-card a:hover { text-decoration: underline; }
 .ad-card li span { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 /* What nothing has built yet keeps its place, greyed, as the launcher shows an app that is not there. */
-.ph .ad-nav a.planned, .ph .ad-card a.planned { color: var(--ow-color-on-surface-disabled); }
+.ph .ad-nav a.planned, .ph .ad-card a.planned { color: var(--ow-color-on-surface-muted); }
 .ad-nav-section { display: flex; flex-direction: column; gap: 2px; }
 /* The column scrolls; its entries keep their height instead of shrinking to fit. */
 .ad-nav > * { flex: none; }
@@ -38,7 +38,7 @@
 .ad-table td { padding: 12px 16px; border-bottom: 1px solid var(--ow-color-divider-subtle); color: var(--ow-color-on-surface); vertical-align: middle; }
 .ad-table tbody tr:hover td { background: var(--ow-color-surface-hover); }
 .ad-table tr:last-child td { border-bottom: 0; }
-.ad-table tr.planned td:first-child { color: var(--ow-color-on-surface-disabled); }
+.ad-table tr.planned td:first-child { color: var(--ow-color-on-surface-muted); }
 .ad-status { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--ow-radius-12); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); white-space: nowrap; }
 .ad-status.not_loaded { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .ad-status.planned { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
@@ -94,6 +94,15 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-table td .ad-status + .ad-status, .ad-table td code + .ad-status { margin-inline-start: 8px; }
 .ad-section { margin-bottom: 32px; }
 .ad-section h2 { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-policy-section { margin-top: 32px; max-width: 1040px; }
+.ad-policy-section h2 { margin: 0 0 6px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-policy-filter { margin-bottom: 12px; }
+.ad-floor-badge { display: inline-flex; align-items: center; padding-block: 1px; padding-inline: 8px; border-radius: 999px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ad-order-box { margin-top: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 8px; }
+.ad-order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ad-order-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 6px; padding-inline: 10px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); }
+.ad-order-rank { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-primary); min-width: 24px; }
+.ad-order-item .ad-actions { margin-inline-start: auto; margin-top: 0; }
 .ad-row-actions { text-align: end; white-space: nowrap; }
 .ad-more { margin-top: 16px; }
 .ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -323,3 +323,5 @@ A cluster keeps its data in PostgreSQL and the bytes of files in the object stor
 | `upgrade` says the machine is not back in the cluster | Look at its log (`journalctl -u open-workspace`), then `open-workspace status` |
 | Prometheus reads 401 | Its token is not `WORKSPACE_METRICS_TOKEN` |
 | No metrics listener | `WORKSPACE_METRICS` is not set for that process, or its port is taken: the process says so as it stops |
+| Meet calls fail to connect behind a corporate firewall or 443-only proxy | Configure the [optional TURN relay](../../services/turn/README.md) with `turns:<host>:443?transport=tcp` and `WORKSPACE_RTC_TURN_SECRET`, run **Test TURN relays** in **Admin › Apps › Calls** (`rtc.turn.test`) to verify TLS 443 allocations, and have participants run **Check network** (`rtc.network.check`) or toggle **Use relay only** in the Meet lobby |
+| `rtc.turn.test` reports `credentials` failure | The shared secret in `WORKSPACE_RTC_TURN_SECRET` (or **Admin › Apps › Calls**) does not match `static-auth-secret` on `coturn`, or `coturn` is missing `use-auth-secret` |

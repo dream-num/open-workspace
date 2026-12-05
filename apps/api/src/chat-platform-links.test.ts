@@ -117,7 +117,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(shown.body.organization.id, "default");
     const tag = String(shown.headers.etag);
     assert.equal((await confirm(first, tag, grace)).status, 412);
-    assert.equal((await confirm(first, tag, { ...ada, origin: "https://elsewhere.example.test" })).status, 401);
+    assert.equal((await confirm(first, tag, { ...ada, origin: "https://elsewhere.example.test" })).status, 403);
     const program = await ws.app("Link fixture", ada, { scope: "read write administer", ...almostNothing });
     assert.equal((await confirm(first, tag, { ...program.headers, origin: page })).status, 403);
     const hash = createHash("sha256").update(first).digest("hex");

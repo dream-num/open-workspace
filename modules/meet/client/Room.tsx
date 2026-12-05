@@ -17,6 +17,8 @@ import { createNoisePreference, type NoisePreference, type OpenMicrophone } from
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
 import { NoiseCancellation } from "./NoiseCancellation";
 import { AudioEnhancementControl, VideoEnhancementControls } from "./MediaEnhancements";
+import { LobbyNetworkCheck } from "./NetworkCheck";
+import { hasTurnRelayServer } from "./call/network-check";
 import { AssistantPanel } from "./AssistantPanel";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { recordingQualities, type RecordingQuality } from "@open-workspace/core/call-artifacts";
@@ -59,6 +61,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [presentDialog, setPresentDialog] = useState(false);
   const [sourcesTick, setSourcesTick] = useState(0);
   const [translationOpen, setTranslationOpen] = useState(false);
+  const [relayOnly, setRelayOnly] = useState(false);
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -169,7 +172,10 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       else if (message.type === "sources.updated") setSourcesTick((count) => count + 1);
     }
   }, [captionsLive, reactionsLive]);
-  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive);
+  const onAutoRelayFallback = useCallback(() => {
+    if (hasTurnRelayServer(joined?.iceServers)) setRelayOnly(true);
+  }, [joined?.iceServers]);
+  const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive, relayOnly ? "relay" : "all", onAutoRelayFallback);
   const currentListening = liveListening ?? snapshot?.call.listening ?? [];
   const listeningKey = JSON.stringify(currentListening);
   const listeningTimer = useRef<number | undefined>(undefined);
@@ -246,7 +252,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={setMeeting} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} relayOnly={relayOnly} onRelayOnlyChange={setRelayOnly} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={setMeeting} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -457,29 +463,31 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
  * and left when the page leaves the call or joins anew. Without a media service there is no session, and the page says so.
  */
 function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ grant: string; mediaEpoch: number } | undefined>, onCallChanged: () => void,
-  onLive: (messages: CallLiveMessage[]) => void) {
+  onLive: (messages: CallLiveMessage[]) => void, iceTransportPolicy: RTCIceTransportPolicy, onIceFallback: () => void) {
   const [session, setSession] = useState<CallMedia>();
-  const latest = useRef({ rejoin, onCallChanged, onLive });
-  latest.current = { rejoin, onCallChanged, onLive };
+  const latest = useRef({ rejoin, onCallChanged, onLive, onIceFallback });
+  latest.current = { rejoin, onCallChanged, onLive, onIceFallback };
   const call = joined?.call.id, endpoint = joined?.endpoint, grant = joined?.media.state === "ready" ? joined.grant : undefined, mediaEpoch = joined?.call.mediaEpoch;
   const iceServers = useRef(joined?.iceServers);
   iceServers.current = joined?.iceServers;
+  const initialPolicy = useRef(iceTransportPolicy);
+  initialPolicy.current = iceTransportPolicy;
   useEffect(() => {
     if (!call || !endpoint || !grant || mediaEpoch === undefined) return;
     let active = true;
     let started: CallMedia | undefined;
     // The media engine is fetched here, when a call with media starts, and not with the page (call/device.ts).
-    void loadMediaDevice({ iceServers: iceServers.current }).then((device) => {
+    void loadMediaDevice({ iceServers: iceServers.current, iceTransportPolicy: initialPolicy.current }).then((device) => {
       if (!active) return;
       started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged(),
-        onLive: (messages) => latest.current.onLive(messages) });
+        onLive: (messages) => latest.current.onLive(messages), onIceFallback: () => latest.current.onIceFallback() });
       setSession(started);
     });
     // A tab that is closed tells the call so, so that the others do not look at a picture that stopped.
     const gone = () => { void started?.leave(); };
     window.addEventListener("pagehide", gone);
     return () => { active = false; window.removeEventListener("pagehide", gone); setSession(undefined); void started?.leave(); };
-    // A grant opens one session: a new join, with its new grant, opens the next.
+    // A grant opens one session; auto relay fallback updates the device policy in place and rejoins for a fresh grant.
   }, [call, endpoint, grant, mediaEpoch]);
   const subscribe = useCallback((changed: () => void) => session?.subscribe(changed) ?? (() => {}), [session]);
   const state = useSyncExternalStore<CallMediaState | undefined>(subscribe, () => session?.state(), () => undefined);
@@ -634,8 +642,8 @@ function useTrackState(track?: MediaStreamTrack) {
 }
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
-function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, onUpdatePrefs, onMeetingChanged }: {
-  meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh?(): void;
+function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relayOnly, onRelayOnlyChange, onUpdatePrefs, onMeetingChanged }: {
+  meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; relayOnly: boolean; onRelayOnlyChange(next: boolean): void; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh?(): void;
   onMeetingChanged?: (next: MeetingView) => void;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
@@ -729,6 +737,7 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, onUpd
       {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening} meetingView={meeting} refreshMeeting={onRefresh}/>}
       {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
       <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
+      <LobbyNetworkCheck relayOnly={relayOnly} onRelayOnlyChange={onRelayOnlyChange}/>
       <p className="mg-other">{t("meet.green.otherWays")}</p>
       <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
     </form>

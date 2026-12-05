@@ -67,14 +67,16 @@ export interface DirectorySources {
   timeZone?(workspace: string, userId: string): Promise<string | undefined>;
   /** Publishes that a member's reading changed, inside the change's transaction. */
   news?: ReadingNews;
+  /** Checks whether a delegated department administrator can manage `targetUserId`'s profile. */
+  canManageMember?(context: ExecutionContext, targetUserId: string): Promise<boolean>;
   log?(error: unknown): void;
 }
 
 /** What one caller may see of the organization's groups (PEO-009), decided once per call and asked group by group. */
 export interface GroupSight {
-  /** Whether the caller administers the group: the organization's administrators, and those given the group (W16). */
+  /** Whether the caller administers the group: the organization's administrators. */
   administers(group: string): Promise<boolean>;
-  /** Whether the caller may see who is in the group and who administers it. */
+  /** Whether the caller may see who is in the group. */
   members(group: string): Promise<boolean>;
 }
 
@@ -83,12 +85,10 @@ export function groupSight(repository: OrganizationRepository) {
     const organizationAdministrator = administers(context.role) || context.scopes.includes("admin");
     const rule = organizationAdministrator ? "organization" : (await repository.organization(context.workspace))?.groupMembers ?? "organization";
     let inside: Promise<Set<string>> | undefined;
-    let given: Promise<Set<string>> | undefined;
-    const delegated = () => given ??= repository.administeredGroups(context.workspace, context.actor.id).then((groups) => new Set(groups.map(({ id }) => id)));
     const own = () => inside ??= repository.groupsOf(context.workspace, context.actor.id).then((groups) => new Set(groups));
     return {
-      administers: async (group) => organizationAdministrator || (await delegated()).has(group),
-      members: async (group) => rule === "organization" || organizationAdministrator || (await own()).has(group) || (await delegated()).has(group),
+      administers: async () => organizationAdministrator,
+      members: async (group) => rule === "organization" || organizationAdministrator || (await own()).has(group),
     };
   };
 }
@@ -239,8 +239,6 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     };
     card.members = await walk(group.id, new Set([group.id]));
     if (more) card.membersMore = true;
-    card.administrators = (await repository.groupAdministrators(context.workspace, group.id)).filter(({ userId }) => active.has(userId))
-      .map(({ userId, name, email }) => ({ id: userId, name, ...(email ? { email } : {}) }));
     return card;
   }
 
@@ -289,7 +287,10 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const target = userId ?? context.actor.id;
     const own = target === context.actor.id && (context.actor.kind === "person" || context.actor.kind === "agent");
     if (!own && !administers(context.role) && !context.scopes.includes("admin")) {
-      throw new WorkspaceError("forbidden", "Only the organization's administrators set how someone else's name is read.");
+      const canManage = await sources.canManageMember?.(context, target);
+      if (!canManage) {
+        throw new WorkspaceError("forbidden", "Only the organization's administrators set how someone else's name is read.");
+      }
     }
     const value = reading.trim().replace(/\s+/g, " ") || undefined;
     return repository.atomically(async (store) => {

@@ -23,7 +23,9 @@ Open Workspace {{version}}. Use this when an administrator organizes members int
 - `capability:organization.department.get`: inspect one department by `id`.
 - `capability:organization.department.members`: inspect members of a department (`includeDescendants` defaults to `true`; pass `false` for direct members only).
 - `capability:organization.member.list`: read organization members, their current primary/secondary departments, title, manager, employee id and cost center.
-- `capability:admin.setting.list` with scope `organization`: check `setting:organization.departmentDepthLimit` (defaults to 15).
+- `capability:admin.setting.list` with scope `organization`, `department` or `group`: check `setting:organization.departmentDepthLimit` (defaults to 15), `setting:organization.directoryVisibility`, and `setting:organization.directoryVisibleDepartments`.
+- `capability:organization.adminscope.list`: inspect delegated department administrator scopes.
+- `capability:organization.directory.export`: export visible members as OWASP-safe CSV.
 
 ## Steps
 
@@ -34,6 +36,8 @@ Open Workspace {{version}}. Use this when an administrator organizes members int
 5. **Archive an empty department:** confirm first that no members or active sub-departments remain, then call `capability:organization.department.archive` with `id`. Permanent deletion is not offered so audit and reporting history stays intact.
 6. **Assign a member's departments:** call `capability:organization.member.departments.set` with `userId`, `primaryDepartmentId` (or `null` to clear all assignments) and optional `secondaryDepartmentIds`. A member with secondary departments must have exactly one primary department.
 7. **Update a member's profile:** call `capability:organization.member.profile.update` with `userId` and any of `title`, `managerId`, `employeeId` and `costCenter` (`null` clears a field). Manager cycles are refused.
+8. **Configure directory visibility and department policies:** set `setting:organization.directoryVisibility` (`everyone`, `own_and_descendants`, or `selected_departments`) and `setting:organization.directoryVisibleDepartments` at the organization or department layer via `capability:admin.setting.change`.
+9. **Delegate department administration:** call `capability:organization.adminscope.assign` with `principalKind`, `principalId`, `scopes` (`{ departmentId, includeDescendants }`) and `privileges`; revoke immediately with `capability:organization.adminscope.revoke`.
 
 ## Outside the workspace
 

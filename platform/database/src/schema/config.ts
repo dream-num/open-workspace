@@ -67,8 +67,37 @@ export const configMigrations: Migration[] = [{
       changed_at BIGINT NOT NULL
     );
   `,
+}, {
+  id: 475,
+  name: "per-setting group exception precedence order",
+  sqlite: `
+    CREATE TABLE config_exception_orders (
+      workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      group_ids_json TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (workspace_id, key)
+    );
+  `,
+  postgres: `
+    CREATE TABLE config_exception_orders (
+      workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      group_ids_json TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (workspace_id, key)
+    );
+  `,
 }];
 
 export interface SettingRow {
   scope: string; scope_id: string; key: string; value: string | null; lock: string | null; version: number; changed_by: string; changed_at: number;
+}
+
+export interface ExceptionOrderRow {
+  workspace_id: string; key: string; group_ids_json: string; updated_by: string; updated_at: number; version: number;
 }

@@ -40,13 +40,15 @@ export const currentRequestId = () => current.getStore()?.requestId;
 
 const rank: Record<LogLevel, number> = { error: 0, warn: 1, info: 2, debug: 3 };
 
-/** What looks like a secret in a line: a password in an address, a bearer token, a join token, a session cookie. */
+/** What looks like a secret in a line: a password in an address, a bearer token, a join/embed/webhook secret, a session cookie. */
 export function mask(text: string): string {
   return text
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s/@]*@/gi, "$1:***@")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/g, "$1 ***")
     .replace(/\bowj_[A-Za-z0-9._-]+/g, "owj_***")
-    .replace(/\b(ow_session|ow_[a-z]+_session)=[^;\s]+/g, "$1=***");
+    .replace(/\bowe_[A-Za-z0-9_-]+/g, "owe_***")
+    .replace(/\bwhsec_[A-Za-z0-9+/=_-]+/g, "whsec_***")
+    .replace(/(?:__Host-|__Secure-)?\b(ow_session|ow_[a-z_]+_session|ow_sign_in|ow_installation|ow_org_oidc|ow_org_saml|ow_bound)=[^;\s]+/g, "$1=***");
 }
 
 /** An error as a line may carry it: never a driver's `detail`, which may quote a row. */
@@ -62,6 +64,8 @@ export function errorFields(error: unknown): LogFields {
   };
 }
 
+const SENSITIVE_KEY = /^(password|passphrase|secret|client_?secret|access_?token|refresh_?token|id_?token|authorization|cookie|private_?key|api_?key)$/i;
+
 /** A value fit for a line: what JSON cannot carry is said in words, and nothing nests deeper than four levels. */
 function plain(value: unknown, depth = 0): unknown {
   if (value === null || typeof value === "number" || typeof value === "boolean") return value;
@@ -73,6 +77,7 @@ function plain(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.slice(0, 50).map((entry) => plain(entry, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_KEY.test(key)) { out[key] = "***"; continue; }
     const kept = plain(entry, depth + 1);
     if (kept !== undefined) out[key] = kept;
   }

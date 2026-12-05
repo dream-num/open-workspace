@@ -4,9 +4,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
+import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 import type { SpaceAgents } from "./space-agent.ts";
+import { readableAttachedFiles } from "./summary.ts";
 
 /*
  * A reader's catch-up on their unread messages (CA5; requirements-agent-host, AGH-240, AGH-306; HAT-88). In a space
@@ -55,16 +57,24 @@ export interface CatchUpDeps {
   repository: Pick<ChatRepository, "spaceAgent">;
   agents?: Pick<SpaceAgents, "standing">;
   models(): ModelService | undefined;
+  documents?: Documents;
+  editorSnapshots?(): EditorSnapshots | undefined;
+  openFile?(key: string): Promise<AsyncIterable<Uint8Array>>;
   /** Whether Chat itself serves the organization: a message server is set. */
   served(context: ExecutionContext): Promise<Availability>;
 }
 
 /** What the model is given of a message: its number, who wrote it, its text and the names of the files the reader may open. */
-function material(messages: ChatMessage[]) {
-  return messages.map((message, index) => ({
-    number: index + 1, from: message.sender.name, ...(message.thread ? { reply: true } : {}),
-    text: message.text.slice(0, 2000), ...(message.files.some((card) => card.state === "ok") ? { files: message.files.filter((card) => card.state === "ok").map((card) => card.name ?? "") } : {}),
-  }));
+function material(messages: ChatMessage[], readableFileIds?: Set<string>) {
+  return messages.map((message, index) => {
+    const files = message.files
+      .filter((card) => card.state === "ok" && (!readableFileIds || readableFileIds.has(card.id)))
+      .map((card) => card.name ?? "");
+    return {
+      number: index + 1, from: message.sender.name, ...(message.thread ? { reply: true } : {}),
+      text: message.text.slice(0, 2000), ...(files.length ? { files } : {}),
+    };
+  });
 }
 
 /** The points a model answered, each kept with the messages it named that it was given; a point that names none is dropped. */
@@ -114,13 +124,35 @@ export function catchUp(deps: CatchUpDeps) {
     if (!messages.length) return { ...base, points: [] };
     const models = deps.models();
     if (!models) throw new WorkspaceError("not_configured", "A catch-up needs the AI models service, which this server does not have.");
-    const authorize = () => same(context, conversation.id, member.firstPosition);
     const language = context.localization?.uiLocale ?? "en-US";
+    const { included: attachedFiles } = deps.documents
+      ? await readableAttachedFiles(context, messages, { documents: deps.documents, editorSnapshots: deps.editorSnapshots, openFile: deps.openFile })
+      : { included: [] };
+    const attachedFileIds = attachedFiles.map((file) => file.id);
+    const readableFileIds = deps.documents ? new Set(attachedFileIds) : undefined;
+    const authorize = async () => {
+      await same(context, conversation.id, member.firstPosition);
+      if (deps.documents && attachedFileIds.length) {
+        const caller = callerOf(context);
+        for (const fileId of attachedFileIds) {
+          if (!await deps.documents.allowed(caller, fileId, "read")) {
+            throw new WorkspaceError("forbidden", "Your access to an attached file changed while the catch-up was made. Ask again.");
+          }
+          if (deps.documents.protect) {
+            await deps.documents.protect(caller, fileId, "open");
+          }
+        }
+      }
+    };
     const answer = await models.generate({
       use: CHAT_CATCH_UP_USE, output, signal, authorize,
       messages: [
         { role: "system", content: instructions },
-        { role: "user", content: JSON.stringify({ language, messages: material(messages) }) },
+        { role: "user", content: JSON.stringify({
+          language,
+          messages: material(messages, readableFileIds),
+          ...(attachedFiles.length ? { attachedFiles: attachedFiles.map(({ name, kind, excerpt }) => ({ name, kind, excerpt })) } : {}),
+        }) },
       ],
     }, context);
     await authorize();

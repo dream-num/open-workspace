@@ -1,11 +1,15 @@
 import type { ConfigScope } from "@open-workspace/core/configuration";
-import { placePairs, type ConfigRepository, type StoredSetting } from "@open-workspace/server-core/config/repository";
-import type { SettingRow } from "../schema/config.ts";
+import { placePairs, type ConfigRepository, type StoredExceptionOrder, type StoredSetting } from "@open-workspace/server-core/config/repository";
+import type { ExceptionOrderRow, SettingRow } from "../schema/config.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const setting = (row: SettingRow): StoredSetting => ({
   scope: row.scope as ConfigScope, scopeId: row.scope_id, key: row.key, value: row.value, lock: row.lock,
   version: row.version, changedBy: row.changed_by, changedAt: row.changed_at,
+});
+const exceptionOrder = (row: ExceptionOrderRow): StoredExceptionOrder => ({
+  workspaceId: row.workspace_id, key: row.key, groupIds: JSON.parse(row.group_ids_json) as string[],
+  updatedBy: row.updated_by, updatedAt: Number(row.updated_at), version: Number(row.version),
 });
 const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key, entry.value, entry.lock, entry.version, entry.changedBy, entry.changedAt];
 const columns = "scope, scope_id, key, value, lock, version, changed_by, changed_at";
@@ -43,6 +47,19 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
         INSERT INTO secrets (id, sealed, version, changed_at) VALUES ($1, $2, $3, $4)
         ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed, version = excluded.version, changed_at = excluded.changed_at
       `, [id, sealed, version, now]);
+    },
+    async exceptionOrder(on, workspaceId, key) {
+      const [row] = (await on.query<ExceptionOrderRow>("SELECT * FROM config_exception_orders WHERE workspace_id = $1 AND key = $2", [workspaceId, key])).rows;
+      return row && exceptionOrder(row);
+    },
+    listExceptionOrders: async (on, workspaceId) =>
+      (await on.query<ExceptionOrderRow>("SELECT * FROM config_exception_orders WHERE workspace_id = $1 ORDER BY key", [workspaceId])).rows.map(exceptionOrder),
+    async putExceptionOrder(on, order) {
+      await on.query(`
+        INSERT INTO config_exception_orders (workspace_id, key, group_ids_json, updated_by, updated_at, version) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (workspace_id, key) DO UPDATE SET group_ids_json = excluded.group_ids_json, updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at, version = excluded.version
+      `, [order.workspaceId, order.key, JSON.stringify(order.groupIds), order.updatedBy, order.updatedAt, order.version]);
     },
   }, { lock: "config", reads: ["organization"], joins: true });
 }

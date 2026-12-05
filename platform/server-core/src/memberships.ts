@@ -1,5 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AdminScope, DelegatableAdminPrivilege } from "@open-workspace/core/departments";
 import type { InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
@@ -58,8 +59,18 @@ export interface Memberships {
   local(): Promise<WorkspaceSummary>;
   /** Whether a group belongs to this organization. */
   groupExists?(workspace: string, groupId: string): Promise<boolean>;
-  /** The groups this active member is explicitly authorized to administer. */
-  administeredGroups?(workspace: string, userId: string): Promise<string[]>;
+  /** Whether an active department belongs to this organization. */
+  departmentExists?(workspace: string, departmentId: string): Promise<boolean>;
+  /** Ordered ancestor department ids (root to leaf) for a department or a member's primary department. */
+  departmentChain?(workspace: string, target: { department?: string; user?: string }): Promise<string[]>;
+  /** Active delegated department admin scopes held by a user (directly or via groups). */
+  adminScopesFor?(workspace: string, userId: string): Promise<AdminScope[]>;
+  /** Checks whether `userId` has delegated `privilege` over `departmentId`; returns the matching scope for audit, or undefined. */
+  checkDepartmentAdmin?(workspace: string, userId: string, departmentId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
+  /** Checks whether `userId` has delegated `privilege` over `targetUserId` (primary department in scope, never org admins). */
+  checkMemberAdmin?(workspace: string, userId: string, targetUserId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
+  /** Member user ids whose primary department falls inside `userId`'s scopes with `privilege`, or undefined if none. */
+  scopedMemberIds?(workspace: string, userId: string, privilege: DelegatableAdminPrivilege): Promise<string[] | undefined>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */

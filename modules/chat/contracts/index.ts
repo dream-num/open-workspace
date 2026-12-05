@@ -190,6 +190,7 @@ export type Notice =
   | { kind: "renamed"; by: string; name: string }
   | { kind: "space"; by: string; name: string }
   | { kind: "guests_off"; by: string }
+  | { kind: "history"; by: string; enabled: boolean }
   | AgentNotice
   | CallNotice;
 
@@ -323,6 +324,10 @@ export interface ConversationPermissions {
    * not encrypted. A group conversation has none (`notSpace`), and the page offers nothing there.
    */
   appointAgent: Permission;
+  /** Sharing or uploading files in this conversation, under `chat.fileSharing` and `chat.externalFileSharing` (CHT-BP-009). */
+  shareFiles: Permission;
+  /** Toggling per-conversation history on or off, under `chat.historyDefaultLocked` and conversation role (CHT-BP-002). */
+  toggleHistory: Permission;
 }
 
 /**
@@ -568,6 +573,85 @@ export interface ConversationView {
    * Absent until encrypted conversations are built (README, "Later"); the page honours it from now on.
    */
   encrypted?: boolean;
+  /** Whether conversation history is currently on or off for this conversation (CHT-BP-001, CHT-BP-002). */
+  historyEnabled: boolean;
+  /** Whether the organization locked conversation history so individual conversations cannot toggle it (CHT-BP-001). */
+  historyLocked: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Chat policies (BP33; CHT-BP-001 to CHT-BP-012).
+
+export const historyDefaults = ["on", "off"] as const;
+export type HistoryDefault = (typeof historyDefaults)[number];
+
+export const externalPolicies = ["off", "trusted_domains", "anyone"] as const;
+export type ExternalPolicy = (typeof externalPolicies)[number];
+
+export const fileSharingPolicies = ["off", "internal_only", "all"] as const;
+export type FileSharingPolicy = (typeof fileSharingPolicies)[number];
+
+export const thirdPartyAppsPolicies = ["off", "trusted_only", "allowed"] as const;
+export type ThirdPartyAppsPolicy = (typeof thirdPartyAppsPolicies)[number];
+
+/** Organization Chat policy state returned by `chat.policy.get` and `chat.policy.update`. */
+export interface ChatPolicyView {
+  historyDefault: HistoryDefault;
+  historyDefaultLocked: boolean;
+  messageExpiryDays: number;
+  autoAcceptInvitations: boolean;
+  externalMessaging: ExternalPolicy;
+  externalSpaces: ExternalPolicy;
+  fileSharing: FileSharingPolicy;
+  externalFileSharing: boolean;
+  thirdPartyApps: ThirdPartyAppsPolicy;
+  thirdPartyAppsAllowlist: string[];
+  /** Whether the organization also enforces `organization.trustedDomainsOnly` across all external collaboration. */
+  trustedDomainsOnly: boolean;
+  /** Whether the organization's `identity.appAccess` restricts apps to administrator-trusted apps. */
+  identityAppAccess: "any" | "trusted";
+}
+
+/** A pending or answered Chat invitation when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
+export interface ChatInvitationView {
+  id: string;
+  conversation: string;
+  conversationKind: ConversationKind;
+  conversationName: string;
+  external: boolean;
+  invitedBy: ChatPerson;
+  role: ConversationRole;
+  state: "pending" | "accepted" | "declined";
+  createdAt: number;
+  respondedAt?: number;
+}
+
+/** Result of running an organization message expiry sweep through `RETENTION_PORT` (CHT-BP-003). */
+export interface RetentionSweepResult {
+  dryRun: boolean;
+  checked: number;
+  removed: number;
+  preservedByHold: number;
+  preservedByRule: number;
+  asOf: number;
+}
+
+/** A readable attached Drive file included in a conversation summary (CHT-BP-012). */
+export interface ConversationSummaryFile {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/** Summary of a conversation's recent messages together with its readable attached Drive files (CHT-BP-012). */
+export interface ConversationSummary {
+  conversation: string;
+  thread?: string;
+  messageCount: number;
+  points: CatchUpPoint[];
+  includedFiles: ConversationSummaryFile[];
+  skippedFiles: number;
+  notices?: string[];
 }
 
 /** A notification as its recipient reads it (CHAT-032 to CHAT-034). */
@@ -684,6 +768,14 @@ export const chatEvents: EventDefinition[] = [
     { conversation: { type: ["string", "null"] }, thread: { type: ["string", "null"] } }),
   inboxEvent("chat.membership.changed", "The person was added to a conversation, or no longer belongs to one: their list of conversations changed.",
     { conversation, member: { type: "boolean" } }),
+  conversationEvent("chat.conversation.history.changed", "Per-conversation history was turned on or off for a Chat space, group or direct message.",
+    { conversation, historyEnabled: { type: "boolean", description: "Whether history is now enabled." }, changedBy: id("Who changed the conversation history setting.") }),
+  inboxEvent("chat.invitation.created", "A member was invited to a Chat conversation and must accept before joining because automatic acceptance is off.",
+    { invitation: id("The invitation id."), conversation, user: id("The invited user."), invitedBy: id("Who sent the invitation.") }),
+  inboxEvent("chat.invitation.responded", "A member accepted or declined a pending Chat invitation.",
+    { invitation: id("The invitation id."), conversation, user: id("The invited user."), accepted: { type: "boolean", description: "True if accepted, false if declined." } }),
+  conversationEvent("chat.policy.changed", "An organization administrator updated one or more Chat policy settings.",
+    { keys: { type: "array", items: { type: "string" }, description: "The Chat policy setting keys that were changed." }, changedBy: id("The administrator who changed the policy.") }),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

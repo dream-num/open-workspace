@@ -10,4 +10,44 @@ export default {
     label: "聊天室智能体合并欢迎新成员的时间窗口（秒）",
     description: "在此秒数内加入同一聊天室的新成员会合并在一条包含聊天室规则的欢迎消息中：默认 600 秒（10 分钟）。",
   },
+  "chat.historyDefault": {
+    label: "默认会话历史记录",
+    description: "新建聊天室和会话时默认开启还是关闭历史记录。",
+  },
+  "chat.historyDefaultLocked": {
+    label: "锁定会话历史记录设置",
+    description: "开启后，成员和聊天室管理员无法在单个会话中更改历史记录开关。",
+  },
+  "chat.messageExpiryDays": {
+    label: "组织消息自动过期天数",
+    description: "组织聊天消息通过保留策略端口自动过期的天数（0 表示关闭）。有效的法律保全和保留规则始终会保护消息不被删除。",
+  },
+  "chat.autoAcceptInvitations": {
+    label: "自动接受聊天邀请",
+    description: "开启时，受邀加入内部聊天室或私聊的组织成员会自动加入；关闭时，邀请会进入待处理队列，需成员手动接受或拒绝。",
+  },
+  "chat.externalMessaging": {
+    label: "外部消息策略",
+    description: "控制与外部成员（组织访客）的私聊和群聊：off 禁止全部外部消息，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+  },
+  "chat.externalSpaces": {
+    label: "外部聊天室策略",
+    description: "控制包含外部成员的聊天室：off 禁止创建外部聊天室或添加外部成员，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+  },
+  "chat.fileSharing": {
+    label: "会话中的文件共享限制",
+    description: "控制在聊天会话中发送、上传或授权云端硬盘文件：all 允许所有会话，internal_only 禁止在包含外部成员的会话中共享文件，off 在所有聊天会话中禁用文件共享。",
+  },
+  "chat.externalFileSharing": {
+    label: "允许在外部会话中共享文件",
+    description: "关闭后，无法在包含外部成员或允许访客的聊天会话中附加、上传或授权文件。",
+  },
+  "chat.thirdPartyApps": {
+    label: "第三方聊天应用管控",
+    description: "控制聊天室和会话中的第三方聊天应用和连接器：allowed 允许已批准应用，trusted_only 仅允许管理员信任的应用，off 禁用第三方聊天应用。",
+  },
+  "chat.thirdPartyApps.allowlist": {
+    label: "受信任的第三方聊天应用列表",
+    description: "当 chat.thirdPartyApps 设为 trusted_only 时明确允许在聊天中使用的连接器和第三方应用 ID 列表。",
+  },
 } satisfies Record<string, SettingTranslation>;

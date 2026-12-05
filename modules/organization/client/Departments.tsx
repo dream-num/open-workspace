@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
-  Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, PenLine, Plus, Users as UsersIcon,
+  Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, PenLine, Plus, ShieldCheck, Users as UsersIcon,
 } from "@open-workspace/client-core/ui/icons";
 import {
   departmentCapabilities, isDescendantPath,
-  type Department, type DepartmentMember,
+  type AdminScope, type DelegatableAdminPrivilege, type Department, type DepartmentMember,
 } from "@open-workspace/core/departments";
 import type { Member } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useReader, useRefusal } from "./shared";
@@ -57,7 +58,32 @@ function filterTree(nodes: readonly TreeNode[], query: string): TreeNode[] {
   return nodes.map(keep).filter((node): node is TreeNode => Boolean(node));
 }
 
-export default function Departments() {
+const unitsPath = "#/admin/p/organization.units";
+
+function departmentFromRoute(route: string): string | undefined {
+  const first = route.split("/")[0];
+  if (!first) return undefined;
+  try { return decodeURIComponent(first); } catch { return undefined; }
+}
+
+function hasDelegatedPrivilege(
+  scopes: readonly AdminScope[] | undefined,
+  department: Department | undefined,
+  departmentsById: ReadonlyMap<string, Department>,
+  privilege: DelegatableAdminPrivilege,
+): boolean {
+  if (!scopes?.length || !department) return false;
+  return scopes.some((scope) =>
+    scope.privileges.includes(privilege)
+    && scope.scopes.some((target) => {
+      const root = departmentsById.get(target.departmentId);
+      if (!root || root.state !== "active") return false;
+      return target.includeDescendants ? isDescendantPath(department.path, root.path) : department.id === root.id;
+    }),
+  );
+}
+
+export default function Departments({ route, delegatedScopes }: AdminPageProps) {
   const t = useT();
   const idPrefix = useId();
   const reader = useReader();
@@ -65,9 +91,10 @@ export default function Departments() {
   const refusalRef = useRef(refusal);
   refusalRef.current = refusal;
 
+  const routeDeptId = departmentFromRoute(route);
   const [departments, setDepartments] = useState<Department[]>();
   const [members, setMembers] = useState<Member[]>([]);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(routeDeptId);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [includeDescendants, setIncludeDescendants] = useState(true);
   const [search, setSearch] = useState("");
@@ -75,6 +102,16 @@ export default function Departments() {
   const [deptMembers, setDeptMembers] = useState<DepartmentMember[]>();
   const [failure, setFailure] = useState("");
   const [membersFailure, setMembersFailure] = useState("");
+
+  useEffect(() => {
+    if (routeDeptId) setSelectedId(routeDeptId);
+  }, [routeDeptId]);
+
+  const selectDepartment = useCallback((id: string) => {
+    setSelectedId(id);
+    const nextHash = `${unitsPath}/${encodeURIComponent(id)}`;
+    if (location.hash !== nextHash) location.hash = nextHash;
+  }, []);
 
   // Dialog states
   const [creatingParent, setCreatingParent] = useState<Department | null | undefined>(undefined);
@@ -133,12 +170,20 @@ export default function Departments() {
     () => allDepartments.filter((entry) => entry.state === "active"),
     [allDepartments],
   );
+  const departmentsById = useMemo(
+    () => new Map(allDepartments.map((entry) => [entry.id, entry])),
+    [allDepartments],
+  );
   const membersById = useMemo(
     () => new Map(members.map((member) => [member.userId, member])),
     [members],
   );
   const tree = useMemo(() => filterTree(buildTree(allDepartments), search), [allDepartments, search]);
   const selected = allDepartments.find((entry) => entry.id === selectedId);
+  const canManageSelected = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.manage");
+  const canManageMembership = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
+  const canManagePeople = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
+  const canEditPolicies = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "settings.department");
 
   const toggleCollapse = (id: string) => {
     setCollapsed((current) => {
@@ -164,7 +209,7 @@ export default function Departments() {
               {isExpanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
             </button>
           : <span className="og-dept-toggle-spacer" aria-hidden="true"/>}
-        <button type="button" className="og-dept-select" onClick={() => setSelectedId(department.id)}>
+        <button type="button" className="og-dept-select" onClick={() => selectDepartment(department.id)}>
           <Building size={16}/>
           <span className="og-dept-name">{department.name}</span>
           {department.code && <span className="og-dept-code">{department.code}</span>}
@@ -229,26 +274,31 @@ export default function Departments() {
                         {selected.state === "archived" && <> · <span className="og-dept-badge archived">{t("organization.departments.archived")}</span></>}
                       </p>
                     </div>
-                    {reader.administers && selected.state === "active" && <div className="og-dept-actions">
-                      <button type="button" className="ad-button" onClick={() => setCreatingParent(selected)}>
-                        <FolderPlus size={16}/>{t("organization.departments.addSub")}
-                      </button>
-                      <button type="button" className="ad-button" onClick={() => setEditing(selected)}>
-                        <PenLine size={16}/>{t("organization.departments.edit")}
-                      </button>
-                      <button type="button" className="ad-button" onClick={() => setMoving(selected)}>
-                        <FolderInput size={16}/>{t("organization.departments.move")}
-                      </button>
-                      <button type="button" className="ad-button" onClick={() => setArchiving(selected)}>
-                        <Archive size={16}/>{t("organization.departments.archive")}
-                      </button>
+                    {selected.state === "active" && (canManageSelected || canEditPolicies) && <div className="og-dept-actions">
+                      {canEditPolicies && <a className="ad-button" href={`${unitsPath}/${encodeURIComponent(selected.id)}`}>
+                        <ShieldCheck size={16}/>{t("organization.departments.policies")}
+                      </a>}
+                      {canManageSelected && <>
+                        <button type="button" className="ad-button" onClick={() => setCreatingParent(selected)}>
+                          <FolderPlus size={16}/>{t("organization.departments.addSub")}
+                        </button>
+                        <button type="button" className="ad-button" onClick={() => setEditing(selected)}>
+                          <PenLine size={16}/>{t("organization.departments.edit")}
+                        </button>
+                        <button type="button" className="ad-button" onClick={() => setMoving(selected)}>
+                          <FolderInput size={16}/>{t("organization.departments.move")}
+                        </button>
+                        <button type="button" className="ad-button" onClick={() => setArchiving(selected)}>
+                          <Archive size={16}/>{t("organization.departments.archive")}
+                        </button>
+                      </>}
                     </div>}
                   </div>
 
                   <div className="og-dept-card">
                     <div className="og-dept-subhead">
                       <h3>{t("organization.departments.heads")}</h3>
-                      {reader.administers && selected.state === "active" && <button type="button" className="ad-button" onClick={() => setEditingHeads(selected)}>
+                      {canManageSelected && selected.state === "active" && <button type="button" className="ad-button" onClick={() => setEditingHeads(selected)}>
                         {t("organization.departments.manageHeads")}
                       </button>}
                     </div>
@@ -272,7 +322,7 @@ export default function Departments() {
                             onChange={(event) => setIncludeDescendants(event.target.checked)}/>
                           <span>{t("organization.departments.includeDescendants")}</span>
                         </label>
-                        {reader.administers && selected.state === "active" && <button type="button" className="ad-button primary"
+                        {canManageMembership && selected.state === "active" && <button type="button" className="ad-button primary"
                           onClick={() => setAssigningMember({ defaultPrimary: selected.id })}>
                           <UsersIcon size={16}/>{t("organization.departments.assignMember")}
                         </button>}
@@ -281,13 +331,13 @@ export default function Departments() {
                     <Failure text={membersFailure}/>
                     {deptMembers && (deptMembers.length === 0
                       ? <p className="ad-message">{t("organization.departments.noMembers")}</p>
-                      : <table className="ad-table og-table" aria-label={t("organization.departments.members")}>
+                      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.departments.members")}>
                           <thead><tr>
                             <th>{t("organization.name")}</th>
                             <th>{t("organization.departments.membership")}</th>
                             <th>{t("organization.departments.memberTitle")}</th>
                             <th>{t("organization.departments.manager")}</th>
-                            {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
+                            {(canManageMembership || canManagePeople) && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
                           </tr></thead>
                           <tbody>{deptMembers.map((entry) => {
                             const fullMember = membersById.get(entry.memberId);
@@ -308,21 +358,21 @@ export default function Departments() {
                               </td>
                               <td>{entry.title ?? "—"}</td>
                               <td>{manager?.name ?? "—"}</td>
-                              {reader.administers && <td className="og-row-actions">
+                              {(canManageMembership || canManagePeople) && <td className="og-row-actions">
                                 {fullMember && <>
-                                  <button type="button" className="ad-button"
+                                  {canManageMembership && <button type="button" className="ad-button"
                                     onClick={() => setAssigningMember({ member: fullMember })}>
                                     {t("organization.departments.editMemberDepartments")}
-                                  </button>
-                                  <button type="button" className="ad-button"
+                                  </button>}
+                                  {canManagePeople && <button type="button" className="ad-button"
                                     onClick={() => setEditingProfile(fullMember)}>
                                     {t("organization.departments.editProfile")}
-                                  </button>
+                                  </button>}
                                 </>}
                               </td>}
                             </tr>;
                           })}</tbody>
-                        </table>)}
+                        </table></div>)}
                   </div>
                 </>}
           </section>
@@ -332,7 +382,7 @@ export default function Departments() {
       parent={creatingParent}
       activeDepartments={activeDepartments}
       onClose={() => setCreatingParent(undefined)}
-      onCreated={async (created) => { setSelectedId(created.id); await reloadAll(); }}
+      onCreated={async (created) => { selectDepartment(created.id); await reloadAll(); }}
     />}
 
     {editing && <EditDepartmentDialog

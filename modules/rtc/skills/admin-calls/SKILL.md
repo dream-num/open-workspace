@@ -33,6 +33,8 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
   - `relay`: each of them asked over UDP, TCP or TLS as a browser would, with a TURN credential made as a device's is.
   It never answers the media service's address or a secret.
 - `capability:rtc.service.get` says what calls can do for the organization now: whether a call joined now would carry audio and video and why not, whether STUN and TURN are given to devices, and the defaults for new calls.
+- `capability:rtc.network.check` prepares a per-device pre-call network check with bounded short-lived HMAC-SHA1 ICE credentials and reports whether UDP, TCP and TLS port-443 TURN relays are ready.
+- `capability:rtc.turn.test` probes configured or candidate STUN/TURN/TURNS addresses over UDP, TCP and TLS (reporting port-443 readiness and latency) while enforcing SSRF safety checks and never exposing the shared TURN secret.
 - `capability:admin.setting.list` with scope `deployment` for the `rtc.` and `recording.` settings; each secret only as set or not.
 
 ## Steps
@@ -46,9 +48,9 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
 
 ### Networks that block media: STUN and TURN
 
-1. The administrator runs a TURN server (Outside, 2); the workspace has none of its own.
-2. On the workspace's machine: `setting:rtc.turnUrls` (`WORKSPACE_RTC_TURN_URLS`), the addresses by commas, such as `stun:stun.example.com:3478` and `turns:turn.example.com:443?transport=tcp`; `setting:rtc.turnSecret` (`WORKSPACE_RTC_TURN_SECRET`), the secret the TURN server shares, from which each device gets a short-lived credential of its own (`setting:rtc.turnCredentialSeconds`, a day unless changed). Restart.
-3. Read the checks `turn` and `relay`. Offer TURN over TCP or TLS besides UDP: a network that lets only TCP or TLS out cannot use a relay set over UDP alone.
+1. The administrator runs the optional TURN service ([services/turn](../../../../services/turn/README.md), `compose.turn.yaml`) or another `coturn` deployment (Outside, 2).
+2. On the workspace's machine: `setting:rtc.turnUrls` (`WORKSPACE_RTC_TURN_URLS`), the addresses by commas, such as `stun:stun.example.com:3478` and `turns:turn.example.com:443?transport=tcp`; `setting:rtc.turnSecret` (`WORKSPACE_RTC_TURN_SECRET`), the secret the TURN server shares, from which each device gets a short-lived credential of its own (`setting:rtc.turnCredentialSeconds`, a day unless changed). Restart, or configure them live in **Admin › Apps › Calls › Call relays**.
+3. Run `capability:rtc.turn.test` and read `turn` and `relay` in `capability:rtc.deployment.check`. Offer TURN over TCP and TLS on port 443 (`turns:<host>:443?transport=tcp`) besides UDP: a network that lets only port 443 out cannot use a relay set over UDP or port 3478 alone.
 
 ### Recording
 

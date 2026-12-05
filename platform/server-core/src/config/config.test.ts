@@ -256,3 +256,95 @@ test("group ceilings intersect before group locks, in a stable membership snapsh
   assert.equal(await config.value("sample.limit", member), 8);
   assert.equal((await snapshot.resolve("sample.limit", member)).value, 2);
 });
+
+test("department layer inherits down the ancestor chain, locks stop layers below, ordered group exceptions override in either direction, and safety floors never loosen (DEP-013..DEP-017)", async () => {
+  const budget: ConfigDefinition = {
+    key: "sample.budget", version: 1, type: "integer", label: "Budget", description: "Daily budget.",
+    default: 100, minimum: 0, scopes: ["organization", "group", "user"], narrows: true, effect: "live",
+  };
+  const floorRule: ConfigDefinition = {
+    key: "sample.external", version: 1, type: "enum", label: "External", description: "External actions.",
+    options: ["forbidden", "ask", "allowed"], default: "allowed", scopes: ["organization", "group", "user"],
+    narrows: true, floor: true, effect: "live",
+  };
+  const repository = memoryConfig();
+  const chains: Record<string, string[]> = {
+    top: ["top"],
+    mid: ["top", "mid"],
+    leaf: ["top", "mid", "leaf"],
+  };
+  let userDept = "leaf";
+  let userGroups: string[] = [];
+  const config = createConfiguration({
+    definitions: [budget, floorRule],
+    deployment: loadDeployment([budget, floorRule], {}),
+    repository,
+    secrets: sealedSecrets(repository, Buffer.alloc(32)),
+    departmentChainOf: async (_org, target) => chains[target.department ?? userDept] ?? [],
+    groupsOf: async () => userGroups,
+  });
+  // Group-scoped settings automatically support department scope.
+  assert.ok(config.definition(budget.key)!.scopes.includes("department"));
+  assert.ok(config.definition(floorRule.key)!.scopes.includes("department"));
+
+  // Top department setting inherits three levels down to leaf.
+  await config.change(budget.key, "department", { organization: "acme", department: "top" }, { value: 30, expectedVersion: 0, actor: "admin" });
+  assert.deepEqual(await config.resolve(budget.key, { organization: "acme", user: "lee" }), {
+    key: budget.key, value: 30, source: "department", sourceDepartment: "top",
+  });
+
+  // Group exception loosens department setting (30 -> 80), and exception order picks highest-ranked group.
+  await config.change(budget.key, "group", { organization: "acme", group: "vip" }, { value: 80, expectedVersion: 0, actor: "admin" });
+  await config.change(budget.key, "group", { organization: "acme", group: "pilots" }, { value: 50, expectedVersion: 0, actor: "admin" });
+  userGroups = ["vip", "pilots"];
+  await config.setExceptionOrder("acme", budget.key, { groupIds: ["vip", "pilots"], expectedVersion: 0, actor: "admin" });
+  assert.deepEqual(await config.resolve(budget.key, { organization: "acme", user: "lee" }), {
+    key: budget.key, value: 80, source: "group", sourceGroups: ["vip"], sourceGroupRank: 1,
+  });
+  await config.setExceptionOrder("acme", budget.key, { groupIds: ["pilots", "vip"], expectedVersion: 1, actor: "admin" });
+  assert.deepEqual(await config.resolve(budget.key, { organization: "acme", user: "lee" }), {
+    key: budget.key, value: 50, source: "group", sourceGroups: ["pilots"], sourceGroupRank: 1,
+  });
+
+  // Group lock tracking lists active exception keys and unlocks once cleared.
+  assert.deepEqual(await config.groupExceptions("acme", "vip"), [budget.key]);
+  await config.change(budget.key, "group", { organization: "acme", group: "vip" }, { expectedVersion: 1, actor: "admin" });
+  assert.deepEqual(await config.groupExceptions("acme", "vip"), []);
+
+  // Organization lock stops department and group overrides.
+  await config.change(budget.key, "organization", { organization: "acme" }, { value: 20, lock: "Finance cap", expectedVersion: 0, actor: "admin" });
+  await assert.rejects(
+    config.change(budget.key, "department", { organization: "acme", department: "mid" }, { value: 15, expectedVersion: 0, actor: "dept-admin" }),
+    /locked by the organization: Finance cap/,
+  );
+  assert.deepEqual(await config.resolve(budget.key, { organization: "acme", user: "lee" }), {
+    key: budget.key, value: 20, source: "organization", locked: { by: "organization", reason: "Finance cap" },
+  });
+
+  // Safety floor cannot be loosened by department or group exception, and strictest wins across groups regardless of order.
+  await config.change(floorRule.key, "organization", { organization: "acme" }, { value: "ask", expectedVersion: 0, actor: "admin" });
+  await assert.rejects(
+    config.change(floorRule.key, "department", { organization: "acme", department: "top" }, { value: "allowed", expectedVersion: 0, actor: "admin" }),
+    /safety floor/,
+  );
+  await config.change(floorRule.key, "department", { organization: "acme", department: "top" }, { value: "forbidden", expectedVersion: 0, actor: "admin" });
+  // Group exception cannot loosen org floor ("ask" -> "allowed") at write time...
+  await assert.rejects(
+    config.change(floorRule.key, "group", { organization: "acme", group: "vip" }, { value: "allowed", expectedVersion: 0, actor: "admin" }),
+    /safety floor/,
+  );
+  // ...and even a group exception valid at org level ("ask") cannot loosen lee's department floor ("forbidden") at resolve time!
+  await config.change(floorRule.key, "group", { organization: "acme", group: "vip" }, { value: "ask", expectedVersion: 0, actor: "admin" });
+  await config.setExceptionOrder("acme", floorRule.key, { groupIds: ["vip", "pilots"], expectedVersion: 0, actor: "admin" });
+  assert.deepEqual(await config.resolve(floorRule.key, { organization: "acme", user: "lee" }), {
+    key: floorRule.key, value: "forbidden", source: "department", sourceDepartment: "top",
+  });
+  // Reset top dept so group floor test compares two groups directly: strictest ("forbidden") wins even if "ask" is ranked #1.
+  await config.change(floorRule.key, "department", { organization: "acme", department: "top" }, { expectedVersion: 1, actor: "admin" });
+  await config.change(floorRule.key, "group", { organization: "acme", group: "pilots" }, { value: "forbidden", expectedVersion: 0, actor: "admin" });
+  assert.deepEqual(await config.resolve(floorRule.key, { organization: "acme", user: "lee" }), {
+    key: floorRule.key, value: "forbidden", source: "group", sourceGroups: ["pilots"],
+  });
+  userDept = "top";
+  assert.equal((await config.resolve(floorRule.key, { organization: "acme", user: "lee" })).value, "forbidden");
+});

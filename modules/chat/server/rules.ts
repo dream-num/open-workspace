@@ -1,35 +1,73 @@
 import {
-  allowed, refused, type ConversationPermissions, type HistoryPolicy, type NotificationReason, type NotifyLevel,
+  allowed, refused, type ConversationPermissions, type ExternalPolicy, type FileSharingPolicy, type HistoryPolicy,
+  type NotificationReason, type NotifyLevel, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { Availability } from "@open-workspace/core/capability";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { StoredConversation, StoredMember } from "./repository.ts";
 
 /*
- * Who may do what in a conversation (CHAT-003, CHAT-062 to CHAT-064) and who is told of a message (CHAT-032), as
- * pure functions the service and its tests share. Each refusal says why, in words and as a name the page translates.
+ * Who may do what in a conversation (CHAT-003, CHAT-062 to CHAT-064, CHT-BP-001 to CHT-BP-010) and who is told of a
+ * message (CHAT-032), as pure functions the service and its tests share. Each refusal says why, in words and as a name
+ * the page translates.
  */
 
 export interface GuestRules { allowed: boolean; whoMayAdd: "none" | "managers" | "members"; directMessages: boolean; createSpaces: boolean }
 
+export interface PolicyRules {
+  externalMessaging: ExternalPolicy;
+  externalSpaces: ExternalPolicy;
+  fileSharing: FileSharingPolicy;
+  externalFileSharing: boolean;
+  thirdPartyApps: ThirdPartyAppsPolicy;
+  historyDefaultLocked: boolean;
+  hasExternal?: boolean;
+}
+
+const defaultPolicyRules: PolicyRules = {
+  externalMessaging: "anyone",
+  externalSpaces: "anyone",
+  fileSharing: "all",
+  externalFileSharing: true,
+  thirdPartyApps: "allowed",
+  historyDefaultLocked: false,
+  hasExternal: false,
+};
+
 export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true,
-  agents: false | Availability = false): ConversationPermissions {
+  agents: false | Availability = false, policy: PolicyRules = defaultPolicyRules): ConversationPermissions {
   const guest = role === "guest";
   const manager = member.role === "manager";
   const space = conversation.kind === "space";
   const direct = conversation.kind === "direct";
+  const group = conversation.kind === "group";
   // A person's conversation with themselves is theirs alone: nobody is added, removed, mentioned or called there (BRG-012).
   const own = conversation.kind === "self";
+  const externalConversation = Boolean(policy.hasExternal || conversation.allowsGuests);
   const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
+  const shareFiles = policy.fileSharing === "off"
+    ? refused("fileSharingOff", "Your organization has turned off file sharing in Chat.")
+    : (policy.fileSharing === "internal_only" || !policy.externalFileSharing) && externalConversation
+      ? refused("fileSharingExternalOff", "Your organization does not allow file sharing in conversations with external people.")
+      : allowed;
+  const toggleHistory = own ? refused("self", "Your conversation with yourself keeps its own history.")
+    : guest ? refused("guest", "Guests can't change conversation history.")
+    : policy.historyDefaultLocked ? refused("historyLocked", "Your organization has locked conversation history.")
+    : space ? onlyManagers("managers", "Only the space's managers change conversation history.") : allowed;
+  const post = (direct || group) && policy.hasExternal && policy.externalMessaging === "off"
+    ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
+    : allowed;
   return {
-    post: allowed,
+    post,
     addMembers: own ? refused("self", "Nobody else can be added to your conversation with yourself.")
       : direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
       : guest ? refused("guest", "Guests can't add people.")
       : space && !manager && !conversation.settings.membersMayAdd ? refused("managers", "Only the space's managers add people.") : allowed,
-    addGuests: !space ? refused("noGuests", "Only a space that allows guests can have guests.")
-      : !conversation.allowsGuests ? refused("spaceNoGuests", "This space doesn't allow guests. That is chosen when a space is made.")
+    addGuests: !space && !(group && conversation.allowsGuests) ? refused("noGuests", "Only a space or external group conversation that allows guests can have guests.")
+      : !conversation.allowsGuests ? refused("spaceNoGuests", "This conversation doesn't allow guests. That is chosen when it is made.")
       : !guests.allowed ? refused("guestsOff", "Your organization doesn't let guests use Chat.")
+      : space && policy.externalSpaces === "off" ? refused("externalSpacesOff", "Your organization does not allow spaces with external members.")
+      : group && policy.externalMessaging === "off" ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
       : guest ? refused("guest", "Guests can't add people.")
       : guests.whoMayAdd === "none" ? refused("guestsNobody", "Your organization doesn't let anyone add guests.")
       : guests.whoMayAdd === "managers" ? onlyManagers("guestsManagers", "Only the space's managers add guests.") : allowed,
@@ -46,7 +84,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : direct ? refused("direct", "A direct message has only the two of you.")
       : space && conversation.settings.everyone === "managers" && !manager ? refused("managers", "Only the space's managers mention everyone here.") : allowed,
     enableApps: guest ? refused("guest", "Guests can't add apps.")
-      : refused("later", "Apps in conversations come with Chat's integrations, after the first release (CHAT-080)."),
+      : policy.thirdPartyApps === "off" ? refused("thirdPartyAppsOff", "Your organization has turned off third-party Chat applications.")
+      : space ? onlyManagers("managers", "Only the space's managers manage apps.") : allowed,
     startTask: guest ? refused("guest", "Guests can't start agent tasks.")
       : refused("later", "Agent tasks from a thread come after the first release (CHAT-100)."),
     deleteSpace: !space ? refused("notSpace", "Only a space can be deleted.")
@@ -61,6 +100,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
     voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
     appointAgent: appointPermission(conversation, member, role, agents),
+    shareFiles,
+    toggleHistory,
   };
 }
 
@@ -81,8 +122,9 @@ export function appointPermission(conversation: Pick<StoredConversation, "kind" 
     : refused(agents.state === "not_enabled" ? "agentsOff" : agents.state === "not_configured" ? "agentsNoModel" : "agentsUnavailable", agents.reason ?? "Agents for spaces are turned off in your organization.");
 }
 
-/** Whether a guest may be in this conversation at all (CHAT-062): a guest's conversation with themselves is theirs as anyone's is. */
-export const admitsGuests = (conversation: StoredConversation) => conversation.kind === "direct" || conversation.kind === "self" || (conversation.kind === "space" && conversation.allowsGuests);
+/** Whether a guest may be in this conversation at all (CHAT-062, CHT-BP-008): direct, self, or a space/group that allows guests. */
+export const admitsGuests = (conversation: StoredConversation) =>
+  conversation.kind === "direct" || conversation.kind === "self" || ((conversation.kind === "space" || conversation.kind === "group") && conversation.allowsGuests);
 
 /**
  * Why a new message notifies a member, or nothing (CHAT-032): direct and group messages, mentions, and replies in

@@ -24,6 +24,16 @@ export interface StoredSetting {
 /** One change, as the history keeps it. `value` null is a reset. */
 export type SettingChange = Omit<StoredSetting, "lock"> & { lock: string | null };
 
+/** Per-setting precedence order for IT group exceptions in one organization (BP51 Step B, decision 0074). */
+export interface StoredExceptionOrder {
+  workspaceId: string;
+  key: string;
+  groupIds: string[];
+  updatedBy: string;
+  updatedAt: number;
+  version: number;
+}
+
 export type ConfigPlaces = Partial<Record<ConfigScope, string | readonly string[]>>;
 
 /** The place identifiers submitted together to a database snapshot read. */
@@ -44,6 +54,12 @@ export interface ConfigRepository {
   history(scope: ConfigScope, scopeId: string, key: string): Promise<SettingChange[]>;
   secret(id: string): Promise<{ sealed: string; version: number } | undefined>;
   putSecret(id: string, sealed: string, version: number, now: number): Promise<void>;
+  /** Per-setting group exception precedence order for one organization. */
+  exceptionOrder(workspaceId: string, key: string): Promise<StoredExceptionOrder | undefined>;
+  /** All per-setting group exception precedence orders for one organization (used by snapshots). */
+  listExceptionOrders(workspaceId: string): Promise<StoredExceptionOrder[]>;
+  /** Saves or updates the group exception precedence order for one setting in an organization. */
+  putExceptionOrder(order: StoredExceptionOrder): Promise<void>;
   /** As the other repositories' `atomically`: all of it is kept, or none. */
   atomically<T>(change: (store: ConfigRepository) => Promise<T>): Promise<T>;
 }

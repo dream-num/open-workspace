@@ -94,8 +94,8 @@ export function createTrustedDomains(options: {
         refuse(action, domain);
       }
     },
-    async checkUser(workspace, userId, action) {
-      if (!await isRestricted(workspace)) return;
+    async checkUser(workspace, userId, action, options) {
+      if (!options?.requireTrusted && !await isRestricted(workspace)) return;
       let member;
       try {
         member = await repository.member(workspace, userId);

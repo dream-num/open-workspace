@@ -236,6 +236,93 @@ Each scenario runs on both SQLite and PostgreSQL; scenarios for visible behavior
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0074](decisions/0074-departments.md)
 
+## Chat policies (BP33)
+
+Organization-wide governance, history, automatic expiry through the platform retention port (`RETENTION_PORT`, BP21), invitation acceptance, external messaging and external space policies, file-sharing restrictions, third-party Chat app controls, offline reliability, and permission-checked conversation-plus-file summaries across all 12 parity rows of groups S6 and S7 ([decision 0026](decisions/0026-chat-files-and-guests.md), [decision 0073](decisions/0073-business-plus-scope.md)).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| CHT-BP-001 | P0 | **Organization defaults for space history.** An organization administrator sets `chat.historyDefault` (`on` or `off`) and `chat.historyDefaultLocked` (boolean) in Admin › Apps › Chat (`chat.policy.get`, `chat.policy.update`). New conversations inherit the organization default; when locked, individual conversations cannot override history on/off. |
+| CHT-BP-002 | P0 | **Set history on individual conversations.** A space manager (or participant in a direct or group conversation) toggles per-conversation `historyEnabled` via `chat.conversation.history.set`, emitting `chat.conversation.history.changed` and posting a timeline notice. Changes are persisted in `chat_conversations.history_enabled` (migration 525), refused when locked by the organization, and shown clearly in the conversation header and settings ("History is on" / "History is off"). |
+| CHT-BP-003 | P0 | **Expire organization messages automatically via `RETENTION_PORT`.** An organization sets `chat.messageExpiryDays` (default `0` = off; alongside `chat.retention.directDays`, `chat.retention.spaceDays` and `app: "chat"` expire rules in `RETENTION_PORT`). Running `chat.retention.sweep` (and the worker retention sweep using the injectable `TIME` clock) MUST call `RETENTION_PORT.canDeleteByPolicy` for every candidate message first: any message protected by an active legal hold or keep rule is preserved untouched; allowed expired messages are redacted, deleted, emit `chat.message.removed` (`by: "retention"`), and call `RETENTION_PORT.recordPolicyDeletion` (emitting `admin.retention.deleted` and writing a durable audit record). |
+| CHT-BP-004 | P0 | **Accept invitations automatically.** An organization sets `chat.autoAcceptInvitations` (default `true`). When enabled, internal organization members invited to Chat spaces, groups or direct messages join automatically; when disabled, invitations enter a pending queue (`chat_invitations`, migration 525; `chat.invitation.list`, `chat.invitation.respond`, events `chat.invitation.created` and `chat.invitation.responded`) requiring explicit acceptance or decline before joining. |
+| CHT-BP-005 | P0 | **Direct messaging and team spaces under policies.** Direct messages, group conversations and named team spaces operate seamlessly across desktop and phone viewports under all organization policies, with every action exposed as a declared capability over HTTP, MCP, CLI and flows. |
+| CHT-BP-006 | P0 | **Organization policy for external messaging.** An organization sets `chat.externalMessaging` (`off`, `trusted_domains`, or `anyone`) in Admin › Apps › Chat, always honoring `organization.trustedDomainsOnly` (`TRUSTED_DOMAINS`). When `off`, creating or posting in direct or group conversations with external guests is refused; when `trusted_domains`, only guests from verified or trusted partner domains are permitted. |
+| CHT-BP-007 | P0 | **Allow or block spaces with external members.** An organization sets `chat.externalSpaces` (`off`, `trusted_domains`, or `anyone`), always honoring `organization.trustedDomainsOnly`. Enforced when creating external spaces (`allowsGuests` / `allowExternal`) and adding external guests to spaces, with visible "External" badges in Chat and Admin › Apps › Chat. |
+| CHT-BP-008 | P0 | **Direct and group messages with external people.** Members can start direct messages and explicitly external group conversations (`allowsGuests: true`) with external guests when `chat.externalMessaging` and trusted-domain rules allow them, clearly badged "External" in conversation headers, lists and composer warnings, and refused with a clear reason when blocked by policy. |
+| CHT-BP-009 | P0 | **Limit file sharing in conversations.** An organization sets `chat.fileSharing` (`all`, `internal_only`, or `off`) and `chat.externalFileSharing` (boolean). Enforced on `chat.upload.prepare`, `chat.message.send` with files, and `chat.file.grant` with clear refusal reasons, and exposed via `may.shareFiles` so Chat's upload and Drive-attachment buttons are disabled with the exact reason when disallowed. |
+| CHT-BP-010 | P0 | **Control third-party Chat applications.** An organization sets `chat.thirdPartyApps` (`allowed`, `trusted_only`, or `off`) and `chat.thirdPartyApps.allowlist` in Admin › Apps › Chat, integrating with `identity.appAccess`. Enforced when listing mentionable connectors, mentioning third-party apps in messages, admitting app posts and checking `may.enableApps`. |
+| CHT-BP-011 | P0 | **Work while disconnected.** Chat displays a clear offline indicator when disconnected, persists unsent drafts and queued messages locally on the device across reloads, and delivers queued messages automatically once upon reconnect without duplicates. |
+| CHT-BP-012 | P0 | **Summarize conversations and attached files together.** `chat.summary.create` (and `chat.agent.catchup`) summarizes recent messages of any unencrypted conversation together with readable attached Drive files through the organization's `models` use (`chat.catchUp`), enforcing caller read and protection checks on every attached file (never leaking unreadable or protected files or their titles), leaving read positions untouched, and showing a clear disabled state with reason in Chat when no model is configured or the AI feature is off. |
+
+### Acceptance
+
+Each scenario passes on SQLite and PostgreSQL over HTTP and MCP, and visible behaviors pass in Chromium (`tests/chat-policies.spec.ts` and `tests/chat.spec.ts`).
+
+| Scenario | Acceptance |
+| --- | --- |
+| CHT-BP-AT-01 | An administrator sets `chat.historyDefault` to `off` and locks it via Admin › Apps › Chat (`chat.policy.update`); a newly created space inherits history `off`, and attempting to toggle history on is refused until unlocked. |
+| CHT-BP-AT-02 | With history unlocked, a space manager toggles per-conversation history off and back on (`chat.conversation.history.set`), emitting `chat.conversation.history.changed`, persisting across reload, and updating the "History is off" / "History is on" indicator in the conversation header. |
+| CHT-BP-AT-03 | With `chat.messageExpiryDays` set (or an `expire` rule in `RETENTION_PORT`), advancing the injectable `TIME` clock and running `chat.retention.sweep` deletes expired messages and emits `admin.retention.deleted` + audit records, while messages covered by an active legal hold or keep rule in `RETENTION_PORT` are preserved; releasing the hold allows the next sweep to expire them. |
+| CHT-BP-AT-04 | With `chat.autoAcceptInvitations` on, an invited member joins immediately; when turned off, inviting a member creates a pending invitation (`chat.invitation.created`) shown in Chat's invitations queue until explicitly accepted or declined via `chat.invitation.respond` (`chat.invitation.responded`). |
+| CHT-BP-AT-05 | Direct messages, group conversations and team spaces create, exchange messages and respect all active organization policies on desktop and mobile viewports. |
+| CHT-BP-AT-06 | Setting `chat.externalMessaging` to `off` blocks starting or posting in external DMs and groups; setting it to `trusted_domains` allows a guest from a trusted partner domain and refuses a guest from an untrusted domain, also honoring `organization.trustedDomainsOnly`. |
+| CHT-BP-AT-07 | Setting `chat.externalSpaces` to `off` blocks creating spaces with external members and adding guests; setting it to `trusted_domains` admits trusted-domain guests and refuses untrusted-domain guests, showing "External" badges in Chat and Admin. |
+| CHT-BP-AT-08 | With `chat.externalMessaging` allowing them, a member starts a direct message and an external group conversation with a guest, both badged "External", and exchanges messages cleanly. |
+| CHT-BP-AT-09 | Setting `chat.fileSharing` to `internal_only` (or `chat.externalFileSharing` to `false`) allows files in internal spaces while refusing uploads, attachments and Drive grants in external conversations and disabling upload/Drive buttons with the refusal reason; `off` disables file sharing in all conversations. |
+| CHT-BP-AT-10 | Setting `chat.thirdPartyApps` to `off` hides mentionable connectors and refuses app mentions and app posts; setting it to `trusted_only` allows only apps listed in `chat.thirdPartyApps.allowlist` (and honors `identity.appAccess`), refusing untrusted apps with a clear reason. |
+| CHT-BP-AT-11 | While offline, Chat displays the offline banner, saves an unsent draft and queues an outgoing message across page reload, and automatically delivers the message exactly once when back online. |
+| CHT-BP-AT-12 | Calling `chat.summary.create` (and clicking Summarize in Chat) summarizes conversation messages together with a readable attached Drive file while excluding an unreadable attached file (never leaking its title or content, counting it in `skippedFiles`); when no model is configured or the AI feature is off, the Summarize action is shown disabled with the exact reason. |
+
+[Package](roadmap.md#business-plus-parity) · [Decision 0026](decisions/0026-chat-files-and-guests.md) · [Decision 0073](decisions/0073-business-plus-scope.md)
+
+## Desktop browser compatibility (BP39)
+
+Supported desktop browsers and automated cross-browser qualification feeding G10 release acceptance.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| BRW-001 | P0 | **Supported desktop browsers.** Open Workspace supports current desktop releases of Google Chrome, Microsoft Edge, Mozilla Firefox, and Apple Safari (WebKit). Core workspace journeys — Drive home and interface design tokens (`--ow-*`, light and dark themes), Drive folder/file creation, navigation, preview and search, Office spreadsheet/document editing with Univer, Calendar, Chat, Admin, native GM3 form controls (`<select>`, checkboxes, switches, radios, dialogs), keyboard `focus-visible` traversal, and RTL (`dir="rtl"`) logical layouts without horizontal overflow — work across all four desktop browser engines with zero uncaught page errors, console errors, or unhandled promise rejections. |
+| BRW-002 | P0 | **Cross-browser E2E harness and CI matrix.** The Playwright test configuration (`playwright.config.ts`) exposes named desktop browser projects (`chrome`, `chromium`, `msedge`, `firefox`, `webkit`) selectable by `--project=<browser>` or `WORKSPACE_E2E_BROWSER`, while keeping the default `pnpm test:e2e` run unchanged on single-browser desktop Chrome. A dedicated GitHub Actions workflow (`.github/workflows/browser-compat.yml`) qualifies Chrome, Microsoft Edge, Firefox (Linux) and Safari/WebKit (macOS) against the production build on client pull requests and manual dispatches. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| BRW-AT-01 | Running `tests/browser-compat.spec.ts` against the production build on Google Chrome, Microsoft Edge, Mozilla Firefox, and Safari/WebKit passes every check with zero uncaught page errors, zero `console.error` messages, and zero unhandled promise rejections: (1) Drive home resolves `--ow-*` tokens and switches light/dark surfaces cleanly; (2) Drive creates a folder, uploads and previews a file, toggles grid/list layouts, and finds the file via search; (3) Sheets creates, edits, saves, and reloads a Univer spreadsheet with persisted cell content; (4) Admin switches, radios, checkboxes, keyboard focus visibility, Calendar native `<select>` view switching and event dialogs, and Chat render and respond consistently; and (5) Arabic RTL (`dir="rtl"`) places the Drive side column at logical `inline-start` on the right with zero horizontal overflow at desktop and narrow viewports. |
+
+[Supported browsers for Google Workspace](https://knowledge.workspace.google.com/admin/support/troubleshooting/supported-browsers-for-google-workspace)
+
+## Accessibility (BP47)
+
+WCAG 2.2 Level AA compliance across every workspace application for keyboard users, screen readers, and visual contrast in light and dark themes, verified continuously in end-to-end tests with honest documentation of upstream Univer canvas limits.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| A11Y-001 | P0 | **WCAG 2.2 AA semantics, landmarks, and contrast across all apps.** Every workspace application (Drive, product home pages, editor shell, Calendar, Tasks, Chat, Meet, Contacts, Mail, Sites, Flows, Copilot, Settings, and Admin) satisfies WCAG 2.2 Level AA rules in both light and dark themes: valid document language and title, landmark structure, logical heading hierarchy, accessible names on interactive controls and inputs, valid ARIA roles and attributes, and minimum text contrast (4.5:1 for normal text, 3:1 for large text). |
+| A11Y-002 | P0 | **Keyboard operation and focus management.** Every primary navigation control, toolbar, menu, dialog, and disclosure is operable from the keyboard alone with visible focus indicators, without keyboard traps. Opening a modal dialog moves focus into the dialog, `Escape` dismisses dialogs and popups, and closing restores focus cleanly. Reduced-motion preferences (`prefers-reduced-motion: reduce`) are respected. |
+| A11Y-003 | P0 | **Automated E2E verification and honest editor-canvas boundaries.** End-to-end tests run automated WCAG 2.2 AA checks (`@axe-core/playwright`) across every workspace application in light and dark themes, plus keyboard and dialog checks. Where the embedded Univer 1.6.0 canvas editors (`.univer-mount`) cannot expose canvas content to assistive technology yet, those exclusions are explicitly scoped in tests and documented in [docs/ui/accessibility.md](ui/accessibility.md) rather than faked. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| A11Y-AT-01 | Automated Playwright tests (`tests/accessibility.spec.ts`) run `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) with zero violations across Drive, product home and editor shell (excluding `.univer-mount`), Calendar, Tasks, Chat, Meet, Contacts, Mail, Sites, Flows, Copilot, Settings, and Admin in both light and dark themes, verify keyboard Tab navigation, visible focus indicators, and `Escape` dismissal on modal dialogs, and [docs/ui/accessibility.md](ui/accessibility.md) documents keyboard shortcuts, landmarks, focus handling, contrast verification, and Univer 1.6.0 canvas limitations. |
+
+## Security review (BP49)
+
+Self-review of the workspace server, identity, authorization, storage, protocol adapters, and client boundaries against OWASP ASVS v4.0.3 Level 2, with all discovered gaps fixed in code and an automated regression suite so the installation is ready for the owner's chosen outside reviewer (#1154).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| SEC-001 | P0 | **OWASP ASVS Level 2 self-review and hardening.** Audit chapters V1 through V14 of OWASP ASVS v4.0.3 Level 2 against the live codebase (architecture, authentication, session management, access control, validation and encoding, stored cryptography, error handling and logging, data protection, communications, files and SSRF, API/MCP security headers, and configuration). Fix every genuine gap directly in code without breaking embedded picker/editor frames, SSO flows, or existing tests, and record verified controls, exact code paths, test evidence, and residual external-review items in [docs/security/asvs-l2-review.md](security/asvs-l2-review.md). Unfixed vulnerability details are never published in public documents or issues. |
+| SEC-002 | P0 | **Automated HTTP and MCP security regression suite.** Maintain an automated regression test suite running on both SQLite and PostgreSQL across HTTP and MCP that verifies baseline security response headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` / `frame-ancestors`, `Cache-Control: no-store`, conditional HSTS over trusted-proxy TLS), uploaded active-markup sandboxing, cross-origin `Origin` rejection on state-changing requests (and WebSocket CSWSH rejection), unauthenticated refusal on protected routes and MCP, cross-organization isolation and non-admin refusal on administrative capabilities, sanitized internal error responses and secret masking in logs, and path-traversal plus prototype-pollution payload rejection. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| SEC-AT-01 | `apps/api/src/security-asvs.test.ts` passes on both SQLite and PostgreSQL across HTTP and MCP; `apps/api/src/encrypted-connections.test.ts` passes; `pnpm check` and `pnpm build` pass; `tests/embed.spec.ts` passes with portal iframes intact; and [docs/security/asvs-l2-review.md](security/asvs-l2-review.md) maps ASVS Level 2 chapters V1–V14 to verified controls, automated tests, and handoff scope for the outside security reviewer (#1154). |
 
 ## Copilot and workspace connectors
 
@@ -267,7 +354,6 @@ Copilot as a private organizational AI assistant connected to workspace applicat
 
 [Package](roadmap.md#business-plus-parity) · [Connections to outside services](decisions/0055-connections-to-outside-services.md) · [Business Plus scope](decisions/0073-business-plus-scope.md)
 
-
 ## Document management
 
 Administrative controls over document creation, organization-defined classification labels and fields on files, default branded documents and themes, and an organization template gallery. BP30 builds these four capabilities across Drive, Office and Admin.
@@ -290,7 +376,6 @@ Each scenario passes over HTTP and MCP on SQLite and PostgreSQL, and as a person
 
 [Turn file creation on or off](https://knowledge.workspace.google.com/admin/drive/turn-file-creation-and-upload-on-or-off-for-users) · [Classification labels](https://knowledge.workspace.google.com/admin/security/get-started-as-a-classification-labels-admin) · [Default templates and themes](https://knowledge.workspace.google.com/admin/drive/what-are-default-templates-and-themes) · [Custom Drive templates](https://knowledge.workspace.google.com/admin/drive/turn-custom-drive-templates-on-or-off-for-users)
 
-
 ## Backup, restore and upgrade (BP44)
 
 Completes EN3's operational guarantees for single-machine and PostgreSQL deployments: online encrypted backups covering databases, stored files and mail data, verified restores with revocation replay and non-destructive drills, safe upgrades with pre-upgrade verified checkpoints and automatic or manual rollback, and an automated CI backup-wipe-restore-compare drill.
@@ -310,7 +395,6 @@ Completes EN3's operational guarantees for single-machine and PostgreSQL deploym
 | BKP-AT-02 | `open-workspace upgrade` creates a verified pre-upgrade backup checkpoint and persists the upgrade state manifest; when a migration or post-upgrade health check fails, automatic rollback restores the pre-upgrade database, files, and mail archive intact on both SQLite and PostgreSQL; `open-workspace upgrade --rollback` restores the last verified checkpoint on demand and confirms checksums and health. |
 | BKP-AT-03 | The automated CI backup-wipe-restore-compare drill passes on both SQLite and PostgreSQL with zero skipped cases, asserting byte-for-byte equivalence across users, Drive file blobs, mail records/attachments, organization settings, and post-backup revocations after a full wipe-and-restore, followed by an automatic upgrade rollback verification. |
 
-
 ## Administrator documentation and monitoring (BP48)
 
 BP48 delivers the single-machine operational documentation, health and readiness probes, Prometheus metrics, structured health capability, alert rules, and Grafana dashboard needed to run Open Workspace reliably for a company on one machine.
@@ -326,7 +410,6 @@ BP48 delivers the single-machine operational documentation, health and readiness
 | Scenario | Acceptance |
 | --- | --- |
 | MON-AT-01 | On both SQLite and PostgreSQL, `GET /healthz` and `GET /workspace-api/health/live` return 200; `GET /readyz` reports database, storage, bus, worker, and optional service states with no secrets or tenant data and returns 503 when shutting down or dependencies fail; `GET /metrics` enforces `WORKSPACE_METRICS_TOKEN`, emits valid Prometheus 0.0.4 text with HTTP, WebSocket, DB, queue, outbox lag, storage/disk, TLS expiry, and process/event-loop metrics and zero secrets or PII; `admin.monitoring.health.get` returns structured health for a deployment administrator and 403 for non-administrators; and every metric queried in `deploy/monitoring/alerts.yml` and `deploy/monitoring/grafana-dashboard.json` is emitted by the server. |
-
 
 ## Search and research notebook
 
@@ -467,3 +550,21 @@ Live DNS verification, copy-paste DNS records, spam/refusal risk diagnostics, an
 - **DLV-AT-02** In Chrome at 1440×900 and 390×844 (in English and Simplified Chinese), an administrator opens Admin › Apps › Mail › **Deliverability & DNS**, selects a domain, views copy-paste DNS records, runs a live DNS check against injected fake DNS fixtures showing `Pass / Warning / Fail` rows and remediation warnings, and executes a diagnostic test send with zero horizontal overflow. Live delivery to external Gmail and Microsoft 365 mailboxes awaits the owner's public domain (`#1155`, `#1156`).
 
 [Package](roadmap.md#business-plus-parity) · [Workspace mail](guides/workspace-mail.md) · [Switch a mail domain to Stalwart](guides/mail-cutover.md)
+
+
+## Meetings through company networks (BP43)
+
+BP43 completes R4 network traversal so meetings stay connected behind symmetric NATs, UDP-blocking corporate firewalls, and proxies that allow only TLS on TCP port 443. The TURN relay runs as an optional service (`services/turn`) configured through `WORKSPACE_RTC_TURN_*` or Admin › Apps › Calls, issues time-limited per-device credentials without exposing shared secrets, provides an in-page network check in Meet, and supports forcing or automatically falling back to `iceTransportPolicy: "relay"`.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| TRN-001 | P0 | **Optional TURN relay service with per-device time-limited credentials.** An optional `coturn` deployment profile (`services/turn/` and `compose.turn.yaml`) supports UDP 3478, TCP 3478, and TLS on TCP 443 (`turns:` for 443-only corporate proxies) with `use-auth-secret` and peer-IP SSRF restrictions. The workspace mints short-lived HMAC-SHA1 TURN REST credentials (`username = "<expiryUnix>:<deviceId>"`, `credential = base64(hmac_sha1(secret, username))`, RFC 8489/8656 / `draft-uberti-behave-turn-rest-00`) per device on join, ICE restart, and pre-call network checks, and never exposes the shared secret or person identity to browsers, capabilities, or logs. |
+| TRN-002 | P0 | **In-page network check and 443-only relay fallback.** Any signed-in participant can run an in-page network check in Meet (`rtc.network.check`, served over HTTP, MCP, CLI, and flows) that fetches bounded short-lived per-device diagnostic ICE servers and readiness flags (`mediaReady`, `turnConfigured`, `hasUdpRelay`, `hasTcpRelay`, `hasTlsRelay`, `hasTls443Relay`), probes browser ICE candidate gathering (`host`, `srflx`, `relay` over UDP/TCP/TLS) without requesting camera or microphone capture, presents actionable status results, and supports forcing or automatically falling back to `iceTransportPolicy: "relay"` when direct UDP media is blocked. |
+| TRN-003 | P0 | **Administrator relay configuration and connectivity verification.** Deployment administrators configure STUN/TURN/TURNS URLs, credential lifetime, and a write-only sealed shared secret in Admin › Apps › Calls (`rtc.relay.get`, `rtc.relay.update`, `rtc.turn.test`, `rtc.deployment.check`), validate URL syntax and SSRF safety (rejecting non-STUN/TURN schemes, link-local or cloud-metadata addresses, and open unauthenticated relays), and run live per-URL allocation probes over UDP, TCP, and TLS (including port 443 readiness and latency) without leaking secrets. Non-administrators are refused (`forbidden`). |
+
+### Acceptance
+
+- **TRN-AT-01** Over HTTP and MCP on SQLite and PostgreSQL, an administrator configures STUN/TURN/TURNS relays (including a TLS port-443 listener) with a sealed secret, verifies `rtc.turn.test` and `rtc.deployment.check` against deterministic local UDP, TCP, and TLS stand-in TURN servers (rejecting invalid URLs, SSRF metadata targets, wrong secrets, and open relays, and refusing non-administrators with `forbidden`), and verifies `rtc.network.check`, `rtc.call.join`, and `transport.restartIce` issue bounded per-device HMAC-SHA1 credentials without exposing the shared secret (`apps/api/src/rtc-turn.test.ts`, `modules/rtc/server/turn.test.ts`).
+- **TRN-AT-02** In Chrome (`tests/meet-turn-network.spec.ts`), a deployment administrator runs **Test TURN relays** in Admin › Apps › Calls seeing per-URL transport, TLS 443, and latency status, and a participant in the Meet lobby runs the in-page **Check network** diagnostic (showing media, NAT traversal, and corporate-firewall TLS 443 relay readiness) and toggles relay-only mode (`iceTransportPolicy: "relay"`). Verification from a real external restricted corporate network remains awaiting the owner's acceptance.
+
+[Package](roadmap.md#business-plus-parity) · [Optional TURN service](../services/turn/README.md)

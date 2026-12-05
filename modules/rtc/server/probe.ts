@@ -3,7 +3,7 @@ import { createSocket } from "node:dgram";
 import { lookup } from "node:dns/promises";
 import { connect as tcp, type Socket } from "node:net";
 import { connect as tls } from "node:tls";
-import { parseIceUrl, turnCredential, type IceAddress } from "./turn.ts";
+import { iceUrlSafetyProblem, isBlockedRelayIp, parseIceUrl, turnCredential, type IceAddress } from "./turn.ts";
 
 /*
  * Whether a deployment's STUN and TURN servers answer, asked the way a browser asks them (R4; RTC-033, RTC-050,
@@ -34,6 +34,8 @@ export interface IceProbe {
   ok: boolean;
   /** Where it stopped, when it did. */
   step?: ProbeStep;
+  /** Round-trip probe duration in milliseconds. */
+  latencyMs: number;
   /** What it found, in words for an administrator. Never a credential. */
   detail: string;
 }
@@ -123,7 +125,7 @@ const errorOf = (message: StunMessage) => {
 interface Wire { ask(message: Buffer, transaction: Buffer): Promise<StunMessage & { raw: Buffer }>; close(): void }
 class Unanswered extends Error {}
 
-async function open(address: IceAddress, ip: string, family: number, timeoutMs: number): Promise<Wire> {
+async function open(address: IceAddress, ip: string, family: number, timeoutMs: number, ca?: string | Buffer): Promise<Wire> {
   const pending = new Map<string, (message: StunMessage & { raw: Buffer }) => void>();
   const deliver = (raw: Buffer) => {
     const message = decodeStun(raw);
@@ -149,7 +151,7 @@ async function open(address: IceAddress, ip: string, family: number, timeoutMs: 
   }
   const socket: Socket = await new Promise((resolve, reject) => {
     const made: Socket = address.transport === "tls"
-      ? tls({ host: ip, port: address.port, servername: /^[\d.]+$|:/.test(address.host) ? undefined : address.host, timeout: timeoutMs }, () => resolve(made))
+      ? tls({ host: ip, port: address.port, servername: /^[\d.]+$|:/.test(address.host) ? undefined : address.host, ...(ca ? { ca } : {}), timeout: timeoutMs }, () => resolve(made))
       : tcp({ host: ip, port: address.port, timeout: timeoutMs }, () => resolve(made));
     made.once("error", reject);
     made.once("timeout", () => { made.destroy(); reject(new Unanswered()); });
@@ -174,19 +176,32 @@ export interface ProbeOptions {
   secret?: string;
   now?: number;
   timeoutMs?: number;
+  /** Optional trusted CA certificate (PEM) for verifying TLS TURN relays in tests or private CAs. */
+  ca?: string | Buffer;
+  /** Permits probing loopback targets (`127.0.0.0/8`, `::1`, `localhost`) in tests; defaults to `false`. */
+  allowLoopback?: boolean;
 }
 
 /** Asks one STUN or TURN address what a browser would, and says how far it got. */
 export async function probeIceServer(url: string, options: ProbeOptions = {}): Promise<IceProbe> {
+  const startedAt = performance.now();
+  const elapsed = () => Math.max(0, Math.round(performance.now() - startedAt));
   const address = parseIceUrl(url);
-  if (!address) return { url, relay: false, transport: "udp", ok: false, step: "address", detail: "This is not a STUN or TURN address." };
+  if (!address) return { url, relay: false, transport: "udp", ok: false, step: "address", latencyMs: elapsed(), detail: "This is not a STUN or TURN address." };
+  const safety = iceUrlSafetyProblem(url, { allowLoopback: options.allowLoopback });
+  if (safety) return { url: address.url, relay: address.relay, transport: address.transport, ok: false, step: "address", latencyMs: elapsed(), detail: safety };
   const timeoutMs = options.timeoutMs ?? 5000;
   const way = address.transport.toUpperCase();
-  const result = (ok: boolean, detail: string, step?: ProbeStep): IceProbe => ({ url: address.url, relay: address.relay, transport: address.transport, ok, ...(step ? { step } : {}), detail });
-  let ip: string, family: number;
-  try { ({ address: ip, family } = await lookup(address.host)); } catch { return result(false, `Its host name does not resolve.`, "address"); }
+  const result = (ok: boolean, detail: string, step?: ProbeStep): IceProbe => ({ url: address.url, relay: address.relay, transport: address.transport, ok, ...(step ? { step } : {}), latencyMs: elapsed(), detail });
+  let resolved: { address: string; family: number }[];
+  try { resolved = await lookup(address.host, { all: true }); } catch { return result(false, `Its host name does not resolve.`, "address"); }
+  if (!resolved.length) return result(false, `Its host name does not resolve.`, "address");
+  if (resolved.some((record) => isBlockedRelayIp(record.address, { allowLoopback: options.allowLoopback }))) {
+    return result(false, "Relay addresses cannot target link-local, cloud metadata, unspecified, or loopback addresses.", "address");
+  }
+  const { address: ip, family } = resolved[0];
   let wire: Wire;
-  try { wire = await open(address, ip, family, timeoutMs); } catch (error) {
+  try { wire = await open(address, ip, family, timeoutMs, options.ca); } catch (error) {
     return result(false, error instanceof Unanswered ? `It cannot be reached over ${way} within ${timeoutMs / 1000} s.`
       : address.transport === "tls" && /certificate|self.signed|altname/i.test(String((error as Error)?.message)) ? "Its TLS certificate is not valid for its host name."
       : `It refused the connection over ${way}.`, "connect");

@@ -23,7 +23,7 @@ import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
 import { createMeetAnswers } from "./answers.ts";
 import { meetPlaceMemoryPolicy } from "./place-memory.ts";
-import type { ConfigScope } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -42,11 +42,13 @@ import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService, MEETING_ORIGIN } from "./service.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 
 /*
  * Meet (R2; docs/requirements-rtc-meet.md, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057). Meetings with a link and
@@ -106,7 +108,7 @@ export const meet: ServerModule = {
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
       { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...MEETING_TODOS, lookup: "on-use" }, { ...MEETING_CONVERSATION_POSTS, lookup: "on-use" },
     ],
-    configuration: settings, events,
+    configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
     models: [
       {
         id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
@@ -119,7 +121,7 @@ export const meet: ServerModule = {
         description: "Synthesize translated meeting captions as private spoken interpretation audio for listeners who turned it on.",
       },
     ],
-    aiFeatures: [
+    aiFeatures: translateFeatures([
       {
         id: "meet.agentSpeech", name: "Meeting host agent voice",
         description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",
@@ -130,7 +132,7 @@ export const meet: ServerModule = {
         description: "Synthesizes translated meeting captions as private spoken audio for participants who enable spoken interpretation.",
         uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
       },
-    ],
+    ], { "zh-CN": featuresZhCN }),
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);

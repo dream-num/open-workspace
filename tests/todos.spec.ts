@@ -49,7 +49,7 @@ test("Calendar and Tasks switch at the top, remembered, and Tasks follows Google
   await expect(all).toHaveAttribute("aria-current", "page");
   await expect(all).toHaveCSS("background-color", "rgb(194, 231, 255)");
   await expect(all).toHaveCSS("height", "32px");
-  for (const filter of ["To confirm", "Overdue", "Today", "Upcoming", "No date", "Assigned to me", "Shared with me", "Completed"]) {
+  for (const filter of ["Starred", "To confirm", "Overdue", "Today", "Upcoming", "No date", "Assigned to me", "Shared with me", "Completed"]) {
     await expect(side.getByRole("button", { name: filter, exact: true })).toBeVisible();
   }
   const card = page.getByRole("region", { name: "My Tasks" });
@@ -204,6 +204,71 @@ test("LAT-14 and LAT-16: a due time is a mark at its time that takes none; steps
   expect([done.state, done.steps]).toEqual(["done", { total: 3, done: 3 }]);
 });
 
+test("a member creates, reorders, moves tasks across, hides, and deletes personal task lists", async ({ page, request }) => {
+  await page.goto("/#/calendar/tasks");
+  const side = page.getByRole("complementary", { name: "Tasks" });
+  const listName = `Sprint Planning ${Date.now().toString(36)}`;
+
+  // 1. Create a new personal list from the Tasks sidebar.
+  await side.getByRole("button", { name: "Create new list" }).click();
+  const listInput = side.getByRole("textbox", { name: "Name of the new list" });
+  await listInput.fill(listName);
+  await listInput.press("Enter");
+  const customCard = page.getByRole("region", { name: listName });
+  await expect(customCard).toBeVisible();
+
+  // 2. Add two tasks to the new list and reorder them via keyboard (Alt+ArrowUp).
+  await customCard.getByRole("button", { name: "Add a task" }).click();
+  const addField = customCard.getByRole("textbox", { name: "Title" });
+  await addField.fill("First milestone");
+  await addField.press("Enter");
+  await expect(customCard.getByRole("button", { name: "First milestone", exact: true })).toBeVisible();
+  await addField.fill("Second milestone");
+  await addField.press("Enter");
+  await expect(customCard.getByRole("button", { name: "Second milestone", exact: true })).toBeVisible();
+
+  await expect.poll(async () => customCard.locator(".cal-todo-open").count()).toBe(2);
+  const beforeOrder = await customCard.locator(".cal-todo-open").allTextContents();
+  const secondBtn = customCard.getByRole("button", { name: beforeOrder[1], exact: true });
+  await secondBtn.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(snackbar(page, "Task moved")).toBeVisible();
+  await expect.poll(async () => customCard.locator(".cal-todo-open").allTextContents()).toEqual([beforeOrder[1], beforeOrder[0]]);
+
+  // 3. Create a task in "My Tasks" and move it into the custom list via the task panel.
+  const myCard = page.getByRole("region", { name: "My Tasks" });
+  await myCard.getByRole("button", { name: "Add a task" }).click();
+  const myField = myCard.getByRole("textbox", { name: "Title" });
+  await myField.fill("Moved to sprint");
+  await myField.press("Enter");
+  await myCard.getByRole("button", { name: "Moved to sprint", exact: true }).click();
+  const panel = dialog(page, "Task");
+  await panel.getByLabel("List").selectOption({ label: listName });
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(customCard.getByRole("button", { name: "Moved to sprint", exact: true })).toBeVisible();
+  await expect(myCard.getByRole("button", { name: "Moved to sprint", exact: true })).toHaveCount(0);
+
+  // 4. Hide and show the custom list via its sidebar checkbox.
+  const checkbox = side.getByRole("checkbox", { name: listName });
+  await checkbox.uncheck();
+  await expect(customCard).toHaveCount(0);
+  await checkbox.check();
+  await expect(customCard).toBeVisible();
+
+  // 5. Rename via todos.list.update (capability check) and delete the custom list from the card header.
+  const lists = await capability<{ id: string; title: string; version: number }[]>(request, "todos.list.list");
+  const created = lists.find((entry) => entry.title === listName)!;
+  expect(created).toBeTruthy();
+  const renamedName = `${listName} Renamed`;
+  await capability(request, "todos.list.update", { list: created.id, title: renamedName, expectedVersion: created.version });
+  await page.reload();
+  const renamedCard = page.getByRole("region", { name: renamedName });
+  await expect(renamedCard).toBeVisible();
+  await renamedCard.getByRole("button", { name: `Delete the list ${renamedName}` }).click();
+  await expect(snackbar(page, "List deleted")).toBeVisible();
+  await expect(renamedCard).toHaveCount(0);
+});
+
 test("on a phone Tasks keeps its filters and its cards, and the switch stays in the bar", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/calendar/tasks");
@@ -212,6 +277,59 @@ test("on a phone Tasks keeps its filters and its cards, and the switch stays in 
   await expect(page.getByRole("region", { name: "My Tasks" })).toBeVisible();
   await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
   await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+});
+
+test("tasks can be starred and unstarred from rows and the detail panel, viewed in Starred, and persist across reload", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const projectList = await capability<{ id: string }>(request, "todos.list.create", { title: "Launch" });
+  try {
+    await capability(request, "todos.item.create", { title: "Finalize pricing" });
+    await capability(request, "todos.item.create", { title: "Draft release notes", list: projectList.id });
+    await capability(request, "todos.item.create", { title: "Clean up backlog" });
+
+    await page.goto("/#/calendar/tasks");
+    const myTasks = page.getByRole("region", { name: "My Tasks" });
+    const launchCard = page.getByRole("region", { name: "Launch" });
+
+    // Star one task from its row button.
+    const starRow = myTasks.getByRole("button", { name: "Add to Starred: Finalize pricing", exact: true });
+    await expect(starRow).toHaveAttribute("aria-pressed", "false");
+    await starRow.click();
+    await expect(snackbar(page, "Added to Starred")).toBeVisible();
+    await expect(myTasks.getByRole("button", { name: "Remove from Starred: Finalize pricing", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    // Star a second task (in another list) from its detail panel.
+    await launchCard.getByRole("button", { name: "Draft release notes", exact: true }).click();
+    const panel = dialog(page, "Task");
+    const panelStar = panel.getByRole("button", { name: "Add to Starred", exact: true });
+    await expect(panelStar).toHaveAttribute("aria-pressed", "false");
+    await panelStar.click();
+    await expect(panel.getByRole("button", { name: "Remove from Starred", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+
+    // Switch to the Starred filter: both starred tasks across lists appear, unstarred does not.
+    const side = page.getByRole("complementary", { name: "Tasks" });
+    await side.getByRole("button", { name: "Starred", exact: true }).click();
+    const starredCard = page.getByRole("region", { name: "Starred" });
+    await expect(starredCard.getByRole("button", { name: "Finalize pricing", exact: true })).toBeVisible();
+    await expect(starredCard.getByRole("button", { name: "Draft release notes", exact: true })).toBeVisible();
+    await expect(starredCard.getByRole("button", { name: "Clean up backlog", exact: true })).toHaveCount(0);
+
+    // Reload and verify starred state persists.
+    await page.reload();
+    await page.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Starred", exact: true }).click();
+    const reloaded = page.getByRole("region", { name: "Starred" });
+    await expect(reloaded.getByRole("button", { name: "Finalize pricing", exact: true })).toBeVisible();
+    await expect(reloaded.getByRole("button", { name: "Draft release notes", exact: true })).toBeVisible();
+
+    // Unstar from the Starred view removes it immediately.
+    await reloaded.getByRole("button", { name: "Remove from Starred: Finalize pricing", exact: true }).click();
+    await expect(snackbar(page, "Removed from Starred")).toBeVisible();
+    await expect(reloaded.getByRole("button", { name: "Finalize pricing", exact: true })).toHaveCount(0);
+    await expect(reloaded.getByRole("button", { name: "Draft release notes", exact: true })).toBeVisible();
+  } finally {
+    await capability(request, "todos.list.delete", { list: projectList.id });
+  }
 });
 
 test.describe("with accounts", () => {

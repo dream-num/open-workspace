@@ -23,3 +23,41 @@ test("module discovery carries the feature and service display names on HTTP and
   assert.ok(!answer.body.result.isError);
   assert.deepEqual(display(JSON.parse(answer.body.result.content[0].text), "modelsfixture"), display(listed.body, "modelsfixture"));
 });
+
+test("admin.setting.list and models.feature.list serve module display names and module-owned translations without central catalogs", async (context) => {
+  const { capability, person } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,office,organization,authorization,admin,models,modelsfixture",
+  });
+  const owner = await person("ada", "admin");
+
+  const settings = await capability("admin.setting.list", { scope: "organization" }, owner);
+  assert.equal(settings.status, 200);
+  type SettingRow = {
+    key: string; module: string; moduleDisplay?: { name: string; translations?: Record<string, string> };
+    translations?: Record<string, { label?: string; description?: string }>;
+  };
+  const byKey = (key: string) => (settings.body as SettingRow[]).find((entry) => entry.key === key);
+
+  const officeSetting = byKey("office.generation.maxSlides");
+  assert.ok(officeSetting);
+  assert.deepEqual(officeSetting.moduleDisplay, { name: "Document tools", translations: { "zh-CN": "文档工具" } });
+  assert.equal(officeSetting.translations?.["zh-CN"]?.label, "生成的演示文稿的幻灯片数");
+
+  const filesSetting = byKey("files.maxUploadMegabytes");
+  assert.ok(filesSetting);
+  assert.equal(filesSetting.moduleDisplay?.name, "Drive");
+  assert.equal(filesSetting.moduleDisplay?.translations?.["zh-CN"], "云端硬盘");
+  assert.equal(filesSetting.translations?.["zh-CN"]?.label, "最大上传文件");
+
+  const serverSetting = byKey("workspace.mcpAdministration");
+  assert.ok(serverSetting);
+  assert.deepEqual(serverSetting.moduleDisplay, { name: "Server", translations: { "zh-CN": "服务器" } });
+  assert.equal(serverSetting.translations?.["zh-CN"]?.label, "通过 MCP 管理");
+
+  const features = await capability("models.feature.list", {}, owner);
+  assert.equal(features.status, 200);
+  type FeatureRow = { id: string; translations?: Record<string, { name?: string; description?: string }> };
+  const featureById = (id: string) => (features.body as { features: FeatureRow[] }).features.find((entry) => entry.id === id);
+  assert.equal(featureById("office.generation")?.translations?.["zh-CN"]?.name, "生成演示文稿");
+  assert.equal(featureById("modelsfixture.summaries")?.translations?.["zh-CN"]?.name, "测试摘要");
+});

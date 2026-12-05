@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import type { ConfigValue } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigValue } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -21,6 +21,7 @@ import { createOperations } from "./operations.ts";
 import { createResidency, HOST_ENTRY, policyKeys, REGION_ID, RESIDENCY_CHECK, type Residency } from "./policy.ts";
 import { migrationEnded, migrationStates, REGION_REPOSITORY, type MigrationRecord, type RegionRecord, type RegionRepository } from "./repository.ts";
 import { REGION_TRANSPORT } from "./transport.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Region on the server (G9). It keeps four things apart from everything a person sets for themselves:
@@ -283,7 +284,25 @@ export const regionOperations = {
             },
           },
         },
-        pending: { type: "array", description: "Settings changed and waiting for the server to start again.", items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" } } } },
+        pending: {
+          type: "array", description: "Settings changed and waiting for the server to start again.",
+          items: {
+            type: "object", required: ["key", "label"],
+            properties: {
+              key: { type: "string" }, label: { type: "string" },
+              translations: {
+                type: "object",
+                additionalProperties: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" }, description: { type: "string" },
+                    options: { type: "object", additionalProperties: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+        },
         checks: { type: "array", items: checkSchema },
       },
     },
@@ -452,7 +471,7 @@ export const region: ServerModule = {
   manifest: {
     id: "region", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME, SERVER_SKILLS], provides: [REGION_POLICY],
-    configuration: regionSettings, events: regionEvents,
+    configuration: translateSettings(regionSettings, { "zh-CN": settingsZhCN }), events: regionEvents,
   },
   async start(_context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

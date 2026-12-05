@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
+import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { errorText } from "@open-workspace/client-core/shell";
 import { APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, type AgentView } from "@open-workspace/copilot-contracts";
 import { AgentFaceView } from "./face";
@@ -21,14 +22,21 @@ type Tab = (typeof TABS)[number];
 
 interface SettingEntry {
   key: string;
+  label: string;
+  description: string;
   type: "boolean" | "enum" | "integer" | "number" | "string" | "list";
   options?: string[];
+  optionLabels?: Record<string, string>;
+  translations?: Record<string, SettingTranslation>;
   narrows?: boolean;
   effective: { value?: unknown; source: string; locked?: { by: string; reason: string } };
   own?: { value?: unknown; version: number; lock?: string };
 }
 interface GroupItem { id: string; name: string }
-interface FeatureItem { id: string; name: string; enabled: boolean; availability: { state: string; reason?: string } }
+interface FeatureItem {
+  id: string; name: string; translations?: Record<string, { name?: string; description?: string }>;
+  enabled: boolean; availability: { state: string; reason?: string };
+}
 interface AuditEntry {
   id: string; at: number; capability: string; outcome: string;
   actor: { id: string; name: string; kind: string; agent?: { id: string; name: string } };
@@ -91,6 +99,7 @@ function PolicyControlsPanel({
   featureIds: readonly string[];
 }) {
   const t = useT();
+  const locale = useLocale();
   const [scope, setScope] = useState<"organization" | "group">("organization");
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [groupId, setGroupId] = useState("");
@@ -156,20 +165,29 @@ function PolicyControlsPanel({
     }
   }
 
+  const fieldOf = (entry: SettingEntry | undefined, field: "label" | "description") => {
+    if (!entry?.translations) return undefined;
+    const map: Record<string, string> = {};
+    for (const [tag, item] of Object.entries(entry.translations)) if (item[field] !== undefined) map[tag] = item[field]!;
+    return map;
+  };
   const labelOf = (key: string) => {
-    const id = `admin.setting.${key}.label`;
-    const translated = t(id);
-    return translated === id ? key : translated;
+    const entry = byKey.get(key);
+    return entry ? pickLocalized(entry.label, fieldOf(entry, "label"), locale, `admin.setting.${key}.label`) : key;
   };
   const descriptionOf = (key: string) => {
-    const id = `admin.setting.${key}.description`;
-    const translated = t(id);
-    return translated === id ? "" : translated;
+    const entry = byKey.get(key);
+    return entry ? pickLocalized(entry.description, fieldOf(entry, "description"), locale, `admin.setting.${key}.description`) : "";
   };
   const optionOf = (key: string, opt: string) => {
-    const id = `admin.setting.${key}.option.${opt}`;
-    const translated = t(id);
-    return translated === id ? t(`copilot.adminControls.ruling.${opt}`) : translated;
+    const entry = byKey.get(key);
+    if (!entry) return t(`copilot.adminControls.ruling.${opt}`);
+    const translations: Record<string, string> = {};
+    for (const [tag, item] of Object.entries(entry.translations ?? {})) if (item.options?.[opt] !== undefined) translations[tag] = item.options[opt]!;
+    if (entry.optionLabels?.[opt] !== undefined || Object.keys(translations).length > 0) {
+      return pickLocalized(entry.optionLabels?.[opt] ?? opt, translations, locale, `admin.setting.${key}.option.${opt}`);
+    }
+    return t(`copilot.adminControls.ruling.${opt}`);
   };
 
   function renderRow(key: string) {
@@ -260,12 +278,15 @@ function PolicyControlsPanel({
         <p className="ad-hint"><a href="#/admin/p/models.ai/features">{t("copilot.adminControls.manageFeatures")}</a></p>
         <table className="ad-table" aria-label={t("copilot.adminControls.featuresHeading")}>
           <thead><tr><th>{t("copilot.adminControls.feature")}</th><th>{t("copilot.adminAgents.state")}</th></tr></thead>
-          <tbody>{features.map((feature) => <tr key={feature.id}>
-            <td><strong>{feature.name}</strong> <code className="ad-code">{feature.id}</code></td>
-            <td><span className={`ad-status${feature.enabled && feature.availability.state === "ready" ? "" : " not_loaded"}`}>
-              {feature.enabled ? (feature.availability.state === "ready" ? t("copilot.adminControls.ready") : feature.availability.state) : t("copilot.adminControls.off")}
-            </span></td>
-          </tr>)}</tbody>
+          <tbody>{features.map((feature) => {
+            const names = feature.translations && Object.fromEntries(Object.entries(feature.translations).flatMap(([tag, entry]) => entry.name !== undefined ? [[tag, entry.name]] : []));
+            return <tr key={feature.id}>
+              <td><strong>{pickLocalized(feature.name, names, locale, `models.feature.${feature.id}.name`)}</strong> <code className="ad-code">{feature.id}</code></td>
+              <td><span className={`ad-status${feature.enabled && feature.availability.state === "ready" ? "" : " not_loaded"}`}>
+                {feature.enabled ? (feature.availability.state === "ready" ? t("copilot.adminControls.ready") : feature.availability.state) : t("copilot.adminControls.off")}
+              </span></td>
+            </tr>;
+          })}</tbody>
         </table>
       </div>}
     </>}

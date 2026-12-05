@@ -61,7 +61,7 @@ export function meetingTodos(options: {
           if (!await store.list(workspace, list)) await options.keptList(store, { id: list, workspace, owner: holder, title: PRIMARY_TITLE, primary: true, version: 0, createdAt: 0, updatedAt: 0 });
           const record: TodoRecord = previous ? { ...previous, source: link, meetingProposal: { ...proposal, changed: changed || old?.changed },
             updatedAt: stamp, version: previous.version + 1 } : {
-            id: action.id, workspace, owner: holder, list, title, source: link, meetingProposal: proposal, state: "pending", busy: true,
+            id: action.id, workspace, owner: holder, list, title, source: link, meetingProposal: proposal, state: "pending", busy: true, starred: false,
             membersCanEdit: false, related: holder === organizer ? [] : [organizer], createdBy: options.creatorOf(context),
             position: await options.positionIn(store, { workspace, owner: holder, list }), version: 1, createdAt: stamp, updatedAt: stamp,
           };

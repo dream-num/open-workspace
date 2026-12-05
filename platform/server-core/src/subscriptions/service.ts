@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Principal, User } from "@open-workspace/core/api";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
+import subscriptionSettingsZhCN from "../config/settings.zh-CN.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { eventForActor, type EventEnvelope } from "@open-workspace/core/event";
@@ -69,7 +70,7 @@ export const RETENTION_DAYS = { default: 7, most: 15 };
  * The settings of outside subscriptions: whether deliveries may go to private networks, the deployment's alone, and
  * how long an organization's events can be read back from a cursor, which its administrators set (AGF-004).
  */
-export const subscriptionSettings: ConfigDefinition[] = [{
+export const subscriptionSettings: ConfigDefinition[] = translateSettings([{
   key: "workspace.webhooks.privateAddresses", env: "WORKSPACE_WEBHOOKS_PRIVATE_ADDRESSES", version: 1, type: "boolean", label: "Deliveries to private networks",
   description: "Whether outside subscriptions and callbacks may deliver to addresses on private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7), for receivers inside the company's network. Off, only addresses on the public internet are reached. Loopback and link-local addresses, where cloud metadata services answer, are never reached.",
   default: false, scopes: [], effect: "live",
@@ -77,7 +78,7 @@ export const subscriptionSettings: ConfigDefinition[] = [{
   key: "workspace.events.retentionDays", env: "WORKSPACE_EVENTS_RETENTION_DAYS", version: 1, type: "integer", label: "Days events can be read back",
   description: "How many days an app or an administrator can read the organization's events back from a cursor, for what a subscription missed.",
   default: RETENTION_DAYS.default, minimum: 1, maximum: RETENTION_DAYS.most, scopes: ["organization"], effect: "live",
-}];
+}], { "zh-CN": subscriptionSettingsZhCN });
 
 export interface TestResult { delivered: boolean; status?: number; error?: string; durationMs: number; event: string }
 

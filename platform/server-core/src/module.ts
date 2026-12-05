@@ -3,6 +3,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
+import type { ServiceDisplay } from "@open-workspace/core/configuration";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
@@ -123,6 +124,9 @@ export interface Token<T> {
   readonly type?: T;
 }
 export const token = <T>(key: string, description: string, lookup?: "on-use"): Token<T> => ({ key, description, ...(lookup && { lookup }) });
+
+/** Declared display names and translations of installed modules, generated from each module's own metadata. */
+export const SERVICE_LABELS = token<Readonly<Record<string, ServiceDisplay>>>("workspace.serviceLabels", "declared display names and translations of installed modules");
 
 /** The version of this contract. A module built for another one is refused at start, with the reason. */
 export const PLATFORM_API = 1;

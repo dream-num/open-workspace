@@ -4,7 +4,7 @@ import { composing } from "@open-workspace/client-core/text";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, Link, ListChecks, Lock, Repeat, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, Link, ListChecks, Lock, Repeat, Star, StarFilled, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
 import { dateText } from "./format";
@@ -33,7 +33,8 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
   const locale = useLocale();
   const heading = useId();
   const [todo, setTodo] = useState(given);
-  useEffect(() => setTodo(given), [given]);
+  const [starred, setStarred] = useState(given?.starred ?? false);
+  useEffect(() => { setTodo(given); setStarred(given?.starred ?? false); }, [given]);
   const editable = !todo || todo.access !== "read";
   const managing = !todo || todo.access === "manage";
   const [title, setTitle] = useState(todo?.title ?? "");
@@ -79,7 +80,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
       if (!todo) {
         await todosApi.create({
           title: name, ...(mentions.draft.text.trim() ? { notes: mentions.draft.text } : {}), ...(due ? { due, ...zoneOfDue } : {}), ...(repeat && due ? { repeat } : {}),
-          ...(draft?.parent ? { parent: draft.parent } : { list }), ...(plan ? { planned: plan } : {}), busy, ...(relatedIds.length ? { related: relatedIds } : {}),
+          ...(draft?.parent ? { parent: draft.parent } : { list }), ...(plan ? { planned: plan } : {}), busy, ...(starred ? { starred: true } : {}), ...(relatedIds.length ? { related: relatedIds } : {}),
         });
         onChanged(t("calendar.tasks.created"));
         return;
@@ -91,6 +92,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
       if (due !== before) Object.assign(changes, { due }, zoneOfDue);
       if ((repeat || null) !== (todo.repeat?.rule ?? null)) changes.repeat = repeat || null;
       if (busy !== todo.busy) changes.busy = busy;
+      if (starred !== todo.starred) changes.starred = starred;
       if (managing) {
         if (list !== todo.list) changes.list = list;
         if (relatedIds.join() !== todo.related.map((person) => person.id).join()) changes.related = relatedIds;
@@ -117,6 +119,16 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
     }
   }
   const act = (work: () => Promise<unknown>, message: string) => async () => { try { await work(); onChanged(message); } catch (failure) { fail(failure); } };
+  const toggleStar = async () => {
+    const next = !starred;
+    if (!todo) { setStarred(next); return; }
+    try {
+      const updated = await todosApi.update(todo.id, { starred: next });
+      setTodo(updated);
+      setStarred(updated.starred);
+      onChanged(t(updated.starred ? "calendar.tasks.starred" : "calendar.tasks.unstarred"), true);
+    } catch (failure) { fail(failure); }
+  };
   const stepAct = (work: () => Promise<unknown>) => async () => { try { await work(); loadSteps(); await refresh(t("calendar.tasks.saved")); } catch (failure) { fail(failure); } };
   const moveStep = (index: number, by: -1 | 1) => {
     const target = steps[index + by];
@@ -132,6 +144,9 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
   return <Modal className="cal-details cal-todo" labelledBy={heading} onClose={onClose}>
     <form onSubmit={save}>
       <div className="cal-details-actions">
+        {editable && !pending && <button type="button" className={`cal-round cal-star ${starred ? "starred" : ""}`} aria-pressed={starred}
+          aria-label={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")} title={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")}
+          onClick={() => void toggleStar()}>{starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>}
         {todo && managing && <button type="button" className="cal-round" aria-label={t("calendar.tasks.delete")} title={t("calendar.tasks.delete")}
           onClick={act(() => todosApi.remove(todo.id), t("calendar.tasks.deleted"))}><Trash2 size={20}/></button>}
         <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>

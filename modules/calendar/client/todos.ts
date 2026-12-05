@@ -17,7 +17,7 @@ export interface Todo {
   id: string; list: string; owner: PersonRef; title: string; notes?: string; state: TodoState;
   due?: { date: PlainDate; time?: string; timeZone?: TimeZoneId; at?: Instant }; overdue: boolean;
   planned?: { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean };
-  busy: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
+  busy: boolean; starred: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: boolean };
   sourceChanged?: boolean;
@@ -27,9 +27,9 @@ export interface Todo {
   agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; acceptedDigest?: string; acceptedLink?: string; error?: string; request?: string };
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
 }
-export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
+export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "starred" | "done";
 export interface TodoChanges {
-  title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; repeat?: string | null; busy?: boolean; position?: number;
+  title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; repeat?: string | null; busy?: boolean; starred?: boolean; position?: number;
   related?: string[]; membersCanEdit?: boolean; parent?: string | null; expectedVersion?: number;
 }
 
@@ -46,7 +46,7 @@ export const todosApi = {
   lists: () => callCapability<TodoList[]>("todos.list.list"),
   createList: (title: string) => callCapability<TodoList>("todos.list.create", { title }),
   deleteList: (list: string) => callCapability<{ deleted: boolean }>("todos.list.delete", { list }),
-  items: (input: { list?: string; view?: TodoView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) =>
+  items: (input: { list?: string; view?: TodoView; starred?: boolean; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) =>
     callCapability<{ items: Todo[] }>("todos.item.list", input).then((answer) => answer.items),
   get: (item: string) => callCapability<Todo>("todos.item.get", { item }),
   create: (input: TodoChanges & { title: string; planned?: { start: string; end: string; timeZone?: TimeZoneId }; proposed?: boolean }) => callCapability<Todo>("todos.item.create", input),

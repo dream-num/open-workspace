@@ -6,7 +6,7 @@ import { memoryAudit } from "@open-workspace/server-core/audit";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
-import type { ModelFeatureDeclaration, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import { translateFeatures, type ModelFeatureDeclaration, type ModelUseDeclaration } from "@open-workspace/server-core/models";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { createCalls, type DeclaredUse } from "./calls.ts";
@@ -119,4 +119,22 @@ test("AI-03: a feature the deployment withholds refuses its uses with the reason
   assert.match(refused.reason!, /not offered by this deployment.*models\.features\.withheld/);
   const open = await setUp(repository, [minutes]);
   assert.equal((await open.calls.service.available("minutes.summary", context)).state, "ready");
+});
+
+test("a new module carries its own AI feature translations into models.feature.list without editing any central list", async () => {
+  const repository = await deployment([]);
+  const widgets = {
+    id: "widgets",
+    models: [use("widgets.draft", "chat")],
+    aiFeatures: translateFeatures(
+      [feature("widgets.assistant", ["widgets.draft"], { name: "Widget assistant", description: "Drafts widget copy." })],
+      { "zh-CN": { "widgets.assistant": { name: "组件助手", description: "起草组件文案。" } } },
+    ),
+  };
+  const { features } = await setUp(repository, [widgets]);
+  const list = features.capabilities.find((entry) => entry.definition.id === "models.feature.list")!;
+  const answer = await list.run({}, context) as { features: { id: string; translations?: Record<string, { name?: string; description?: string }> }[] };
+  assert.deepEqual(answer.features.find((entry) => entry.id === "widgets.assistant")?.translations, {
+    "zh-CN": { name: "组件助手", description: "起草组件文案。" },
+  });
 });

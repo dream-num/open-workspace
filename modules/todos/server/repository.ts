@@ -93,6 +93,8 @@ export interface TodoRecord {
   planned?: TodoPlanned;
   /** Whether its planned block makes its owner busy in free and busy (CAL-023). */
   busy: boolean;
+  /** Whether the task is starred for quick access in the Starred filter. */
+  starred: boolean;
   repeat?: TodoRepeat;
   /** The first occurrence of the series a repeating to-do belongs to. */
   series?: string;

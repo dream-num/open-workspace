@@ -1,4 +1,5 @@
 import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { CALL_AGENT_DEFAULTS, type CallLiveMessage } from "@open-workspace/core/call-agent";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { CALL_AGENTS, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
@@ -36,6 +37,7 @@ import { RTC_REPOSITORY } from "./repository.ts";
 import { mediaResidency } from "./residency.ts";
 import { relayCapabilities } from "./relay-settings.ts";
 import { rtcSettings } from "./settings.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 import { serveSignaling } from "./signaling.ts";
 import { rtcStatus, statusCapabilities } from "./status.ts";
 
@@ -46,7 +48,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
-    manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
+    manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: translateSettings(rtcSettings, { "zh-CN": settingsZhCN }), events: rtcEvents,
       requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
     async start(server, services) {

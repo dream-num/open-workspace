@@ -267,3 +267,70 @@ test("an event planned in another time zone names its own time and zone in its d
   await expect(own).toContainText("Friday, November 20");
   await expect(own).toContainText("GMT+14");
 });
+
+test("an event attaches Open Meet video conferencing on save, opens the meeting, and removes it on edit without dropping other attachments", async ({ page, request }) => {
+  const before = await capability<{ meetings: { id: string }[] }>(request, "meet.meeting.list", {});
+  await page.goto("/#/calendar/week/2026-11-20");
+
+  // Cancelling after toggling Open Meet must never create an orphan meeting.
+  await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
+  const cancelled = dialog(page, "New event");
+  await cancelled.getByRole("button", { name: "Add Open Meet video conferencing", exact: true }).click();
+  await expect(cancelled.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+  await cancelled.getByRole("button", { name: "Close", exact: true }).click();
+  const afterCancel = await capability<{ meetings: { id: string }[] }>(request, "meet.meeting.list", {});
+  expect(afterCancel.meetings.length).toBe(before.meetings.length);
+
+  // Create an event with Open Meet video conferencing attached on save.
+  await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
+  const made = dialog(page, "New event");
+  await made.getByLabel("Add title").fill("Product sync");
+  await made.getByLabel("Start date").fill("2026-11-20");
+  await made.getByLabel("Start time").fill("11:00");
+  await made.getByLabel("End time").fill("12:00");
+  await made.getByRole("button", { name: "Add Open Meet video conferencing", exact: true }).click();
+  await expect(made.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+  await made.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+
+  // Open event details, verify the Open Meet link, and follow it to Open Meet.
+  const chip = page.getByRole("button", { name: /^Product sync, / });
+  await expect(chip).toBeVisible();
+  await chip.click();
+  const details = dialog(page, "Product sync");
+  const openMeeting = details.getByRole("link", { name: "Open meeting", exact: true });
+  await expect(openMeeting).toBeVisible();
+  const href = (await openMeeting.getAttribute("href"))!;
+  expect(href).toMatch(/^#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+  await openMeeting.click();
+  await expect(page).toHaveURL(new RegExp(`${href.replace("/", "\\/")}$`));
+  await expect(page.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+
+  // Attach a Drive file to verify removing Open Meet preserves non-meeting attachments.
+  const { occurrences } = await capability<{ occurrences: Occurrence[] }>(request, "calendar.event.list", { from: "2026-11-19T00:00:00.000Z", to: "2026-11-22T00:00:00.000Z", timeZone: "UTC" });
+  const eventId = occurrences.find((entry) => entry.title === "Product sync")!.event;
+  const loaded = await capability<{ version: number; attachments: { type: string; id: string }[] }>(request, "calendar.event.get", { event: eventId });
+  const doc = await capability<{ id: string }>(request, "drive.folder.create", { name: `Sync notes ${Date.now()}` });
+  await capability(request, "calendar.event.update", { event: eventId, expectedVersion: loaded.version, attachments: [...loaded.attachments, { type: "drive.file", id: doc.id }] });
+
+  // Edit the event to remove Open Meet conferencing; the Drive attachment stays.
+  await page.goto("/#/calendar/week/2026-11-20");
+  await page.getByRole("button", { name: /^Product sync, / }).click();
+  const withBoth = dialog(page, "Product sync");
+  await expect(withBoth.getByRole("link", { name: "Open meeting", exact: true })).toBeVisible();
+  await expect(withBoth.getByRole("list", { name: "Attachments" }).getByRole("link", { name: "Open file" })).toBeVisible();
+  await withBoth.getByRole("button", { name: "Edit event" }).click();
+  const editing = dialog(page, "Edit event");
+  await expect(editing.getByText("Open Meet video conferencing")).toBeVisible();
+  await editing.getByRole("button", { name: "Remove video conferencing", exact: true }).click();
+  await expect(editing.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
+  await editing.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+
+  await page.getByRole("button", { name: /^Product sync, / }).click();
+  const afterRemove = dialog(page, "Product sync");
+  await expect(afterRemove.getByRole("link", { name: "Open meeting" })).toHaveCount(0);
+  await expect(afterRemove.getByRole("list", { name: "Attachments" }).getByRole("link", { name: "Open file" })).toBeVisible();
+});

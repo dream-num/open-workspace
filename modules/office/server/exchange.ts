@@ -22,7 +22,7 @@ import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, impo
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
@@ -58,6 +58,7 @@ import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversi
 import { COLLABORATION_STORAGE } from "./storage.ts";
 import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
 import { licenseMeasures, managedOfficeLicense, officeLicense, officeLicenseSetting } from "./managed-license.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /**
  * Where the collaboration service works on open documents. Worker threads keep a heavy document from holding up the
@@ -85,7 +86,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
 export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: settings,
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

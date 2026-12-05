@@ -1,4 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
+import type { ServiceDisplay } from "./configuration.ts";
 import type { ExecutionContext } from "./context.ts";
 import type { ResourceRef } from "./resource.ts";
 
@@ -228,6 +229,7 @@ export interface DescribedType {
   id: string;
   /** `core`, or the module that declares it. */
   module: string;
+  moduleDisplay?: ServiceDisplay;
   description: string;
   sameAs?: string;
   kindOf?: string;
@@ -238,6 +240,7 @@ export interface DescribedType {
 export interface DescribedRelation {
   id: string;
   module: string;
+  moduleDisplay?: ServiceDisplay;
   description: string;
   sameAs?: string;
   inverseOf?: string;
@@ -309,12 +312,13 @@ const entityReference = {
   principal: { ...nonempty, description: "The id of the member, group or agent the entity is." },
 };
 const words = { type: "array", items: nonempty };
+const displaySchema = object({ name: nonempty, translations: { type: "object", additionalProperties: { type: "string" } } }, ["name"]);
 const typeSchema = object({
-  id: nonempty, module: nonempty, description: nonempty, sameAs: nonempty, kindOf: nonempty,
+  id: nonempty, module: nonempty, moduleDisplay: displaySchema, description: nonempty, sameAs: nonempty, kindOf: nonempty,
   properties: { type: "array", items: object({ id: nonempty, description: nonempty, sameAs: nonempty }, ["id", "description"]) }, resources: words,
 }, ["id", "module", "description", "properties", "resources"]);
 const relationTypeSchema = object({
-  id: nonempty, module: nonempty, description: nonempty, sameAs: nonempty, inverseOf: nonempty, from: words, to: words, events: words,
+  id: nonempty, module: nonempty, moduleDisplay: displaySchema, description: nonempty, sameAs: nonempty, inverseOf: nonempty, from: words, to: words, events: words,
 }, ["id", "module", "description", "events"]);
 
 const mappingField = object({ name: { ...nonempty, pattern: "^[a-z][a-zA-Z0-9]{0,47}$" }, source: { enum: mappedKnowledgeFields } });
@@ -455,7 +459,7 @@ export const knowledgeEmbeddingUse = "knowledge.embedding";
 /** An administration target always uses the authenticated organization. */
 export interface IndexingTarget { module: string; place?: ResourceRef }
 export interface IndexingState { enabled: boolean; effective: boolean; version: number }
-export interface IndexingModule { module: string; placeTypes: string[] }
+export interface IndexingModule { module: string; display?: ServiceDisplay; placeTypes: string[] }
 
 export const indexingTargetProperties = { module: nonempty, place: resource };
 export const indexingStateSchema = object({ enabled: { type: "boolean" }, effective: { type: "boolean" }, version: offset });

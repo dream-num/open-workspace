@@ -11,7 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
 import { setupCapabilities, setupLink as setupAddress, setupRoutes } from "@open-workspace/core/setup";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -56,6 +56,13 @@ const CEREMONY_LIFE = 5 * 60 * 1000;
 const CODE_TRIES = 5;
 /** How long a set-up link from the server's machine works (decision 0059; the same as an administrator's by default). */
 export const SETUP_LINK_LIFE = 24 * 60 * 60 * 1000;
+/** Audit capability names for workspace account sign-ins and credential changes outside capabilities. */
+export const PASSWORD_SIGN_IN_AUDIT = "identity.signin.password";
+export const PASSKEY_SIGN_IN_AUDIT = "identity.signin.passkey";
+export const SECOND_STEP_SIGN_IN_AUDIT = "identity.signin.code";
+export const PASSWORD_SET_AUDIT = "identity.password.set";
+export const PASSKEY_ADD_AUDIT = "identity.passkey.add";
+export const SECOND_STEP_ENABLE_AUDIT = "identity.secondstep.enable";
 
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const random = () => randomBytes(32).toString("base64url");
@@ -177,6 +184,40 @@ export function ownAccounts(options: OwnAccountsOptions) {
   };
   const systemContext = (workspace: string, actor: User): ExecutionContext =>
     ({ workspace, actor: { id: actor.id, name: actor.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
+
+  /** Records a sign-in or credential audit entry in each active organization the account belongs to, by ids alone. */
+  async function auditAccount(
+    userId: string,
+    capability: string,
+    outcome: AuditRecord["outcome"],
+    requestId: string,
+    now: number,
+    detail?: Record<string, unknown>,
+    actorUser?: Pick<User, "id" | "name">,
+  ) {
+    if (!audit) return;
+    const organizations = await memberships.of(userId).catch(() => []);
+    if (!organizations.length) return;
+    const person = actorUser ?? await userOf(userId).catch(() => undefined);
+    const actor: ExecutionContext["actor"] = { id: userId, name: person?.name ?? userId, kind: "person" };
+    for (const organization of organizations) {
+      await audit.add({
+        id: randomUUID(),
+        workspace: organization.id,
+        at: now,
+        actor,
+        channel: "page",
+        capability,
+        outcome,
+        requestId,
+        operation: {
+          service: "identity",
+          resource: { workspace: organization.id, type: ACCOUNT_RESOURCE, id: userId },
+          ...(detail ?? {}),
+        },
+      }).catch(() => undefined);
+    }
+  }
 
   /** Records the use of a recovery link in each organization of the account, and tells of it. */
   async function recovered(user: User, link: StoredLink, now: number) {
@@ -456,27 +497,56 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const credential = request.body?.credential;
         const id = typeof credential?.id === "string" ? credential.id.slice(0, 1024) : "";
         const named = `passkey:${sha256(id)}`;
-        await admit([named, addressKey(request.ip)], now);
-        const refused = async () => { await limits.fail(named, request.ip, now); return new Refusal(401, { message: "That passkey did not sign you in. Try again, or use your password.", reason: "wrong" }); };
+        try {
+          await admit([named, addressKey(request.ip)], now);
+        } catch (error) {
+          if (error instanceof Refusal && error.status === 429 && id) {
+            const known = await repository.passkey(id);
+            if (known) await auditAccount(known.userId, PASSKEY_SIGN_IN_AUDIT, "rate_limited", request.id, now, { method: "passkey", passkeyId: known.id, reason: "rate_limited" });
+          }
+          throw error;
+        }
+        const refused = async (userId?: string, passkeyId?: string, reason?: string) => {
+          const blocked = await limits.fail(named, request.ip, now);
+          if (userId) {
+            await auditAccount(userId, PASSKEY_SIGN_IN_AUDIT, blocked ? "rate_limited" : "unauthenticated", request.id, now, {
+              method: "passkey", ...(passkeyId ? { passkeyId } : {}), ...(reason ? { reason } : {}),
+            });
+          }
+          return new Refusal(401, { message: "That passkey did not sign you in. Try again, or use your password.", reason: "wrong" });
+        };
         const memo = await ceremony(challengeOf(credential?.response?.clientDataJSON), "passkey-get", now);
         const stored = id ? await repository.passkey(id) : undefined;
-        if (!memo || !stored) throw await refused();
+        if (!memo || !stored) throw await refused(stored?.userId, stored?.id, "invalid_challenge");
         let signCount: number;
         let backupEligible: boolean;
         try {
           ({ signCount, backupEligible } = verifyAssertion(credential!, challengeOf(credential!.response.clientDataJSON)!, stored, expected));
         } catch (error) {
-          if (error instanceof PasskeyError) throw await refused();
+          if (error instanceof PasskeyError) throw await refused(stored.userId, stored.id, "verification_failed");
           throw error;
         }
         const handle = credential!.response.userHandle;
-        if (handle && Buffer.from(handle, "base64url").toString("utf8") !== stored.userId) throw await refused();
+        if (handle && Buffer.from(handle, "base64url").toString("utf8") !== stored.userId) throw await refused(stored.userId, stored.id, "user_handle_mismatch");
         const blocked = await ownSignInRefused(stored.userId);
-        if (blocked) throw blocked;
+        if (blocked) {
+          await auditAccount(stored.userId, PASSKEY_SIGN_IN_AUDIT, "forbidden", request.id, now, { method: "passkey", passkeyId: stored.id, reason: "provider_required" });
+          throw blocked;
+        }
+        // A security key is one that said it cannot be synced when it was made, and says so still.
+        const way = isSecurityKey(stored) && !backupEligible ? "key" : "passkey";
         await repository.usePasskey(stored.id, signCount, now);
         await limits.clear(named);
-        // A security key is one that said it cannot be synced when it was made, and says so still.
-        return signedIn(reply, stored.userId, now, isSecurityKey(stored) && !backupEligible ? "key" : "passkey");
+        try {
+          const step = await signedIn(reply, stored.userId, now, way);
+          await auditAccount(stored.userId, PASSKEY_SIGN_IN_AUDIT, "done", request.id, now, { method: way, passkeyId: stored.id });
+          return step;
+        } catch (error) {
+          if (error instanceof WorkspaceError) {
+            await auditAccount(stored.userId, PASSKEY_SIGN_IN_AUDIT, "forbidden", request.id, now, { method: way, passkeyId: stored.id, reason: "encrypted_required" });
+          }
+          throw error;
+        }
       });
 
     route<{ email?: unknown; password?: unknown }>("POST", accountRoutes.password, "Sign in with a password",
@@ -485,12 +555,25 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const email = typeof request.body?.email === "string" ? request.body.email.trim().toLowerCase().slice(0, 320) : "";
         const password = typeof request.body?.password === "string" && request.body.password.length <= 1024 ? request.body.password : "";
         const named = personKey(email);
-        await admit([named, addressKey(request.ip)], now);
+        try {
+          await admit([named, addressKey(request.ip)], now);
+        } catch (error) {
+          if (error instanceof Refusal && error.status === 429 && email) {
+            const known = await repository.ownAccount(email);
+            if (known) await auditAccount(known.userId, PASSWORD_SIGN_IN_AUDIT, "rate_limited", request.id, now, { method: "password", reason: "rate_limited" });
+          }
+          throw error;
+        }
         const account = email ? await repository.ownAccount(email) : undefined;
         const stored = account ? await repository.password(account.userId) : undefined;
         const { ok, stale } = await verifyPassword(password, stored?.hash);
         if (!ok || !account) {
-          await limits.fail(named, request.ip, now);
+          const blocked = await limits.fail(named, request.ip, now);
+          if (account) {
+            await auditAccount(account.userId, PASSWORD_SIGN_IN_AUDIT, blocked ? "rate_limited" : "unauthenticated", request.id, now, {
+              method: "password", reason: stored ? "wrong_password" : "no_password",
+            });
+          }
           throw WRONG();
         }
         if (stale) await repository.putPassword(account.userId, await hashPassword(password), stored!.changedAt);
@@ -498,15 +581,27 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const length = [...password].length;
         if (stored!.length !== length) await repository.notePasswordLength(account.userId, length);
         const blocked = await ownSignInRefused(account.userId);
-        if (blocked) throw blocked;
-        await options.requireEncryptedForUser?.(account.userId, request.raw);
+        if (blocked) {
+          await auditAccount(account.userId, PASSWORD_SIGN_IN_AUDIT, "forbidden", request.id, now, { method: "password", reason: "provider_required" });
+          throw blocked;
+        }
+        try {
+          await options.requireEncryptedForUser?.(account.userId, request.raw);
+        } catch (error) {
+          if (error instanceof WorkspaceError) {
+            await auditAccount(account.userId, PASSWORD_SIGN_IN_AUDIT, "forbidden", request.id, now, { method: "password", reason: "encrypted_required" });
+          }
+          throw error;
+        }
         await limits.clear(named);
         if ((await repository.secondStep(account.userId))?.confirmedAt) {
           const ticket = random();
           await repository.putAttempt({ state: sha256(ticket), method: "code", memo: JSON.stringify({ user: account.userId, tries: 0 }), returnTo: "", createdAt: now });
           return { step: "code", ticket } satisfies AccountStep;
         }
-        return signedIn(reply, account.userId, now, "password");
+        const step = await signedIn(reply, account.userId, now, "password");
+        await auditAccount(account.userId, PASSWORD_SIGN_IN_AUDIT, "done", request.id, now, { method: "password" });
+        return step;
       });
 
     route<{ ticket?: unknown; code?: unknown }>("POST", accountRoutes.code, "The second step",
@@ -519,21 +614,31 @@ export function ownAccounts(options: OwnAccountsOptions) {
           throw new Refusal(401, { message: "This sign-in has ended. Start again with your password.", reason: "used" });
         }
         const memo = JSON.parse(attempt.memo) as { user: string; tries: number; recovery?: string };
+        const auditCapability = memo.recovery ? SECOND_STEP_SIGN_IN_AUDIT : PASSWORD_SIGN_IN_AUDIT;
+        const auditMethod = memo.recovery ? "recovery_2sv" : "password_2sv";
         try {
           await options.requireEncryptedForUser?.(memo.user, request.raw);
           await admit([codeKey(memo.user), addressKey(request.ip)], now);
         } catch (error) {
           // A blocked sign-in or transport refusal keeps its ticket until it runs out, so the person can try once ready.
           await repository.putAttempt(attempt);
+          if (error instanceof Refusal && error.status === 429) {
+            await auditAccount(memo.user, auditCapability, "rate_limited", request.id, now, { method: auditMethod, reason: "rate_limited" });
+          } else if (error instanceof WorkspaceError) {
+            await auditAccount(memo.user, auditCapability, "forbidden", request.id, now, { method: auditMethod, reason: "encrypted_required" });
+          }
           throw error;
         }
         if (!(await secondStepPasses(memo.user, code, now))) {
-          await limits.fail(codeKey(memo.user), request.ip, now);
+          const blocked = await limits.fail(codeKey(memo.user), request.ip, now);
+          await auditAccount(memo.user, auditCapability, blocked ? "rate_limited" : "unauthenticated", request.id, now, { method: auditMethod, reason: "wrong_code" });
           if (memo.tries + 1 < CODE_TRIES) await repository.putAttempt({ ...attempt, memo: JSON.stringify({ ...memo, tries: memo.tries + 1 }) });
           throw new Refusal(401, { message: "Wrong code. Try again.", reason: "wrong" });
         }
         await limits.clear(codeKey(memo.user));
-        return signedIn(reply, memo.user, now, "code", memo.recovery ? { alone: true, reset: true } : {});
+        const step = await signedIn(reply, memo.user, now, "code", memo.recovery ? { alone: true, reset: true } : {});
+        await auditAccount(memo.user, auditCapability, "done", request.id, now, { method: auditMethod });
+        return step;
       });
 
     route<{ email?: unknown }>("POST", accountRoutes.recover, "Get a recovery link",
@@ -772,6 +877,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           // Making it verified the person on this device now: the session has presented it, and never loses a key it had.
           if (holder.method !== "key") await store.setSessionMethod(options.sessionId(holder.token), wayOf(passkey));
         });
+        await auditAccount(holder.user.id, PASSKEY_ADD_AUDIT, "done", request.id, now, { passkeyId: passkey.id, securityKey: isSecurityKey(passkey) }, holder.user);
         await changed(await ownContext(holder), holder.user.id, "passkey.added");
         return waysIn(holder.user.id);
       });
@@ -806,7 +912,8 @@ export function ownAccounts(options: OwnAccountsOptions) {
           if (stored && !usingReset) {
             const current = typeof request.body?.current === "string" && request.body.current.length <= 1024 ? request.body.current : "";
             if (!(await verifyPassword(current, stored.hash)).ok) {
-              await limits.fail(named, request.ip, now);
+              const blocked = await limits.fail(named, request.ip, now);
+              await auditAccount(holder.user.id, PASSWORD_SET_AUDIT, blocked ? "rate_limited" : "unauthenticated", request.id, now, { reason: "wrong_current_password" }, holder.user);
               throw new Refusal(401, { message: "Your current password is not right.", reason: "wrong" });
             }
             await limits.clear(named);
@@ -828,6 +935,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           await store.removeSessionsOf(holder.user.id, options.sessionId(holder.token));
         });
         if (usingReset) await limits.clear(named);
+        await auditAccount(holder.user.id, PASSWORD_SET_AUDIT, "done", request.id, now, { mode: usingReset ? "reset" : stored ? "change" : "set" }, holder.user);
         await changed(await ownContext(holder), holder.user.id, "password.set");
         return waysIn(holder.user.id);
       });
@@ -859,7 +967,8 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const code = typeof request.body?.code === "string" ? request.body.code : "";
         const step = secret ? matchingStep(secret, code, now, there.lastStep) : undefined;
         if (step === undefined || !(await repository.takeStep(holder.user.id, step))) {
-          await limits.fail(codeKey(holder.user.id), request.ip, now);
+          const blocked = await limits.fail(codeKey(holder.user.id), request.ip, now);
+          await auditAccount(holder.user.id, SECOND_STEP_ENABLE_AUDIT, blocked ? "rate_limited" : "unauthenticated", request.id, now, { reason: "wrong_code" }, holder.user);
           throw new Refusal(400, { message: "Wrong code. Check the time on your device and try again.", reason: "wrong" });
         }
         const codes = newRecoveryCodes();
@@ -867,6 +976,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         await repository.putRecoveryCodes(holder.user.id, codes.map(recoveryHash));
         // The code that confirmed it is the second step given: a session that had only a password has now presented both.
         if (!strong.includes(holder.method)) await repository.setSessionMethod(options.sessionId(holder.token), "code");
+        await auditAccount(holder.user.id, SECOND_STEP_ENABLE_AUDIT, "done", request.id, now, undefined, holder.user);
         await changed(await ownContext(holder), holder.user.id, "secondstep.enabled");
         return { recoveryCodes: codes };
       });
@@ -882,11 +992,13 @@ export function ownAccounts(options: OwnAccountsOptions) {
         await admit([codeKey(holder.user.id), addressKey(request.ip)], now);
         const code = typeof request.body?.code === "string" ? request.body.code.trim().slice(0, 40) : "";
         if (!(await secondStepPasses(holder.user.id, code, now))) {
-          await limits.fail(codeKey(holder.user.id), request.ip, now);
+          const blocked = await limits.fail(codeKey(holder.user.id), request.ip, now);
+          await auditAccount(holder.user.id, SECOND_STEP_SIGN_IN_AUDIT, blocked ? "rate_limited" : "unauthenticated", request.id, now, { method: "code", reason: "wrong_code" }, holder.user);
           throw new Refusal(401, { message: "Wrong code. Try again.", reason: "wrong" });
         }
         await limits.clear(codeKey(holder.user.id));
         if (!strong.includes(holder.method)) await repository.setSessionMethod(options.sessionId(holder.token), "code");
+        await auditAccount(holder.user.id, SECOND_STEP_SIGN_IN_AUDIT, "done", request.id, now, { method: "code" }, holder.user);
         return { step: "done" } satisfies AccountStep;
       });
   }

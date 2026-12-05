@@ -1,3 +1,4 @@
+import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { interfaceLanguages } from "@open-workspace/core/localization";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Residency } from "./policy.ts";
@@ -32,7 +33,7 @@ export interface OperationsReport {
   languages: { tag: string; name: string; texts: string; formats: boolean }[];
   fonts: { managed: boolean; families: string[] };
   providers: { module: string; id: string; name: string; kind: string; region?: string; stores: boolean; processes: boolean; private: boolean; allowed: boolean }[];
-  pending: { key: string; label: string }[];
+  pending: { key: string; label: string; translations?: Record<string, SettingTranslation> }[];
   checks: OperationsCheck[];
 }
 
@@ -105,7 +106,7 @@ export function createOperations(options: {
     const pending: OperationsReport["pending"] = [];
     for (const definition of configuration.definitions().filter((entry) => entry.effect === "restart")) {
       const setting = await configuration.resolve(definition.key).catch(() => undefined);
-      if (setting?.pending) pending.push({ key: definition.key, label: definition.label });
+      if (setting?.pending) pending.push({ key: definition.key, label: definition.label, ...(definition.translations ? { translations: definition.translations } : {}) });
     }
     return {
       region: { id: home, registered, moves: options.moves },

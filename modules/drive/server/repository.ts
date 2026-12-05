@@ -1,4 +1,5 @@
 import type { ContentKind } from "@open-workspace/core/api";
+import type { LabelDefinition, LabelFieldValue } from "@open-workspace/core/document-management";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { DraftReason, WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
@@ -74,6 +75,15 @@ export interface StoredDraft {
 
 export interface FirstDayPair { guide: string; checklist: string }
 
+/** A classification label attached to a Drive file (BP30, DOCM-002). */
+export interface StoredFileLabel {
+  fileId: string;
+  labelId: string;
+  values: Record<string, LabelFieldValue>;
+  updatedAt: number;
+  updatedBy: string;
+}
+
 export interface FilesRepository {
   firstDayOwners(workspace: string, after: string, limit: number): Promise<string[]>;
   firstDayWithdrawn(workspace: string, user: string): Promise<boolean>;
@@ -145,6 +155,16 @@ export interface FilesRepository {
   drafts(workspace: string, owner: string): Promise<StoredDraft[]>;
   /** Removes a person's draft of a file; answers whether there was one. */
   removeDraft(workspace: string, fileId: string, owner: string): Promise<boolean>;
+  /** Organization classification label definitions (BP30, DOCM-002). */
+  labelDefinitions(workspace: string, includeArchived?: boolean): Promise<LabelDefinition[]>;
+  labelDefinition(workspace: string, id: string): Promise<LabelDefinition | undefined>;
+  createLabelDefinition(workspace: string, definition: LabelDefinition): Promise<void>;
+  updateLabelDefinition(workspace: string, definition: LabelDefinition, expectedVersion: number): Promise<boolean>;
+  /** Classification labels attached to one file or all files in the organization. */
+  fileLabels(workspace: string, fileId: string): Promise<StoredFileLabel[]>;
+  allFileLabels(workspace: string): Promise<StoredFileLabel[]>;
+  putFileLabel(workspace: string, record: StoredFileLabel): Promise<void>;
+  removeFileLabel(workspace: string, fileId: string, labelId: string): Promise<boolean>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

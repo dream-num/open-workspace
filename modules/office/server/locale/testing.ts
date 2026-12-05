@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
+import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, OrgTemplateRecord, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /* What every store of the Office module keeps, run against each: memory here, both databases in platform/database. */
 
@@ -125,5 +125,25 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.saveAiProvenance(second), second);
     assert.deepEqual((await store.listAiProvenance("default", "sheet-1")).map((entry) => entry.id), ["prov-2", "prov-1"]);
     assert.deepEqual(await store.listAiProvenance("other", "sheet-1"), []);
+  });
+
+  test(`${name}: organization templates are isolated, versioned, filterable by kind and deletable (BP30)`, async () => {
+    const store = await make();
+    const record: OrgTemplateRecord = {
+      workspace: "default", id: "tpl-1", kind: "doc", title: "Quarterly Memo", description: "Standard memo",
+      category: "Finance", sourceFileId: "file-1", snapshot: { id: "file-1", title: "Quarterly Memo" },
+      preview: "Quarterly Memo", status: "published", version: 1, createdAt: 100, createdBy: "ada", updatedAt: 100, updatedBy: "ada",
+    };
+    await store.createOrgTemplate(record);
+    assert.deepEqual(await store.orgTemplate("default", "tpl-1"), record);
+    assert.equal(await store.orgTemplate("other", "tpl-1"), undefined);
+    assert.equal((await store.orgTemplates("default", { kind: "doc" })).length, 1);
+    assert.equal((await store.orgTemplates("default", { kind: "sheet" })).length, 0);
+    assert.equal(await store.updateOrgTemplate({ ...record, title: "Updated Memo", status: "archived", version: 2, updatedAt: 200 }, 99), false);
+    assert.equal(await store.updateOrgTemplate({ ...record, title: "Updated Memo", status: "archived", version: 2, updatedAt: 200 }, 1), true);
+    assert.equal((await store.orgTemplates("default")).length, 0);
+    assert.equal((await store.orgTemplates("default", { includeArchived: true })).length, 1);
+    assert.equal(await store.deleteOrgTemplate("default", "tpl-1"), true);
+    assert.equal(await store.deleteOrgTemplate("default", "tpl-1"), false);
   });
 }

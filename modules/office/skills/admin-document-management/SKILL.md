@@ -1,0 +1,55 @@
+---
+name: admin-document-management
+description: Managing default branded documents and themes and the organization template gallery in Office - turning on automatic font, accent color, document header and slide theme defaults, and publishing, updating, archiving or deleting organization templates. For an administrator's agent; read it before changing office.branding settings or organization templates.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# Office document branding and organization templates
+
+Open Workspace {{version}}. Use this when an administrator wants newly created Docs, Smart Docs, Sheets and Slides to inherit organization branding automatically, or wants to manage reusable templates in the organization template gallery.
+
+Where things are in Admin: Admin › Apps › Document templates & branding (`#/admin/p/office.document-management`).
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes before deleting an organization template.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the current branding defaults with `capability:office.branding.defaults.get` or the organization settings with `capability:admin.setting.list` before updating. For template updates, read the current version from `capability:office.template.org.list` first and pass `expectedVersion`.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:office.branding.defaults.get`: current values and resolved effective defaults for `setting:office.branding.enabled`, `setting:office.branding.useOrgBrand`, `setting:office.branding.fontFamily`, `setting:office.branding.accentColor`, `setting:office.branding.headerText`, `setting:office.branding.slideTheme` and `setting:office.branding.sheetHeaderStyle`.
+- `capability:office.template.org.list` with `includeArchived: true`: every published and archived organization template, its kind, category and version.
+
+## Steps
+
+1. **Configure default branded documents and themes**: call `capability:office.branding.defaults.set` (or `capability:admin.setting.change` on the individual `setting:office.branding.enabled`, `setting:office.branding.useOrgBrand`, `setting:office.branding.fontFamily`, `setting:office.branding.accentColor`, `setting:office.branding.headerText`, `setting:office.branding.slideTheme`, `setting:office.branding.sheetHeaderStyle` keys). Turning `setting:office.branding.enabled` on applies the effective font, accent color, header text, slide theme and spreadsheet header style to newly created Docs, Smart Docs, Sheets and Slides automatically.
+2. **Publish an organization template**: call `capability:office.template.org.publish` with `title`, optional `category` and `description`, and either `sourceFileId` (a readable, non-protected Drive file) or `kind` (`doc`, `smartdoc`, `sheet`, `slide`) with optional starter `text`, `rows` or `slides`. Members instantiate published templates with `capability:office.template.org.use`.
+3. **Update or archive an organization template**: call `capability:office.template.org.update` with `id`, `expectedVersion` and the fields to change (`title`, `description`, `category`, `status`: `"published"` or `"archived"`).
+4. **Delete an organization template**: ask the administrator to confirm first, then call `capability:office.template.org.delete` with `id`. Files previously created from the template remain untouched.
+
+## Outside the workspace
+
+Nothing. Brand guidelines and template contents are the organization's own choices.
+
+## Verify
+
+- Call `capability:office.branding.defaults.get` again to confirm the effective font, accent color, header text and slide theme.
+- Call `capability:office.template.org.list` to verify published and archived templates.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| `conflict` | Another administrator updated the template in between; read `capability:office.template.org.list` again and pass the new `expectedVersion` |
+| `forbidden` | The caller is not an organization administrator, or the source file is protected or cannot be duplicated |
+| `invalid_input` | Check that accent color is `inherit` or `#rrggbb`, font is in the allowed list, and template kind is one of `doc`, `smartdoc`, `sheet`, `slide` |
+
+## Undo
+
+- Turn off automatic branding by calling `capability:office.branding.defaults.set` with `enabled: false`, or reset individual settings with `capability:admin.setting.change`.
+- Unpublish a template by setting `status: "archived"` with `capability:office.template.org.update`. A deleted template must be published again from its source file.

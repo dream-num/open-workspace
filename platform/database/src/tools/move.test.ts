@@ -66,6 +66,7 @@ import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
 import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
+import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
@@ -453,6 +454,19 @@ async function seeded() {
     targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
     state: "active", createdBy: "u-ada", createdAt: now + 50,
   });
+  await files.createLabelDefinition("default", {
+    id: "lbl-move-1", name: "Classification", description: "Sensitivity label", color: "blue",
+    fields: [{ id: "tier", name: "Tier", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }] }],
+    state: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  await files.putFileLabel("default", {
+    fileId: "sheet", labelId: "lbl-move-1", values: { tier: "internal" }, updatedAt: now, updatedBy: "u-ada",
+  });
+  await sqliteOffice(database).createOrgTemplate({
+    workspace: "default", id: "tpl-move-1", kind: "doc", title: "Company Memo", description: "Standard memo",
+    category: "Operations", sourceFileId: "sheet", snapshot: { id: "tpl-move-1", title: "Company Memo" },
+    preview: "Company Memo", status: "published", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
   const todos = sqliteTodos(database);
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
@@ -547,6 +561,9 @@ function expectedTables() {
     { table: "admin_security_alerts", rows: 1 },
     { table: "workspace_retention_rules", rows: 1 },
     { table: "workspace_legal_holds", rows: 1 },
+    { table: "drive_label_definitions", rows: 1 },
+    { table: "drive_file_labels", rows: 1 },
+    { table: "office_org_templates", rows: 1 },
   ];
 }
 

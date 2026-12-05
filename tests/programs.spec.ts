@@ -64,6 +64,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
+    // Effective document creation policy and organization classification labels (BP30).
+    "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
@@ -78,6 +80,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
     "office_review_get", "office_review_update", "office_minutes_create",
+    // Default branded documents and organization template gallery (BP30).
+    "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",

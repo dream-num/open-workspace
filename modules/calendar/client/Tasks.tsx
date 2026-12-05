@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type Keyboard
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Star, StarFilled, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { addDays, createTimeService, dateOf } from "@open-workspace/intl/time";
@@ -22,7 +22,7 @@ import { todosApi, type Todo, type TodoList, type TodoView } from "./todos";
  */
 
 const time = createTimeService();
-const filters: TodoView[] = ["all", "pending", "overdue", "today", "upcoming", "undated", "assigned", "shared", "done"];
+const filters: TodoView[] = ["all", "starred", "pending", "overdue", "today", "upcoming", "undated", "assigned", "shared", "done"];
 const hiddenLists = (me: string) => `ow.calendar.tasks.hidden.${me}`;
 
 export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZoneId; item?: string; onOpenItem: (id?: string) => void }) {
@@ -74,6 +74,7 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
       case "undated": return todo.state === "open" && !todo.due;
       case "assigned": return todo.assignedTo?.id === me || (todo.owner.id === me && Boolean(todo.assignedBy) && todo.assignedBy?.id !== me);
       case "shared": return todo.owner.id !== me && todo.related.some((person) => person.id === me);
+      case "starred": return todo.state === "open" && todo.starred;
       case "done": return todo.state === "done";
       default: return false;
     }
@@ -184,6 +185,10 @@ function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChang
     ? void todosApi.reopen(todo.id).then(() => onChanged(t("calendar.tasks.reopened")), onFail)
     // With open steps, the panel asks what becomes of them.
     : void todosApi.complete(todo.id).then(() => onChanged(t("calendar.tasks.completed")), () => onOpen(todo));
+  const toggleStar = (todo: Todo) => {
+    const next = !todo.starred;
+    void todosApi.update(todo.id, { starred: next }).then(() => onChanged(t(next ? "calendar.tasks.starred" : "calendar.tasks.unstarred")), onFail);
+  };
   /** Puts a to-do at an index among the open ones: dragged there, or moved by the keyboard (CAL-004, CAL-052). */
   const place = (todo: Todo, index: number) => {
     const others = open.filter((entry) => entry.id !== todo.id);
@@ -212,6 +217,11 @@ function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChang
         aria-keyshortcuts={step ? undefined : "Alt+ArrowUp Alt+ArrowDown"}>{todo.title}</button>
       <TodoChips todo={todo} zone={zone} today={today} me={me}/>
     </span>
+    {todo.state !== "pending" && <button type="button" className={`cal-round tiny cal-star ${todo.starred ? "starred" : ""}`} disabled={todo.access === "read"}
+      aria-pressed={todo.starred} aria-label={t(todo.starred ? "calendar.tasks.unstarNamed" : "calendar.tasks.starNamed", { title: todo.title })}
+      title={t(todo.starred ? "calendar.tasks.unstar" : "calendar.tasks.star")} onClick={() => toggleStar(todo)}>
+      {todo.starred ? <StarFilled size={18}/> : <Star size={18}/>}
+    </button>}
   </li>;
   return <section className="cal-card" aria-label={name}>
     <h2>{name}{list && !list.primary && !spaceIdOfTodoList(list.id) && list.access === "manage" && <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.deleteList", { name })}

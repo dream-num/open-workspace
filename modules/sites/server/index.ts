@@ -1,3 +1,4 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createHmac } from "node:crypto";
@@ -28,6 +29,7 @@ import { siteKnowledge } from "./knowledge.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
 import { tickets as makeTickets } from "./tickets.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Sites (docs/design/sites.md): pages a person or an agent writes as HTML, kept as a draft with versions, previewed by
@@ -67,7 +69,7 @@ export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
     requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS],
-    configuration: settings, events: [...siteEvents, ...bindingEvents, ...homeEvents],
+    configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

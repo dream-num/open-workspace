@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
-import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import type { ConfigLayer, ConfigValue, EffectiveSetting, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
 import { administers } from "@open-workspace/core/organization";
 import { useAdministeredGroups } from "@open-workspace/client-core/group-administration";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
@@ -10,7 +10,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { translate, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
@@ -32,9 +32,10 @@ import "./admin.css";
 
 /** A setting as admin.setting.list answers it (modules/admin/server). */
 interface Setting {
-  key: string; module: string; label: string; description: string; type: string; variable: string;
+  key: string; module: string; moduleDisplay?: ServiceDisplay; label: string; description: string; type: string; variable: string;
   repeatInterval?: { fallbackMinutes: string };
-  options?: string[]; minimum?: number; maximum?: number; default?: ConfigValue;
+  options?: string[]; optionLabels?: Record<string, string>; translations?: Record<string, SettingTranslation>;
+  minimum?: number; maximum?: number; default?: ConfigValue;
   scopes: string[]; narrows?: boolean; effect: string;
   effective: EffectiveSetting; own?: StoredSettingState;
 }
@@ -53,18 +54,29 @@ async function capability<T>(id: string, input: object): Promise<T> {
   return body as T;
 }
 
-/** A module's name in the left column. The platform's own settings are the server's. */
-// The names people know the parts by, where a module's id is not one: the files are Drive, conversion and
-// collaboration are Office's, and the platform's own settings are the server's.
-const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office", office: "Document tools", authorization: "Permissions", identity: "Accounts", localization: "Language and region", automation: "Flows", rtc: "Calls", region: "Data regions" };
-const moduleName = (module: string) => translateText(`admin.module.${module}`, knownAs[module] ?? module[0].toUpperCase() + module.slice(1));
-const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.label`, setting.label);
-const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);
+function fieldTranslations(setting: Pick<Setting, "translations">, field: "label" | "description"): Record<string, string> | undefined {
+  if (!setting.translations) return undefined;
+  const map: Record<string, string> = {};
+  for (const [tag, entry] of Object.entries(setting.translations)) {
+    if (entry[field] !== undefined) map[tag] = entry[field]!;
+  }
+  return map;
+}
 
-function optionLabel(setting: Setting, option: string) {
-  const id = `admin.setting.${setting.key}.option.${option}`;
-  const translated = translate(id);
-  return translated === id ? option : translated;
+const label = (setting: Setting, locale: Locale) =>
+  pickLocalized(setting.label, fieldTranslations(setting, "label"), locale, `admin.setting.${setting.key}.label`);
+const description = (setting: Setting, locale: Locale) =>
+  pickLocalized(setting.description, fieldTranslations(setting, "description"), locale, `admin.setting.${setting.key}.description`);
+
+function optionLabel(setting: Setting, option: string, locale: Locale) {
+  const english = setting.optionLabels?.[option] ?? option;
+  const translations: Record<string, string> = {};
+  for (const [tag, entry] of Object.entries(setting.translations ?? {})) {
+    if (entry.options?.[option] !== undefined) translations[tag] = entry.options[option]!;
+  }
+  const id = setting.optionLabels?.[option] !== undefined || Object.keys(translations).length > 0
+    ? `admin.setting.${setting.key}.option.${option}` : undefined;
+  return pickLocalized(english, translations, locale, id);
 }
 
 function shown(setting: Setting, value: ConfigValue | undefined, locale: string, t: (id: string, params?: Record<string, string | number>) => string) {
@@ -73,7 +85,7 @@ function shown(setting: Setting, value: ConfigValue | undefined, locale: string,
   if (typeof value === "boolean") return value ? t("admin.on") : t("admin.off");
   if (setting.repeatInterval && typeof value === "string") return t("admin.repeat.every", { interval: repeatIntervalLabel(value, locale) });
   if (Array.isArray(value)) return value.length ? value.join(", ") : t("admin.none");
-  return setting.type === "enum" ? optionLabel(setting, String(value)) : String(value);
+  return setting.type === "enum" ? optionLabel(setting, String(value), locale) : String(value);
 }
 
 /** Where a value in effect comes from, as the row says it. */
@@ -109,7 +121,8 @@ function RepeatIntervalField({ value, disabled, onChange }: { value: string; dis
 /** The control a setting's type asks for, holding its text until it is saved. */
 function Field({ setting, value, disabled, onChange }: { setting: Setting; value: string; disabled?: boolean; onChange: (value: string) => void }) {
   const t = useT();
-  const name = label(setting);
+  const locale = useLocale();
+  const name = label(setting, locale);
   if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
     return <label className="ad-switch"><input type="checkbox" disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
@@ -117,7 +130,7 @@ function Field({ setting, value, disabled, onChange }: { setting: Setting; value
   }
   if (setting.type === "enum") {
     return <select className="ad-input" disabled={disabled} aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
-      {setting.options?.map((option) => <option key={option} value={option}>{optionLabel(setting, option)}</option>)}
+      {setting.options?.map((option) => <option key={option} value={option}>{optionLabel(setting, option, locale)}</option>)}
     </select>;
   }
   const kind = setting.type === "integer" || setting.type === "number" ? "number" : setting.type === "secret" ? "password" : setting.type === "url" ? "url" : "text";
@@ -193,8 +206,8 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
 
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
     <div className="ad-setting-head">
-      <h3 id={`${setting.key}-label`}>{label(setting)}</h3>
-      <p>{description(setting)}</p>
+      <h3 id={`${setting.key}-label`}>{label(setting, locale)}</h3>
+      <p>{description(setting, locale)}</p>
     </div>
     <div className="ad-setting-body">
       {!editing && <>
@@ -300,23 +313,35 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   }, []);
   useEffect(load, [load]);
 
+  const displayByModule = useMemo(() => {
+    const map = new Map<string, ServiceDisplay>();
+    for (const setting of settings ?? []) {
+      if (setting.moduleDisplay && !map.has(setting.module)) map.set(setting.module, setting.moduleDisplay);
+    }
+    return map;
+  }, [settings]);
+  const moduleName = useCallback((id: string) => {
+    const display = displayByModule.get(id);
+    const english = display?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "");
+    return pickLocalized(english, display?.translations, locale, `admin.module.${id}`);
+  }, [displayByModule, locale]);
+
   const modules = useMemo(() => {
     const ids = [...new Set((settings ?? []).map((setting) => setting.module))];
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, locale]);
+  }, [settings, locale, moduleName]);
   // A page for the deployment's administrators is not offered to an organization's.
   const principal = useSession()?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
   const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
-  const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
+  const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: displayByModule.get(id)?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "") }))), [modules, contributedPages, displayByModule]);
   const words = query.trim().toLowerCase();
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
   const searchSettings = [...Object.values(searchBackendSettings), ...Object.values(knowledgeOcrSettings)];
   const organizationSearchSettings = [searchBackendSettings.enabled, knowledgeOcrSettings.enabled, knowledgeOcrSettings.maxMiB];
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
   const listed = (settings ?? []).filter(setting => deployment || organizationSearchSettings.includes(setting.key) || !searchSettings.includes(setting.key)).filter((setting) => words
-    ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
+    ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
     : setting.module === module && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";

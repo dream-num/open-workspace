@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
+import type { ServiceDisplay } from "@open-workspace/core/configuration";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { DescribedRelation, DescribedType, OntologyDescription } from "@open-workspace/core/knowledge";
 import { coreRelations, coreTypes, type FactDeclaration, type FactEnd, type OntologyRelation, type OntologyType } from "@open-workspace/core/ontology";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
 import type { GraphEntity, GraphFact } from "./repository.ts";
+import { coreDisplayZhCN } from "./settings.zh-CN.ts";
+
+const coreDisplay: ServiceDisplay = { name: "Core", translations: { "zh-CN": coreDisplayZhCN } };
 
 /*
  * The registry of the ontology (KNO-010, KNO-011): the core's types and relations and what the loaded modules declare
@@ -42,7 +46,7 @@ export interface Ontology {
   facts(event: EventEnvelope): StatedFacts[];
 }
 
-export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "knowledge">[]): Ontology {
+export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "knowledge">[], labels?: Readonly<Record<string, ServiceDisplay>>): Ontology {
   const declaring = manifests.filter(manifest => manifest.knowledge);
   const byEvent = new Map<string, { module: string; fact: FactDeclaration }[]>();
   for (const { id, knowledge } of declaring) {
@@ -104,15 +108,22 @@ export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "know
           }
         }
       }
-      const type = (module: string, entry: OntologyType): DescribedType => ({
-        id: entry.id, module, description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
-        properties: (entry.properties ?? []).map(property => ({ id: property.id, description: property.description, ...(property.sameAs ? { sameAs: property.sameAs } : {}) })),
-        resources: [...resources.get(entry.id) ?? []].sort(),
-      });
-      const relation = (module: string, entry: OntologyRelation): DescribedRelation => ({
-        id: entry.id, module, description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.inverseOf ? { inverseOf: entry.inverseOf } : {}),
-        ...(entry.from ? { from: [...entry.from] } : {}), ...(entry.to ? { to: [...entry.to] } : {}), events: [...events.get(entry.id) ?? []].sort(),
-      });
+      const displayOf = (module: string) => labels?.[module] ?? (module === "core" ? coreDisplay : undefined);
+      const type = (module: string, entry: OntologyType): DescribedType => {
+        const display = displayOf(module);
+        return {
+          id: entry.id, module, ...(display ? { moduleDisplay: display } : {}), description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
+          properties: (entry.properties ?? []).map(property => ({ id: property.id, description: property.description, ...(property.sameAs ? { sameAs: property.sameAs } : {}) })),
+          resources: [...resources.get(entry.id) ?? []].sort(),
+        };
+      };
+      const relation = (module: string, entry: OntologyRelation): DescribedRelation => {
+        const display = displayOf(module);
+        return {
+          id: entry.id, module, ...(display ? { moduleDisplay: display } : {}), description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.inverseOf ? { inverseOf: entry.inverseOf } : {}),
+          ...(entry.from ? { from: [...entry.from] } : {}), ...(entry.to ? { to: [...entry.to] } : {}), events: [...events.get(entry.id) ?? []].sort(),
+        };
+      };
       return {
         types: [...coreTypes.map(entry => type("core", entry)), ...on.flatMap(manifest => (manifest.knowledge?.types ?? []).map(entry => type(manifest.id, entry)))],
         relations: [...coreRelations.map(entry => relation("core", entry)), ...on.flatMap(manifest => (manifest.knowledge?.relations ?? []).map(entry => relation(manifest.id, entry)))],

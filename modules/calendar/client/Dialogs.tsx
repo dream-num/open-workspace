@@ -4,7 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Bell, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Bell, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope } from "./api";
@@ -47,7 +47,10 @@ function MeetingAttachment({ id }: { id: string }) {
     }, () => { if (active) setCode(null); });
     return () => { active = false; };
   }, [id]);
-  return code ? <a href={`#/meet/${code}`}>{t("calendar.openMeeting")}</a>
+  return code ? <div className="cal-meet-detail">
+    <a className="cal-meet-join" href={`#/meet/${code}`}>{t("calendar.openMeeting")}</a>
+    <span className="cal-muted">{code}</span>
+  </div>
     : <span>{t(code === undefined ? "calendar.meetingLoading" : "calendar.meetingUnavailable")}</span>;
 }
 
@@ -162,6 +165,9 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     </div>
     {event?.reminderMinutes !== undefined && !occurrence.hidden && <PersonalReminder key={event.id} event={event} saved={reminderMinutes => setEvent({ ...event, reminderMinutes })}/>}
     {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}/>}
+    {event && event.attachments.filter((item) => item.type === appointmentMeetingType).map((item) => <div key={item.id} className="cal-details-row">
+      <Video size={20} aria-hidden/><MeetingAttachment id={item.id}/>
+    </div>)}
     {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
@@ -177,10 +183,9 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
           </li>;
         })}</ul></div>
     </div>}
-    {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
-      <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
-        {item.type === appointmentMeetingType ? <MeetingAttachment id={item.id}/>
-          : item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
+    {event && event.attachments.some((item) => item.type !== appointmentMeetingType) && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
+      <ul aria-label={t("calendar.attachments")}>{event.attachments.filter((item) => item.type !== appointmentMeetingType).map((item) => <li key={item.id}>
+        {item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
       </li>)}</ul>
     </div>}
     <div className="cal-details-row"><CalendarDays size={20} aria-hidden/>

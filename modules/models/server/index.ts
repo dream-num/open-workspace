@@ -1,11 +1,12 @@
 import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
 import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -20,6 +21,8 @@ import { reading } from "./speech.ts";
 import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
 import { LIVE_MAX_SECONDS, readingChoices, voiceKeys, voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 
 /*
  * The only place in the workspace that calls a model (decision 0018; docs/design/models.md). It provides the
@@ -36,10 +39,10 @@ export const models: ServerModule = {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES], provides: [MODELS],
     events: [...modelEvents, ...policyEvents, ...featureEvents],
-    configuration: [...voiceSettings, ...policySettings, ...featureSettings],
+    configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
-    aiFeatures: [tidyFeature],
+    aiFeatures: translateFeatures([tidyFeature], { "zh-CN": featuresZhCN }),
     // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
     setup: setupSteps,
   },

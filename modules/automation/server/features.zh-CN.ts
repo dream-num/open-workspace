@@ -1,0 +1,17 @@
+// AI feature names and descriptions in Simplified Chinese.
+import type { FeatureTranslation } from "@open-workspace/server-core/models";
+
+export default {
+  "automation.aiSteps": {
+    name: "流程中的 AI 步骤",
+    description: "在流程运行时执行其 AI 步骤并撰写文档，会发送步骤的说明和流程收集的内容。",
+  },
+  "automation.flowDrafts": {
+    name: "用文字描述流程",
+    description: "根据用户的描述起草流程，会发送描述以及用户可以使用的触发器和步骤。",
+  },
+  "automation.flowResearch": {
+    name: "流程中的调研",
+    description: "在流程运行时就某个步骤的问题撰写报告，会发送流程所有者可以阅读的工作区段落。",
+  },
+} satisfies Record<string, FeatureTranslation>;

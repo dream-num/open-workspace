@@ -92,7 +92,7 @@ import { DAY_MS, REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING, requestEvents } from "
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment } from "@open-workspace/server-core/config/loader";
-import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
+import { organizationSettings, platformSettings, workspaceDisplay } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
@@ -109,7 +109,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { transportSettingKeys } from "@open-workspace/core/transport";
 import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
-import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
@@ -475,6 +475,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     outside = chatFixtureTransport(outside);
   }
   const bindings = new Bindings()
+    .bind(SERVICE_LABELS, { workspace: workspaceDisplay, ...serviceLabels })
     .bind(TASKS, tasks)
     .bind(REQUESTS, requests)
     .bind(EVENTS, events)

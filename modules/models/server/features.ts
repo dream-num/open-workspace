@@ -86,10 +86,15 @@ interface UseChoice { use: string; model: ModelRef; fallbacks?: ModelRef[] }
 
 const refSchema: JsonSchema = { type: "object", required: ["connection", "model"], additionalProperties: false, properties: { connection: { type: "string" }, model: { type: "string" } } };
 const availabilitySchema: JsonSchema = { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } };
+const featureTranslationSchema: JsonSchema = {
+  type: "object",
+  properties: { name: { type: "string" }, description: { type: "string" } },
+};
 const featureSchema: JsonSchema = {
   type: "object", required: ["id", "module", "name", "description", "sends", "runs", "proposed", "enabled", "version", "new", "withheld", "availability", "calls", "uses"],
   properties: {
     id: { type: "string" }, module: { type: "string" }, name: { type: "string" }, description: { type: "string" },
+    translations: { type: "object", additionalProperties: featureTranslationSchema },
     sends: { type: "array", items: { enum: [...dataKinds] }, description: "What it sends to its models, as its uses declare it: messages, documents, recordings, what a person typed, file contents read for an index. The kinds an organization's policy may keep on private connections." },
     runs: { enum: [...modelRuns], description: "asked: when a person or a program asks; itself: by itself, on events or a schedule." },
     proposed: { type: "boolean", description: "The quick set-up proposes it ticked. Never for a feature that runs by itself." },
@@ -204,7 +209,9 @@ export function createFeatures(options: FeatureOptions) {
     const availability: Availability = live.find((use) => use.availability.state !== "ready")?.availability ?? live[0]?.availability
       ?? { state: "not_enabled", reason: `Every use of ${declaration.name} is turned off.` };
     return {
-      id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description, sends: sendsOf(declaration), runs: declaration.runs,
+      id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description,
+      ...(declaration.translations ? { translations: declaration.translations } : {}),
+      sends: sendsOf(declaration), runs: declaration.runs,
       proposed: Boolean(declaration.proposed) && declaration.runs !== "itself", enabled: setting?.enabled ?? false, version: setting?.version ?? 0,
       new: Boolean(extra.arrivals.get(declaration.id)?.announced) && !setting?.noticed, withheld: extra.withheld.has(declaration.id),
       ...(setting && setting.version > 0 ? { changedAt: setting.changedAt, changedBy: setting.changedBy } : {}),

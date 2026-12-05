@@ -26,7 +26,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
@@ -53,6 +53,7 @@ import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredCont
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -121,7 +122,7 @@ const settings: ConfigDefinition[] = [{
 export const files: ServerModule = {
   manifest: {
     id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
-    configuration: settings, events: [...fileEvents, ...draftEvents],
+    configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
     knowledge: { facts: [{ event: "files.file.created", source: { resource: "drive.file", id: "id" }, when: { field: "kind", notIn: ["folder", "project"] },

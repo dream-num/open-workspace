@@ -131,7 +131,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": messages 
   assert.equal((await search("Counselreview", bob)).length, 1);
 
   // KAT-05: an administrator turns off indexing of the space: its content leaves the index; the direct message stays.
-  assert.deepEqual(await call("admin.indexing.modules", {}), [{ module: "chat", placeTypes: ["chat.conversation"] }, { module: "drive", placeTypes: ["drive.file"] }]);
+  const indexedModules = await call("admin.indexing.modules", {}) as { module: string; placeTypes: string[]; display?: { name: string; translations?: Record<string, string> } }[];
+  assert.deepEqual(indexedModules.map(({ module, placeTypes, display }) => ({ module, placeTypes, name: display?.name, zhCN: display?.translations?.["zh-CN"] })), [
+    { module: "chat", placeTypes: ["chat.conversation"], name: "Chat", zhCN: "聊天" },
+    { module: "drive", placeTypes: ["drive.file"], name: "Drive", zhCN: "云端硬盘" },
+  ]);
   const place = { module: "chat", place: { workspace: "default", type: "chat.conversation", id: space.id } };
   assert.deepEqual(await call("admin.indexing.get", place), { enabled: true, effective: true, version: 0 });
   assert.equal((await capability("admin.indexing.get", place, bob)).status, 403);

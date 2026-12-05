@@ -38,7 +38,7 @@ const fetched = new Map<string, Promise<void>>();
 export function registerMessages(namespace: string, catalogs: Partial<Record<Locale, Loader>>) {
   loaders.set(namespace, { ...loaders.get(namespace), ...catalogs });
 }
-registerMessages("workspace", { "en-US": () => import("./messages"), "zh-CN": () => import("./zh-CN") });
+registerMessages("workspace", { "en-US": () => import("./messages.ts"), "zh-CN": () => import("./zh-CN.ts") });
 
 const STORAGE_KEY = "open-workspace:locale";
 function initialLocale(): Locale {
@@ -46,11 +46,13 @@ function initialLocale(): Locale {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved && locales.includes(saved)) return saved;
   } catch { /* A portal can open a frame with browser storage disabled. */ }
-  return negotiate(navigator.languages ?? [navigator.language], locales, FALLBACK_LANGUAGE).locale;
+  const browser = typeof navigator !== "undefined" ? (navigator.languages ?? [navigator.language]) : [];
+  return negotiate(browser, locales, FALLBACK_LANGUAGE).locale;
 }
 
 let current = initialLocale();
 const show = (locale: Locale) => {
+  if (typeof document === "undefined") return;
   document.documentElement.lang = locale;
   document.documentElement.dir = interfaceLanguages.find(({ tag }) => tag === locale)?.direction ?? "ltr";
   // The language's script is drawn with the deployment's fonts for it, and the system's behind them (GLB-043).
@@ -223,6 +225,50 @@ export function translateText(id: string, english: string, locale: Locale = curr
 
 /** Messages whose English is kept in code, as they have been asked for: menu labels, kinds, templates. */
 const inline = new Map<string, string>();
+/** English source texts of server-supplied localized messages, kept apart from `inline` for language packs (GLB-024). */
+const dynamicEnglish = new Map<string, string>();
+/** Dynamic server-supplied texts missing a translation in a non-fallback language. */
+const missingDynamic = new Map<Locale, Map<string, string>>();
+
+function recordMissingDynamic(locale: Locale, id: string, english: string) {
+  const bucket = missingDynamic.get(locale) ?? new Map<string, string>();
+  missingDynamic.set(locale, bucket);
+  bucket.set(id, english);
+}
+
+/**
+ * Picks a localized text from a module-owned translation map along the language's fallback chain, falling back to
+ * `english`. When `id` is given, its English source is registered for language-pack validation, an organization's
+ * language pack can override it, and a missing translation in the active language is recorded for `missingMessages`
+ * (GLB-021, GLB-023, GLB-024).
+ */
+export function pickLocalized(
+  english: string,
+  translations?: Readonly<Record<string, string>>,
+  locale: Locale = current,
+  id?: string,
+): string {
+  if (id) {
+    dynamicEnglish.set(id, english);
+    const own = organizationText(id, locale, english);
+    if (own !== undefined) {
+      missingDynamic.get(locale)?.delete(id);
+      return own;
+    }
+  }
+  for (const tag of chainOf(locale)) {
+    const text = translations?.[tag];
+    if (text !== undefined) {
+      if (id) {
+        if (tag === locale) missingDynamic.get(locale)?.delete(id);
+        else if (locale !== FALLBACK_LANGUAGE) recordMissingDynamic(locale, id, english);
+      }
+      return text;
+    }
+  }
+  if (id && locale !== FALLBACK_LANGUAGE) recordMissingDynamic(locale, id, english);
+  return english;
+}
 
 /**
  * Declares messages whose English is kept in code before any of them is shown, such as every entry of an editor's
@@ -239,15 +285,19 @@ export function declareMessages(messages: Iterable<readonly [string, string]>) {
 export function missingMessages(locale: Locale = current): { id: string; english: string }[] {
   const own = texts.get(locale);
   const every = new Map([...texts.get(FALLBACK_LANGUAGE) ?? [], ...inline]);
-  return [...every].filter(([id, english]) => !own?.has(id) && organizationText(id, locale, english) === undefined).map(([id, english]) => ({ id, english }));
+  const fromCatalogs = [...every].filter(([id, english]) => !own?.has(id) && organizationText(id, locale, english) === undefined).map(([id, english]) => ({ id, english }));
+  const fromDynamic = [...(missingDynamic.get(locale) ?? [])]
+    .filter(([id, english]) => organizationText(id, locale, english) === undefined)
+    .map(([id, english]) => ({ id, english }));
+  return [...fromCatalogs, ...fromDynamic];
 }
 /**
  * The English source of every message the page knows: the catalogs of every module registered, and the texts kept in
- * code that were declared or shown so far. What a language pack is checked and counted against (GLB-024).
+ * code or supplied by modules that were declared or shown so far. What a language pack is checked and counted against (GLB-024).
  */
 export async function englishMessages(): Promise<ReadonlyMap<string, string>> {
   await loadLocale(FALLBACK_LANGUAGE);
-  return new Map([...texts.get(FALLBACK_LANGUAGE) ?? [], ...inline]);
+  return new Map([...texts.get(FALLBACK_LANGUAGE) ?? [], ...inline, ...dynamicEnglish]);
 }
 
 /** The organization's messages passed over because the release changed their source since they were translated. */

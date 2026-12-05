@@ -1,4 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { translateSettings } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { FALLBACK_LANGUAGE } from "@open-workspace/core/localization";
@@ -19,6 +20,7 @@ import chinese from "../messages.zh-CN.ts";
 import { NOTIFICATIONS_REPOSITORY } from "../repository.ts";
 import { createSender, outboundEvents, type Sender } from "./sender.ts";
 import { outboundSettings } from "./settings.ts";
+import settingsZhCN from "../settings.zh-CN.ts";
 
 /*
  * The workspace's own mail, as a module of the notifications package (K3, the owner's decision of 2026-11-25): it
@@ -114,7 +116,7 @@ export const outbound: ServerModule = {
   manifest: {
     id: MODULE, version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, TASKS, NOTIFICATIONS_REPOSITORY], optional: [SECRETS, EVENTS, AUDIT_LOG, SERVER_SKILLS],
-    provides: [OUTBOUND_MAIL], configuration: outboundSettings, events: outboundEvents,
+    provides: [OUTBOUND_MAIL], configuration: translateSettings(outboundSettings, { "zh-CN": settingsZhCN }), events: outboundEvents,
   },
   async start({ app }, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
-import { loadLocale, locales, missingMessages, translateText, useT } from "@open-workspace/client-core/i18n";
+import { loadLocale, locales, missingMessages, pickLocalized, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { FALLBACK_LANGUAGE } from "@open-workspace/core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./regions.css";
@@ -20,7 +21,7 @@ interface Report {
   languages: { tag: string; name: string; texts: string; formats: boolean }[];
   fonts: { managed: boolean; families: string[] };
   providers: { module: string; id: string; name: string; kind: string; region?: string; stores: boolean; processes: boolean; private: boolean; allowed: boolean }[];
-  pending: { key: string; label: string }[];
+  pending: { key: string; label: string; translations?: Record<string, SettingTranslation> }[];
   checks: Check[];
 }
 /** What a language's catalogs lack in this page, once they are loaded. */
@@ -29,6 +30,7 @@ interface Pack { tag: string; missing: { id: string }[] }
 /** Reporting › Operations. */
 export default function Operations() {
   const t = useT();
+  const locale = useLocale();
   const [report, setReport] = useState<Report>();
   const [packs, setPacks] = useState<Pack[]>();
   const [failure, setFailure] = useState("");
@@ -114,7 +116,10 @@ export default function Operations() {
       <section className="ad-section" aria-labelledby="op-pending">
         <h2 id="op-pending">{t("admin.operations.pending")}</h2>
         {report.pending.length === 0 ? <p className="ad-message">{t("admin.operations.nonePending")}</p>
-          : <ul>{report.pending.map((setting) => <li key={setting.key}>{translateText(`admin.setting.${setting.key}.label`, setting.label)} <code className="ad-code">{setting.key}</code></li>)}</ul>}
+          : <ul>{report.pending.map((setting) => {
+              const translations = setting.translations && Object.fromEntries(Object.entries(setting.translations).flatMap(([tag, entry]) => entry.label !== undefined ? [[tag, entry.label]] : []));
+              return <li key={setting.key}>{pickLocalized(setting.label, translations, locale, `admin.setting.${setting.key}.label`)} <code className="ad-code">{setting.key}</code></li>;
+            })}</ul>}
       </section>
     </>}
   </>;

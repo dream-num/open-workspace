@@ -96,3 +96,6 @@
 .og-dept-fieldset { border: 0; margin: 0 0 16px; padding: 0; }
 .og-dept-fieldset legend { margin-bottom: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 .og-dept-empty { margin-top: 20px; }
+.og-it-lock { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.og-lock-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.og-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }

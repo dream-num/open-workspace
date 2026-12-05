@@ -636,7 +636,6 @@ export default {
   "workspace.people.membersHidden": "Only the people in this group see who is in it.",
   "workspace.people.noMembers": "No members yet",
   "workspace.people.moreMembers": "And more members",
-  "workspace.people.administeredBy": "Administered by {names}",
   "workspace.people.manageInAdmin": "Manage in Admin",
   "workspace.recipients.me": "Me",
   "workspace.recipients.inside": "People and conversations",

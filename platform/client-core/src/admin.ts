@@ -1,6 +1,7 @@
-import type { AdministeredGroup } from "@open-workspace/core/group-administration";
-import type { ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
+import type { AdminScope } from "@open-workspace/core/departments";
 import type { SetupStepView } from "@open-workspace/core/setup";
+import { callCapability } from "./capabilities";
 
 /*
  * What modules add to the Admin console (ADM-02). The console is laid out as Google's: Home, then Directory, Devices,
@@ -16,7 +17,28 @@ export type AdminSection = "directory" | "devices" | "apps" | "connections" | "s
 export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "connections", "security", "reporting", "billing", "account"];
 
 /** What an Admin page is given: the address after `#/admin/p/<id>`, if any. */
-export interface AdminPageProps { route: string; delegatedGroup?: AdministeredGroup }
+export interface AdminPageProps { route: string; delegatedScopes?: AdminScope[] }
+
+/** Resolves the signed-in member's active delegated department admin scopes (BP51 Step B). */
+export function useDelegatedAdminScopes(identity?: string, route = "") {
+  const [result, setResult] = useState<{ identity: string; route: string; scopes: AdminScope[] }>();
+  useEffect(() => {
+    if (!identity) return;
+    let current = true;
+    let version = 0;
+    const read = () => {
+      const pass = ++version;
+      void callCapability<{ scopes: AdminScope[] }>("organization.adminscope.list", { mine: true }).then(
+        (answer) => { if (current && pass === version) setResult({ identity, route, scopes: answer.scopes ?? [] }); },
+        () => { if (current && pass === version) setResult({ identity, route, scopes: [] }); },
+      );
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => { current = false; window.removeEventListener("focus", read); };
+  }, [identity, route]);
+  return result?.identity === identity && result?.route === route ? result : undefined;
+}
 
 export interface AdminPage {
   /** `<module>.<page>`, such as organization.users. The page's address is `#/admin/p/<id>`. */

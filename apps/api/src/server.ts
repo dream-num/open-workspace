@@ -16,6 +16,7 @@ import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import fastify, { type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
+import { ancestorIdsOf } from "@open-workspace/core/departments";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
 import { operationsEvents } from "@open-workspace/core/operations";
@@ -287,6 +288,18 @@ export async function compose(config: Config, available: ServerModule[] = instal
       definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets, notices,
       groupsOf(workspace, user, transactional) {
         const lookup = () => database.organization.groupsOf(workspace, user);
+        return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
+      },
+      departmentChainOf(workspace, target, transactional) {
+        const lookup = async () => {
+          let departmentId = target.department;
+          if (!departmentId && target.user) {
+            departmentId = (await database.organization.memberDepartments(workspace, target.user)).primaryDepartmentId ?? undefined;
+          }
+          if (!departmentId) return [];
+          const department = await database.organization.department(workspace, departmentId);
+          return department ? ancestorIdsOf(department.path) : [];
+        };
         return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
       },
     });

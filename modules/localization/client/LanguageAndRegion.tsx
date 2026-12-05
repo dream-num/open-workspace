@@ -15,7 +15,7 @@ type Values = { [K in Field]: LocalizationPreferencesView["preferences"][K]["val
 type Draft = { [K in Field]?: { value: Values[K]; expectedVersion: number } };
 const sources = {
   default: "localization.source.default", file: "localization.source.deployment", environment: "localization.source.deployment",
-  group: "localization.source.group", organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
+  department: "localization.source.department", group: "localization.source.group", organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
 } as const;
 const labels = {
   uiLocale: "localization.language", formatLocale: "localization.formatRegion", timeZone: "localization.timeZone", followDevice: "localization.followDevice",

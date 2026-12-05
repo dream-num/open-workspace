@@ -36,7 +36,7 @@ The list of public holidays and the organization's own days off are the administ
 
 Invitations reach people's mailboxes only where the organization's own mail leaves (skill `admin-workspace-mail`) and `setting:notifications.mail.enabled` is on (skill `admin-notifications`); without them invitations are still in people's notifications and calendars.
 
-The default event notification lead — also used by a Chat space agent when reminding a thread before a scheduled meeting — is `setting:calendar.defaultReminderMinutes` (10 minutes by default, matching Google Calendar). Change it with `capability:admin.setting.change`.
+The default event notification lead — also used by a Chat space agent when reminding a thread before a scheduled meeting — is `setting:calendar.defaultReminderMinutes` (10 minutes by default, matching Google Calendar). Automatic Open Meet video conferencing for new events with guests is controlled by `setting:calendar.defaultConferencing` (`false` by default). Change either with `capability:admin.setting.change`.
 
 ## Verify
 

@@ -285,7 +285,18 @@
 .mr-accept { background: #1e8e3e; }
 
 /* A phone: one column, the bar's controls in reach of a thumb, panels over the call (RTC-058). */
-.meet-phone .mh-bar { flex-wrap: wrap; height: auto; padding: 8px; }
+@media (max-width: 599px) {
+  .mh-bar { flex-wrap: wrap; gap: 8px; height: auto; padding: 8px; }
+  .mh-code { order: 3; width: 100%; margin: 0; }
+  .mh-code-field { flex: 1; width: auto; }
+  .mh-body { flex-direction: column-reverse; }
+  .mh-rail { flex-direction: row; justify-content: space-around; width: 100%; padding-block-start: 0; border-block-start: 1px solid var(--ow-color-outline-variant); }
+  .mh-main { padding: 8px 16px; }
+  .mh-date { display: none; }
+  .mh-list li, .mh-history li { flex-wrap: wrap; }
+  .mh-list-what { min-width: 0; overflow-wrap: anywhere; }
+}
+.meet-phone .mh-bar { flex-wrap: wrap; gap: 8px; height: auto; padding: 8px; }
 .meet-phone .mh-code { order: 3; width: 100%; margin: 0; }
 .meet-phone .mh-code-field { flex: 1; width: auto; }
 .meet-phone .mh-body { flex-direction: column-reverse; }

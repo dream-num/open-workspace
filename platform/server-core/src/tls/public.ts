@@ -8,8 +8,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { startGateway, type Gateway } from "../cluster/gateway.ts";
 import type { Config } from "../config.ts";
 import type { Sealer } from "../config/sealer.ts";
-import { openLanEnrollment } from "./enrollment.ts";
-import { readLanAddress } from "./lan.ts";
+import { lanTrustArtifact, openLanEnrollment, type EnrollmentFormat } from "./enrollment.ts";
+import { readLanAddress, readLanInfo } from "./lan.ts";
 import { issueDnsCertificate, privateFile, type DnsProfile } from "./acme.ts";
 
 type Profile = DnsProfile & { version: number };
@@ -70,6 +70,7 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
   let job: Promise<void> | undefined, mutation = false, closed = false, startupFailure = false;
   let lastProductionAttempt = 0;
   let operation: Report["operation"] | undefined, timer: ReturnType<typeof setInterval> | undefined;
+  let lan: { ip: string; fingerprint: string } | undefined;
   const stop = new AbortController();
   let transfer: Awaited<ReturnType<typeof openLanEnrollment>> | undefined, enrolling = false;
   async function read<T>(name: string, sealed = false) {
@@ -86,7 +87,8 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
   function view() {
     return { supported, version: profile?.version ?? 0, configured: Boolean(profile?.domain), busy: operation ?? "", startupFailure,
       ...(profile?.domain && { domain: profile.domain, email: profile.email, provider: profile.provider, port: profile.port, account: profile.account, credentialSet: Boolean(profile.credential) }),
-      ...(active && serving && { serving: { domain: active.domain, port: active.port, ...serving, restartNeeded: !config.url || new URL(config.url).origin !== httpsOrigin(active.domain, active.port) } }), ...(report && { report }) };
+      ...(active && serving && { serving: { domain: active.domain, port: active.port, ...serving, restartNeeded: !config.url || new URL(config.url).origin !== httpsOrigin(active.domain, active.port) } }),
+      ...(lan && { lan }), ...(report && { report }) };
   }
   function available() {
     if (!supported) invalid("Managed public HTTPS needs an account-based, single-machine API and collaboration server on loopback with a fixed port.");
@@ -143,7 +145,12 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
   }
   return {
     view,
+    async status() {
+      lan = await readLanInfo(config.data);
+      return view();
+    },
     async start() {
+      lan = await readLanInfo(config.data);
       if (!supported) return;
       try {
         profile = await read<Profile>("profile", true);
@@ -190,15 +197,16 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
         return view();
       } finally { mutation = false; }
     },
-    async enrollment(format: "cer" | "mobileconfig") {
+    async enrollment(format: EnrollmentFormat) {
       if (!supported) invalid("Device enrollment requires the account-based single-machine installation.");
       if (enrolling || closed) conflict("A device enrollment request is in progress.");
       enrolling = true;
       try {
         let ip: string;
         try { ip = await readLanAddress(config.data); }
-        catch { invalid("Enroll the installation's private IPv4 address with the native installer first."); }
+        catch { invalid("Enroll the installation's private IPv4 address with open-workspace https init first."); }
         const next = await openLanEnrollment(config.data, ip!, format);
+        lan = { ip: ip!, fingerprint: next.fingerprint };
         if (closed) { next.server.close(); conflict("The installation is shutting down."); }
         transfer?.server.close(); transfer = next;
         const lifetime = 5 * 60_000;
@@ -206,6 +214,15 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
         next.server.once("close", () => { clearTimeout(expiry); if (transfer === next) transfer = undefined; });
         return { url: next.url, fingerprint: next.fingerprint, expiresAt: new Date(Date.now() + lifetime).toISOString() };
       } finally { enrolling = false; }
+    },
+    async trustArtifact(format: EnrollmentFormat) {
+      if (!supported) invalid("Device trust downloads require the account-based single-machine installation.");
+      let ip: string;
+      try { ip = await readLanAddress(config.data); }
+      catch { invalid("Enroll the installation's private IPv4 address with open-workspace https init first."); }
+      const artifact = await lanTrustArtifact(config.data, ip!, format);
+      lan = { ip: artifact.ip, fingerprint: artifact.fingerprint };
+      return artifact;
     },
     async close() {
       closed = true; stop.abort(); transfer?.server.close();

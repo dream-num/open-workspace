@@ -203,6 +203,52 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.group("default", "g-all"), undefined);
   });
 
+  test(`${name}: departments support trees, subtree path rewrites, heads, primary/secondary membership and profile fields`, async () => {
+    const store = await make(people);
+    await store.putMember("default", "u-ada", "owner", "active", "first", 1);
+    await store.putMember("default", "u-grace", "member", "active", "open", 2);
+    await store.putMember("default", "u-eve", "member", "active", "open", 3);
+
+    await store.createDepartment({ id: "d-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/d-eng", state: "active", createdAt: 10, updatedAt: 10, version: 1 });
+    await store.createDepartment({ id: "d-plat", workspaceId: "default", parentId: "d-eng", name: "Platform", sortOrder: 0, path: "/d-eng/d-plat", state: "active", createdAt: 11, updatedAt: 11, version: 1 });
+    await store.createDepartment({ id: "d-core", workspaceId: "default", parentId: "d-plat", name: "Core", sortOrder: 0, path: "/d-eng/d-plat/d-core", state: "active", createdAt: 12, updatedAt: 12, version: 1 });
+    await store.createDepartment({ id: "d-sales", workspaceId: "default", parentId: null, name: "Sales", code: "SLS", sortOrder: 1, path: "/d-sales", state: "active", createdAt: 13, updatedAt: 13, version: 1 });
+
+    await store.setDepartmentHeads("default", "d-eng", ["u-ada", "u-grace"]);
+    assert.deepEqual((await store.departmentHeads("default", "d-eng")).map((h) => [h.memberId, h.sortOrder]), [["u-ada", 0], ["u-grace", 1]]);
+
+    await store.setMemberDepartments("default", "u-grace", "d-core", ["d-sales"], 20);
+    await store.setMemberDepartments("default", "u-ada", "d-eng", [], 20);
+    assert.deepEqual(await store.memberDepartments("default", "u-grace"), { primaryDepartmentId: "d-core", secondaryDepartmentIds: ["d-sales"] });
+    assert.equal(await store.departmentMemberCount("default", "d-core"), 1);
+
+    // Subtree vs direct members
+    assert.deepEqual((await store.departmentMembers("default", "d-eng", false)).map((m) => m.memberId), ["u-ada"]);
+    assert.deepEqual((await store.departmentMembers("default", "d-eng", true)).map((m) => m.memberId), ["u-ada", "u-grace"]);
+    assert.deepEqual((await store.departmentMembers("default", "d-sales", false)).map((m) => [m.memberId, m.isPrimary]), [["u-grace", false]]);
+
+    // Move subtree /d-eng/d-plat under /d-sales
+    const moved = await store.atomically((tx) => tx.moveDepartmentSubtree("default", "d-plat", "d-sales", 0, "/d-eng/d-plat", "/d-sales/d-plat", 30));
+    assert.deepEqual(moved, ["d-plat", "d-core"]);
+    assert.equal((await store.department("default", "d-plat"))?.path, "/d-sales/d-plat");
+    assert.equal((await store.department("default", "d-core"))?.path, "/d-sales/d-plat/d-core");
+    assert.deepEqual((await store.departmentMembers("default", "d-eng", true)).map((m) => m.memberId), ["u-ada"]);
+    assert.deepEqual((await store.departmentMembers("default", "d-sales", true)).map((m) => m.memberId), ["u-grace"]);
+
+    // Profile fields and clearing manager on removal
+    assert.equal(await store.updateMemberProfile("default", "u-grace", { title: "Staff Engineer", managerId: "u-ada", employeeId: "E-10", costCenter: "CC-1" }), true);
+    assert.equal(await store.updateMemberProfile("default", "u-eve", { managerId: "u-grace" }), true);
+    const grace = await store.member("default", "u-grace");
+    assert.equal(grace?.title, "Staff Engineer");
+    assert.equal(grace?.managerId, "u-ada");
+    assert.equal(grace?.employeeId, "E-10");
+    assert.equal(grace?.costCenter, "CC-1");
+
+    await store.removeMember("default", "u-grace");
+    assert.equal((await store.member("default", "u-eve"))?.managerId, undefined);
+    assert.equal(await store.departmentMemberCount("default", "d-core"), 0);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make(people);
     await assert.rejects(store.atomically(async (inside) => {

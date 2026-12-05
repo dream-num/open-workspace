@@ -1,3 +1,4 @@
+import type { Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
 import type { Group, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
@@ -104,6 +105,56 @@ const trustedDomainsTable = (time: "INTEGER" | "BIGINT") => `
   );
 `;
 
+const departmentsTables = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_departments (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    parent_id TEXT,
+    name TEXT NOT NULL,
+    code TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    path TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'active',
+    created_at ${time} NOT NULL,
+    updated_at ${time} NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (workspace_id, id),
+    FOREIGN KEY (workspace_id, parent_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE RESTRICT
+  );
+  CREATE INDEX workspace_departments_workspace_parent ON workspace_departments (workspace_id, parent_id, sort_order);
+  CREATE INDEX workspace_departments_workspace_path ON workspace_departments (workspace_id, path);
+  CREATE UNIQUE INDEX workspace_departments_unique_code ON workspace_departments (workspace_id, code) WHERE code IS NOT NULL;
+  CREATE UNIQUE INDEX workspace_departments_unique_root_name ON workspace_departments (workspace_id, lower(name)) WHERE parent_id IS NULL AND state = 'active';
+  CREATE UNIQUE INDEX workspace_departments_unique_child_name ON workspace_departments (workspace_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND state = 'active';
+  CREATE TABLE workspace_department_members (
+    workspace_id TEXT NOT NULL,
+    department_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    added_at ${time} NOT NULL,
+    PRIMARY KEY (department_id, member_id),
+    FOREIGN KEY (workspace_id, department_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, member_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_department_members_member ON workspace_department_members (workspace_id, member_id);
+  CREATE UNIQUE INDEX workspace_department_members_one_primary ON workspace_department_members (workspace_id, member_id) WHERE is_primary = 1;
+  CREATE TABLE workspace_department_heads (
+    workspace_id TEXT NOT NULL,
+    department_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (department_id, member_id),
+    FOREIGN KEY (workspace_id, department_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, member_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_department_heads_department ON workspace_department_heads (workspace_id, department_id, sort_order);
+  ALTER TABLE memberships ADD COLUMN title TEXT;
+  ALTER TABLE memberships ADD COLUMN manager_id TEXT;
+  ALTER TABLE memberships ADD COLUMN employee_id TEXT;
+  ALTER TABLE memberships ADD COLUMN cost_center TEXT;
+  CREATE INDEX memberships_workspace_manager ON memberships (workspace_id, manager_id) WHERE manager_id IS NOT NULL;
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -118,7 +169,9 @@ export const organizationMigrations: Migration[] = [{
 { id: 191, name: "who sees a group's members", sqlite: groupMembersColumn, postgres: groupMembersColumn },
 { id: 284, name: "private partner invitation destinations", sqlite: partnerDestination, postgres: partnerDestination },
 // Trusted partner domains allowlist per organization (BP18, ADP-040).
-{ id: 345, name: "trusted partner domains allowlist", sqlite: trustedDomainsTable("INTEGER"), postgres: trustedDomainsTable("BIGINT") }];
+{ id: 345, name: "trusted partner domains allowlist", sqlite: trustedDomainsTable("INTEGER"), postgres: trustedDomainsTable("BIGINT") },
+// Department tree, primary/secondary memberships, heads and member profile fields (BP51 Step A, decision 0074).
+{ id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER"), postgres: departmentsTables("BIGINT") }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -129,10 +182,13 @@ export const organizationRow = (row: OrganizationRow): Organization => ({
 
 export interface MemberRow {
   user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
+  title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null;
 }
 export const memberRow = (row: MemberRow): Member => ({
   userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
   ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
+  ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
+  ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
 });
 
 /** Only the two private references are kept. Public invitation and member views use explicit field lists. */
@@ -167,4 +223,37 @@ export interface GroupRow { id: string; workspace_id: string; name: string; emai
 export const groupRow = (row: GroupRow): Group => ({
   id: row.id, workspace: row.workspace_id, name: row.name, ...(row.email ? { email: row.email } : {}),
   ...(row.description ? { description: row.description } : {}), createdAt: Number(row.created_at), memberCount: Number(row.member_count),
+});
+
+export interface DepartmentRow {
+  id: string; workspace_id: string; parent_id: string | null; name: string; code: string | null;
+  sort_order: number; path: string; state: string; created_at: number; updated_at: number; version: number;
+  direct_member_count?: number;
+}
+export const departmentRow = (row: DepartmentRow): Department => ({
+  id: row.id, workspaceId: row.workspace_id, parentId: row.parent_id, name: row.name,
+  ...(row.code ? { code: row.code } : {}), sortOrder: Number(row.sort_order), path: row.path,
+  state: row.state as DepartmentState, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), version: Number(row.version),
+  ...(row.direct_member_count === undefined ? {} : { directMemberCount: Number(row.direct_member_count) }),
+});
+
+export interface DepartmentHeadRow {
+  department_id: string; member_id: string; sort_order: number; name: string; email: string | null; picture: string | null;
+}
+export const departmentHeadRow = (row: DepartmentHeadRow): DepartmentHead => ({
+  departmentId: row.department_id, memberId: row.member_id, sortOrder: Number(row.sort_order),
+  name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
+});
+
+export interface DepartmentMemberRow {
+  department_id: string; department_name: string; department_path_len?: number; member_id: string; is_primary: number; added_at: number;
+  name: string; email: string | null; picture: string | null;
+  title: string | null; manager_id: string | null; employee_id: string | null; cost_center: string | null;
+}
+export const departmentMemberRow = (row: DepartmentMemberRow): DepartmentMember => ({
+  departmentId: row.department_id, departmentName: row.department_name, memberId: row.member_id,
+  isPrimary: Number(row.is_primary) === 1, addedAt: Number(row.added_at), name: row.name,
+  ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
+  ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
+  ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
 });

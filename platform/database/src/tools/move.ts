@@ -104,7 +104,8 @@ export async function moveToPostgres(options: { directory: string; url: string; 
         await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {
           const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
-          const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}`).raw(true).all() as unknown[][];
+          const order = table === "workspace_departments" ? " ORDER BY length(path), id" : "";
+          const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}${order}`).raw(true).all() as unknown[][];
           // In batches, so that a large catalog stays within the number of parameters a statement may have.
           const batch = Math.max(1, Math.floor(30_000 / columns.length));
           for (let start = 0; start < rows.length; start += batch) {

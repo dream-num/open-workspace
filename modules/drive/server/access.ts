@@ -6,6 +6,7 @@ import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, trashedIds, type FileVi
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
+import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AccessBoundary, AudienceGain, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
@@ -367,7 +368,10 @@ const explanationSchema: JsonSchema = {
 };
 
 /** Sharing as capabilities (design, section 9): the page's Share dialog calls them, and programs may read. */
-export function accessCapabilities(authorization: Authorization): Capability[] {
+export function accessCapabilities(authorization: Authorization, hooks?: {
+  addressBook?: () => AddressBookPort | undefined;
+  directory?: () => AddressBookDirectoryPort | undefined;
+}): Capability[] {
   const base = { version: 1, module: "drive", execution: "inline" } as const;
   const read = {
     ...base, kind: "query", effect: "none", idempotent: true, openWorld: false, channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
@@ -409,7 +413,21 @@ export function accessCapabilities(authorization: Authorization): Capability[] {
       acts: [{ act: "share", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Gives a person, a group or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
       input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema } }, output: accessSchema,
-    }, ({ id: file, subject: who, role }, context) => authorization.grant(context, at(context, file), subject(who), role),
+    }, async ({ id: file, subject: who, role }, context) => {
+      const granted = await authorization.grant(context, at(context, file), subject(who), role);
+      if (who.kind === "user" && who.id) {
+        const ab = hooks?.addressBook?.();
+        const dir = hooks?.directory?.();
+        if (ab && dir) {
+          const members = await dir.membersById(context.workspace, [who.id]).catch(() => undefined);
+          const target = members?.get(who.id);
+          if (target?.email) {
+            await ab.recordInteraction(context, { people: [{ email: target.email, name: target.name }], source: "drive" }).catch(() => undefined);
+          }
+        }
+      }
+      return granted;
+    },
       // What sharing does now, for its confirmation (AGP-031): whom it gives the role to and over what they hold
       // already, and the file's owner, read as they are at this moment. A group is named, not listed by its members.
       async (input, context) => {

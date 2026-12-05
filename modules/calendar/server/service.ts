@@ -12,6 +12,7 @@ import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
 } from "@open-workspace/intl/time";
 import type { AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import type { BusySource, BusyTime } from "@open-workspace/server-core/busy";
 import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
@@ -100,6 +101,8 @@ export function eventCapabilities(options: {
   agentAccounts?: () => AgentAccounts | undefined;
   delegations?: () => AgentDelegations | undefined;
   meetAttendeeSync?: () => MeetAttendeeSync | undefined;
+  addressBook?: () => AddressBookPort | undefined;
+  addressBookDirectory?: () => AddressBookDirectoryPort | undefined;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -537,6 +540,17 @@ export function eventCapabilities(options: {
       await invite();
       return true;
     });
+    if (saved && record.attendees.length) {
+      const ab = options.addressBook?.();
+      const dir = options.addressBookDirectory?.();
+      if (ab && dir) {
+        const people = await dir.membersById(context.workspace, record.attendees).catch(() => undefined);
+        const list = [...(people?.values() ?? [])].filter((p): p is { userId: string; name: string; email: string } => Boolean(p.email));
+        if (list.length) {
+          await ab.recordInteraction(context, { people: list.map(p => ({ email: p.email, name: p.name })), source: "calendar" }).catch(() => undefined);
+        }
+      }
+    }
     return saved ? eventView(context, record, { level: "write", invited: false }) : undefined;
   }
   return [

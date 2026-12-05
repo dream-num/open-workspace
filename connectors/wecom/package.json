@@ -1,0 +1,19 @@
+{
+  "name": "@open-workspace/connector-wecom",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Signed and encrypted WeCom callback verification and mentions, app and group chat message requests, and the app's configuration",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts",
+    "./testing": "./src/fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "wecom", "from": "./server", "feature": "identity", "display": { "name": "WeCom", "translations": { "zh-CN": { "name": "企业微信" } } }, "order": 36 }]
+  }
+}

@@ -129,7 +129,31 @@ async function seeded() {
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
   const organization = sqliteOrganization(database);
-  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", email: "sales@example.com", createdAt: now });
+  await organization.addGroupMember("default", "sales", "user", "u-ada", "owner");
+  await organization.putGroupSettings({
+    workspace: "default", groupId: "sales", joinPolicy: "ask", postPolicy: "members", archiveVisibility: "organization",
+    discoverable: true, collaborativeInbox: true, moderationPolicy: "new_members", distributionEnabled: true,
+    updatedAt: now, updatedBy: "u-ada",
+  });
+  await organization.putGroupTopic({
+    id: "topic-move-1", workspace: "default", groupId: "sales", subject: "Q4 Pipeline", authorId: "u-ada",
+    moderationState: "approved", status: "in_progress", assigneeId: "u-ada", resolutionNote: "Tracking deals",
+    createdAt: now, updatedAt: now + 5, lastPostAt: now + 5,
+  });
+  await organization.putGroupPost({
+    id: "post-move-1", workspace: "default", groupId: "sales", topicId: "topic-move-1", authorId: "u-ada",
+    body: "Initial pipeline update.", source: "web", moderationState: "approved", createdAt: now,
+  });
+  await organization.putGroupJoinRequest({
+    id: "jr-move-1", workspace: "default", groupId: "sales", userId: "u-ada", message: "Join sales list",
+    state: "approved", reviewedBy: "u-ada", reviewedAt: now + 2, createdAt: now,
+  });
+  await organization.putTargetAudience({
+    id: "aud-move-1", workspace: "default", name: "All Sales", description: "Sales team audience",
+    groupIds: ["sales"], departmentTargets: [], entireOrganization: false, isDefault: true,
+    createdBy: "u-ada", createdAt: now, updatedAt: now,
+  });
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.createDepartment({ id: "dept-core", workspaceId: "default", parentId: "dept-eng", name: "Core", code: "ENG-CORE", sortOrder: 0, path: "/dept-eng/dept-core", state: "active", createdAt: now, updatedAt: now, version: 1 });
@@ -500,7 +524,9 @@ function expectedTables() {
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
-    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 1 },
+    { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
+    { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
@@ -714,6 +740,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
   assert.equal((await postgresOrganization(target).member("default", "u-ada"))?.title, "VP Engineering");
+  assert.equal(await postgresOrganization(target).groupMemberRole("default", "sales", "u-ada"), "owner");
+  assert.deepEqual(await postgresOrganization(target).groupSettings("default", "sales"), await sqliteOrganization(source).groupSettings("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).groupTopics("default", "sales"), await sqliteOrganization(source).groupTopics("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).groupPosts("default", "sales", "topic-move-1"), await sqliteOrganization(source).groupPosts("default", "sales", "topic-move-1"));
+  assert.deepEqual(await postgresOrganization(target).groupJoinRequests("default", "sales"), await sqliteOrganization(source).groupJoinRequests("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).targetAudiences("default"), await sqliteOrganization(source).targetAudiences("default"));
   // Deleting a workspace cascades cleanly across nested workspace_departments on both engines.
   const pgClient = await target.pool.connect();
   try {

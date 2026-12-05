@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
+import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
@@ -22,7 +23,12 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     domains: new Map<string, OrganizationDomain>(),
     trustedDomains: new Map<string, TrustedDomain & { workspace: string }>(),
     groups: new Map<string, Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">>(),
-    groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
+    groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string; role: GroupRole }>(),
+    groupSettings: new Map<string, GroupSettings>(),
+    groupTopics: new Map<string, Omit<GroupTopic, "authorName" | "authorEmail" | "assigneeName" | "postCount">>(),
+    groupPosts: new Map<string, Omit<GroupPost, "authorName" | "authorEmail">>(),
+    groupJoinRequests: new Map<string, Omit<GroupJoinRequest, "userName" | "userEmail">>(),
+    targetAudiences: new Map<string, TargetAudience>(),
     departments: new Map<string, Omit<Department, "displayPath" | "heads" | "directMemberCount">>(),
     departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
     departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
@@ -187,6 +193,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groups: async (workspace) => [...state.groups.values()].filter((entry) => entry.workspace === workspace)
       .map((entry) => ({ ...structuredClone(entry), memberCount: [...state.groupMembers.values()].filter((one) => one.group === entry.id).length })).sort(byName),
     group: async (workspace, id) => (await store.groups(workspace)).find((entry) => entry.id === id),
+    groupByEmail: async (workspace, email) => {
+      const target = email.trim().toLowerCase();
+      return (await store.groups(workspace)).find((entry) => entry.email?.toLowerCase() === target);
+    },
     putGroup: async (entry) => {
       const there = state.groups.get(entry.id);
       if (there && there.workspace !== entry.workspace) return;
@@ -195,25 +205,155 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroup: async (workspace, id) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
+      state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
-      for (const [at, entry] of state.groupMembers) if (entry.group === id) state.groupMembers.delete(at);
+      for (const [at, entry] of state.groupMembers) if (entry.group === id || (entry.workspace === workspace && entry.kind === "group" && entry.id === id)) state.groupMembers.delete(at);
+      for (const [at, entry] of state.groupTopics) if (entry.workspace === workspace && entry.groupId === id) state.groupTopics.delete(at);
+      for (const [at, entry] of state.groupPosts) if (entry.workspace === workspace && entry.groupId === id) state.groupPosts.delete(at);
+      for (const [at, entry] of state.groupJoinRequests) if (entry.workspace === workspace && entry.groupId === id) state.groupJoinRequests.delete(at);
     },
     groupMembers: async (workspace, id) => [...state.groupMembers.values()].filter((entry) => entry.workspace === workspace && entry.group === id)
       .map((entry): GroupMember => {
         const name = entry.kind === "user" ? person(entry.id)?.name : state.groups.get(entry.id)?.name;
         const email = entry.kind === "user" ? person(entry.id)?.email : state.groups.get(entry.id)?.email;
-        return { kind: entry.kind, id: entry.id, name: name ?? entry.id, ...(email ? { email } : {}) };
+        const role = entry.kind === "user" && entry.role !== "member" ? entry.role : undefined;
+        return { kind: entry.kind, id: entry.id, name: name ?? entry.id, ...(email ? { email } : {}), ...(role ? { role } : {}) };
       })
       .sort((left, right) => (left.kind === right.kind ? 0 : left.kind === "user" ? -1 : 1) || byName(left, right)),
-    addGroupMember: async (workspace, id, kind, memberId) => {
+    addGroupMember: async (workspace, id, kind, memberId, role) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
-      state.groupMembers.set(key(id, kind, memberId), { workspace, group: id, kind, id: memberId });
+      const existing = state.groupMembers.get(key(id, kind, memberId));
+      if (existing) {
+        if (role !== undefined && kind === "user") state.groupMembers.set(key(id, kind, memberId), { ...existing, role });
+        return;
+      }
+      state.groupMembers.set(key(id, kind, memberId), { workspace, group: id, kind, id: memberId, role: kind === "user" ? (role ?? "member") : "member" });
+    },
+    setGroupMemberRole: async (workspace, id, userId, role) => {
+      const existing = state.groupMembers.get(key(id, "user", userId));
+      if (!existing || existing.workspace !== workspace) return false;
+      state.groupMembers.set(key(id, "user", userId), { ...existing, role });
+      return true;
+    },
+    groupMemberRole: async (workspace, id, userId) => {
+      const existing = state.groupMembers.get(key(id, "user", userId));
+      return existing && existing.workspace === workspace ? existing.role : undefined;
     },
     removeGroupMember: async (workspace, id, kind, memberId) => {
       if (state.groupMembers.get(key(id, kind, memberId))?.workspace === workspace) state.groupMembers.delete(key(id, kind, memberId));
     },
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
+    groupSettings: async (workspace, groupId) => {
+      const found = state.groupSettings.get(key(workspace, groupId));
+      return found && structuredClone(found);
+    },
+    allGroupSettings: async (workspace) => {
+      const out = new Map<string, GroupSettings>();
+      for (const entry of state.groupSettings.values()) {
+        if (entry.workspace === workspace) out.set(entry.groupId, structuredClone(entry));
+      }
+      return out;
+    },
+    putGroupSettings: async (entry) => {
+      state.groupSettings.set(key(entry.workspace, entry.groupId), structuredClone(entry));
+    },
+    groupTopics: async (workspace, groupId) => [...state.groupTopics.values()]
+      .filter((entry) => entry.workspace === workspace && entry.groupId === groupId)
+      .sort((a, b) => b.lastPostAt - a.lastPostAt || a.id.localeCompare(b.id))
+      .map((entry): GroupTopic => {
+        const author = person(entry.authorId);
+        const assignee = entry.assigneeId ? person(entry.assigneeId) : undefined;
+        const postCount = [...state.groupPosts.values()].filter((p) => p.workspace === workspace && p.topicId === entry.id && p.moderationState === "approved").length;
+        return {
+          ...structuredClone(entry),
+          authorName: author?.name ?? entry.authorId,
+          ...(author?.email ? { authorEmail: author.email } : {}),
+          ...(assignee?.name ? { assigneeName: assignee.name } : {}),
+          postCount,
+        };
+      }),
+    groupTopic: async (workspace, groupId, topicId) => {
+      const entry = state.groupTopics.get(topicId);
+      if (!entry || entry.workspace !== workspace || entry.groupId !== groupId) return undefined;
+      const author = person(entry.authorId);
+      const assignee = entry.assigneeId ? person(entry.assigneeId) : undefined;
+      const postCount = [...state.groupPosts.values()].filter((p) => p.workspace === workspace && p.topicId === entry.id && p.moderationState === "approved").length;
+      return {
+        ...structuredClone(entry),
+        authorName: author?.name ?? entry.authorId,
+        ...(author?.email ? { authorEmail: author.email } : {}),
+        ...(assignee?.name ? { assigneeName: assignee.name } : {}),
+        postCount,
+      };
+    },
+    putGroupTopic: async (entry) => {
+      const existing = state.groupTopics.get(entry.id);
+      if (existing && existing.workspace !== entry.workspace) return;
+      state.groupTopics.set(entry.id, structuredClone(entry));
+    },
+    groupPosts: async (workspace, groupId, topicId) => [...state.groupPosts.values()]
+      .filter((entry) => entry.workspace === workspace && entry.groupId === groupId && entry.topicId === topicId)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map((entry): GroupPost => {
+        const author = person(entry.authorId);
+        return { ...structuredClone(entry), authorName: author?.name ?? entry.authorId, ...(author?.email ? { authorEmail: author.email } : {}) };
+      }),
+    groupPost: async (workspace, groupId, postId) => {
+      const entry = state.groupPosts.get(postId);
+      if (!entry || entry.workspace !== workspace || entry.groupId !== groupId) return undefined;
+      const author = person(entry.authorId);
+      return { ...structuredClone(entry), authorName: author?.name ?? entry.authorId, ...(author?.email ? { authorEmail: author.email } : {}) };
+    },
+    putGroupPost: async (entry) => {
+      const existing = state.groupPosts.get(entry.id);
+      if (existing && existing.workspace !== entry.workspace) return;
+      state.groupPosts.set(entry.id, structuredClone(entry));
+    },
+    hasApprovedGroupPost: async (workspace, groupId, userId) =>
+      [...state.groupPosts.values()].some((p) => p.workspace === workspace && p.groupId === groupId && p.authorId === userId && p.moderationState === "approved"),
+    groupJoinRequests: async (workspace, groupId, filterState) => [...state.groupJoinRequests.values()]
+      .filter((entry) => entry.workspace === workspace && entry.groupId === groupId && (!filterState || entry.state === filterState))
+      .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      .map((entry): GroupJoinRequest => {
+        const who = person(entry.userId);
+        return { ...structuredClone(entry), userName: who?.name ?? entry.userId, ...(who?.email ? { userEmail: who.email } : {}) };
+      }),
+    groupJoinRequest: async (workspace, groupId, requestId) => {
+      const entry = state.groupJoinRequests.get(requestId);
+      if (!entry || entry.workspace !== workspace || entry.groupId !== groupId) return undefined;
+      const who = person(entry.userId);
+      return { ...structuredClone(entry), userName: who?.name ?? entry.userId, ...(who?.email ? { userEmail: who.email } : {}) };
+    },
+    pendingGroupJoinRequestFor: async (workspace, groupId, userId) => {
+      const entry = [...state.groupJoinRequests.values()].find((r) => r.workspace === workspace && r.groupId === groupId && r.userId === userId && r.state === "pending");
+      if (!entry) return undefined;
+      const who = person(entry.userId);
+      return { ...structuredClone(entry), userName: who?.name ?? entry.userId, ...(who?.email ? { userEmail: who.email } : {}) };
+    },
+    putGroupJoinRequest: async (entry) => {
+      const existing = state.groupJoinRequests.get(entry.id);
+      if (existing && existing.workspace !== entry.workspace) return;
+      state.groupJoinRequests.set(entry.id, structuredClone(entry));
+    },
+    targetAudiences: async (workspace) => [...state.targetAudiences.values()]
+      .filter((entry) => entry.workspace === workspace)
+      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || byName(a, b) || a.id.localeCompare(b.id))
+      .map((entry) => structuredClone(entry)),
+    targetAudience: async (workspace, id) => {
+      const entry = state.targetAudiences.get(id);
+      return entry && entry.workspace === workspace ? structuredClone(entry) : undefined;
+    },
+    putTargetAudience: async (entry) => {
+      const existing = state.targetAudiences.get(entry.id);
+      if (existing && existing.workspace !== entry.workspace) return;
+      state.targetAudiences.set(entry.id, structuredClone(entry));
+    },
+    removeTargetAudience: async (workspace, id) => {
+      const existing = state.targetAudiences.get(id);
+      if (!existing || existing.workspace !== workspace) return false;
+      return state.targetAudiences.delete(id);
+    },
     departments: async (workspace, options) => {
       const includeArchived = options?.includeArchived === true;
       return [...state.departments.values()]

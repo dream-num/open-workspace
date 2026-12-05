@@ -1,10 +1,13 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import type { GroupJoinRequestState, GroupRole, GroupSettings, TargetAudience } from "@open-workspace/core/groups";
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow,
+  groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
+  invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -83,6 +86,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     FROM workspace_groups`;
   const groups = sql(`SELECT ${groupColumns} WHERE workspace_id = ? ORDER BY name COLLATE NOCASE, id`);
   const group = sql(`SELECT ${groupColumns} WHERE workspace_id = ? AND id = ?`);
+  const groupByEmail = sql(`SELECT ${groupColumns} WHERE workspace_id = ? AND lower(email) = lower(?)`);
   const putGroup = sql(`
     INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description
@@ -111,17 +115,88 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const removeAdminScope = sql("DELETE FROM workspace_admin_scopes WHERE workspace_id = ? AND id = ?");
   // A group can hold groups, so the members' names come from either table.
   const groupMembers = sql(`
-    SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
+    SELECT member_kind AS kind, member_id AS id, workspace_group_members.role AS role, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
     FROM workspace_group_members
     LEFT JOIN users ON member_kind = 'user' AND users.id = member_id
     LEFT JOIN workspace_groups AS inner_group ON member_kind = 'group' AND inner_group.id = member_id
     WHERE workspace_group_members.workspace_id = ? AND group_id = ? ORDER BY member_kind DESC, name COLLATE NOCASE
   `);
   const addGroupMember = sql(`
-    INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id) VALUES (?, ?, ?, ?)
+    INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (group_id, member_kind, member_id) DO NOTHING
   `);
+  const upsertGroupMemberRole = sql(`
+    INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (group_id, member_kind, member_id) DO UPDATE SET role = excluded.role
+    WHERE workspace_group_members.workspace_id = excluded.workspace_id
+  `);
+  const setGroupMemberRole = sql("UPDATE workspace_group_members SET role = ? WHERE workspace_id = ? AND group_id = ? AND member_kind = 'user' AND member_id = ?");
+  const groupMemberRole = sql("SELECT role FROM workspace_group_members WHERE workspace_id = ? AND group_id = ? AND member_kind = 'user' AND member_id = ?");
   const removeGroupMember = sql("DELETE FROM workspace_group_members WHERE workspace_id = ? AND group_id = ? AND member_kind = ? AND member_id = ?");
+  const getGroupSettings = sql("SELECT * FROM workspace_group_settings WHERE workspace_id = ? AND group_id = ?");
+  const listGroupSettings = sql("SELECT * FROM workspace_group_settings WHERE workspace_id = ?");
+  const putGroupSettings = sql(`
+    INSERT INTO workspace_group_settings (workspace_id, group_id, join_policy, post_policy, archive_visibility, discoverable, collaborative_inbox, moderation_policy, distribution_enabled, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, group_id) DO UPDATE SET
+      join_policy = excluded.join_policy, post_policy = excluded.post_policy, archive_visibility = excluded.archive_visibility,
+      discoverable = excluded.discoverable, collaborative_inbox = excluded.collaborative_inbox,
+      moderation_policy = excluded.moderation_policy, distribution_enabled = excluded.distribution_enabled,
+      updated_at = excluded.updated_at, updated_by = excluded.updated_by
+  `);
+  const topicColumns = `t.*, u.name AS author_name, u.email AS author_email, a.name AS assignee_name,
+    (SELECT COUNT(*) FROM workspace_group_posts AS p WHERE p.workspace_id = t.workspace_id AND p.topic_id = t.id AND p.moderation_state = 'approved') AS post_count
+    FROM workspace_group_topics AS t
+    LEFT JOIN users AS u ON u.id = t.author_id
+    LEFT JOIN users AS a ON a.id = t.assignee_id`;
+  const listGroupTopics = sql(`SELECT ${topicColumns} WHERE t.workspace_id = ? AND t.group_id = ? ORDER BY t.last_post_at DESC, t.id`);
+  const getGroupTopic = sql(`SELECT ${topicColumns} WHERE t.workspace_id = ? AND t.group_id = ? AND t.id = ?`);
+  const putGroupTopic = sql(`
+    INSERT INTO workspace_group_topics (id, workspace_id, group_id, subject, author_id, moderation_state, moderated_by, moderated_at, rejection_reason, status, assignee_id, resolution_note, created_at, updated_at, last_post_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      subject = excluded.subject, moderation_state = excluded.moderation_state, moderated_by = excluded.moderated_by,
+      moderated_at = excluded.moderated_at, rejection_reason = excluded.rejection_reason,
+      status = excluded.status, assignee_id = excluded.assignee_id, resolution_note = excluded.resolution_note,
+      updated_at = excluded.updated_at, last_post_at = excluded.last_post_at
+    WHERE workspace_group_topics.workspace_id = excluded.workspace_id
+  `);
+  const postColumns = `p.*, u.name AS author_name, u.email AS author_email FROM workspace_group_posts AS p LEFT JOIN users AS u ON u.id = p.author_id`;
+  const listGroupPosts = sql(`SELECT ${postColumns} WHERE p.workspace_id = ? AND p.group_id = ? AND p.topic_id = ? ORDER BY p.created_at ASC, p.id`);
+  const getGroupPost = sql(`SELECT ${postColumns} WHERE p.workspace_id = ? AND p.group_id = ? AND p.id = ?`);
+  const putGroupPost = sql(`
+    INSERT INTO workspace_group_posts (id, workspace_id, group_id, topic_id, author_id, body, source, moderation_state, moderated_by, moderated_at, rejection_reason, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      moderation_state = excluded.moderation_state, moderated_by = excluded.moderated_by,
+      moderated_at = excluded.moderated_at, rejection_reason = excluded.rejection_reason
+    WHERE workspace_group_posts.workspace_id = excluded.workspace_id
+  `);
+  const hasApprovedGroupPost = sql("SELECT 1 AS found FROM workspace_group_posts WHERE workspace_id = ? AND group_id = ? AND author_id = ? AND moderation_state = 'approved' LIMIT 1");
+  const joinRequestColumns = `r.*, u.name AS user_name, u.email AS user_email FROM workspace_group_join_requests AS r LEFT JOIN users AS u ON u.id = r.user_id`;
+  const listGroupJoinRequests = sql(`SELECT ${joinRequestColumns} WHERE r.workspace_id = ? AND r.group_id = ? ORDER BY r.created_at DESC, r.id`);
+  const listGroupJoinRequestsByState = sql(`SELECT ${joinRequestColumns} WHERE r.workspace_id = ? AND r.group_id = ? AND r.state = ? ORDER BY r.created_at DESC, r.id`);
+  const getGroupJoinRequest = sql(`SELECT ${joinRequestColumns} WHERE r.workspace_id = ? AND r.group_id = ? AND r.id = ?`);
+  const pendingJoinRequestFor = sql(`SELECT ${joinRequestColumns} WHERE r.workspace_id = ? AND r.group_id = ? AND r.user_id = ? AND r.state = 'pending' LIMIT 1`);
+  const putGroupJoinRequest = sql(`
+    INSERT INTO workspace_group_join_requests (id, workspace_id, group_id, user_id, message, state, reviewed_by, reviewed_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      message = excluded.message, state = excluded.state, reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at
+    WHERE workspace_group_join_requests.workspace_id = excluded.workspace_id
+  `);
+  const listTargetAudiences = sql("SELECT * FROM workspace_target_audiences WHERE workspace_id = ? ORDER BY is_default DESC, name COLLATE NOCASE, id");
+  const getTargetAudience = sql("SELECT * FROM workspace_target_audiences WHERE workspace_id = ? AND id = ?");
+  const putTargetAudience = sql(`
+    INSERT INTO workspace_target_audiences (id, workspace_id, name, description, group_ids_json, department_targets_json, entire_organization, is_default, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      name = excluded.name, description = excluded.description, group_ids_json = excluded.group_ids_json,
+      department_targets_json = excluded.department_targets_json, entire_organization = excluded.entire_organization,
+      is_default = excluded.is_default, updated_at = excluded.updated_at
+    WHERE workspace_target_audiences.workspace_id = excluded.workspace_id
+  `);
+  const removeTargetAudience = sql("DELETE FROM workspace_target_audiences WHERE workspace_id = ? AND id = ?");
   // UNION, not UNION ALL: a circle of groups ends instead of going round.
   const groupsOf = sql(`
     WITH RECURSIVE holding(id) AS (
@@ -291,17 +366,88 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = group.get(workspace, id) as GroupRow | undefined;
       return row && groupRow(row);
     },
+    groupByEmail: (workspace, email) => {
+      const row = groupByEmail.get(workspace, email.trim().toLowerCase()) as GroupRow | undefined;
+      return row && groupRow(row);
+    },
     putGroup: (entry: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">) => void putGroup.run(entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt),
     removeGroup: (workspace, id) => {
       removePrincipalAdminScopes.run(workspace, "group", id);
       removeGroup.run(workspace, id);
     },
-    groupMembers: (workspace, id) => (groupMembers.all(workspace, id) as { kind: GroupMember["kind"]; id: string; name: string; email: string | null }[])
-      .map((row) => ({ kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}) })),
-    addGroupMember: (workspace, id, kind, memberId) => void addGroupMember.run(workspace, id, kind, memberId),
+    groupMembers: (workspace, id) => (groupMembers.all(workspace, id) as { kind: GroupMember["kind"]; id: string; role: string | null; name: string; email: string | null }[])
+      .map((row) => {
+        const role = row.kind === "user" ? groupMemberRoleOf(row.role) : undefined;
+        return { kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(role ? { role } : {}) };
+      }),
+    addGroupMember: (workspace, id, kind, memberId, role?: GroupRole) => {
+      if (role !== undefined && kind === "user") upsertGroupMemberRole.run(workspace, id, kind, memberId, role);
+      else addGroupMember.run(workspace, id, kind, memberId, "member");
+    },
+    setGroupMemberRole: (workspace, id, userId, role: GroupRole) => setGroupMemberRole.run(role, workspace, id, userId).changes > 0,
+    groupMemberRole: (workspace, id, userId) => {
+      const row = groupMemberRole.get(workspace, id, userId) as { role: string } | undefined;
+      return row ? (row.role as GroupRole) : undefined;
+    },
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
+    groupSettings: (workspace, groupId) => {
+      const row = getGroupSettings.get(workspace, groupId) as GroupSettingsRow | undefined;
+      return row && groupSettingsRow(row);
+    },
+    allGroupSettings: (workspace) => new Map((listGroupSettings.all(workspace) as GroupSettingsRow[]).map((row) => [row.group_id, groupSettingsRow(row)])),
+    putGroupSettings: (entry: GroupSettings) => void putGroupSettings.run(
+      entry.workspace, entry.groupId, entry.joinPolicy, entry.postPolicy, entry.archiveVisibility,
+      entry.discoverable ? 1 : 0, entry.collaborativeInbox ? 1 : 0, entry.moderationPolicy, entry.distributionEnabled ? 1 : 0,
+      entry.updatedAt, entry.updatedBy ?? null,
+    ),
+    groupTopics: (workspace, groupId) => (listGroupTopics.all(workspace, groupId) as GroupTopicRow[]).map(groupTopicRow),
+    groupTopic: (workspace, groupId, topicId) => {
+      const row = getGroupTopic.get(workspace, groupId, topicId) as GroupTopicRow | undefined;
+      return row && groupTopicRow(row);
+    },
+    putGroupTopic: (entry) => void putGroupTopic.run(
+      entry.id, entry.workspace, entry.groupId, entry.subject, entry.authorId, entry.moderationState,
+      entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null,
+      entry.status, entry.assigneeId ?? null, entry.resolutionNote ?? null,
+      entry.createdAt, entry.updatedAt, entry.lastPostAt,
+    ),
+    groupPosts: (workspace, groupId, topicId) => (listGroupPosts.all(workspace, groupId, topicId) as GroupPostRow[]).map(groupPostRow),
+    groupPost: (workspace, groupId, postId) => {
+      const row = getGroupPost.get(workspace, groupId, postId) as GroupPostRow | undefined;
+      return row && groupPostRow(row);
+    },
+    putGroupPost: (entry) => void putGroupPost.run(
+      entry.id, entry.workspace, entry.groupId, entry.topicId, entry.authorId, entry.body, entry.source,
+      entry.moderationState, entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null, entry.createdAt,
+    ),
+    hasApprovedGroupPost: (workspace, groupId, userId) => Boolean(hasApprovedGroupPost.get(workspace, groupId, userId)),
+    groupJoinRequests: (workspace, groupId, state?: GroupJoinRequestState) =>
+      ((state ? listGroupJoinRequestsByState.all(workspace, groupId, state) : listGroupJoinRequests.all(workspace, groupId)) as GroupJoinRequestRow[]).map(groupJoinRequestRow),
+    groupJoinRequest: (workspace, groupId, requestId) => {
+      const row = getGroupJoinRequest.get(workspace, groupId, requestId) as GroupJoinRequestRow | undefined;
+      return row && groupJoinRequestRow(row);
+    },
+    pendingGroupJoinRequestFor: (workspace, groupId, userId) => {
+      const row = pendingJoinRequestFor.get(workspace, groupId, userId) as GroupJoinRequestRow | undefined;
+      return row && groupJoinRequestRow(row);
+    },
+    putGroupJoinRequest: (entry) => void putGroupJoinRequest.run(
+      entry.id, entry.workspace, entry.groupId, entry.userId, entry.message ?? null, entry.state,
+      entry.reviewedBy ?? null, entry.reviewedAt ?? null, entry.createdAt,
+    ),
+    targetAudiences: (workspace) => (listTargetAudiences.all(workspace) as TargetAudienceRow[]).map(targetAudienceRow),
+    targetAudience: (workspace, id) => {
+      const row = getTargetAudience.get(workspace, id) as TargetAudienceRow | undefined;
+      return row && targetAudienceRow(row);
+    },
+    putTargetAudience: (entry: TargetAudience) => void putTargetAudience.run(
+      entry.id, entry.workspace, entry.name, entry.description ?? null,
+      JSON.stringify(entry.groupIds), JSON.stringify(entry.departmentTargets),
+      entry.entireOrganization ? 1 : 0, entry.isDefault ? 1 : 0, entry.createdBy, entry.createdAt, entry.updatedAt,
+    ),
+    removeTargetAudience: (workspace, id) => removeTargetAudience.run(workspace, id).changes > 0,
     departments: (workspace, options) => ((options?.includeArchived ? allDepartments.all(workspace) : activeDepartments.all(workspace)) as DepartmentRow[]).map(departmentRow),
     department: (workspace, id) => {
       const row = department.get(workspace, id) as DepartmentRow | undefined;
@@ -384,6 +530,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.scopes), JSON.stringify(entry.privileges), entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
     ),
     removeAdminScope: (workspace, id) => removeAdminScope.run(workspace, id).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

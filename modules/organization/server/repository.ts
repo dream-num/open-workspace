@@ -1,4 +1,5 @@
 import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
+import type { GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
@@ -83,15 +84,40 @@ export interface OrganizationRepository {
 
   groups(workspace: string): Promise<Group[]>;
   group(workspace: string, id: string): Promise<Group | undefined>;
+  groupByEmail(workspace: string, email: string): Promise<Group | undefined>;
   putGroup(group: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">): Promise<void>;
   removeGroup(workspace: string, id: string): Promise<void>;
   groupMembers(workspace: string, group: string): Promise<GroupMember[]>;
-  addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
+  addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string, role?: GroupRole): Promise<void>;
+  setGroupMemberRole(workspace: string, group: string, userId: string, role: GroupRole): Promise<boolean>;
+  groupMemberRole(workspace: string, group: string, userId: string): Promise<GroupRole | undefined>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
   /** Every group a person is in, directly or through the groups that hold their groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Every group that holds a group, directly or further up: a group may not join one of these. */
   groupsHolding(workspace: string, group: string): Promise<string[]>;
+  /** Group business settings (BP25). */
+  groupSettings(workspace: string, groupId: string): Promise<GroupSettings | undefined>;
+  allGroupSettings(workspace: string): Promise<Map<string, GroupSettings>>;
+  putGroupSettings(settings: GroupSettings): Promise<void>;
+  /** Group discussion topics & collaborative inbox (BP25). */
+  groupTopics(workspace: string, groupId: string): Promise<GroupTopic[]>;
+  groupTopic(workspace: string, groupId: string, topicId: string): Promise<GroupTopic | undefined>;
+  putGroupTopic(topic: Omit<GroupTopic, "authorName" | "authorEmail" | "assigneeName" | "postCount">): Promise<void>;
+  groupPosts(workspace: string, groupId: string, topicId: string): Promise<GroupPost[]>;
+  groupPost(workspace: string, groupId: string, postId: string): Promise<GroupPost | undefined>;
+  putGroupPost(post: Omit<GroupPost, "authorName" | "authorEmail">): Promise<void>;
+  hasApprovedGroupPost(workspace: string, groupId: string, userId: string): Promise<boolean>;
+  /** Group join requests (BP25). */
+  groupJoinRequests(workspace: string, groupId: string, state?: GroupJoinRequestState): Promise<GroupJoinRequest[]>;
+  groupJoinRequest(workspace: string, groupId: string, requestId: string): Promise<GroupJoinRequest | undefined>;
+  pendingGroupJoinRequestFor(workspace: string, groupId: string, userId: string): Promise<GroupJoinRequest | undefined>;
+  putGroupJoinRequest(request: Omit<GroupJoinRequest, "userName" | "userEmail">): Promise<void>;
+  /** Admin-managed preset target audiences (BP25). */
+  targetAudiences(workspace: string): Promise<TargetAudience[]>;
+  targetAudience(workspace: string, id: string): Promise<TargetAudience | undefined>;
+  putTargetAudience(audience: TargetAudience): Promise<void>;
+  removeTargetAudience(workspace: string, id: string): Promise<boolean>;
 
   /** Lists departments in an organization, ordered by depth, sortOrder, name, id. */
   departments(workspace: string, options?: { includeArchived?: boolean }): Promise<Department[]>;

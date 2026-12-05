@@ -324,7 +324,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     }).join("\n");
     // E4: the HTML as it is, which the service cleans before it leaves the server (MAIL-060).
     const html = (email.htmlBody ?? []).filter((part) => part.type === "text/html" && part.partId).map((part) => email.bodyValues?.[part.partId!]?.value ?? "").join("\n");
-    const known = new Set<MailFolder>(["inbox", "sent", "drafts", "trash"]);
+    const known = new Set<MailFolder>(["inbox", "sent", "drafts", "spam", "trash"]);
+    const mapRole = (role: string | undefined): MailFolder | undefined => role === "junk" ? "spam" : known.has(role as MailFolder) ? role as MailFolder : undefined;
     const body = [...(email.textBody ?? []), ...(email.htmlBody ?? [])];
     const declared = languagesOf(email["header:Content-Language"]) ?? [];
     const language = [...new Set([...declared, ...body.flatMap((part) => part.language ?? [])])];
@@ -336,7 +337,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       })),
       ...(html ? { html } : {}), ...(language.length ? { language } : {}),
       inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
-      folders: Object.keys(email.mailboxIds ?? {}).map(roleOf).filter((role): role is MailFolder => known.has(role as MailFolder)),
+      folders: Object.keys(email.mailboxIds ?? {}).map((id) => mapRole(roleOf(id))).filter((role): role is MailFolder => Boolean(role)),
     };
   }
 
@@ -532,7 +533,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const folder = query.label ? "all" : query.folder ?? "inbox";
       const found = await folders(where);
       if (query.label && !found.isLabel(query.label)) throw new WorkspaceError("not_found", `The mailbox has no label ${query.label}. mail.folder.list names its labels.`);
-      const box = query.label ?? (folder === "all" ? undefined : found[folder]);
+      const box = query.label ?? (folder === "all" ? undefined : folder === "spam" ? found.junk : found[folder]);
       if (folder !== "all" && !box) return { messages: [], total: 0, position: 0 };
       const condition: Record<string, unknown> = {
         ...(box ? { inMailbox: box } : {}),
@@ -541,8 +542,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         ...(query.before !== undefined ? { before: new Date(query.before).toISOString() } : {}),
         ...(query.hasAttachment !== undefined ? { hasAttachment: query.hasAttachment } : {}),
       };
-      // Everywhere but the Trash, what was deleted is left out, and spam from All Mail and labels, as Gmail does.
-      const away = folder === "trash" ? [] : [found.trash, found.junk].filter((id): id is string => Boolean(id));
+      // Everywhere but the Trash and Spam, what was deleted or flagged as spam is left out, as Gmail does.
+      const away = folder === "trash" ? [] : folder === "spam" ? [found.trash].filter((id): id is string => Boolean(id)) : [found.trash, found.junk].filter((id): id is string => Boolean(id));
       const filter = away.length ? { operator: "AND", conditions: [condition, { operator: "NOT", conditions: away.map((id) => ({ inMailbox: id })) }] } : condition;
       const position = query.position ?? 0;
       const responses = await jmap(where, [
@@ -585,12 +586,13 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     /** E2: each folder with how many messages it holds and how many are unread (RFC 8621's Mailbox counts), and the labels. */
     async folders(access: MailboxAccess): Promise<MailFolderList> {
       const found = await folders(await reach(access));
-      const count = (folder: "inbox" | "sent" | "drafts" | "trash") => {
-        const box = found.list.find((entry) => entry.id === found[folder]);
+      const count = (folder: "inbox" | "sent" | "drafts" | "spam" | "trash") => {
+        const targetId = folder === "spam" ? found.junk : found[folder];
+        const box = found.list.find((entry) => entry.id === targetId);
         return box ? [{ folder, total: box.totalEmails ?? 0, unread: box.unreadEmails ?? 0 }] : [];
       };
       return {
-        folders: [...count("inbox"), ...count("sent"), ...count("drafts"), ...count("trash")],
+        folders: [...count("inbox"), ...count("sent"), ...count("drafts"), ...count("spam"), ...count("trash")],
         labels: found.labels.map(labelOf).sort((left, right) => left.name.localeCompare(right.name)),
       };
     },
@@ -667,10 +669,13 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!inbox) throw unavailable(`The mailbox ${access.address} has no inbox.`);
       const off = (id: string | undefined) => id ? { [`mailboxIds/${id}`]: null } : {};
       if (to === "inbox") {
-        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(found.trash), ...off(found.archive), [`mailboxIds/${inbox}`]: true }])));
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(found.trash), ...off(found.junk), ...off(found.archive), [`mailboxIds/${inbox}`]: true }])));
+      } else if (to === "spam") {
+        const junk = found.junk ?? (() => { throw unavailable(`The mailbox ${access.address} has no Spam folder.`); })();
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(inbox), ...off(found.archive), ...off(found.trash), [`mailboxIds/${junk}`]: true }])));
       } else if (to === "trash") {
         const trash = found.trash ?? (() => { throw unavailable(`The mailbox ${access.address} has no Trash.`); })();
-        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(inbox), ...off(found.archive), [`mailboxIds/${trash}`]: true }])));
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(inbox), ...off(found.junk), ...off(found.archive), [`mailboxIds/${trash}`]: true }])));
       } else {
         const lone = (email: JmapEmail) => !Object.keys(email.mailboxIds ?? {}).some((id) => email.mailboxIds![id] && id !== inbox && id !== found.archive);
         const archive = list.some(lone) ? await archiveOf(where, found) : undefined;
@@ -792,7 +797,9 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           ...(message.bcc?.length ? { bcc: message.bcc.map((email) => ({ email })) } : {}),
           subject: message.subject, messageId: [bareId(message.messageId)],
           ...(message.inReplyTo ? { inReplyTo: [bareId(message.inReplyTo)] } : {}), ...(message.references?.length ? { references: message.references.map(bareId) } : {}),
-          bodyValues: { body: { value: message.text } }, textBody: [{ partId: "body", type: "text/plain" }],
+          bodyValues: { body: { value: message.text }, ...(message.html ? { html: { value: message.html } } : {}) },
+          textBody: [{ partId: "body", type: "text/plain" }],
+          ...(message.html ? { htmlBody: [{ partId: "html", type: "text/html" }] } : {}),
           ...(files.length ? { attachments: files.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
         } } }, "e"],
         ["EmailSubmission/set", {
@@ -862,6 +869,73 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     /** Whether the instance holds a person's mailbox at this address. */
     async hasMailbox(address: string) {
       return (await this.accounts()).some((account) => account.address === address.trim().toLowerCase());
+    },
+    /** BP22: ensures a domain exists on the Stalwart instance (creating it if absent). */
+    async ensureDomain(domainName: string): Promise<{ id: string; name: string }> {
+      const normalized = domainName.trim().toLowerCase();
+      const existing = (await this.domains()).find((entry) => entry.name === normalized);
+      if (existing) return existing;
+      const made = result(await admin([["x:Domain/set", { create: { domain: { "@type": "Domain", name: normalized, enable: true } } }, "d"]]), "d") as {
+        created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }>;
+      };
+      const id = made.created?.domain?.id;
+      if (!id) throw unavailable(`The mail server would not create domain ${normalized}: ${made.notCreated?.domain?.description ?? made.notCreated?.domain?.type ?? "unknown error"}.`);
+      return { id, name: normalized };
+    },
+    /** BP22: creates a personal user mailbox on a held domain (or returns if it already exists). */
+    async createUserMailbox(address: string, name?: string) {
+      const wanted = address.trim().toLowerCase();
+      const at = wanted.lastIndexOf("@");
+      const domain = await this.ensureDomain(wanted.slice(at + 1));
+      const existing = (await registry()).find((entry) => entry.emailAddress?.toLowerCase() === wanted);
+      if (existing) {
+        if ((existing["@type"] ?? "User") !== "User") throw new WorkspaceError("conflict", `${wanted} is a shared mailbox on the mail server, not a personal mailbox.`);
+        return;
+      }
+      const made = result(await admin([["x:Account/set", { create: { user: { "@type": "User", name: wanted.slice(0, at), domainId: domain.id, ...(name ? { description: name } : {}) } } }, "u"]]), "u") as {
+        notCreated?: Record<string, { type: string; description?: string }>;
+      };
+      if (made.notCreated?.user) throw unavailable(`The mail server would not create mailbox ${wanted}: ${made.notCreated.user.description ?? made.notCreated.user.type}.`);
+    },
+    /** BP22: adds or removes an alias email address on a user account in Stalwart. */
+    async setAlias(targetAddress: string, aliasAddress: string, present: boolean) {
+      const target = targetAddress.trim().toLowerCase();
+      const alias = aliasAddress.trim().toLowerCase();
+      const list = result(await admin([["x:Account/get", { ids: null, properties: ["@type", "name", "emailAddress", "emails"] }, "a"]]), "a").list as { id: string; "@type"?: string; emailAddress?: string; emails?: string[] }[];
+      const account = list.find((entry) => (entry["@type"] ?? "User") === "User" && entry.emailAddress?.toLowerCase() === target);
+      if (!account) throw new WorkspaceError("not_found", `The mail server has no mailbox ${target}.`);
+      const current = (account.emails ?? []).map((item) => item.toLowerCase());
+      const next = present ? [...new Set([...current, alias])] : current.filter((item) => item !== alias);
+      if (next.length === current.length && next.every((item, idx) => item === current[idx])) return;
+      const answer = result(await admin([["x:Account/set", { update: { [account.id]: { emails: next } } }, "u"]]), "u") as { notUpdated?: Record<string, { type: string; description?: string }> };
+      if (answer.notUpdated?.[account.id]) throw unavailable(`The mail server would not update aliases for ${target}: ${answer.notUpdated[account.id].description ?? answer.notUpdated[account.id].type}.`);
+    },
+    /** BP22: delivers an evaluated inbound message directly into inbox, spam (junk), or trash on Stalwart. */
+    async deliverInbound(address: string, input: {
+      from: string; to: string[]; subject: string; text: string; html?: string; folder: "inbox" | "spam" | "trash";
+      attachments?: { name: string; type: string; bytes: Uint8Array }[];
+      headers?: Record<string, string>;
+    }): Promise<{ id: string; messageId: string }> {
+      const where = await reach({ address });
+      const found = await folders(where);
+      const box = input.folder === "spam" ? (found.junk ?? found.trash ?? found.inbox) : input.folder === "trash" ? (found.trash ?? found.inbox) : found.inbox;
+      if (!box) throw unavailable(`The mailbox ${address} has no target folder ${input.folder}.`);
+      const uploaded: MailAttachment[] = [];
+      for (const file of input.attachments ?? []) uploaded.push(await upload(where, where.accountId, file));
+      const messageId = `${randomUUID()}@${domainOf(address)}`;
+      const extraHeaders = Object.fromEntries(Object.entries(input.headers ?? {}).map(([k, v]) => [`header:${k}:asText`, v]));
+      const created = result(await jmap(where, [["Email/set", { accountId: where.accountId, create: { inbound: {
+        mailboxIds: { [box]: true }, keywords: {}, messageId: [messageId],
+        from: [{ email: input.from }], to: input.to.map((email) => ({ email })), subject: input.subject,
+        bodyValues: { body: { value: input.text }, ...(input.html ? { html: { value: input.html } } : {}) },
+        textBody: [{ partId: "body", type: "text/plain" }],
+        ...(input.html ? { htmlBody: [{ partId: "html", type: "text/html" }] } : {}),
+        ...(uploaded.length ? { attachments: uploaded.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
+        ...extraHeaders,
+      } } }, "i"]]), "i", "Email/set") as { created?: { inbound?: { id?: string } }; notCreated?: Record<string, { type: string; description?: string }> };
+      const id = created.created?.inbound?.id;
+      if (!id) throw unavailable(`The mail server refused inbound delivery: ${created.notCreated?.inbound?.description ?? created.notCreated?.inbound?.type ?? "unknown error"}.`);
+      return { id, messageId };
     },
     /**
      * Makes a shared mailbox: a group account of Stalwart 1.x (`x:Account` of type Group), which cannot sign in and

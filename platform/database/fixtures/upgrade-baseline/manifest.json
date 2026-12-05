@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "release": "0.1.0-trial",
+  "builtAt": "2026-12-05T23:07:27.908Z",
+  "migrationCount": 211,
+  "lastMigrationId": 577,
+  "univerSdkVersion": "1.6.0",
+  "modules": [
+    "organization",
+    "departments",
+    "groups",
+    "admin-settings",
+    "retention",
+    "drive",
+    "office",
+    "chat",
+    "calendar",
+    "contacts",
+    "mail",
+    "flows",
+    "sites",
+    "models"
+  ],
+  "files": {
+    "sqlite": {
+      "path": "baseline.sqlite",
+      "bytes": 4440064,
+      "sha256": "8606edb7e9b09866ca18749bedc81b4bec0b777d2583ef2cbe1b4cba0f7a67d2"
+    },
+    "sqliteMatrix": {
+      "path": "baseline.matrix.sqlite.json",
+      "sha256": "113746662c1ac8de720e4e6572864c260a1194958a4d70ab605bf1f874b9ff62"
+    },
+    "postgres": {
+      "path": "baseline.postgres.sql",
+      "bytes": 525184,
+      "sha256": "114bcbcc83a4057c13369cae4f71b2e36448a97b273176b16e68be1cdf765094"
+    },
+    "postgresMatrix": {
+      "path": "baseline.matrix.postgres.json",
+      "sha256": "f864a7642ee751ec7e6c180efb817ae3f7caf443475ea4170e361f3351441ece"
+    },
+    "expected": {
+      "path": "expected-baseline.json",
+      "sha256": "d7c6844e4a7d980cdf333136eaeb1532fcbf6e101299afcf4aba01a4d432bf30"
+    }
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "id": "compat-sample-doc",
+  "locale": "enUS",
+  "title": "Quarterly Operations Review",
+  "tableSource": {},
+  "drawings": {},
+  "drawingsOrder": [],
+  "headers": {},
+  "footers": {},
+  "notes": {},
+  "noteSettings": {},
+  "body": {
+    "dataStream": "Quarterly Operations Review\rOpen Workspace stores every team document in Univer format so saved work opens across SDK upgrades.\rKey Milestones\rDual SQLite and PostgreSQL migration snapshots are verified on every pull request.\rAction Items\rVerify formula recalculation, multi-slide decks, and smart tables before releasing to the trial.\r\n",
+    "textRuns": [],
+    "customBlocks": [],
+    "tables": [],
+    "columnGroups": [],
+    "blockRanges": [],
+    "customRanges": [],
+    "customDecorations": [],
+    "paragraphs": [
+      {
+        "startIndex": 27,
+        "paragraphStyle": {
+          "lineSpacing": 1,
+          "namedStyleType": 4
+        },
+        "paragraphId": "para_PO92NNBAJtGO"
+      },
+      {
+        "startIndex": 127,
+        "paragraphId": "para_uGGHkt5l75BE"
+      },
+      {
+        "startIndex": 142,
+        "paragraphStyle": {
+          "namedStyleType": 5
+        },
+        "paragraphId": "para_eqT2IKmFt40I"
+      },
+      {
+        "startIndex": 225,
+        "paragraphId": "para_CD82cFadLbtD"
+      },
+      {
+        "startIndex": 238,
+        "paragraphStyle": {
+          "namedStyleType": 5
+        },
+        "paragraphId": "para_0bzPQA3uLVhL"
+      },
+      {
+        "startIndex": 335,
+        "paragraphId": "para_Xsi2Z9wrj7SX"
+      }
+    ],
+    "sectionBreaks": [
+      {
+        "sectionId": "section_naOAIMYmJLg7",
+        "startIndex": 336
+      }
+    ]
+  },
+  "documentStyle": {
+    "pageSize": {
+      "width": 794,
+      "height": 1124
+    },
+    "documentFlavor": 1,
+    "marginTop": 72,
+    "marginBottom": 72,
+    "marginRight": 72,
+    "marginLeft": 72,
+    "autoHyphenation": 1,
+    "doNotHyphenateCaps": 0,
+    "consecutiveHyphenLimit": 2,
+    "defaultHeaderId": "",
+    "defaultFooterId": "",
+    "evenPageHeaderId": "",
+    "evenPageFooterId": "",
+    "firstPageHeaderId": "",
+    "firstPageFooterId": "",
+    "evenAndOddHeaders": 0,
+    "useFirstPageHeaderFooter": 0,
+    "marginHeader": 30,
+    "marginFooter": 30
+  },
+  "settings": {},
+  "resources": [
+    {
+      "name": "UNIVER_OLE_ATTACHMENT_PLUGIN",
+      "data": "{\"files\":{},\"objects\":{}}"
+    },
+    {
+      "name": "DOC_OBJECT_PERMISSION_PLUGIN",
+      "data": "[]"
+    },
+    {
+      "name": "DOC_WORD_STYLES_PLUGIN",
+      "data": ""
+    },
+    {
+      "name": "DOC_NOTE_PLUGIN",
+      "data": ""
+    },
+    {
+      "name": "UNIVER_EMBED_RESOURCE_PLUGIN",
+      "data": "{\"version\":1,\"embeds\":{}}"
+    },
+    {
+      "name": "DOC_LATEX_PLUGIN",
+      "data": "{\"formulas\":{}}"
+    },
+    {
+      "name": "DOC_DRAWING_PLUGIN",
+      "data": "{\"data\":{},\"order\":[]}"
+    },
+    {
+      "name": "DOC_HYPER_LINK_PLUGIN",
+      "data": "{\"links\":[]}"
+    },
+    {
+      "name": "DOC_CALLOUT_PLUGIN",
+      "data": "{\"callouts\":{}}"
+    },
+    {
+      "name": "DOC_CHART_PLUGIN",
+      "data": "{\"dataSources\":{},\"charts\":{}}"
+    },
+    {
+      "name": "DOC_CODE_PLUGIN",
+      "data": "{\"codes\":{}}"
+    },
+    {
+      "name": "DOC_SHAPE_PLUGIN",
+      "data": "[]"
+    },
+    {
+      "name": "DOC_TABLE_PLUGIN",
+      "data": "{\"tables\":{}}"
+    },
+    {
+      "name": "DOC_UNIVER_THREAD_COMMENT_PLUGIN",
+      "data": "{}"
+    },
+    {
+      "name": "UNIVER_EXTERNAL_REFERENCE_PLUGIN",
+      "data": "{\"references\":{}}"
+    }
+  ]
+}

@@ -6,7 +6,7 @@ This guide pulls together the daily operator workflows and links to the focused 
 
 - [Installing a workspace server](installation.md) — storage, database engines, containers, environment variables, private IPv4 HTTPS, and firewall setup
 - [Single-machine performance and hardware sizing](performance.md) — 1–50 / 50–150 / 150–300 seat hardware table, PostgreSQL and Node.js tuning, and measured 300-seat benchmarks (`pnpm bench:300`)
-- [Local-network trial guide](trial.md) — repeatable internal LAN setup on a private IP with local CA trust and phone QR enrollment
+- [Local-network trial guide](trial.md) — repeatable internal LAN setup on a private IP with local CA trust, phone QR enrollment, outbound-internet push notifications & AI features, and public-domain cutover
 - [Accounts and signing in](accounts.md) — workspace accounts, OpenID Connect, SAML 2.0 Service Provider, OAuth 2.1 apps, and service accounts
 - [The workspace's own mail](workspace-mail.md) and [Mail cutover](mail-cutover.md) — domain verification, Stalwart or SMTP relay setup, and DNS records
 - [Operating a workspace](operations.md) — revocation journals, encrypted online backups, restore holds, drills, logs, Prometheus metrics, and cluster operations
@@ -217,6 +217,8 @@ After starting a restored server:
 
 ### Safe single-machine upgrades
 
+Stored data survives every upgrade from the first trial version onward, guarded by automated CI schema snapshots and multi-module upgrade drills ([stability.md](stability.md)).
+
 1. Read the release notes for any required pre-upgrade step.
 2. Take and verify a fresh encrypted backup (above).
 3. Run the upgrade with the deployment's environment loaded:
@@ -228,6 +230,15 @@ After starting a restored server:
    For container deployments, pull the new image tag and run `docker compose up -d`.
 4. Watch graceful shutdown and startup: on `SIGTERM`, Open Workspace flips `/readyz` and `/workspace-api/health/ready` to `503`, drains active requests and tasks up to `WORKSPACE_DRAIN_SECONDS` (default 30s), runs any additive schema migrations once on startup, and returns `200` when ready.
 5. Verify with `curl -fsS http://127.0.0.1:3010/readyz` and `open-workspace admin monitoring health get`. If a new release fails to become ready, roll back to the previous image/binary (or restore the pre-upgrade backup if data was mutated).
+
+### Protecting source databases for Flows data sync
+
+When connecting company databases to **Flows data sync** ([decision 0075](../decisions/0075-trial-internet-stored-data-imports-data-nodes.md), `BP52`):
+
+- **Point database connections at a read replica (recommended).** Connect Flows to a dedicated read-only replica rather than your primary transactional OLTP database whenever possible so analytical or periodic sync queries never contend with customer-facing writes or locks.
+- **Grant least-privilege read-only credentials.** Create a dedicated database role limited to `SELECT` on only the specific views or tables published by your organization or department nodes.
+- **Keep query concurrency caps and run windows tight.** Each database connection enforces a concurrent query limit (default `2`) and optional allowed execution time windows (for example overnight hours only for heavy syncs) so scheduled flows cannot saturate the source database.
+- **Run company-critical syncs as organization flows under a service account.** Avoid attaching critical recurring syncs to an individual employee's personal connection, which stops automatically when that member leaves.
 
 ---
 

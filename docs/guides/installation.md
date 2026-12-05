@@ -1,10 +1,10 @@
 # Installing a workspace server
 
-What a server needs, which database to choose, and how to keep and move its data. Running a copy on one's own machine is in the [README](../../README.md#run-locally); licenses, accounts and modules are set as it says there. For a step-by-step single-machine trial on a private LAN IP (`192.168.x.x`) with one-click OS trust and phone QR codes, see the [local-network trial guide](trial.md).
+What a server needs, which database to choose, and how to keep and move its data. Running a copy on one's own machine is in the [README](../../README.md#run-locally); licenses, accounts and modules are set as it says there. For a step-by-step single-machine trial on a private LAN IP (`192.168.x.x`) with one-click OS trust, phone QR codes, outbound-internet push notifications and AI features, and what still waits for a public domain, see the [local-network trial guide](trial.md).
 
 ## Connect an existing model for AI features
 
-You can install and run the workspace without a model.
+You can install and run the workspace without a model. Both public deployments and local-network trials that reach the internet outbound ([trial.md](trial.md#what-works-lan-only-with-outbound-internet-or-with-a-public-domain)) can connect to external or self-hosted model providers.
 
 1. As a deployment administrator, open **Admin › Apps › AI models › Connections › Add connection**. Choose **Self-hosted model server** for an OpenAI-compatible endpoint your organization operates, or **OpenAI-compatible server** for another compatible endpoint. Enter the API base URL in **Address**, including any version path the service uses (for example, `https://models.example.com/v1`), and an **API key** if required. Choose **Add**.
 2. Choose **Test** on that connection. It appends `/models` to the base URL and reads the published model IDs. In **Models**, find the intended ID, switch it on if needed, and check its listed capabilities against the provider's documentation. Meeting minutes, for example, require **Structured output**. If a supported capability is missing, choose **Edit**, select it and choose **Save**.

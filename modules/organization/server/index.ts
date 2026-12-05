@@ -563,6 +563,16 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         await news(context, "organization.member.changed", { userId: target, role: nextRole ?? current.role, state: state ?? current.state });
         return store.member(context.workspace, target);
       });
+      noteAudit(context, {
+        service: "organization",
+        resource: { workspace: context.workspace, type: "organization.member", id: target },
+        profileChange: {
+          targetUserId: target,
+          changeKind: "member_role",
+          fields: [...(nextRole !== undefined ? ["role"] : []), ...(state !== undefined ? ["state"] : [])],
+          source: "admin",
+        },
+      });
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
       }
@@ -589,6 +599,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         await store.removeMember(context.workspace, target);
         if (touchedDepts.length) await syncDepartmentGroups(store, context.workspace, touchedDepts);
         await news(context, "organization.member.changed", { userId: target, removed: true });
+      });
+      noteAudit(context, {
+        service: "organization",
+        resource: { workspace: context.workspace, type: "organization.member", id: target },
+        profileChange: { targetUserId: target, changeKind: "member_role", fields: ["removed"], source: "admin" },
       });
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
@@ -747,6 +762,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         ...(normalizedEmail ? { email: normalizedEmail } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
       };
       await repository.putGroup(saved);
+      noteAudit(context, {
+        service: "organization",
+        resource: { workspace: context.workspace, type: "organization.group", id: saved.id },
+        groupChange: { groupId: saved.id, groupName: saved.name, action: existing ? "update" : "create" },
+      });
       return enrichGroup(context.workspace, await repository.group(context.workspace, saved.id));
     }),
     capability<{ id: string }>({
@@ -764,6 +784,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be deleted manually.");
         }
         await store.removeGroup(context.workspace, id);
+      });
+      noteAudit(context, {
+        service: "organization",
+        resource: { workspace: context.workspace, type: "organization.group", id },
+        groupChange: { groupId: id, action: "delete" },
       });
       return { removed: id };
     }),
@@ -817,6 +842,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
         }
         await store.addGroupMember(context.workspace, id, kind, member);
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.group", id },
+          groupChange: { groupId: id, groupName: existing.name, action: kind === "group" ? "nesting_add" : "member_add", memberId: member, memberKind: kind },
+        });
         return store.groupMembers(context.workspace, id);
       });
     }),
@@ -847,6 +877,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
         }
         await store.removeGroupMember(context.workspace, id, kind, member);
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.group", id },
+          groupChange: { groupId: id, groupName: existing.name, action: kind === "group" ? "nesting_remove" : "member_remove", memberId: member, memberKind: kind },
+        });
         return store.groupMembers(context.workspace, id);
       });
     }),
@@ -911,7 +946,7 @@ export const organization: ServerModule = {
     const mail = services.find(OUTBOUND_MAIL);
     const chatSpaces = () => services.find(DEPARTMENT_CHAT_SPACES);
     const log = (error: unknown) => context.app.log.error(error);
-    const departments = createDepartments({ repository, configuration, events, memberNews: news, chatSpaces, log });
+    const departments = createDepartments({ repository, configuration, events, audit: services.find(AUDIT_LOG), memberNews: news, chatSpaces, log });
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
     trusted = createTrustedDomains({ repository, configuration, memberships, events });

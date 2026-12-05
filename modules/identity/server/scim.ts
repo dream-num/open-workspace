@@ -577,10 +577,25 @@ export function scimService(options: ScimServiceOptions) {
   }
 
   async function recordAudit(context: ExecutionContext, capability: string, resourceType: string, resourceId: string, outcome: "done" | ErrorCode = "done") {
+    const profileChange = resourceType === "organization.member"
+      ? { targetUserId: resourceId, changeKind: "scim_sync", source: "scim" as const }
+      : undefined;
+    const groupChange = resourceType === "organization.group"
+      ? {
+        groupId: resourceId,
+        action: capability.endsWith(".create") ? "create" : capability.endsWith(".delete") ? "delete" : "update",
+      }
+      : undefined;
     await audit?.add({
       id: randomUUID(), workspace: context.workspace, at: clock(),
       actor: context.actor, channel: "http", capability, outcome,
-      requestId: context.requestId, operation: { service: "identity", resource: { workspace: context.workspace, type: resourceType, id: resourceId } },
+      requestId: context.requestId,
+      operation: {
+        service: "identity",
+        resource: { workspace: context.workspace, type: resourceType, id: resourceId },
+        ...(profileChange ? { profileChange } : {}),
+        ...(groupChange ? { groupChange } : {}),
+      },
     }).catch(() => undefined);
   }
 

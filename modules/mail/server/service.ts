@@ -31,7 +31,8 @@ import { microsoftReasons } from "./providers/microsoft.ts";
 import { smtpGatewayCheck, smtpGatewaySend } from "./providers/smtp-client.ts";
 import { evaluateOrgRules, evaluateSpam, matchesBlockedSender, scanForMalware } from "./security.ts";
 import { isLoopback, type MailSettings } from "./settings.ts";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { AuditMailOperation, AuditRuleExecutionOperation } from "@open-workspace/core/audit-families";
+import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { FlowTaskReviewers, OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -469,12 +470,63 @@ export function createMail(deps: {
       actor: context.actor.id,
     }, context);
   }
-  async function auditSecurityEvent(context: ExecutionContext, capability: string, resourceId: string, outcome: "done" | "forbidden" | "invalid_input" = "forbidden") {
+  async function auditSecurityEvent(
+    context: ExecutionContext,
+    capability: string,
+    resourceId: string,
+    outcome: "done" | "forbidden" | "invalid_input" = "forbidden",
+    mail?: AuditMailOperation,
+    ruleExecution?: AuditRuleExecutionOperation,
+  ) {
     await deps.audit?.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
       ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
-      operation: { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: resourceId } },
+      operation: {
+        service: "mail",
+        resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: resourceId },
+        ...(mail?.recipients?.length ? { recipients: mail.recipients } : {}),
+        ...(mail ? { mail } : {}),
+        ...(ruleExecution ? { ruleExecution } : {}),
+      },
     }).catch(() => undefined);
+  }
+  async function auditMatchedOrgRules(
+    context: ExecutionContext,
+    direction: "inbound" | "outbound",
+    targetMailbox: string,
+    from: string,
+    recipients: string[],
+    matched: readonly { id: string; name: string; action: MailOrgRuleAction }[],
+    messageId?: string,
+  ) {
+    for (const rule of matched) {
+      const blocked = rule.action.type === "reject" || rule.action.type === "quarantine";
+      const deliveryStatus = rule.action.type === "reject" ? "rejected" : rule.action.type === "quarantine" ? "quarantined" : direction === "inbound" ? "received" : "sent";
+      await auditSecurityEvent(
+        context,
+        "mail.org.rule.execute",
+        targetMailbox,
+        blocked ? "forbidden" : "done",
+        {
+          sender: from,
+          recipients: recipients.slice(0, 50),
+          ...(messageId ? { messageId } : {}),
+          deliveryStatus,
+          direction,
+          ruleId: rule.id,
+        },
+        {
+          engine: "mail_rule",
+          ruleId: rule.id,
+          ruleName: rule.name,
+          trigger: direction === "inbound" ? "mail.inbound" : "mail.outbound",
+          targetType: MAILBOX_RESOURCE,
+          targetId: targetMailbox,
+          action: rule.action.type,
+          outcome: blocked ? "blocked" : "applied",
+        },
+      );
+    }
   }
 
   /** One message of a mailbox, read with the caller's right to read it. */
@@ -532,10 +584,19 @@ export function createMail(deps: {
     const scanAttachments = policy.virusScanEnabled
       ? await loadAttachments()
       : (message.attachments ?? []).map((file) => ({ name: file.name, ...("bytes" in file ? { bytes: file.bytes } : {}) }));
+    const initialRecipients = [...message.to, ...message.cc ?? [], ...message.bcc ?? []];
     const scan = scanForMalware({ text: message.text, html: message.html, attachments: scanAttachments }, policy);
     if (!scan.clean) {
+      const mailNote: AuditMailOperation = {
+        sender: from,
+        recipients: initialRecipients.slice(0, 50),
+        deliveryStatus: "blocked",
+        direction: "outbound",
+        reason: scan.code ?? "MALWARE_DETECTED",
+      };
+      noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: mailNote.recipients, mail: mailNote });
       await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: scan.code ?? "MALWARE_DETECTED" }, { subject: from });
-      await auditSecurityEvent(context, capability, from, "forbidden");
+      await auditSecurityEvent(context, capability, from, "forbidden", mailNote);
       throw new WorkspaceError("invalid_input", scan.reason ?? "Blocked infected mail content.", {
         detail: { reason: scan.code ?? "MALWARE_DETECTED", direction: "outbound", ...(scan.attachment ? { attachment: scan.attachment } : {}) },
       });
@@ -543,13 +604,25 @@ export function createMail(deps: {
     // BP22: evaluate organization outbound filtering rules (both reject and quarantine prevent outbound delivery).
     const orgRules = await repository.orgRules(context.workspace);
     const ruleEval = evaluateOrgRules(orgRules, "outbound", {
-      from, to: [...message.to, ...message.cc ?? [], ...message.bcc ?? []], subject: message.subject,
+      from, to: initialRecipients, subject: message.subject,
       attachments: (message.attachments ?? []).map((file) => ({ name: file.name })),
     });
+    if (ruleEval.matched.length > 0) {
+      await auditMatchedOrgRules(context, "outbound", from, from, initialRecipients, ruleEval.matched);
+    }
     if (ruleEval.terminal?.action.type === "reject" || ruleEval.terminal?.action.type === "quarantine") {
       const reasonCode = ruleEval.terminal.action.type === "quarantine" ? "ORG_RULE_QUARANTINED" : "ORG_RULE_REJECTED";
+      const mailNote: AuditMailOperation = {
+        sender: from,
+        recipients: initialRecipients.slice(0, 50),
+        deliveryStatus: ruleEval.terminal.action.type === "quarantine" ? "quarantined" : "rejected",
+        direction: "outbound",
+        ruleId: ruleEval.terminal.id,
+        reason: reasonCode,
+      };
+      noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: mailNote.recipients, mail: mailNote });
       await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: reasonCode, ruleId: ruleEval.terminal.id }, { subject: from });
-      await auditSecurityEvent(context, capability, from, "forbidden");
+      await auditSecurityEvent(context, capability, from, "forbidden", mailNote);
       throw new WorkspaceError("forbidden", ruleEval.terminal.action.reason || `Blocked by organization mail rule "${ruleEval.terminal.name}".`, {
         detail: { reason: reasonCode, ruleId: ruleEval.terminal.id, ruleName: ruleEval.terminal.name },
       });
@@ -611,10 +684,22 @@ export function createMail(deps: {
             from, to: expandedAll, subject: effectiveSubject,
             attachments: (message.attachments ?? []).map((file) => ({ name: file.name })),
           });
+          if (expandedRuleEval.matched.length > 0) {
+            await auditMatchedOrgRules(context, "outbound", from, from, expandedAll, expandedRuleEval.matched);
+          }
           if (expandedRuleEval.terminal?.action.type === "reject" || expandedRuleEval.terminal?.action.type === "quarantine") {
             const reasonCode = expandedRuleEval.terminal.action.type === "quarantine" ? "ORG_RULE_QUARANTINED" : "ORG_RULE_REJECTED";
+            const mailNote: AuditMailOperation = {
+              sender: from,
+              recipients: expandedAll.slice(0, 50),
+              deliveryStatus: expandedRuleEval.terminal.action.type === "quarantine" ? "quarantined" : "rejected",
+              direction: "outbound",
+              ruleId: expandedRuleEval.terminal.id,
+              reason: reasonCode,
+            };
+            noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: mailNote.recipients, mail: mailNote });
             await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: reasonCode, ruleId: expandedRuleEval.terminal.id }, { subject: from });
-            await auditSecurityEvent(context, capability, from, "forbidden");
+            await auditSecurityEvent(context, capability, from, "forbidden", mailNote);
             throw new WorkspaceError("forbidden", expandedRuleEval.terminal.action.reason || `Blocked by organization mail rule "${expandedRuleEval.terminal.name}".`, {
               detail: { reason: reasonCode, ruleId: expandedRuleEval.terminal.id, ruleName: expandedRuleEval.terminal.name },
             });
@@ -735,12 +820,29 @@ export function createMail(deps: {
       if (reported.length) await recordDelivery(context, record, reported);
     }
     await prune(context.workspace);
+    const deliveredRecipients = outcome.recipients.map((entry) => entry.address).slice(0, 50);
+    const deliveryStatus = outcome.state === "refused" ? "rejected" : outcome.recipients.every((entry) => entry.status === "delivered") ? "delivered" : outcome.recipients.some((entry) => entry.status === "bounced") ? "bounced" : "sent";
+    const mailNote: AuditMailOperation = {
+      sender: from,
+      recipients: deliveredRecipients,
+      messageId: record.messageId,
+      deliveryStatus,
+      direction: "outbound",
+      ...(ruleEval.matched[0] ? { ruleId: ruleEval.matched[0].id } : {}),
+    };
+    noteAudit(context, {
+      service: "mail",
+      ...(target.mailbox.kind !== "personal" ? { onBehalfOf: from } : {}),
+      resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from },
+      recipients: deliveredRecipients,
+      mail: mailNote,
+    });
     if (target.mailbox.kind !== "personal") {
       // MAIL-024, MAIL-062: who really sent as the shared or delegated address, and which one, without the message's content.
       await deps.audit?.add({
         id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
         ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
-        operation: { service: "mail", onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from } },
+        operation: { service: "mail", onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: deliveredRecipients, mail: mailNote },
       }).catch(() => undefined);
     }
     return outcome;
@@ -927,6 +1029,20 @@ export function createMail(deps: {
         await deps.events?.publish(context, "mail.delivery.changed", {
           mailbox: send.mailbox, send: send.id, messageId: send.messageId, recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
         }, { subject: send.mailbox });
+        await auditSecurityEvent(
+          context,
+          "mail.delivery.status",
+          send.mailbox,
+          entry.status === "bounced" ? "unavailable" as never : "done",
+          {
+            sender: send.mailbox,
+            recipients: [recipient],
+            messageId: send.messageId,
+            deliveryStatus: entry.status,
+            direction: "outbound",
+            ...(entry.reason ? { reason: entry.reason.slice(0, 120) } : {}),
+          },
+        );
       }
     }
   }
@@ -2010,6 +2126,18 @@ export function createMail(deps: {
         updatedAt: timestamp,
       };
       await repository.putOrgRule(rule);
+      noteAudit(context, {
+        service: "mail",
+        resource: { workspace: context.workspace, type: "mail.org.rule", id: rule.id },
+        ruleExecution: {
+          engine: "mail_rule",
+          ruleId: rule.id,
+          ruleName: rule.name,
+          trigger: `mail.${rule.direction}`,
+          action: rule.action.type,
+          outcome: rule.enabled ? "enabled" : "disabled",
+        },
+      });
       await deps.events?.publish(context, "mail.org.rule.changed", { id: rule.id, name: rule.name, state: "created", enabled: rule.enabled });
       const { workspace: _w, ...view } = rule;
       return { rule: view };
@@ -2046,6 +2174,18 @@ export function createMail(deps: {
       };
       if (!next.name || next.name.length > 200) throw new WorkspaceError("invalid_input", "Rule name must be 1 to 200 characters.");
       await repository.putOrgRule(next);
+      noteAudit(context, {
+        service: "mail",
+        resource: { workspace: context.workspace, type: "mail.org.rule", id: next.id },
+        ruleExecution: {
+          engine: "mail_rule",
+          ruleId: next.id,
+          ruleName: next.name,
+          trigger: `mail.${next.direction}`,
+          action: next.action.type,
+          outcome: next.enabled ? "enabled" : "disabled",
+        },
+      });
       await deps.events?.publish(context, "mail.org.rule.changed", { id: next.id, name: next.name, state: "updated", enabled: next.enabled });
       const { workspace: _w, ...view } = next;
       return { rule: view };
@@ -2057,6 +2197,18 @@ export function createMail(deps: {
       const existing = await repository.orgRule(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", `There is no mail filtering rule ${input.id}.`);
       await repository.removeOrgRule(context.workspace, input.id);
+      noteAudit(context, {
+        service: "mail",
+        resource: { workspace: context.workspace, type: "mail.org.rule", id: existing.id },
+        ruleExecution: {
+          engine: "mail_rule",
+          ruleId: existing.id,
+          ruleName: existing.name,
+          trigger: `mail.${existing.direction}`,
+          action: "delete_rule",
+          outcome: "done",
+        },
+      });
       await deps.events?.publish(context, "mail.org.rule.changed", { id: existing.id, name: existing.name, state: "deleted", enabled: false });
       return { id: existing.id, deleted: true };
     },
@@ -2222,11 +2374,25 @@ export function createMail(deps: {
       }
       const sent = results.filter((r) => r.status === "sent").length;
       const failed = results.length - sent;
+      const bulkRecipients = results.map((r) => r.address).slice(0, 50);
+      const bulkMailNote: AuditMailOperation = {
+        sender: target.mailbox.address,
+        recipients: bulkRecipients,
+        messageId: batchId,
+        deliveryStatus: failed === results.length ? "rejected" : "sent",
+        direction: "outbound",
+      };
+      noteAudit(context, {
+        service: "mail",
+        resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: target.mailbox.address },
+        recipients: bulkRecipients,
+        mail: bulkMailNote,
+      });
       await deps.events?.publish(context, "mail.bulk.sent", { mailbox: target.mailbox.address, batchId, total: results.length, sent, failed }, { subject: target.mailbox.address });
       await deps.audit?.add({
         id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: "mail.bulk.send", outcome: failed === results.length ? "forbidden" : "done", requestId: context.requestId,
         ...(context.correlationId ? { correlationId: context.correlationId } : {}),
-        operation: { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: target.mailbox.address } },
+        operation: { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: target.mailbox.address }, recipients: bulkRecipients, mail: bulkMailNote },
       }).catch(() => undefined);
       return { batchId, mailbox: target.mailbox.address, total: results.length, sent, failed, results };
     },
@@ -2294,8 +2460,16 @@ export function createMail(deps: {
       // 2. Scan for malware (EICAR) and blocked executable attachments.
       const scan = scanForMalware({ text: input.text, html: input.html, attachments: decoded }, policy);
       if (!scan.clean) {
+        const mailNote: AuditMailOperation = {
+          sender: from,
+          recipients: [targetMailbox],
+          deliveryStatus: "blocked",
+          direction: "inbound",
+          reason: scan.code ?? "MALWARE_DETECTED",
+        };
+        noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: targetMailbox }, recipients: [targetMailbox], mail: mailNote });
         await deps.events?.publish(context, "mail.security.blocked", { mailbox: targetMailbox, direction: "inbound", reason: scan.code ?? "MALWARE_DETECTED" }, { subject: targetMailbox });
-        await auditSecurityEvent(context, "mail.inbound.receive", targetMailbox, "forbidden");
+        await auditSecurityEvent(context, "mail.inbound.receive", targetMailbox, "forbidden", mailNote);
         throw new WorkspaceError("invalid_input", scan.reason ?? "Blocked infected inbound mail.", {
           detail: { reason: scan.code ?? "MALWARE_DETECTED", direction: "inbound", ...(scan.attachment ? { attachment: scan.attachment } : {}) },
         });
@@ -2308,7 +2482,19 @@ export function createMail(deps: {
         headers: input.headers, attachments: decoded.map((f) => ({ name: f.name })),
       });
       const matchedRules = ruleEval.matched.map((r) => r.id);
+      if (ruleEval.matched.length > 0) {
+        await auditMatchedOrgRules(context, "inbound", targetMailbox, from, [targetMailbox], ruleEval.matched);
+      }
       if (ruleEval.terminal?.action.type === "reject") {
+        const mailNote: AuditMailOperation = {
+          sender: from,
+          recipients: [targetMailbox],
+          deliveryStatus: "rejected",
+          direction: "inbound",
+          ruleId: ruleEval.terminal.id,
+          reason: "ORG_RULE_REJECTED",
+        };
+        noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: targetMailbox }, recipients: [targetMailbox], mail: mailNote });
         await deps.events?.publish(context, "mail.security.blocked", { mailbox: targetMailbox, direction: "inbound", reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id }, { subject: targetMailbox });
         throw new WorkspaceError("forbidden", ruleEval.terminal.action.reason || `Rejected by organization mail rule "${ruleEval.terminal.name}".`, {
           detail: { reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id, ruleName: ruleEval.terminal.name },
@@ -2329,6 +2515,14 @@ export function createMail(deps: {
       if (spam.spam) {
         await deps.events?.publish(context, "mail.security.flagged", { mailbox: deliveryMailbox, action: spam.action ?? "spam", score: spam.score }, { subject: deliveryMailbox });
         if (spam.action === "reject") {
+          const mailNote: AuditMailOperation = {
+            sender: from,
+            recipients: [deliveryMailbox],
+            deliveryStatus: "rejected",
+            direction: "inbound",
+            reason: "SPAM_REJECTED",
+          };
+          noteAudit(context, { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: deliveryMailbox }, recipients: [deliveryMailbox], mail: mailNote });
           throw new WorkspaceError("forbidden", "Inbound message rejected as spam.", { detail: { reason: "SPAM_REJECTED", score: spam.score } });
         }
         folder = "spam";
@@ -2355,6 +2549,27 @@ export function createMail(deps: {
         folder,
         attachments: decoded.filter((f) => f.bytes.byteLength > 0).map(({ name, type, bytes }) => ({ name, type, bytes })),
         headers: input.headers,
+      });
+      const inboundStatus = ruleEval.terminal?.action.type === "quarantine"
+        ? "quarantined"
+        : folder === "spam"
+          ? "spam"
+          : folder === "trash"
+            ? "blocked"
+            : "received";
+      noteAudit(context, {
+        service: "mail",
+        resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: deliveryMailbox },
+        recipients: [deliveryMailbox],
+        mail: {
+          sender: from,
+          recipients: [deliveryMailbox],
+          ...(delivered.messageId ? { messageId: delivered.messageId } : {}),
+          deliveryStatus: inboundStatus,
+          direction: "inbound",
+          folder,
+          ...(matchedRules[0] ? { ruleId: matchedRules[0] } : {}),
+        },
       });
       return {
         accepted: true,

@@ -1,3 +1,4 @@
+import { directoryProfileSettingKeys } from "@open-workspace/core/audit-families";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { departmentSettingIdSchema, envName, groupSettingIdSchema, translateSettings, type ConfigDefinition, type EffectiveSetting, type ServiceDisplay, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -334,6 +335,18 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
         };
       }
       const own = await configuration.change(input.key, scope, at, change, context);
+      if ((directoryProfileSettingKeys as readonly string[]).includes(input.key)) {
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.directory", id: input.key },
+          profileChange: {
+            changeKind: "directory_visibility",
+            fields: [input.key],
+            source: "admin",
+            ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+          },
+        });
+      }
       return { own, effective: await effective(input.key, at) };
     },
     "admin.setting.history": async (input: Target & { key: string }, context: ExecutionContext) => {

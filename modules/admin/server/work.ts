@@ -1,3 +1,4 @@
+import { auditFamilies, mailDeliveryStatuses, ruleEngines, takeoutAuditStages, takeoutScopes, type AuditFamily } from "@open-workspace/core/audit-families";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -64,6 +65,49 @@ const auditSchema: JsonSchema = {
           type: "object", description: "The delegated department admin scope under which the act ran (BP51; DEP-020).",
           properties: { scopeId: { type: "string" }, role: { type: "string" }, departmentId: { type: "string" }, includeDescendants: { type: "boolean" } },
         },
+        mail: {
+          type: "object", description: "Mail activity metadata (BP37; AUD-BP-001): sender, recipients, messageId and delivery status. Never raw body or credentials.",
+          properties: {
+            sender: { type: "string" }, recipients: { type: "array", items: { type: "string" } }, messageId: { type: "string" },
+            deliveryStatus: { type: "string" }, direction: { type: "string" }, folder: { type: "string" }, ruleId: { type: "string" }, reason: { type: "string" },
+          },
+        },
+        groupChange: {
+          type: "object", description: "Enterprise group and department auto-group change metadata (BP37; AUD-BP-002).",
+          properties: {
+            groupId: { type: "string" }, groupName: { type: "string" }, groupKind: { type: "string" }, action: { type: "string" },
+            memberId: { type: "string" }, memberKind: { type: "string" }, role: { type: "string" },
+            fields: { type: "array", items: { type: "string" } }, memberCount: { type: "integer" },
+          },
+        },
+        search: {
+          type: "object", description: "Organization search and notebook query metadata (BP37; AUD-BP-003): privacy-redacted query preview, hash, scope and result count.",
+          properties: {
+            queryPreview: { type: "string" }, queryHash: { type: "string" }, redacted: { type: "boolean" },
+            scope: { type: "array", items: { type: "string" } }, resultCount: { type: "integer" }, notebookId: { type: "string" }, ranking: { type: "string" },
+          },
+        },
+        profileChange: {
+          type: "object", description: "Profile and directory change metadata (BP37; AUD-BP-004): target user, department, changed fields and source.",
+          properties: {
+            targetUserId: { type: "string" }, departmentId: { type: "string" }, changeKind: { type: "string" },
+            fields: { type: "array", items: { type: "string" } }, source: { type: "string" }, affectedCount: { type: "integer" },
+          },
+        },
+        ruleExecution: {
+          type: "object", description: "Rules and automation execution metadata (BP37; AUD-BP-005): engine, rule id, trigger, matched target, action and outcome.",
+          properties: {
+            engine: { type: "string", enum: [...ruleEngines] }, ruleId: { type: "string" }, ruleName: { type: "string" },
+            trigger: { type: "string" }, targetType: { type: "string" }, targetId: { type: "string" }, action: { type: "string" }, outcome: { type: "string" },
+          },
+        },
+        takeout: {
+          type: "object", description: "Takeout / Data Export lifecycle metadata (BP37; AUD-BP-006): export id, scope, stage, apps and archive size.",
+          properties: {
+            exportId: { type: "string" }, scope: { type: "string", enum: [...takeoutScopes] }, stage: { type: "string", enum: [...takeoutAuditStages] },
+            apps: { type: "array", items: { type: "string" } }, usersCount: { type: "integer" }, fileCount: { type: "integer" }, archiveSize: { type: "integer" }, reason: { type: "string" },
+          },
+        },
       },
     },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them, with the grant.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" }, task: { type: "string" } } },
@@ -74,8 +118,13 @@ const eventSchema: JsonSchema = {
   properties: { id: { type: "string" }, type: { type: "string" }, subject: { type: "string" }, time: { type: "string" }, actorid: { type: "string" }, correlationid: { type: "string" }, data: {} },
 };
 
-/** What picks records of the audit, for the page and for an export (ENT-015). */
-type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number; task?: string; operation?: string; grant?: string; agent?: string; query?: string };
+/** What picks records of the audit, for the page and for an export (ENT-015, BP37). */
+type AuditQuery = {
+  actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number;
+  task?: string; operation?: string; grant?: string; agent?: string; query?: string;
+  family?: AuditFamily; sender?: string; recipient?: string; messageId?: string; deliveryStatus?: string;
+  ruleId?: string; exportStage?: string; exportScope?: string; searchScope?: string; changeKind?: string;
+};
 const auditQuery = {
   actor: { type: "string", description: "The id of the person, app or service that acted." },
   capability: { type: "string", description: "One capability, by its whole id." },
@@ -89,13 +138,60 @@ const auditQuery = {
   grant: { type: "string", description: "The calls made under one grant of an app." },
   agent: { type: "string", description: "The calls made through one agent or app: an app's client id, a service account's id, or the account of a person's Workspace Agent." },
   query: { type: "string", maxLength: 200, description: "Free-text substring search across capability, actor, resource id, outcome, channel and operation details." },
+  family: { type: "string", enum: [...auditFamilies], description: "Filter by S15 audit event family: email, groups, search, profile, rules or takeout (BP37)." },
+  sender: { type: "string", maxLength: 200, description: "Email family filter: match sender mailbox address." },
+  recipient: { type: "string", maxLength: 200, description: "Email family filter: match recipient mailbox address." },
+  messageId: { type: "string", maxLength: 200, description: "Email family filter: match message id or send id." },
+  deliveryStatus: { type: "string", enum: [...mailDeliveryStatuses], description: "Email family filter: match mail delivery or security status." },
+  ruleId: { type: "string", maxLength: 200, description: "Rules family filter: match mail rule, retention rule, alert or flow id." },
+  exportStage: { type: "string", enum: [...takeoutAuditStages], description: "Takeout family filter: match export lifecycle stage (requested, started, completed, downloaded, failed, expired, cancelled, deleted)." },
+  exportScope: { type: "string", enum: [...takeoutScopes], description: "Takeout family filter: match organization or personal export scope." },
+  searchScope: { type: "string", maxLength: 100, description: "Organization search family filter: match searched app or scope (e.g. drive, mail, notebook, all)." },
+  changeKind: { type: "string", maxLength: 100, description: "Groups or Profile family filter: match group action or profile change kind." },
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;
 /** Cap on total audit records scanned when filtering for a delegated department admin (matches reports.ts SCAN_LIMIT). */
 const SCOPED_AUDIT_SCAN_LIMIT = 20_000;
 
-const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id"];
+const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id", "details"];
+function auditSummaryOf(record: AuditRecord): string | undefined {
+  const op = record.operation;
+  if (!op) return undefined;
+  const parts: string[] = [];
+  if (op.mail) {
+    const m = op.mail;
+    parts.push([
+      m.sender ? `from=${m.sender}` : "",
+      m.recipients?.length ? `to=${m.recipients.slice(0, 5).join(";")}` : "",
+      m.messageId ? `msg=${m.messageId}` : "",
+      m.deliveryStatus ? `status=${m.deliveryStatus}` : "",
+      m.ruleId ? `rule=${m.ruleId}` : "",
+    ].filter(Boolean).join(" "));
+  }
+  if (op.groupChange) {
+    const g = op.groupChange;
+    parts.push([`group=${g.groupId}`, `action=${g.action}`, g.memberId ? `member=${g.memberId}` : "", g.role ? `role=${g.role}` : ""].filter(Boolean).join(" "));
+  }
+  if (op.search) {
+    const s = op.search;
+    parts.push([`scope=${s.scope.join(";")}`, `results=${s.resultCount}`, s.queryPreview ? `q=${s.queryPreview}` : `hash=${s.queryHash}`].filter(Boolean).join(" "));
+  }
+  if (op.profileChange) {
+    const p = op.profileChange;
+    parts.push([`kind=${p.changeKind}`, p.targetUserId ? `user=${p.targetUserId}` : "", p.departmentId ? `dept=${p.departmentId}` : "", p.source ? `source=${p.source}` : ""].filter(Boolean).join(" "));
+  }
+  if (op.ruleExecution) {
+    const r = op.ruleExecution;
+    parts.push([`engine=${r.engine}`, `rule=${r.ruleId}`, `trigger=${r.trigger}`, `action=${r.action}`, `outcome=${r.outcome}`].filter(Boolean).join(" "));
+  }
+  if (op.takeout) {
+    const t = op.takeout;
+    parts.push([`export=${t.exportId}`, `scope=${t.scope}`, `stage=${t.stage}`, `apps=${t.apps.join(";")}`].filter(Boolean).join(" "));
+  }
+  const text = parts.filter(Boolean).join(" | ");
+  return text || undefined;
+}
 /**
  * A field as CSV writes it (RFC 4180): quoted when it holds a comma, a quote or a line break. A field a spreadsheet
  * would take for a formula is written as text, with a leading apostrophe, as OWASP's CSV injection advice has it:
@@ -110,7 +206,7 @@ export function auditCsv(records: AuditRecord[]) {
   const rows = records.map((record) => [
     new Date(record.at).toISOString(), record.actor.id, record.actor.name, record.actor.kind, record.delegation?.name, record.channel, record.capability, record.outcome,
     record.operation?.resource?.type, record.operation?.resource?.id, record.requestId, record.correlationId, record.taskId,
-    record.task, record.operationId, record.delegation?.grant ?? record.operation?.appointment,
+    record.task, record.operationId, record.delegation?.grant ?? record.operation?.appointment, auditSummaryOf(record),
   ].map(csvField).join(","));
   return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
 }

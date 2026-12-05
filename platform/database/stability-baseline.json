@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "mode": "trial",
   "release": "0.1.0-trial",
-  "baselineAt": "2026-12-05T22:41:37.548Z",
+  "baselineAt": "2026-12-05T23:07:27.913Z",
   "frozenAt": null,
   "lastMigrationId": 577,
   "migrations": {

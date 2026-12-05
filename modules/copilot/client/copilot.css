@@ -429,3 +429,43 @@
 .cp-role-instructions { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .cp-role-actions { display: flex; gap: 8px; }
 .cp-role-form { margin-top: 12px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface); display: flex; flex-direction: column; gap: 12px; }
+
+/* BP29 Copilot studio tools: Gems, Research Reports, Daily Spoken Summaries, Image Studio, Deck Creator & Workspace Connectors. */
+.cp-bp-apps { margin-block-end: 8px; padding-block: 8px; padding-inline: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface-container); }
+.cp-bp-apps-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-bp-apps-label { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.cp-bp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cp-bp-modes { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 12px; padding-block-end: 8px; border-block-end: 1px solid var(--ow-color-outline-variant); }
+.cp-bp-mode-tab { padding-block: 6px; padding-inline: 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: 999px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-bp-mode-tab[aria-selected="true"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.cp-bp-mode-tab:hover { background: var(--ow-color-state-hover-variant); }
+.cp-bp-quickbar { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 0 8px; padding-inline: 16px; }
+.cp-bp-quick { padding-block: 4px; padding-inline: 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: 999px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-bp-quick:hover { background: var(--ow-color-state-hover-variant); }
+.cp-bp-panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding-block-end: 16px; }
+.cp-bp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cp-bp-head h2 { margin: 0 0 2px; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-bp-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface); }
+.cp-bp-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cp-bp-card-head h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-bp-grid { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 720px) { .cp-bp-grid { grid-template-columns: minmax(0, 1fr); } }
+.cp-bp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.cp-bp-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.cp-bp-item { border: 1px solid var(--ow-color-outline-variant); border-radius: 10px; background: var(--ow-color-surface); }
+.cp-bp-item.active { border-color: var(--ow-color-primary); background: var(--ow-color-surface-tonal); }
+.cp-bp-select { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 0; background: transparent; color: var(--ow-color-on-surface); text-align: start; cursor: pointer; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-bp-select small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.cp-bp-badge { display: inline-flex; align-items: center; padding-block: 2px; padding-inline: 8px; border-radius: 999px; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-bp-private { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.cp-bp-fieldset { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
+.cp-bp-fieldset legend { padding-inline: 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-bp-result { padding: 12px; border-radius: 10px; background: var(--ow-color-surface-tonal); display: flex; flex-direction: column; gap: 8px; }
+.cp-bp-answer { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.cp-bp-section { display: flex; flex-direction: column; gap: 6px; padding-block-start: 8px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.cp-bp-section h4 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-bp-citations { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 6px; font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-bp-audio audio { width: 100%; }
+.cp-bp-image { max-width: 100%; max-height: 360px; align-self: flex-start; border-radius: 8px; border: 1px solid var(--ow-color-outline-variant); }
+.cp-bp-ok { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-bp-code-hit { display: flex; flex-direction: column; gap: 4px; }

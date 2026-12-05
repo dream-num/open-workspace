@@ -1,8 +1,9 @@
+import { rewriteSubtreePath } from "@open-workspace/core/departments";
 import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -12,10 +13,12 @@ async function acceptedDestination(on: Queryable, workspace: string, userId: str
   return destinationOf(rows[0]?.invitation_destination ?? null);
 }
 
-const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at
+const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center
   FROM memberships JOIN users ON users.id = memberships.user_id`;
 const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count
   FROM workspace_groups`;
+const departmentColumns = `workspace_departments.*, (SELECT COUNT(*)::integer FROM workspace_department_members WHERE workspace_id = workspace_departments.workspace_id AND department_id = workspace_departments.id) AS direct_member_count
+  FROM workspace_departments`;
 // UNION, not UNION ALL: a circle of groups ends instead of going round.
 const holding = (start: string) => `
   WITH RECURSIVE holding(id) AS (
@@ -71,7 +74,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     arrival: async (on, workspace, userId) => publicDestination(await acceptedDestination(on, workspace, userId)),
     setReading: async (on, workspace, userId, reading) =>
       ((await on.query("UPDATE memberships SET reading = $1 WHERE workspace_id = $2 AND user_id = $3", [reading ?? null, workspace, userId])).rowCount ?? 0) > 0,
-    async removeMember(on, workspace, userId) { await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]); },
+    async removeMember(on, workspace, userId) {
+      await on.query("UPDATE memberships SET manager_id = NULL WHERE workspace_id = $1 AND manager_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+    },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
       "SELECT COUNT(*)::integer AS owners FROM memberships WHERE workspace_id = $1 AND role = 'owner' AND state = 'active'", [workspace])).rows[0].owners,
     invitations: async (on, workspace) => (await on.query<InvitationRow>("SELECT * FROM invitations WHERE workspace_id = $1 ORDER BY created_at, email", [workspace])).rows.map(invitationRow),
@@ -177,6 +183,179 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
-  }, { lock: "organization", readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups"] });
+    departments: async (on, workspace, options) => {
+      const stateFilter = options?.includeArchived ? "" : " AND state = 'active'";
+      return (await on.query<DepartmentRow>(`SELECT ${departmentColumns} WHERE workspace_id = $1${stateFilter} ORDER BY length(path), sort_order, lower(name), id`, [workspace])).rows.map(departmentRow);
+    },
+    department: async (on, workspace, id) => {
+      const [row] = (await on.query<DepartmentRow>(`SELECT ${departmentColumns} WHERE workspace_id = $1 AND id = $2`, [workspace, id])).rows;
+      return row && departmentRow(row);
+    },
+    departmentSubtree: async (on, workspace, path) => (await on.query<DepartmentRow>(
+      `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path COLLATE "C" >= $3 AND path COLLATE "C" < $4)) ORDER BY length(path), sort_order, lower(name), id`,
+      [workspace, path, `${path}/`, `${path}0`],
+    )).rows.map(departmentRow),
+    async createDepartment(on, entry) {
+      await on.query(
+        `INSERT INTO workspace_departments (id, workspace_id, parent_id, name, code, sort_order, path, state, created_at, updated_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [entry.id, entry.workspaceId, entry.parentId, entry.name, entry.code ?? null, entry.sortOrder, entry.path, entry.state, entry.createdAt, entry.updatedAt, entry.version],
+      );
+    },
+    async updateDepartment(on, workspace, id, fields) {
+      await on.query(
+        `UPDATE workspace_departments SET name = $1, code = $2, sort_order = $3, state = $4, updated_at = $5, version = $6 WHERE workspace_id = $7 AND id = $8`,
+        [fields.name, fields.code ?? null, fields.sortOrder, fields.state, fields.updatedAt, fields.version, workspace, id],
+      );
+    },
+    async moveDepartmentSubtree(on, workspace, id, newParentId, newSortOrder, oldPath, newPath, now) {
+      const { rows } = await on.query<DepartmentRow>(
+        `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path COLLATE "C" >= $3 AND path COLLATE "C" < $4)) ORDER BY length(path), id`,
+        [workspace, oldPath, `${oldPath}/`, `${oldPath}0`],
+      );
+      for (const row of rows) {
+        const rewritten = rewriteSubtreePath(row.path, oldPath, newPath);
+        if (row.id === id) {
+          await on.query(
+            `UPDATE workspace_departments SET parent_id = $1, sort_order = $2, path = $3, updated_at = $4, version = version + 1 WHERE workspace_id = $5 AND id = $6`,
+            [newParentId, newSortOrder, rewritten, now, workspace, row.id],
+          );
+        } else {
+          await on.query(
+            `UPDATE workspace_departments SET path = $1, updated_at = $2, version = version + 1 WHERE workspace_id = $3 AND id = $4`,
+            [rewritten, now, workspace, row.id],
+          );
+        }
+      }
+      return rows.map((row) => row.id);
+    },
+    departmentHeads: async (on, workspace, departmentId) => {
+      const result = departmentId === undefined
+        ? await on.query<DepartmentHeadRow>(
+            `SELECT h.department_id, h.member_id, h.sort_order, u.name, u.email, u.picture
+             FROM workspace_department_heads AS h JOIN users AS u ON u.id = h.member_id
+             WHERE h.workspace_id = $1 ORDER BY h.department_id, h.sort_order, h.member_id`,
+            [workspace],
+          )
+        : await on.query<DepartmentHeadRow>(
+            `SELECT h.department_id, h.member_id, h.sort_order, u.name, u.email, u.picture
+             FROM workspace_department_heads AS h JOIN users AS u ON u.id = h.member_id
+             WHERE h.workspace_id = $1 AND h.department_id = $2 ORDER BY h.sort_order, h.member_id`,
+            [workspace, departmentId],
+          );
+      return result.rows.map(departmentHeadRow);
+    },
+    async setDepartmentHeads(on, workspace, departmentId, memberIds) {
+      await on.query("DELETE FROM workspace_department_heads WHERE workspace_id = $1 AND department_id = $2", [workspace, departmentId]);
+      for (let index = 0; index < memberIds.length; index++) {
+        await on.query(
+          "INSERT INTO workspace_department_heads (workspace_id, department_id, member_id, sort_order) VALUES ($1, $2, $3, $4)",
+          [workspace, departmentId, memberIds[index], index],
+        );
+      }
+    },
+    departmentMemberCount: async (on, workspace, departmentId) => (await on.query<{ count: number }>(
+      "SELECT COUNT(*)::integer AS count FROM workspace_department_members WHERE workspace_id = $1 AND department_id = $2",
+      [workspace, departmentId],
+    )).rows[0].count,
+    async departmentMembers(on, workspace, departmentId, includeDescendants) {
+      const [target] = (await on.query<DepartmentRow>("SELECT * FROM workspace_departments WHERE workspace_id = $1 AND id = $2", [workspace, departmentId])).rows;
+      if (!target) return [];
+      if (!includeDescendants) {
+        return (await on.query<DepartmentMemberRow>(
+          `SELECT dm.department_id, d.name AS department_name, length(d.path) AS department_path_len, dm.member_id, dm.is_primary, dm.added_at,
+             u.name, u.email, u.picture, m.title, m.manager_id, m.employee_id, m.cost_center
+           FROM workspace_department_members AS dm
+           JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
+           JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
+           JOIN users AS u ON u.id = dm.member_id
+           WHERE dm.workspace_id = $1 AND dm.department_id = $2
+           ORDER BY dm.is_primary DESC, lower(u.name), u.id`,
+          [workspace, departmentId],
+        )).rows.map(departmentMemberRow);
+      }
+      const rows = (await on.query<DepartmentMemberRow>(
+        `SELECT dm.department_id, d.name AS department_name, length(d.path) AS department_path_len, dm.member_id, dm.is_primary, dm.added_at,
+           u.name, u.email, u.picture, m.title, m.manager_id, m.employee_id, m.cost_center
+         FROM workspace_department_members AS dm
+         JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
+         JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
+         JOIN users AS u ON u.id = dm.member_id
+         WHERE dm.workspace_id = $1 AND (d.path = $2 OR (d.path COLLATE "C" >= $3 AND d.path COLLATE "C" < $4))
+         ORDER BY dm.is_primary DESC, length(d.path), lower(u.name), u.id`,
+        [workspace, target.path, `${target.path}/`, `${target.path}0`],
+      )).rows.map(departmentMemberRow);
+      const seen = new Set<string>();
+      const deduped = [];
+      for (const row of rows) {
+        if (seen.has(row.memberId)) continue;
+        seen.add(row.memberId);
+        deduped.push(row);
+      }
+      return deduped;
+    },
+    async memberDepartments(on, workspace, userId) {
+      const { rows } = await on.query<{ department_id: string; is_primary: number }>(
+        "SELECT department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 AND member_id = $2 ORDER BY added_at, department_id",
+        [workspace, userId],
+      );
+      let primaryDepartmentId: string | null = null;
+      const secondaryDepartmentIds: string[] = [];
+      for (const row of rows) {
+        if (Number(row.is_primary) === 1) primaryDepartmentId = row.department_id;
+        else secondaryDepartmentIds.push(row.department_id);
+      }
+      return { primaryDepartmentId, secondaryDepartmentIds };
+    },
+    async allMemberDepartments(on, workspace, userIds) {
+      const result = userIds
+        ? await on.query<{ member_id: string; department_id: string; is_primary: number }>(
+            "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 AND member_id = ANY($2::text[]) ORDER BY added_at, department_id",
+            [workspace, userIds],
+          )
+        : await on.query<{ member_id: string; department_id: string; is_primary: number }>(
+            "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 ORDER BY added_at, department_id",
+            [workspace],
+          );
+      const map = new Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>();
+      for (const row of result.rows) {
+        let bucket = map.get(row.member_id);
+        if (!bucket) { bucket = { primaryDepartmentId: null, secondaryDepartmentIds: [] }; map.set(row.member_id, bucket); }
+        if (Number(row.is_primary) === 1) bucket.primaryDepartmentId = row.department_id;
+        else bucket.secondaryDepartmentIds.push(row.department_id);
+      }
+      return map;
+    },
+    async setMemberDepartments(on, workspace, userId, primaryDepartmentId, secondaryDepartmentIds, at) {
+      await on.query("DELETE FROM workspace_department_members WHERE workspace_id = $1 AND member_id = $2", [workspace, userId]);
+      if (primaryDepartmentId !== null) {
+        await on.query(
+          "INSERT INTO workspace_department_members (workspace_id, department_id, member_id, is_primary, added_at) VALUES ($1, $2, $3, 1, $4)",
+          [workspace, primaryDepartmentId, userId, at],
+        );
+        for (const deptId of secondaryDepartmentIds) {
+          await on.query(
+            "INSERT INTO workspace_department_members (workspace_id, department_id, member_id, is_primary, added_at) VALUES ($1, $2, $3, 0, $4)",
+            [workspace, deptId, userId, at],
+          );
+        }
+      }
+    },
+    updateMemberProfile: async (on, workspace, userId, profile) => ((await on.query(
+      `UPDATE memberships SET
+         title = CASE WHEN $1 = 1 THEN $2 ELSE title END,
+         manager_id = CASE WHEN $3 = 1 THEN $4 ELSE manager_id END,
+         employee_id = CASE WHEN $5 = 1 THEN $6 ELSE employee_id END,
+         cost_center = CASE WHEN $7 = 1 THEN $8 ELSE cost_center END
+       WHERE workspace_id = $9 AND user_id = $10`,
+      [
+        "title" in profile ? 1 : 0, profile.title ?? null,
+        "managerId" in profile ? 1 : 0, profile.managerId ?? null,
+        "employeeId" in profile ? 1 : 0, profile.employeeId ?? null,
+        "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
+        workspace, userId,
+      ],
+    )).rowCount ?? 0) > 0,
+  }, { lock: "organization", readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -204,6 +204,7 @@ const resourceKindFlags = {
   "identity.delegation": true, // An agent's appointment to one call or space, with its lists and its end (AX1).
   "organization.organization": true, // An organization whose directory, membership and settings have a common scope.
   "organization.member": true, // A membership and role in an organization.
+  "organization.department": true, // A department node in an organization's tree, its heads and its members.
   "organization.group": true, // A directory group, its members and its administrators.
   "organization.invitation": true, // An invitation to become an organization member.
   "organization.domain": true, // A domain registered or verified by the organization.

@@ -14,6 +14,7 @@ registerMessages("organization", { "en-US": () => import("./messages"), "zh-CN":
 export const organizationPages: AdminPage[] = [
   { id: "organization.users", section: "directory", name: "Users", messages: "organization", order: 10, Page: lazy(() => import("./Users")) },
   { id: "organization.groups", section: "directory", name: "Groups", messages: "organization", order: 20, Page: lazy(() => import("./Groups")) },
+  { id: "organization.units", section: "directory", name: "Departments", messages: "organization", order: 30, Page: lazy(() => import("./Departments")) },
   { id: "organization.account", section: "account", name: "Account settings", messages: "organization", order: 5, Page: lazy(() => import("./Account")) },
   { id: "console.roles", section: "account", name: "Admin roles", messages: "organization", order: 20, Page: lazy(() => import("./Roles")) },
   { id: "organization.domains", section: "account", name: "Domains", messages: "organization", order: 25, Page: lazy(() => import("./Domains")) },

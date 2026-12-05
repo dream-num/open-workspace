@@ -141,7 +141,7 @@ export const knowledgeCapabilities = {
     input: object({}), output: object({ sources: { type: "array", items: object({ module: nonempty, type: nonempty }) } }),
   },
   search: {
-    ...query, id: "knowledge.search", openWorld: true,
+    ...query, id: "knowledge.search", openWorld: true, audited: true,
     acts: [
       { act: "search", resource: "knowledge.source", reaches: ["outside"] },
       { act: "spend", resource: "models.use" },
@@ -380,7 +380,7 @@ export const knowledgeGraphCapabilities = {
     input: object(entityReference, []), output: knowledgeEntitySchema,
   },
   search: {
-    ...query, id: "knowledge.entity.search", openWorld: false,
+    ...query, id: "knowledge.entity.search", openWorld: false, audited: true,
     acts: [{ act: "search", resource: "knowledge.entity" }],
     description: "Finds entities of the knowledge graph by the words of the resources they are, such as a file's name or a message's text, among what the caller may currently read, best match first, optionally of one type. People are found with the organization's directory and read here by knowledge.entity.get with type Person and their id.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, type: nonempty, limit: { type: "integer", minimum: 1, maximum: 50 } }, ["query"]),
@@ -396,7 +396,7 @@ export const knowledgeGraphCapabilities = {
       entities: { type: "array", items: knowledgeEntitySchema }, nextCursor: nonempty }, ["entity", "relations", "entities"]),
   },
   answer: {
-    ...query, id: "knowledge.answer", openWorld: true,
+    ...query, id: "knowledge.answer", openWorld: true, audited: true,
     acts: [
       { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
       { act: "spend", resource: "models.use" },
@@ -421,7 +421,7 @@ const contribution = object({
 }, ["relation", "role", "person", "subject", "source"]);
 const contributions = object({ enabled: { type: "boolean" }, entries: { type: "array", items: contribution }, nextCursor: nonempty }, ["enabled", "entries"]);
 export const knowledgeExpertiseCapabilities = {
-  search: { ...query, id: "knowledge.expertise.search", openWorld: true, acts: [{ act: "search", resource: "knowledge.source", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+  search: { ...query, id: "knowledge.expertise.search", openWorld: true, audited: true, acts: [{ act: "search", resource: "knowledge.source", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
     description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on, were assigned or were confirmed saying in a cited meeting passage. Returns the original source and excludes contributions withdrawn by their owner.",
     input: object({ query: { ...nonempty, maxLength: 2000 } }), output: contributions },
   mine: { ...query, id: "knowledge.expertise.mine", openWorld: false, acts: [{ act: "read", resource: "knowledge.profile" }],
@@ -651,7 +651,7 @@ export const knowledgeNotebookCapabilities = {
     output: object({ removed: { type: "boolean" }, notebookId: nonempty, sourceId: nonempty }),
   },
   ask: {
-    ...query, id: "knowledge.notebook.ask", openWorld: true,
+    ...query, id: "knowledge.notebook.ask", openWorld: true, audited: true,
     acts: [
       { act: "read", resource: "knowledge.notebook" },
       { act: "read", resource: "knowledge.summary", reaches: ["outside"] },

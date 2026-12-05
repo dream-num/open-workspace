@@ -89,7 +89,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_review_get", "office_review_update", "office_minutes_create",
     // Default branded documents and organization template gallery (BP30).
     "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
-    "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
+    "admin_brand_color_check", "admin_brand_get",
+    // Member self-service Takeout exports (BP37; gated by admin.memberTakeoutAllowed).
+    "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
+    "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
     "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_connect", "automation_connector_delete",

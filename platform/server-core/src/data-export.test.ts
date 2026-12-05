@@ -92,10 +92,13 @@ test("purgeExpiredExports removes expired blobs and transitions jobs to expired"
     archiveKey: "org-a-exp-1.zip", archiveSize: 8, archiveSha256: "a".repeat(64), fileCount: 1,
   });
 
-  assert.equal(await purgeExpiredExports(repo, blobs, 1999), 0);
+  const expiredIds: string[] = [];
+  assert.equal(await purgeExpiredExports(repo, blobs, 1999, 100, async (entry) => { expiredIds.push(entry.id); }), 0);
+  assert.equal(expiredIds.length, 0);
   assert.ok(await blobs.stat("org-a-exp-1.zip"));
 
-  assert.equal(await purgeExpiredExports(repo, blobs, 2000), 1);
+  assert.equal(await purgeExpiredExports(repo, blobs, 2000, 100, async (entry) => { expiredIds.push(entry.id); }), 1);
+  assert.deepEqual(expiredIds, ["exp-1"]);
   assert.equal(await blobs.stat("org-a-exp-1.zip"), undefined);
   const updated = await repo.get("org-a", "exp-1");
   assert.equal(updated?.status, "expired");

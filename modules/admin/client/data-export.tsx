@@ -123,6 +123,9 @@ export default function DataExport() {
       <button type="button" className="ad-button" disabled={busy} onClick={() => void load()}>
         {t("admin.dataExport.refresh")}
       </button>
+      <a className="ad-button" href="#/admin/p/console.audit/q?family=takeout">
+        {t("admin.dataExport.viewAudit")}
+      </a>
     </div>
     <p className="ad-hint">{t("admin.dataExport.privacyNote")}</p>
     {failure && !starting && !deleting && <p className="ad-error" role="alert">{failure}</p>}
@@ -148,7 +151,7 @@ export default function DataExport() {
             {exports.map((job) => <tr key={job.id}>
               <td>
                 <div>{formatDate(job.createdAt)}</div>
-                <div className="ad-hint">{job.requestedBy.name}</div>
+                <div className="ad-hint">{job.requestedBy.name} · {t(job.scope === "personal" ? "admin.audit.takeoutScope.personal" : "admin.audit.takeoutScope.organization")}</div>
               </td>
               <td>{job.apps.map((appId) => sourceNames.get(appId) ?? appId).join(", ")}</td>
               <td>

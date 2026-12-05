@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { redactSearchQuery } from "@open-workspace/core/audit-families";
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -14,6 +15,7 @@ import {
 } from "@open-workspace/core/knowledge";
 import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -788,8 +790,23 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
       const { passages: allPassages, checkedResources, excludedSources } = await collectSelectedPassages(
         found.sources, input.sourceIds, context, question,
       );
+      const queryHash = createHash("sha256").update(question.toLowerCase()).digest("hex").slice(0, 16);
+      const { queryPreview, redacted } = redactSearchQuery(question);
+      const noteNotebookSearch = (resultCount: number) => noteAudit(context, {
+        service: "knowledge",
+        resource: { workspace: context.workspace, type: "knowledge.notebook", id: input.notebookId },
+        search: {
+          queryPreview,
+          queryHash,
+          ...(redacted ? { redacted: true } : {}),
+          scope: ["notebook"],
+          resultCount,
+          notebookId: input.notebookId,
+        },
+      });
       const selected = rankPassages(allPassages, question, context.localization?.uiLocale ?? "und", MAX_ASK_PASSAGES);
       if (!selected.length) {
+        noteNotebookSearch(0);
         await events.publish(context, "knowledge.notebook.answered", {
           notebookId: input.notebookId, mode: "ask", found: false, citationCount: 0,
         }, { subject: context.actor.id });
@@ -820,6 +837,7 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
 
       const said = (result.output ?? {}) as { found?: unknown; answer?: unknown; used?: unknown };
       if (said.found !== true || typeof said.answer !== "string" || !said.answer.trim()) {
+        noteNotebookSearch(0);
         await events.publish(context, "knowledge.notebook.answered", {
           notebookId: input.notebookId, mode: "ask", found: false, citationCount: 0,
         }, { subject: context.actor.id });
@@ -827,11 +845,13 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
       }
       const { text: answer, citations } = buildCitations(said.answer, said.used, selected);
       if (!citations.length) {
+        noteNotebookSearch(0);
         await events.publish(context, "knowledge.notebook.answered", {
           notebookId: input.notebookId, mode: "ask", found: false, citationCount: 0,
         }, { subject: context.actor.id });
         return { notebookId: input.notebookId, found: false, citations: [], excludedSources };
       }
+      noteNotebookSearch(citations.length);
       await events.publish(context, "knowledge.notebook.answered", {
         notebookId: input.notebookId, mode: "ask", found: true, citationCount: citations.length,
       }, { subject: context.actor.id });
@@ -901,6 +921,20 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
           notebookId: input.notebookId, mode: "brief", found: true, citationCount: citations.length, noteId: note.id,
         }, { subject: context.actor.id }).then(() => undefined));
       if (!saved) throw missingNotebook();
+      const briefQuery = input.instructions?.trim() || `${input.kind}:${found.notebook.title}`;
+      const { queryPreview, redacted } = redactSearchQuery(briefQuery);
+      noteAudit(context, {
+        service: "knowledge",
+        resource: { workspace: context.workspace, type: "knowledge.notebook", id: input.notebookId },
+        search: {
+          queryPreview,
+          queryHash: createHash("sha256").update(briefQuery.toLowerCase()).digest("hex").slice(0, 16),
+          ...(redacted ? { redacted: true } : {}),
+          scope: ["notebook", input.kind],
+          resultCount: citations.length,
+          notebookId: input.notebookId,
+        },
+      });
       return { note: toNoteView(note), excludedSources };
     },
   };

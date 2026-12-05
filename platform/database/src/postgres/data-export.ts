@@ -21,15 +21,16 @@ export function postgresDataExports(database: PostgresDatabase): DataExportRepos
     },
     async list(workspace, options = {}) {
       const limit = options.limit ?? 50;
-      const { rows } = options.status
-        ? await database.pool.query<DataExportRow>(
-          "SELECT * FROM data_exports WHERE workspace_id = $1 AND status = $2 ORDER BY created_at DESC, id ASC LIMIT $3",
-          [workspace, options.status, limit],
-        )
-        : await database.pool.query<DataExportRow>(
-          "SELECT * FROM data_exports WHERE workspace_id = $1 ORDER BY created_at DESC, id ASC LIMIT $2",
-          [workspace, limit],
-        );
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      if (options.status) { values.push(options.status); where.push(`status = $${values.length}`); }
+      if (options.scope) { values.push(options.scope); where.push(`scope = $${values.length}`); }
+      if (options.requestedBy) { values.push(options.requestedBy); where.push(`(requested_by::jsonb ->> 'id') = $${values.length}`); }
+      values.push(limit);
+      const { rows } = await database.pool.query<DataExportRow>(
+        `SELECT * FROM data_exports WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT $${values.length}`,
+        values,
+      );
       return rows.map(dataExportOf);
     },
     async update(workspace, id, patch, options) {

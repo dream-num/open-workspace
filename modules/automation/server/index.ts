@@ -335,7 +335,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const runner = startRunner({
       goals, documents, authorization: services.find(AUTHORIZATION),
       acceptsChat: chatStarter.accepts,
-      repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
+      repository, events, tasks, registry, audit: services.find(AUDIT_LOG), limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
       // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).
       ...(services.find(REQUESTS) ? { requests: services.find(REQUESTS)! } : {}),
       standing: (workspace, actor) => durable.standing(workspace, actor),

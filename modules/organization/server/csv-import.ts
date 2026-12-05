@@ -9,6 +9,7 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, workspaceRoles, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -587,6 +588,15 @@ export function memberCsvImportCapabilities(options: {
         rows: rowResults,
       };
       if (!dryRun) {
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.member", id: "csv-import" },
+          profileChange: {
+            changeKind: "csv_import",
+            source: "csv",
+            affectedCount: result.created + result.updated + result.suspended + result.reactivated,
+          },
+        });
         await events?.publish(context, memberCsvImportedEvent.type, {
           totalRows: result.totalRows,
           created: result.created,

@@ -20,15 +20,21 @@ export const DATA_EXPORT_MAX_RETENTION_DAYS = 90;
 /** Organization settings drawn by Admin › Security › Data export. */
 export const dataExportSettingKeys = {
   retentionDays: "admin.dataExportRetentionDays",
+  memberTakeoutAllowed: "admin.memberTakeoutAllowed",
 } as const;
+
+export const dataExportScopes = ["organization", "personal"] as const;
+export type DataExportScope = typeof dataExportScopes[number];
 
 /** Safe identifier format for an export job. */
 export const DATA_EXPORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
-/** HTTP routes for downloading an organization data export archive. */
+/** HTTP routes for downloading an organization or personal data export archive. */
 export const dataExportRoutes = {
   downloadPattern: `${API}/admin/exports/:id/archive`,
   download: (id: string) => `${API}/admin/exports/${encodeURIComponent(id)}/archive`,
+  personalDownloadPattern: `${API}/takeout/:id/archive`,
+  personalDownload: (id: string) => `${API}/takeout/${encodeURIComponent(id)}/archive`,
 } as const;
 
 export const dataExportStatuses = ["queued", "running", "ready", "failed", "expired", "cancelled"] as const;
@@ -54,6 +60,7 @@ export interface DataExportManifest {
   formatVersion: 1;
   exportId: string;
   workspace: string;
+  scope?: DataExportScope;
   requestedBy: { id: string; name: string };
   apps: string[];
   users?: string[];
@@ -67,6 +74,7 @@ export interface DataExportManifest {
 export interface DataExportJob {
   id: string;
   workspace: string;
+  scope?: DataExportScope;
   status: DataExportStatus;
   apps: string[];
   users?: string[];
@@ -98,6 +106,11 @@ export function sanitizeExportPathSegment(name: string, fallback = "item"): stri
 const common = {
   version: 1, module: "admin", execution: "inline", openWorld: false, administrative: true,
   channels: ["http", "cli"], leftOut: administrationLeftOut,
+} as const;
+
+const personalCommon = {
+  version: 1, module: "admin", execution: "inline", openWorld: false,
+  channels: ["http", "mcp", "cli", "automation"],
 } as const;
 
 const exportIdSchema: JsonSchema = {
@@ -134,6 +147,7 @@ const manifestSchema: JsonSchema = {
     formatVersion: { type: "integer", enum: [1] },
     exportId: { type: "string" },
     workspace: { type: "string" },
+    scope: { type: "string", enum: [...dataExportScopes] },
     requestedBy: { type: "object", additionalProperties: false, required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
     apps: { type: "array", items: { type: "string" } },
     users: { type: "array", items: { type: "string" } },
@@ -151,6 +165,7 @@ const jobSchema: JsonSchema = {
   properties: {
     id: exportIdSchema,
     workspace: { type: "string" },
+    scope: { type: "string", enum: [...dataExportScopes] },
     status: { type: "string", enum: [...dataExportStatuses] },
     apps: { type: "array", items: { type: "string" } },
     users: { type: "array", items: { type: "string" } },
@@ -200,6 +215,7 @@ export const dataExportCapabilities = {
       type: "object", additionalProperties: false,
       properties: {
         status: { type: "string", enum: [...dataExportStatuses], description: "Filter exports by status." },
+        scope: { type: "string", enum: [...dataExportScopes], description: "Optional filter for organization or personal Takeout exports." },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum number of export jobs to return (default 50)." },
       },
     },
@@ -225,6 +241,53 @@ export const dataExportCapabilities = {
     description: "Deletes a finished, failed, expired or cancelled organization data export job and permanently removes its archive from storage. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: exportIdSchema } },
     output: { type: "object", additionalProperties: false, required: ["deleted"], properties: { deleted: exportIdSchema } },
+  },
+  personalSources: {
+    ...personalCommon, id: "admin.export.personal.sources", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: DATA_EXPORT_RESOURCE }],
+    description: "Lists the apps available for a member's own personal Takeout export in the current organization, excluding administrative sources, and whether each app is enabled.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: { type: "array", items: sourceSchema },
+  },
+  personalCreate: {
+    ...personalCommon, id: "admin.export.personal.create", kind: "command", effect: "external", openWorld: true, idempotent: false, audited: true, requires: { scopes: ["write"] },
+    acts: [{ act: "export", resource: DATA_EXPORT_RESOURCE }],
+    description: "Starts a queued personal Takeout data export job for the signed-in member's own data across the selected enabled apps when allowed by admin.memberTakeoutAllowed. Always scoped strictly to the caller's own user id and audited in Admin › Reporting › Audit and investigation.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        apps: { type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 }, description: "App ids to export for the member's own data (excluding admin). Omit to export all enabled personal apps." },
+        retentionDays: { type: "integer", minimum: 1, maximum: DATA_EXPORT_MAX_RETENTION_DAYS, description: "Optional days to retain the finished personal archive before expiry." },
+      },
+    },
+    output: jobSchema,
+  },
+  personalList: {
+    ...personalCommon, id: "admin.export.personal.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: DATA_EXPORT_RESOURCE }],
+    description: "Lists the signed-in member's own personal Takeout data export jobs in the current organization, newest first, with their status, apps, expiry and download link when ready.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        status: { type: "string", enum: [...dataExportStatuses], description: "Filter personal exports by status." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum number of personal export jobs to return (default 50)." },
+      },
+    },
+    output: { type: "array", items: jobSchema },
+  },
+  personalGet: {
+    ...personalCommon, id: "admin.export.personal.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: DATA_EXPORT_RESOURCE }],
+    description: "Reads one of the signed-in member's own personal Takeout export jobs by id, including its manifest and authenticated personal download URL while ready and unexpired.",
+    input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: exportIdSchema } },
+    output: jobSchema,
+  },
+  personalCancel: {
+    ...personalCommon, id: "admin.export.personal.cancel", kind: "command", effect: "write", idempotent: true, audited: true, requires: { scopes: ["write"] },
+    acts: [{ act: "cancel", resource: DATA_EXPORT_RESOURCE }],
+    description: "Cancels one of the signed-in member's own queued or running personal Takeout data export jobs and its background worker task.",
+    input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: exportIdSchema } },
+    output: jobSchema,
   },
 } satisfies Record<string, CapabilityDefinition>;
 
@@ -288,6 +351,18 @@ export const dataExportEvents = {
     data: {
       type: "object", additionalProperties: false, required: ["id"],
       properties: { id: exportIdSchema },
+    },
+  },
+  expired: {
+    type: "admin.export.expired", version: 1, resource: DATA_EXPORT_RESOURCE,
+    description: "A data export archive reached its retention expiry window and its stored archive blob was removed.",
+    data: {
+      type: "object", additionalProperties: false, required: ["id", "scope", "apps"],
+      properties: {
+        id: exportIdSchema,
+        scope: { type: "string", enum: [...dataExportScopes], description: "Whether the expired export was organization-wide or personal." },
+        apps: { type: "array", items: { type: "string" }, description: "Apps that were included in the expired export." },
+      },
     },
   },
 } satisfies Record<string, EventDefinition>;

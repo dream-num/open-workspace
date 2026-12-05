@@ -34,8 +34,8 @@ test("an administrator exports the records a period, a person, a file and a kind
   const csv = await run("admin.audit.export", { format: "csv", limit: 1 }) as { content: string; count: number; truncated: boolean };
   assert.deepEqual([csv.count, csv.truncated], [1, true]);
   const lines = csv.content.trimEnd().split("\r\n");
-  assert.equal(lines[0], "time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id,task,operation_id,grant_id");
-  assert.equal(lines[1], "2026-11-04T00:00:00.000Z,ada,Ada,person,,http,drive.admin.file.transfer,done,drive.file,file-2,r-a4,,,,,");
+  assert.equal(lines[0], "time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id,task,operation_id,grant_id,details");
+  assert.equal(lines[1], "2026-11-04T00:00:00.000Z,ada,Ada,person,,http,drive.admin.file.transfer,done,drive.file,file-2,r-a4,,,,,,");
 
   // A member sees no report of the organization.
   await assert.rejects(Promise.resolve().then(() => run("admin.audit.export", { format: "csv" }, "member")), /administrators/);
@@ -44,4 +44,82 @@ test("an administrator exports the records a period, a person, a file and a kind
 test("a name a spreadsheet would take for a formula is written as text, and quotes are kept", () => {
   const [, row] = auditCsv([record("a1", { actor: { id: "x", name: "=HYPERLINK(\"evil\")", kind: "person" } })]).trimEnd().split("\r\n");
   assert.match(row, /,"'=HYPERLINK\(""evil""\)",/);
+});
+
+test("BP37 structured audit family filters and OWASP-safe CSV details work across all 6 families", async () => {
+  const audit = memoryAudit();
+  await audit.add(record("m1", {
+    capability: "mail.message.send",
+    operation: {
+      service: "mail",
+      resource: { workspace: "default", type: "mail.mailbox", id: "ada@acme.example" },
+      recipients: ["grace@acme.example"],
+      mail: { sender: "ada@acme.example", recipients: ["grace@acme.example"], messageId: "<msg-1@acme.example>", deliveryStatus: "delivered", direction: "outbound" },
+    },
+  }));
+  await audit.add(record("g1", {
+    capability: "organization.group.member.add",
+    operation: {
+      service: "organization",
+      resource: { workspace: "default", type: "organization.group", id: "grp-1" },
+      groupChange: { groupId: "grp-1", groupName: "Engineering", action: "member_add", memberId: "grace", memberKind: "user", role: "member" },
+    },
+  }));
+  await audit.add(record("s1", {
+    capability: "knowledge.search",
+    operation: {
+      service: "knowledge",
+      search: { queryPreview: "=CMD|'calc'!A0", queryHash: "abcd1234abcd1234", scope: ["drive"], resultCount: 4 },
+    },
+  }));
+  await audit.add(record("p1", {
+    capability: "admin.setting.change",
+    operation: {
+      service: "organization",
+      resource: { workspace: "default", type: "organization.directory", id: "organization.directoryVisibility" },
+      profileChange: { changeKind: "directory_visibility", fields: ["organization.directoryVisibility"], source: "admin" },
+    },
+  }));
+  await audit.add(record("r1", {
+    capability: "mail.org.rule.execute",
+    outcome: "forbidden",
+    operation: {
+      service: "mail",
+      resource: { workspace: "default", type: "mail.mailbox", id: "ada@acme.example" },
+      mail: { sender: "ada@acme.example", recipients: ["ext@other.example"], deliveryStatus: "rejected", direction: "outbound", ruleId: "rule-42" },
+      ruleExecution: { engine: "mail_rule", ruleId: "rule-42", ruleName: "Block external", trigger: "mail.outbound", action: "reject", outcome: "blocked" },
+    },
+  }));
+  await audit.add(record("t1", {
+    capability: "admin.export.download",
+    operation: {
+      service: "admin",
+      resource: { workspace: "default", type: "admin.export", id: "exp-1" },
+      takeout: { exportId: "exp-1", scope: "personal", stage: "downloaded", apps: ["drive", "mail"], usersCount: 1 },
+    },
+  }));
+
+  const run = (id: string, input: object) =>
+    workCapabilities({ audit }).find((entry) => entry.definition.id === id)!.run(input as never, context("admin"));
+
+  assert.deepEqual(((await run("admin.audit.list", { family: "email", sender: "ada@acme.example", deliveryStatus: "delivered" })) as AuditRecord[]).map((r) => r.id), ["m1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "email", recipient: "grace@acme.example", messageId: "msg-1" })) as AuditRecord[]).map((r) => r.id), ["m1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "groups", changeKind: "member_add" })) as AuditRecord[]).map((r) => r.id), ["g1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "search", searchScope: "drive" })) as AuditRecord[]).map((r) => r.id), ["s1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "profile", changeKind: "directory_visibility" })) as AuditRecord[]).map((r) => r.id), ["p1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "rules", ruleId: "rule-42" })) as AuditRecord[]).map((r) => r.id), ["r1"]);
+  assert.deepEqual(((await run("admin.audit.list", { family: "takeout", exportStage: "downloaded", exportScope: "personal" })) as AuditRecord[]).map((r) => r.id), ["t1"]);
+
+  // CSV details column neutralizes formula-like previews safely, including after leading whitespace.
+  await audit.add(record("s2", {
+    capability: "knowledge.search",
+    actor: { id: "u2", kind: "person", name: "  =HYPERLINK(\"http://evil\")" },
+    operation: {
+      service: "knowledge",
+      search: { queryPreview: "\n+1+1", queryHash: "eeee1234eeee1234", scope: ["drive"], resultCount: 1 },
+    },
+  }));
+  const csv = (await run("admin.audit.export", { format: "csv", family: "search" })) as { content: string };
+  assert.match(csv.content, /scope=drive results=4/);
+  assert.match(csv.content, /'  =HYPERLINK/);
 });

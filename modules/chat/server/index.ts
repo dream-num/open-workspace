@@ -650,6 +650,7 @@ export const chat: ServerModule = {
       description: "Chat spaces, group conversations, direct messages, memberships and message history.",
       moduleId: "chat",
       async export(request, writer) {
+        const isPersonal = request.scope === "personal";
         const userFilter = request.users ? new Set(request.users) : undefined;
         const conversations = [];
         let after: string | undefined;
@@ -664,8 +665,16 @@ export const chat: ServerModule = {
         const exportedMessages = [];
         for (const conv of conversations) {
           if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+          if (isPersonal && conv.deletedAt !== undefined) continue;
           const members = await repository.members(request.workspace, conv.id);
-          if (userFilter && !members.some((entry) => userFilter.has(entry.user))) continue;
+          let minPosition = 0;
+          if (isPersonal) {
+            const activeCallerMembers = members.filter((entry) => entry.state === "active" && Boolean(userFilter?.has(entry.user)));
+            if (activeCallerMembers.length === 0) continue;
+            minPosition = Math.max(0, ...activeCallerMembers.map((entry) => entry.firstPosition));
+          } else if (userFilter && !members.some((entry) => userFilter.has(entry.user))) {
+            continue;
+          }
           exportedConversations.push({
             id: conv.id, kind: conv.kind, name: conv.name,
             ...(conv.description ? { description: conv.description } : {}),
@@ -676,13 +685,14 @@ export const chat: ServerModule = {
               user: entry.user, role: entry.role, state: entry.state, addedAt: entry.addedAt,
             })),
           });
-          let position = 0;
+          let position = minPosition > 0 ? minPosition - 1 : 0;
           for (;;) {
             if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
             if (batch.length === 0) break;
             position = batch[batch.length - 1].position;
-            const live = batch.filter((entry) => !entry.removedAt);
+            const visibleBatch = isPersonal ? batch.filter((entry) => entry.position >= minPosition) : batch;
+            const live = visibleBatch.filter((entry) => !entry.removedAt);
             const eventIds = conv.room ? live.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
             const contents = conv.room && eventIds.length > 0
               ? await provider.read(request.workspace, conv.room, eventIds).catch(() => new Map())
@@ -694,7 +704,7 @@ export const chat: ServerModule = {
               list.push({ user: reaction.user, emoji: reaction.emoji, at: reaction.at });
               reactionsByMessage.set(reaction.message, list);
             }
-            for (const msg of batch) {
+            for (const msg of visibleBatch) {
               const event = msg.removedAt ? undefined : contents.get(msg.editEvent ?? msg.eventId);
               const text = event && "message" in event ? event.message.text : undefined;
               exportedMessages.push({

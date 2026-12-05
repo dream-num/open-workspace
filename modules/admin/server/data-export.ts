@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { AuditTakeoutOperation } from "@open-workspace/core/audit-families";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import {
   DATA_EXPORT_DEFAULT_RETENTION_DAYS, DATA_EXPORT_ID, DATA_EXPORT_MAX_RETENTION_DAYS, DATA_EXPORT_RESOURCE,
   dataExportCapabilities, dataExportEvents, dataExportRoutes, dataExportSettingKeys,
-  type DataExportJob, type DataExportManifest, type DataExportManifestEntry, type DataExportSource, type DataExportStatus,
+  type DataExportJob, type DataExportManifest, type DataExportManifestEntry, type DataExportScope, type DataExportSource, type DataExportStatus,
 } from "@open-workspace/core/data-export";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -49,6 +50,14 @@ export const dataExportSettings: ConfigDefinition[] = [{
   maximum: DATA_EXPORT_MAX_RETENTION_DAYS,
   scopes: ["organization"],
   effect: "live",
+}, {
+  key: dataExportSettingKeys.memberTakeoutAllowed,
+  version: 1, type: "boolean",
+  label: "Allow members to export their own data (Takeout)",
+  description: "When enabled, non-guest organization members can request and download a personal Takeout archive scoped strictly to their own data, with every step recorded in the organization audit log.",
+  default: true,
+  scopes: ["organization"],
+  effect: "live",
 }];
 
 const exportNotes = [
@@ -72,9 +81,14 @@ function archiveKeyOf(workspace: string, exportId: string, sha256: string): stri
 
 function publicJob(stored: StoredDataExport): DataExportJob {
   const { archiveKey: _internal, ...rest } = stored;
+  const scope: DataExportScope = stored.scope ?? "organization";
+  const downloadUrl = scope === "personal"
+    ? dataExportRoutes.personalDownload(stored.id)
+    : dataExportRoutes.download(stored.id);
   return {
     ...rest,
-    ...(stored.status === "ready" ? { downloadUrl: dataExportRoutes.download(stored.id) } : {}),
+    scope,
+    ...(stored.status === "ready" ? { downloadUrl } : {}),
   };
 }
 
@@ -155,8 +169,8 @@ export function dataExportService(options: DataExportServiceOptions) {
     return { repository, exporters, tasks, blobs };
   }
 
-  /** Lazily expires a ready export if its retention window has passed, removing its blob from storage. */
-  async function settleExpiry(entry: StoredDataExport): Promise<StoredDataExport> {
+  /** Lazily expires a ready export if its retention window has passed, removing its blob from storage and auditing expiry. */
+  async function settleExpiry(entry: StoredDataExport, context?: ExecutionContext): Promise<StoredDataExport> {
     if (entry.status !== "ready" || entry.expiresAt === undefined || entry.expiresAt > clock()) return entry;
     const updated = await repository?.update(
       entry.workspace,
@@ -164,13 +178,41 @@ export function dataExportService(options: DataExportServiceOptions) {
       { status: "expired", archiveKey: undefined },
       { expectedStatus: "ready" },
     );
-    if (updated && entry.archiveKey && blobs) {
-      await blobs.remove(entry.archiveKey).catch(() => undefined);
+    if (updated) {
+      if (entry.archiveKey && blobs) {
+        await blobs.remove(entry.archiveKey).catch(() => undefined);
+      }
+      const scope: DataExportScope = entry.scope ?? "organization";
+      const expiryCtx: ExecutionContext = context ?? {
+        workspace: entry.workspace,
+        actor: SYSTEM_ACTOR,
+        scopes: ["write"],
+        channel: "automation",
+        requestId: `export-expire-${entry.id}`,
+      };
+      await recordAudit(expiryCtx, "admin.export.expire", entry.id, "done", {
+        exportId: entry.id,
+        scope,
+        stage: "expired",
+        apps: entry.apps,
+        ...(entry.users ? { usersCount: entry.users.length } : {}),
+      });
+      await events?.publish(expiryCtx, dataExportEvents.expired.type, {
+        id: entry.id,
+        scope,
+        apps: entry.apps,
+      }, { subject: entry.id }).catch(() => undefined);
     }
     return updated ?? (await repository?.get(entry.workspace, entry.id)) ?? { ...entry, status: "expired", archiveKey: undefined };
   }
 
-  async function recordAudit(context: ExecutionContext, capability: string, exportId: string, outcome: "done" | "internal" = "done") {
+  async function recordAudit(
+    context: ExecutionContext,
+    capability: string,
+    exportId: string,
+    outcome: "done" | "internal" = "done",
+    takeout?: AuditTakeoutOperation,
+  ) {
     if (!audit) return;
     const record = {
       id: randomUUID(),
@@ -187,6 +229,7 @@ export function dataExportService(options: DataExportServiceOptions) {
       operation: {
         service: "admin",
         resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id: exportId },
+        ...(takeout ? { takeout } : {}),
       },
     };
     await audit.add(record).catch(() => undefined);
@@ -200,6 +243,14 @@ export function dataExportService(options: DataExportServiceOptions) {
     const startedAt = clock();
     const job = await ready.repository.update(workspace, input.exportId, { status: "running", startedAt }, { expectedStatus: "queued" });
     if (!job) return { exportId: input.exportId, skipped: true };
+    const scope: DataExportScope = job.scope ?? "organization";
+    await recordAudit(context, "admin.export.start", job.id, "done", {
+      exportId: job.id,
+      scope,
+      stage: "started",
+      apps: job.apps,
+      ...(job.users ? { usersCount: job.users.length } : {}),
+    });
 
     const rawEntries: ZipEntryInput[] = [];
     const manifestEntries: DataExportManifestEntry[] = [];
@@ -251,6 +302,7 @@ export function dataExportService(options: DataExportServiceOptions) {
 
         await exporter.export({
           workspace,
+          scope,
           ...(job.users ? { users: job.users } : {}),
           signal,
         }, writer);
@@ -265,6 +317,7 @@ export function dataExportService(options: DataExportServiceOptions) {
         formatVersion: 1,
         exportId: job.id,
         workspace,
+        scope,
         requestedBy: job.requestedBy,
         apps: job.apps,
         ...(job.users ? { users: job.users } : {}),
@@ -308,7 +361,15 @@ export function dataExportService(options: DataExportServiceOptions) {
         return { exportId: job.id, cancelled: true };
       }
 
-      await recordAudit(context, "admin.export.complete", job.id, "done");
+      await recordAudit(context, "admin.export.complete", job.id, "done", {
+        exportId: job.id,
+        scope,
+        stage: "completed",
+        apps: job.apps,
+        ...(job.users ? { usersCount: job.users.length } : {}),
+        fileCount: manifestEntries.length,
+        archiveSize: archiveBytes.length,
+      });
       await events?.publish(context, dataExportEvents.completed.type, {
         id: job.id,
         apps: job.apps,
@@ -332,7 +393,14 @@ export function dataExportService(options: DataExportServiceOptions) {
         { expectedStatus: "running" },
       ).catch(() => undefined);
       if (!failed) return { exportId: job.id, cancelled: true };
-      await recordAudit(context, "admin.export.complete", job.id, "internal");
+      await recordAudit(context, "admin.export.complete", job.id, "internal", {
+        exportId: job.id,
+        scope,
+        stage: "failed",
+        apps: job.apps,
+        ...(job.users ? { usersCount: job.users.length } : {}),
+        reason: message.slice(0, 120),
+      });
       await events?.publish(context, dataExportEvents.failed.type, {
         id: job.id, status: "failed", error: message,
       }, { subject: job.id }).catch(() => undefined);
@@ -430,6 +498,7 @@ export function dataExportService(options: DataExportServiceOptions) {
         const entry: StoredDataExport = {
           id,
           workspace: context.workspace,
+          scope: "organization",
           status: "queued",
           apps: chosenApps,
           ...(cleanedUsers ? { users: cleanedUsers } : {}),
@@ -445,6 +514,13 @@ export function dataExportService(options: DataExportServiceOptions) {
             service: "admin",
             resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id },
             queued: task.id,
+            takeout: {
+              exportId: id,
+              scope: "organization",
+              stage: "requested",
+              apps: chosenApps,
+              ...(cleanedUsers ? { usersCount: cleanedUsers.length } : {}),
+            },
           });
           await events?.publish(context, dataExportEvents.requested.type, {
             id,
@@ -465,9 +541,13 @@ export function dataExportService(options: DataExportServiceOptions) {
       async run(input, context): Promise<DataExportJob[]> {
         administering(context);
         const ready = requireConfigured();
-        const { status, limit } = input as { status?: DataExportStatus; limit?: number };
-        const entries = await ready.repository.list(context.workspace, { ...(status && status !== "expired" ? { status } : {}), limit: limit ?? 50 });
-        const settled = await Promise.all(entries.map(settleExpiry));
+        const { status, scope, limit } = input as { status?: DataExportStatus; scope?: DataExportScope; limit?: number };
+        const entries = await ready.repository.list(context.workspace, {
+          ...(status && status !== "expired" ? { status } : {}),
+          ...(scope ? { scope } : {}),
+          limit: limit ?? 50,
+        });
+        const settled = await Promise.all(entries.map((entry) => settleExpiry(entry, context)));
         const filtered = status ? settled.filter((entry) => entry.status === status) : settled;
         return filtered.map(publicJob);
       },
@@ -480,7 +560,7 @@ export function dataExportService(options: DataExportServiceOptions) {
         const { id } = input as { id: string };
         const found = await ready.repository.get(context.workspace, id);
         if (!found) throw new WorkspaceError("not_found", "There is no such data export in this organization.");
-        return publicJob(await settleExpiry(found));
+        return publicJob(await settleExpiry(found, context));
       },
     },
     {
@@ -511,6 +591,13 @@ export function dataExportService(options: DataExportServiceOptions) {
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id },
+          takeout: {
+            exportId: id,
+            scope: found.scope ?? "organization",
+            stage: "cancelled",
+            apps: found.apps,
+            ...(found.users ? { usersCount: found.users.length } : {}),
+          },
         });
         await events?.publish(context, dataExportEvents.failed.type, { id, status: "cancelled" }, { subject: id });
         return publicJob(updated);
@@ -524,7 +611,7 @@ export function dataExportService(options: DataExportServiceOptions) {
         const { id } = input as { id: string };
         const found = await ready.repository.get(context.workspace, id);
         if (!found) throw new WorkspaceError("not_found", "There is no such data export in this organization.");
-        const settled = await settleExpiry(found);
+        const settled = await settleExpiry(found, context);
         if (settled.status === "queued" || settled.status === "running") {
           throw new WorkspaceError("conflict", "Cancel a queued or running export before deleting it.");
         }
@@ -535,9 +622,181 @@ export function dataExportService(options: DataExportServiceOptions) {
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id },
+          takeout: {
+            exportId: id,
+            scope: found.scope ?? "organization",
+            stage: "deleted",
+            apps: found.apps,
+            ...(found.users ? { usersCount: found.users.length } : {}),
+          },
         });
         await events?.publish(context, dataExportEvents.deleted.type, { id }, { subject: id });
         return { deleted: id };
+      },
+    },
+    {
+      definition: dataExportCapabilities.personalSources,
+      async run(_input, context): Promise<DataExportSource[]> {
+        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot export personal organization data.");
+        const list = (exporters?.list() ?? []).filter((exporter) => exporter.id !== "admin");
+        return Promise.all(list.map(async (exporter) => ({
+          id: exporter.id,
+          name: exporter.name,
+          description: exporter.description,
+          module: exporter.moduleId ?? exporter.id,
+          enabled: await moduleEnabled(context.workspace, exporter.moduleId ?? exporter.id),
+        })));
+      },
+    },
+    {
+      definition: dataExportCapabilities.personalCreate,
+      async run(input, context): Promise<DataExportJob> {
+        if (context.role === "guest" || context.actor.kind !== "person") {
+          throw new WorkspaceError("forbidden", "Only active organization members can request a personal Takeout export.");
+        }
+        const allowed = await configuration.value<boolean>(dataExportSettingKeys.memberTakeoutAllowed, { organization: context.workspace });
+        if (allowed === false) {
+          throw new WorkspaceError("forbidden", "Personal Takeout exports are disabled by your organization administrator.");
+        }
+        const { apps: requestedApps, retentionDays: askedDays } = input as { apps?: string[]; retentionDays?: number };
+        const ready = requireConfigured();
+        const available = ready.exporters.list().filter((exporter) => exporter.id !== "admin");
+        let chosenApps: string[];
+        if (requestedApps && requestedApps.length > 0) {
+          chosenApps = [];
+          for (const appId of [...new Set(requestedApps)]) {
+            if (appId === "admin") {
+              throw new WorkspaceError("forbidden", "Personal Takeout exports cannot include organization administration data.");
+            }
+            const exporter = ready.exporters.get(appId);
+            if (!exporter) {
+              throw new WorkspaceError("invalid_input", `Unknown export app "${appId}". Call admin.export.personal.sources to see available apps.`);
+            }
+            if (!await moduleEnabled(context.workspace, exporter.moduleId ?? exporter.id)) {
+              throw new WorkspaceError("not_enabled", `App "${appId}" is turned off for this organization.`);
+            }
+            chosenApps.push(exporter.id);
+          }
+          chosenApps.sort();
+        } else {
+          const enabledEntries = await Promise.all(available.map(async (exporter) =>
+            (await moduleEnabled(context.workspace, exporter.moduleId ?? exporter.id)) ? exporter.id : undefined));
+          chosenApps = enabledEntries.filter((id): id is string => id !== undefined).sort();
+          if (chosenApps.length === 0) {
+            throw new WorkspaceError("not_configured", "No personal export apps are enabled for this organization.");
+          }
+        }
+        const configuredDays = Number(await configuration.value<number>(dataExportSettingKeys.retentionDays, { organization: context.workspace }) ?? DATA_EXPORT_DEFAULT_RETENTION_DAYS);
+        const retentionDays = Math.max(1, Math.min(DATA_EXPORT_MAX_RETENTION_DAYS, Math.floor(askedDays ?? configuredDays)));
+        const id = randomUUID();
+        const createdAt = clock();
+        const requestedBy = { id: context.actor.id, name: context.actor.name };
+        const entry: StoredDataExport = {
+          id,
+          workspace: context.workspace,
+          scope: "personal",
+          status: "queued",
+          apps: chosenApps,
+          users: [context.actor.id],
+          requestedBy,
+          createdAt,
+        };
+        await ready.repository.create(entry);
+        try {
+          const task = await ready.tasks.enqueue(DATA_EXPORT_TASK, { exportId: id, retentionDays }, context);
+          const updated = (await ready.repository.update(context.workspace, id, { taskId: task.id })) ?? { ...entry, taskId: task.id };
+          noteAudit(context, {
+            service: "admin",
+            resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id },
+            queued: task.id,
+            takeout: {
+              exportId: id,
+              scope: "personal",
+              stage: "requested",
+              apps: chosenApps,
+              usersCount: 1,
+            },
+          });
+          await events?.publish(context, dataExportEvents.requested.type, {
+            id,
+            apps: chosenApps,
+            users: [context.actor.id],
+            taskId: task.id,
+            requestedBy: context.actor.id,
+          }, { subject: id });
+          return publicJob(updated);
+        } catch (error) {
+          await ready.repository.remove(context.workspace, id).catch(() => undefined);
+          throw error;
+        }
+      },
+    },
+    {
+      definition: dataExportCapabilities.personalList,
+      async run(input, context): Promise<DataExportJob[]> {
+        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot list personal Takeout exports.");
+        const ready = requireConfigured();
+        const { status, limit } = input as { status?: DataExportStatus; limit?: number };
+        const entries = await ready.repository.list(context.workspace, {
+          ...(status && status !== "expired" ? { status } : {}),
+          scope: "personal",
+          requestedBy: context.actor.id,
+          limit: limit ?? 50,
+        });
+        const settled = await Promise.all(entries.map((entry) => settleExpiry(entry, context)));
+        const filtered = status ? settled.filter((entry) => entry.status === status) : settled;
+        return filtered.map(publicJob);
+      },
+    },
+    {
+      definition: dataExportCapabilities.personalGet,
+      async run(input, context): Promise<DataExportJob> {
+        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot inspect personal Takeout exports.");
+        const ready = requireConfigured();
+        const { id } = input as { id: string };
+        const found = await ready.repository.get(context.workspace, id);
+        if (!found || found.scope !== "personal" || found.requestedBy.id !== context.actor.id) {
+          throw new WorkspaceError("not_found", "There is no such personal data export.");
+        }
+        return publicJob(await settleExpiry(found, context));
+      },
+    },
+    {
+      definition: dataExportCapabilities.personalCancel,
+      async run(input, context): Promise<DataExportJob> {
+        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot cancel personal Takeout exports.");
+        const ready = requireConfigured();
+        const { id } = input as { id: string };
+        const found = await ready.repository.get(context.workspace, id);
+        if (!found || found.scope !== "personal" || found.requestedBy.id !== context.actor.id) {
+          throw new WorkspaceError("not_found", "There is no such personal data export.");
+        }
+        if (found.status === "cancelled") return publicJob(found);
+        const updated = await ready.repository.update(context.workspace, id, {
+          status: "cancelled",
+          completedAt: clock(),
+          archiveKey: undefined,
+        }, { expectedStatus: ["queued", "running"] });
+        if (!updated) {
+          const latest = await ready.repository.get(context.workspace, id);
+          if (latest?.status === "cancelled") return publicJob(latest);
+          throw new WorkspaceError("conflict", "Only queued or running personal data exports can be cancelled.");
+        }
+        if (found.archiveKey) await ready.blobs.remove(found.archiveKey).catch(() => undefined);
+        if (found.taskId) await ready.tasks.cancel(found.taskId).catch(() => undefined);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: DATA_EXPORT_RESOURCE, id },
+          takeout: {
+            exportId: id,
+            scope: "personal",
+            stage: "cancelled",
+            apps: found.apps,
+            usersCount: 1,
+          },
+        });
+        await events?.publish(context, dataExportEvents.failed.type, { id, status: "cancelled" }, { subject: id });
+        return publicJob(updated);
       },
     },
   ];
@@ -580,7 +839,7 @@ export function dataExportService(options: DataExportServiceOptions) {
       if (!found) {
         return reply.code(404).send({ code: "not_found", message: "There is no such data export in this organization." });
       }
-      const settled = await settleExpiry(found);
+      const settled = await settleExpiry(found, execContext);
       if (settled.status === "expired") {
         return reply.code(410).send({ code: "not_found", message: "This data export has expired and is no longer available for download." });
       }
@@ -607,6 +866,15 @@ export function dataExportService(options: DataExportServiceOptions) {
           operation: {
             service: "admin",
             resource: { workspace, type: DATA_EXPORT_RESOURCE, id },
+            takeout: {
+              exportId: id,
+              scope: settled.scope ?? "organization",
+              stage: "downloaded" as const,
+              apps: settled.apps,
+              ...(settled.users ? { usersCount: settled.users.length } : {}),
+              ...(settled.fileCount !== undefined ? { fileCount: settled.fileCount } : {}),
+              ...(settled.archiveSize !== undefined ? { archiveSize: settled.archiveSize } : {}),
+            },
           },
         };
         const written = audit.add(record);
@@ -629,6 +897,106 @@ export function dataExportService(options: DataExportServiceOptions) {
         .type("application/zip")
         .header("Content-Length", stored.size)
         .header("Content-Disposition", `attachment; filename="open-workspace-export-${id}.zip"`)
+        .header("ETag", `"${settled.archiveSha256 ?? stored.key}"`)
+        .header("Cache-Control", "private, no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cross-Origin-Resource-Policy", "same-origin")
+        .send(await blobs.read(settled.archiveKey));
+    });
+
+    serverContext.app.get<{ Params: { id: string } }>(dataExportRoutes.personalDownloadPattern, {
+      preHandler: serverContext.allow("read"),
+      schema: {
+        summary: "Download a member's own personal Takeout ZIP archive (signed-in person only)",
+        tags: ["admin"],
+        params: { type: "object", required: ["id"], properties: { id: { type: "string", pattern: DATA_EXPORT_ID.source } } },
+      },
+    }, async (request, reply) => {
+      const principal = request.principal;
+      const workspace = principal?.workspace?.id;
+      if (!principal || !workspace) {
+        return reply.code(401).send({ code: "unauthenticated", message: "Sign in to download your personal Takeout archive." });
+      }
+      if (principal.kind !== "person" || principal.via || principal.workspace?.role === "guest") {
+        return reply.code(403).send({ code: "forbidden", message: "Personal Takeout archives can only be downloaded by a signed-in organization member in person." });
+      }
+      const execContext = contextFor(principal, "http", request.id);
+      if (agentCall(execContext)) {
+        return reply.code(403).send({ code: "forbidden", message: "Personal Takeout archives can only be downloaded by a signed-in organization member in person." });
+      }
+      if (configuration) {
+        const allowed = await configuration.value<boolean>(dataExportSettingKeys.memberTakeoutAllowed, { organization: workspace });
+        if (allowed === false) {
+          return reply.code(403).send({ code: "forbidden", message: "Personal data exports (Takeout) are disabled by your organization administrator." });
+        }
+      }
+      if (!repository || !blobs) {
+        return reply.code(503).send({ code: "not_configured", message: "Data export storage is not configured on this server." });
+      }
+      const { id } = request.params;
+      if (!DATA_EXPORT_ID.test(id)) {
+        return reply.code(400).send({ code: "invalid_input", message: "Invalid data export id." });
+      }
+      const found = await repository.get(workspace, id);
+      if (!found || found.scope !== "personal" || found.requestedBy.id !== principal.user.id) {
+        return reply.code(404).send({ code: "not_found", message: "There is no such personal data export." });
+      }
+      const settled = await settleExpiry(found, execContext);
+      if (settled.status === "expired") {
+        return reply.code(410).send({ code: "not_found", message: "This personal data export has expired and is no longer available for download." });
+      }
+      if (settled.status !== "ready" || !settled.archiveKey) {
+        return reply.code(409).send({ code: "conflict", message: "This personal data export archive is not ready for download." });
+      }
+      const stored = await blobs.stat(settled.archiveKey);
+      if (!stored) {
+        return reply.code(404).send({ code: "not_found", message: "This personal data export archive is no longer present in storage." });
+      }
+      if (audit) {
+        const record = {
+          id: randomUUID(),
+          workspace,
+          at: clock(),
+          actor: execContext.actor,
+          channel: execContext.channel,
+          capability: "admin.export.download",
+          outcome: "done" as const,
+          requestId: execContext.requestId,
+          operation: {
+            service: "admin",
+            resource: { workspace, type: DATA_EXPORT_RESOURCE, id },
+            takeout: {
+              exportId: id,
+              scope: "personal" as const,
+              stage: "downloaded" as const,
+              apps: settled.apps,
+              usersCount: 1,
+              ...(settled.fileCount !== undefined ? { fileCount: settled.fileCount } : {}),
+              ...(settled.archiveSize !== undefined ? { archiveSize: settled.archiveSize } : {}),
+            },
+          },
+        };
+        const written = audit.add(record);
+        if (recordedFirst(execContext)) {
+          try { await written; } catch {
+            const refusal = new Unrecorded();
+            return reply.code(503).send(refusal.toBody());
+          }
+        } else {
+          await written.catch(() => undefined);
+        }
+      }
+      await events?.publish(execContext, dataExportEvents.downloaded.type, {
+        id,
+        actorId: execContext.actor.id,
+        archiveSha256: settled.archiveSha256 ?? "",
+      }, { subject: id }).catch(() => undefined);
+
+      return reply
+        .type("application/zip")
+        .header("Content-Length", stored.size)
+        .header("Content-Disposition", `attachment; filename="open-workspace-takeout-${id}.zip"`)
         .header("ETag", `"${settled.archiveSha256 ?? stored.key}"`)
         .header("Cache-Control", "private, no-store")
         .header("X-Content-Type-Options", "nosniff")

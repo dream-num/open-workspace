@@ -1,5 +1,15 @@
 import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { Delegation } from "@open-workspace/core/api";
+import {
+  matchesAuditFamily,
+  type AuditFamily,
+  type AuditGroupChangeOperation,
+  type AuditMailOperation,
+  type AuditProfileChangeOperation,
+  type AuditRuleExecutionOperation,
+  type AuditSearchOperation,
+  type AuditTakeoutOperation,
+} from "@open-workspace/core/audit-families";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -101,6 +111,18 @@ export interface AuditRecord {
     retention?: { app: string; ruleId?: string; count?: number; reason?: string };
     /** For a delegated department administrator's act: the admin scope id, role and matched department target (BP51; DEP-020). */
     adminScope?: { scopeId: string; role: string; departmentId: string; includeDescendants: boolean };
+    /** Mail activity metadata (BP37; AUD-BP-001): sender, recipients, messageId and delivery status. Never raw body/credentials. */
+    mail?: AuditMailOperation;
+    /** Enterprise group & department auto-group change metadata (BP37; AUD-BP-002). */
+    groupChange?: AuditGroupChangeOperation;
+    /** Organization search & notebook query metadata (BP37; AUD-BP-003): redacted preview, hash, scope and result count. */
+    search?: AuditSearchOperation;
+    /** Profile & directory change metadata (BP37; AUD-BP-004): target user, department, fields and source. */
+    profileChange?: AuditProfileChangeOperation;
+    /** Rules & automation execution metadata (BP37; AUD-BP-005): engine, rule id, trigger, target, action and outcome. */
+    ruleExecution?: AuditRuleExecutionOperation;
+    /** Takeout / Data Export lifecycle metadata (BP37; AUD-BP-006): export id, scope, stage and apps. */
+    takeout?: AuditTakeoutOperation;
   };
 }
 
@@ -187,6 +209,26 @@ export interface AuditFilter {
   agent?: string | true;
   /** Case-insensitive free-text substring search across capability, actor, resource, outcome and operation metadata. */
   query?: string;
+  /** S15 audit event family filter (BP37): email, groups, search, profile, rules or takeout. */
+  family?: AuditFamily;
+  /** Mail family filter: case-insensitive match on sender address (`operation.mail.sender`). */
+  sender?: string;
+  /** Mail family filter: case-insensitive match on recipient address (`operation.mail.recipients` or `operation.recipients`). */
+  recipient?: string;
+  /** Mail family filter: case-insensitive match on message or send id (`operation.mail.messageId`). */
+  messageId?: string;
+  /** Mail family filter: exact match on delivery status (`operation.mail.deliveryStatus`). */
+  deliveryStatus?: string;
+  /** Rules family filter: exact match on rule or flow id (`operation.ruleExecution.ruleId`, `operation.mail.ruleId` or `operation.retention.ruleId`). */
+  ruleId?: string;
+  /** Takeout family filter: exact match on lifecycle stage (`operation.takeout.stage`). */
+  exportStage?: string;
+  /** Takeout family filter: exact match on export scope (`operation.takeout.scope`: organization or personal). */
+  exportScope?: string;
+  /** Search family filter: match on searched app/module scope (`operation.search.scope`). */
+  searchScope?: string;
+  /** Groups/Profile family filter: exact match on group action or profile change kind. */
+  changeKind?: string;
   /** Only records before this one, for the next page. */
   before?: string;
   limit: number;
@@ -207,8 +249,17 @@ export function memoryAudit(): AuditRepository {
     async add(record, options) {
       if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
     },
-    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, before, limit }) {
+    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) {
       const needle = query?.trim().toLowerCase();
+      const senderNeedle = sender?.trim().toLowerCase();
+      const recipientNeedle = recipient?.trim().toLowerCase();
+      const messageIdNeedle = messageId?.trim().toLowerCase();
+      const deliveryStatusNeedle = deliveryStatus?.trim().toLowerCase();
+      const ruleIdNeedle = ruleId?.trim();
+      const exportStageNeedle = exportStage?.trim().toLowerCase();
+      const exportScopeNeedle = exportScope?.trim().toLowerCase();
+      const searchScopeNeedle = searchScope?.trim().toLowerCase();
+      const changeKindNeedle = changeKind?.trim().toLowerCase();
       const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
         && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome)
         && (!kind || record.capability.startsWith(kind)) && (!resource || record.operation?.resource?.id === resource)
@@ -216,6 +267,22 @@ export function memoryAudit(): AuditRepository {
         && (!task || (record.task ?? activityTaskOf(record)) === task) && (!operation || record.operationId === operation)
         && (!grant || (record.delegation?.grant ?? record.operation?.appointment) === grant)
         && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent))
+        && (!family || matchesAuditFamily(record, family))
+        && (!senderNeedle || Boolean(record.operation?.mail?.sender?.toLowerCase().includes(senderNeedle)))
+        && (!recipientNeedle || Boolean(
+          record.operation?.mail?.recipients?.some((r) => r.toLowerCase().includes(recipientNeedle))
+          || record.operation?.recipients?.some((r) => r.toLowerCase().includes(recipientNeedle)),
+        ))
+        && (!messageIdNeedle || Boolean(record.operation?.mail?.messageId?.toLowerCase().includes(messageIdNeedle)))
+        && (!deliveryStatusNeedle || record.operation?.mail?.deliveryStatus?.toLowerCase() === deliveryStatusNeedle)
+        && (!ruleIdNeedle || record.operation?.ruleExecution?.ruleId === ruleIdNeedle
+          || record.operation?.mail?.ruleId === ruleIdNeedle
+          || record.operation?.retention?.ruleId === ruleIdNeedle)
+        && (!exportStageNeedle || record.operation?.takeout?.stage?.toLowerCase() === exportStageNeedle)
+        && (!exportScopeNeedle || record.operation?.takeout?.scope?.toLowerCase() === exportScopeNeedle)
+        && (!searchScopeNeedle || Boolean(record.operation?.search?.scope?.some((s) => s.toLowerCase() === searchScopeNeedle)))
+        && (!changeKindNeedle || record.operation?.groupChange?.action?.toLowerCase() === changeKindNeedle
+          || record.operation?.profileChange?.changeKind?.toLowerCase() === changeKindNeedle)
         && (!needle || [
           record.capability, record.actor.id, record.actor.name, record.outcome, record.channel, record.requestId,
           record.operation?.resource?.id ?? "", record.operation ? JSON.stringify(record.operation) : "",

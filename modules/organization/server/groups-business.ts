@@ -14,7 +14,9 @@ import {
   type TargetAudienceDepartmentTarget,
 } from "@open-workspace/core/groups";
 import type { Group } from "@open-workspace/core/organization";
+import type { AuditGroupChangeOperation } from "@open-workspace/core/audit-families";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
@@ -529,8 +531,72 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     return { groupId: found.id, topicId, postId, moderationState };
   }
 
-  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
-    ({ definition, run: run as Capability["run"] });
+  const noteGroupAudit = (id: string, input: Record<string, unknown>, result: unknown, context: ExecutionContext) => {
+    const out = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+    const groupId = String(input.groupId ?? input.id ?? out.id ?? out.groupId ?? "");
+    if (!groupId) return;
+    let groupChange: AuditGroupChangeOperation | undefined;
+    switch (id) {
+      case "organization.group.create":
+        groupChange = { groupId, ...(typeof out.name === "string" ? { groupName: out.name } : {}), ...(typeof out.kind === "string" ? { groupKind: out.kind } : {}), action: "create" };
+        break;
+      case "organization.group.settings.update":
+        groupChange = { groupId, action: "settings_change", fields: Object.keys(input).filter((k) => k !== "id") };
+        break;
+      case "organization.group.member.add":
+        groupChange = { groupId, action: input.kind === "group" ? "nesting_add" : "member_add", memberId: String(input.member ?? ""), memberKind: input.kind === "group" ? "group" : "user", ...(typeof input.role === "string" ? { role: input.role } : {}) };
+        break;
+      case "organization.group.member.remove":
+        groupChange = { groupId, action: input.kind === "group" ? "nesting_remove" : "member_remove", memberId: String(input.member ?? ""), memberKind: input.kind === "group" ? "group" : "user" };
+        break;
+      case "organization.group.member.role.set":
+        groupChange = { groupId, action: "role_change", memberId: String(input.userId ?? ""), memberKind: "user", ...(typeof input.role === "string" ? { role: input.role } : {}) };
+        break;
+      case "organization.group.join":
+        groupChange = { groupId, action: out.status === "pending" ? "join_request" : "join", memberId: context.actor.id, memberKind: "user" };
+        break;
+      case "organization.group.leave":
+        groupChange = { groupId, action: "leave", memberId: context.actor.id, memberKind: "user" };
+        break;
+      case "organization.group.joinrequest.decide":
+        groupChange = { groupId, action: "join_decision", ...(typeof out.userId === "string" ? { memberId: out.userId, memberKind: "user" } : {}), ...(typeof input.decision === "string" ? { fields: [input.decision] } : {}) };
+        break;
+      case "organization.group.topic.create":
+        groupChange = { groupId, action: "topic_create" };
+        break;
+      case "organization.group.post.create":
+        groupChange = { groupId, action: "post_create" };
+        break;
+      case "organization.group.moderation.decide":
+        groupChange = { groupId, action: "moderation", ...(typeof input.decision === "string" ? { fields: [input.decision] } : {}) };
+        break;
+      case "organization.group.topic.manage":
+        groupChange = { groupId, action: "topic_manage" };
+        break;
+      case "organization.audience.create":
+      case "organization.audience.update":
+      case "organization.audience.delete":
+        groupChange = { groupId, groupKind: "audience", action: "audience_change" };
+        break;
+      default:
+        return;
+    }
+    noteAudit(context, {
+      service: "organization",
+      resource: { workspace: context.workspace, type: id.startsWith("organization.audience.") ? "organization.audience" : "organization.group", id: groupId },
+      groupChange,
+    });
+  };
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({
+    definition,
+    run: (async (input: Input, context: ExecutionContext) => {
+      const result = await run(input, context);
+      if (definition.kind === "command") {
+        noteGroupAudit(definition.id, (input ?? {}) as Record<string, unknown>, result, context);
+      }
+      return result;
+    }) as Capability["run"],
+  });
 
   const capabilities: Capability[] = [
     // 1. Create a group (member-owned or admin-owned, honoring `organization.groups.memberCreation`)

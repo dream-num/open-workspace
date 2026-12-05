@@ -37,6 +37,7 @@ import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
+import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@open-workspace/core/data-export";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
@@ -989,7 +990,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
   const runWorker = () => startWorker({
-      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, now: machine.clock, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
         // Requests nobody decided within their life pass to their next deciders or lapse; decided ones are kept a quarter.
         await requests!.sweep(now);
@@ -998,7 +999,42 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
-        await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now);
+        await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now, 100, async (entry) => {
+          const scope: DataExportScope = entry.scope ?? "organization";
+          const expiryCtx = {
+            workspace: entry.workspace,
+            actor: { id: "system:data-export", kind: "service" as const, name: "Data export" },
+            scopes: ["write" as const],
+            channel: "automation" as const,
+            requestId: `export-expire-${entry.id}`,
+          };
+          await database.work.audit.add({
+            id: randomUUID(),
+            workspace: entry.workspace,
+            at: now,
+            actor: expiryCtx.actor,
+            channel: expiryCtx.channel,
+            capability: "admin.export.expire",
+            outcome: "done",
+            requestId: expiryCtx.requestId,
+            operation: {
+              service: "admin",
+              resource: { workspace: entry.workspace, type: DATA_EXPORT_RESOURCE, id: entry.id },
+              takeout: {
+                exportId: entry.id,
+                scope,
+                stage: "expired",
+                apps: entry.apps,
+                ...(entry.users ? { usersCount: entry.users.length } : {}),
+              },
+            },
+          }).catch(() => undefined);
+          await events.publish(expiryCtx, dataExportEvents.expired.type, {
+            id: entry.id,
+            scope,
+            apps: entry.apps,
+          }, { subject: entry.id }).catch(() => undefined);
+        });
       },
     });
   startWork = () => {

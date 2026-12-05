@@ -27,7 +27,7 @@ import { scheduleFindings } from "./schedule.ts";
  * Each finding names its task by a JSON Pointer and says how to put it right.
  */
 
-export interface Limits { steps: number; loop: number; aiSteps: number }
+export interface Limits { steps: number; loop: number; aiSteps: number; branches?: number; maxDepth?: number }
 export interface VerifyOptions {
   registry: CapabilityRegistry;
   /** The kinds of event the modules declare. */
@@ -264,6 +264,28 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   if (count > options.limits.steps) error("too_many_steps", `The flow has ${count} steps; your organization allows ${options.limits.steps}.`, "Remove steps, or split the flow in two.", "/do");
   const aiSteps = [...walk(nodes)].filter((node) => node.kind === "call" && node.function.startsWith("automation.ai.")).length;
   if (aiSteps > options.limits.aiSteps) error("too_many_ai_steps", `The flow has ${aiSteps} AI steps; your organization allows ${options.limits.aiSteps} in a run.`, "Remove AI steps.", "/do");
+  const maxBranches = options.limits.branches ?? 20;
+  const branches = [...walk(nodes)].filter((node) => node.kind === "branch").length;
+  if (branches > maxBranches) error("too_many_branches", `The flow has ${branches} branches; your organization allows ${maxBranches}.`, "Combine conditions, or split the flow in two.", "/do");
+  const maxDepth = options.limits.maxDepth ?? 8;
+  let deepest = { depth: 0, pointer: "/do" };
+  const measureDepth = (list: FlowNode[], depth: number) => {
+    for (const node of list) {
+      if (node.kind === "branch") {
+        if (depth > deepest.depth) deepest = { depth, pointer: node.pointer };
+        for (const path of node.paths) measureDepth(path.steps, depth + 1);
+      } else if (node.kind === "loop" || node.kind === "group") {
+        if (depth > deepest.depth) deepest = { depth, pointer: node.pointer };
+        measureDepth(node.body, depth + 1);
+      } else if (node.kind === "try") {
+        if (depth > deepest.depth) deepest = { depth, pointer: node.pointer };
+        measureDepth(node.body, depth + 1);
+        measureDepth(node.recovery, depth + 1);
+      }
+    }
+  };
+  measureDepth(nodes, 1);
+  if (deepest.depth > maxDepth) error("nesting_too_deep", `The flow nests branches or loops ${deepest.depth} levels deep; the limit is ${maxDepth}.`, "Flatten nested branches or loops, or split the flow in two.", deepest.pointer);
 
   const expressions = (value: unknown, pointer: string, variables: Variable[]) => {
     const visit = (current: unknown, at: string) => {

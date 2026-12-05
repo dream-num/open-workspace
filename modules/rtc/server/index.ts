@@ -28,6 +28,7 @@ import { callAudience } from "./audience.ts";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { TIME } from "@open-workspace/server-core/time";
 import { rtcCapabilities } from "./capabilities.ts";
 import { createCallService, participantView } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
@@ -49,7 +50,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: translateSettings(rtcSettings, { "zh-CN": settingsZhCN }), events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS],
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS, TIME],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -64,7 +65,11 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       const region = services.find(REGION_POLICY);
       const residency = mediaResidency(configuration, region);
       const meetingLimit = async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants;
-      const calls = createCallService(repository, directory, bus, Date.now, async (ctx, answer) => {
+      const maxDurationMinutes = async (workspace: string) =>
+        (await configuration.value<number>("rtc.maxCallDurationMinutes", placesOf(workspace))) ?? CALL_DEFAULTS.maxDurationMinutes;
+      const time = services.find(TIME);
+      const clock = time ? () => Date.parse(time.now()) : Date.now;
+      const calls = createCallService(repository, directory, bus, clock, async (ctx, answer) => {
         if (!media) return answer;
         if (answer.endpoint && await configuration.value<string>("rtc.mediaUrl")) {
           const refused = await residency.refusal(ctx, answer.call.id);
@@ -77,7 +82,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
             .catch(error => app.log.warn(error, "Automatic meeting recording did not start"));
         }
         return joined;
-      }, { membership: Boolean(members), meetingLimit, presenting: (workspace, call) => services.find(CALL_PRESENTATIONS)?.get(workspace, call) });
+      }, { membership: Boolean(members), meetingLimit, maxDurationMinutes, presenting: (workspace, call) => services.find(CALL_PRESENTATIONS)?.get(workspace, call) });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,

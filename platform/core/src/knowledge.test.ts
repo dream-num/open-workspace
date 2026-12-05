@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
 import { CAPABILITY_ID, toolName } from "./capability.ts";
-import { knowledgeAnswerUse, knowledgeCapabilities, knowledgeEntitySchema, knowledgeGraphCapabilities, knowledgePassageSchema, knowledgeRelationSchema, type KnowledgeEntity, type KnowledgePassage, type KnowledgeRelation, type PassageAnchor } from "./knowledge.ts";
+import { knowledgeAnswerUse, knowledgeCapabilities, knowledgeEntitySchema, knowledgeGraphCapabilities, knowledgeNotebookCapabilities, knowledgePassageSchema, knowledgeRelationSchema, type KnowledgeEntity, type KnowledgePassage, type KnowledgeRelation, type PassageAnchor } from "./knowledge.ts";
 
 const ajv = new Ajv();
 const accepts = ajv.compile(knowledgePassageSchema);
@@ -87,4 +87,25 @@ test("the graph's queries read only, on every channel, with closed schemas and n
   assert.ok(ajv.compile(answer.output)({ found: false, sources: [] }));
   assert.ok(ajv.compile(answer.output)({ found: true, answer: "Yes.", sources: [sample] }));
   assert.equal(ajv.compile(answer.input)({ question: "" }), false);
+});
+
+test("research notebook capabilities declare valid IDs, closed flat schemas, and all four channels (KNO-BP-002 to KNO-BP-004)", () => {
+  const all = Object.values(knowledgeNotebookCapabilities);
+  assert.deepEqual(all.map(entry => toolName(entry.id)), [
+    "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create",
+    "knowledge_notebook_update", "knowledge_notebook_delete", "knowledge_notebook_source_add",
+    "knowledge_notebook_source_remove", "knowledge_notebook_ask", "knowledge_notebook_brief",
+  ]);
+  for (const cap of all) {
+    assert.ok(CAPABILITY_ID.test(cap.id), cap.id);
+    assert.deepEqual(cap.channels, ["http", "mcp", "cli", "automation"]);
+    assert.ok(cap.description.length >= 80, cap.id);
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) assert.equal(keyword in cap.input, false, cap.id);
+  }
+  assert.ok(ajv.compile(knowledgeNotebookCapabilities.create.input)({ title: "Q4 Research", description: "Renewal analysis" }));
+  assert.equal(ajv.compile(knowledgeNotebookCapabilities.create.input)({ title: "" }), false);
+  assert.ok(ajv.compile(knowledgeNotebookCapabilities.addSource.input)({ notebookId: "nb-1", kind: "note", title: "Scratch", content: "Facts" }));
+  assert.ok(ajv.compile(knowledgeNotebookCapabilities.ask.input)({ notebookId: "nb-1", question: "What changed?", sourceIds: ["s1"] }));
+  assert.ok(ajv.compile(knowledgeNotebookCapabilities.brief.input)({ notebookId: "nb-1", kind: "study_guide" }));
+  assert.equal(ajv.compile(knowledgeNotebookCapabilities.brief.input)({ notebookId: "nb-1", kind: "poem" }), false);
 });

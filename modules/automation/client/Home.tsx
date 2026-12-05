@@ -7,8 +7,8 @@ import { requiresOrganizationReview } from "@open-workspace/automation-contracts
 import { flowDslVersion } from "@open-workspace/automation-contracts";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
-import { errorText } from "@open-workspace/client-core/shell";
-import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Users, X } from "@open-workspace/client-core/ui/icons";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useLoaded, usePolling } from "./api";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
@@ -54,6 +54,7 @@ export function Discover({ compact }: { compact?: boolean }) {
   const t = useT();
   const id = useId();
   const [problem, setProblem] = useState("");
+  const [importing, setImporting] = useState(false);
   const { creating, create } = useCreateFlow(setProblem);
   const offered = useLoaded(() => api.discover(), []);
   const [words, setWords] = useState("");
@@ -104,7 +105,11 @@ export function Discover({ compact }: { compact?: boolean }) {
       </div>
       {drafting && <p className="fl-loading" role="status">{t("flows.describe.creating")}</p>}
     </form>
-    <button type="button" className="fl-button" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+    <div className="fl-discover-actions">
+      <button type="button" className="fl-button" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+      {!compact && <button type="button" className="fl-button" onClick={() => setImporting(true)}><Upload size={18}/>{t("flows.import.button")}</button>}
+    </div>
+    {importing && <ImportModal onClose={() => setImporting(false)}/>}
     {!compact && categories.map((category) => <section key={category} className="fl-templates" aria-label={t(`flows.templates.${category === "ai" ? "ai" : category === "files" ? "files" : "other"}`)}>
       <h2>{t(`flows.templates.${category === "ai" ? "ai" : category === "files" ? "files" : "other"}`)}</h2>
       <ul>{templates.filter((template) => template.category === category).map((template) => <li key={template.id} className="fl-template">
@@ -135,6 +140,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const [problem, setProblem] = useState("");
   const [running, setRunning] = useState<FlowView>();
   const [sharing, setSharing] = useState<FlowView>();
+  const [importing, setImporting] = useState(false);
   const { creating, create } = useCreateFlow(setProblem);
   const list = flows.value ?? [];
   const failing = list.filter((flow) => flow.failing || flow.paused);
@@ -149,9 +155,12 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const createButton = <button type="button" className="fl-button" disabled={creating} onClick={create}>
     <Plus size={18}/>{t("flows.discover.scratch")}
   </button>;
+  const importButton = <button type="button" className="fl-button" onClick={() => setImporting(true)}>
+    <Upload size={18}/>{t("flows.import.button")}
+  </button>;
   return <section className={`fl-mine ${compact ? "compact" : ""}`} aria-label={t("flows.nav.mine")}>
     {!compact && <div className="fl-discover-row"><h1>{t("flows.mine.title")}</h1>
-      {(!flows.value || list.length > 0) && createButton}</div>}
+      {(!flows.value || list.length > 0) && <div className="fl-discover-actions">{importButton}{createButton}</div>}</div>}
     {failing.map((flow) => <p key={flow.id} className="fl-notice" role="alert">
       {flow.paused ? <CirclePause size={18}/> : <CircleAlert size={18}/>}
       {flow.paused ? t("flows.mine.paused", { name: flow.name, reason: flow.paused.reason }) : t("flows.mine.failing", { name: flow.name, count: String(flow.failing!.runs), message: flow.failing!.error?.message ?? "" })}
@@ -160,14 +169,15 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {flows.error ? <p className="fl-error" role="alert">{errorText(flows.error)}</p> : !flows.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
       : !list.length ? compact ? <p className="fl-empty">{t("flows.mine.empty")}</p>
-        : <div className="fl-page-empty"><h2>{t("flows.mine.empty")}</h2><p>{t("flows.mine.emptyHint")}</p>{createButton}</div>
+        : <div className="fl-page-empty"><h2>{t("flows.mine.empty")}</h2><p>{t("flows.mine.emptyHint")}</p><div className="fl-discover-actions">{importButton}{createButton}</div></div>
         : <table className="fl-table">
         <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t("flows.mine.on")}</th></tr></thead>
         <tbody>{list.map((flow) => {
           const manual = !flow.definition.schedule;
           return <tr key={flow.id}>
             <td><a href={`#/flows/f/${flow.id}`}>{flow.name}</a>{flow.shared && <span className="fl-shared" title={t("flows.mine.sharedBy", { name: flow.owner.name })}><Users size={14}/>{t("flows.mine.shared")}</span>}</td>
-            {!compact && <td>{starterLine(flow, t)}</td>}
+            {!compact && <td><span>{starterLine(flow, t)}</span>
+              {flow.enabled && flow.schedule?.next && <span className="fl-field-hint">{t("flows.schedule.nextRow", { when: formatWhen(Date.parse(flow.schedule.next.at), locale) })}</span>}</td>}
             {!compact && <td>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
             <td className="fl-row-actions">
               {flow.reportDelivery && flow.service && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
@@ -180,7 +190,63 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
       </table>}
     {running && <RunValues flow={running} onClose={() => setRunning(undefined)}/>}
     {sharing?.service && <ShareReport flow={sharing} service={sharing.service} onClose={() => setSharing(undefined)}/>}
+    {importing && <ImportModal onClose={() => setImporting(false)}/>}
   </section>;
+}
+
+/** Imports an Open Workflow DSL 1.0 YAML or JSON document as a new inactive draft flow (FLW-015, FLW-BP-001). */
+function ImportModal({ onClose }: { onClose(): void }) {
+  const t = useT();
+  const id = useId();
+  const [name, setName] = useState("");
+  const [content, setContent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const submit = async () => {
+    if (!content.trim() || busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      const result = await api.importFlow({ content: content.trim(), format: "auto", ...(name.trim() ? { name: name.trim() } : {}) });
+      onClose();
+      open(`#/flows/f/${result.flow.id}`);
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!name.trim()) setName(file.name.replace(/\.(yaml|yml|json)$/i, ""));
+    void file.text().then(setContent, (error: unknown) => setProblem(errorText(error)));
+  };
+  return <Modal className="fl-io-modal" labelledBy="fl-import-title" onClose={onClose}>
+    <div className="fl-add-head">
+      <h2 id="fl-import-title">{t("flows.import.title")}</h2>
+      <button type="button" className="fl-icon-button" aria-label={t("flows.add.close")} onClick={onClose}><X size={20}/></button>
+    </div>
+    <p className="fl-panel-lead">{t("flows.import.lead")}</p>
+    <form className="fl-panel-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <div className="fl-field">
+        <label htmlFor={`${id}-file`}>{t("flows.import.file")}</label>
+        <input id={`${id}-file`} type="file" accept=".yaml,.yml,.json,application/yaml,application/json,text/yaml" onChange={(event) => onFile(event.target.files?.[0])}/>
+      </div>
+      <div className="fl-field">
+        <label htmlFor={`${id}-name`}>{t("flows.import.name")}</label>
+        <input id={`${id}-name`} value={name} placeholder={t("flows.import.namePlaceholder")} onChange={(event) => setName(event.target.value)}/>
+      </div>
+      <div className="fl-field">
+        <label htmlFor={`${id}-content`}>{t("flows.import.content")}</label>
+        <textarea id={`${id}-content`} className="fl-io-code" rows={10} value={content} placeholder={t("flows.import.contentPlaceholder")} onChange={(event) => setContent(event.target.value)}/>
+      </div>
+      {problem && <p className="fl-error" role="alert">{problem}</p>}
+      <div className="fl-describe-actions">
+        <button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button>
+        <button type="submit" className="fl-button primary" disabled={busy || !content.trim()}><Upload size={18}/>{busy ? t("flows.import.importing") : t("flows.import.submit")}</button>
+      </div>
+    </form>
+  </Modal>;
 }
 
 /** Asks for the values a manual flow needs and runs it (FLW-002). */

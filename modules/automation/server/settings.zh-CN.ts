@@ -6,6 +6,14 @@ export default {
     label: "一次运行中的 AI 步骤数",
     description: "一次运行最多执行的 AI 步骤（提问、提取、总结、分类、撰写、判断）数。目前没有公开的默认值；50 可让一次运行的模型调用保持在有限范围内。",
   },
+  "automation.branchesPerFlow": {
+    label: "流程中的分支数",
+    description: "一个流程最多可包含的条件分支（条件判断）步骤数。20 可使流程结构保持清晰且有界。",
+  },
+  "automation.activeScheduledActionsPerPerson": {
+    label: "每人启用的定时助手操作数",
+    description: "单个成员同时最多可开启的包含 AI 或工作区助手步骤的定时流程数量。默认 10 个与 Google Workspace 最多 10 个定时操作的限制一致。",
+  },
   "automation.allowFlows": {
     label: "允许成员创建流程",
     description: "组织成员是否可以创建流程。已开启的流程会继续运行；管理员可从流程列表中暂停它们。",

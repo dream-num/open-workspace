@@ -463,3 +463,220 @@ export interface IndexingModule { module: string; display?: ServiceDisplay; plac
 
 export const indexingTargetProperties = { module: nonempty, place: resource };
 export const indexingStateSchema = object({ enabled: { type: "boolean" }, effective: { type: "boolean" }, version: offset });
+
+/*
+ * Research notebooks (BP35; KNO-BP-002 to KNO-BP-004): a person collects workspace sources and pasted notes into a
+ * notebook, asks grounded questions strictly over the selected sources with inline numbered citations, and generates
+ * briefing notes. Every workspace resource is verified for live read access both when added and again on every query.
+ */
+export const notebookSourceKinds = ["resource", "note"] as const;
+export type NotebookSourceKind = typeof notebookSourceKinds[number];
+export const notebookBriefKinds = ["study_guide", "briefing", "faq", "timeline"] as const;
+export type NotebookBriefKind = typeof notebookBriefKinds[number];
+export const notebookNoteKinds = [...notebookBriefKinds, "answer", "note"] as const;
+export type NotebookNoteKind = typeof notebookNoteKinds[number];
+
+export interface NotebookSource {
+  id: string;
+  notebookId: string;
+  kind: NotebookSourceKind;
+  title: string;
+  resource?: ResourceRef;
+  passageId?: string;
+  content?: string;
+  readable?: boolean;
+  addedBy: string;
+  addedAt: number;
+}
+
+export interface NotebookCitation {
+  number: number;
+  sourceId: string;
+  sourceTitle: string;
+  passageId?: string;
+  resource?: ResourceRef;
+  anchor?: PassageAnchor;
+  href?: string;
+  excerpt: string;
+}
+
+export interface NotebookNote {
+  id: string;
+  notebookId: string;
+  kind: NotebookNoteKind;
+  title: string;
+  content: string;
+  citations: NotebookCitation[];
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NotebookSummary {
+  id: string;
+  workspace: string;
+  owner: string;
+  title: string;
+  description: string;
+  sourceCount: number;
+  noteCount: number;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NotebookDetail extends NotebookSummary {
+  sources: NotebookSource[];
+  notes: NotebookNote[];
+}
+
+export interface NotebookCreateInput { title: string; description?: string }
+export interface NotebookUpdateInput { id: string; title?: string; description?: string; expectedVersion?: number }
+export interface NotebookDeleteInput { id: string }
+export interface NotebookGetInput { id: string }
+export interface NotebookSourceAddInput {
+  notebookId: string;
+  kind: NotebookSourceKind;
+  title?: string;
+  resource?: ResourceRef;
+  passageId?: string;
+  content?: string;
+}
+export interface NotebookSourceRemoveInput { notebookId: string; sourceId: string }
+export interface NotebookAskInput { notebookId: string; question: string; sourceIds?: string[] }
+export interface NotebookAskResult {
+  notebookId: string;
+  found: boolean;
+  answer?: string;
+  citations: NotebookCitation[];
+  excludedSources: number;
+}
+export interface NotebookBriefInput {
+  notebookId: string;
+  kind: NotebookBriefKind;
+  title?: string;
+  instructions?: string;
+  sourceIds?: string[];
+}
+export interface NotebookBriefResult {
+  note: NotebookNote;
+  excludedSources: number;
+}
+
+const notebookTitle = { type: "string" as const, minLength: 1, maxLength: 200 };
+const notebookDescription = { type: "string" as const, maxLength: 2000 };
+const notebookSourceSchema = object({
+  id: nonempty, notebookId: nonempty, kind: { enum: notebookSourceKinds }, title: notebookTitle,
+  resource, passageId: nonempty, content: { type: "string", maxLength: 100_000 }, readable: { type: "boolean" },
+  addedBy: nonempty, addedAt: offset,
+}, ["id", "notebookId", "kind", "title", "addedBy", "addedAt"]);
+const notebookCitationSchema = object({
+  number: { type: "integer", minimum: 1 }, sourceId: nonempty, sourceTitle: notebookTitle,
+  passageId: nonempty, resource, anchor: passageAnchorSchema, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" },
+  excerpt: { type: "string" },
+}, ["number", "sourceId", "sourceTitle", "excerpt"]);
+const notebookNoteSchema = object({
+  id: nonempty, notebookId: nonempty, kind: { enum: notebookNoteKinds }, title: notebookTitle,
+  content: { type: "string" }, citations: { type: "array", items: notebookCitationSchema },
+  createdBy: nonempty, createdAt: offset, updatedAt: offset,
+}, ["id", "notebookId", "kind", "title", "content", "citations", "createdBy", "createdAt", "updatedAt"]);
+const notebookSummarySchema = object({
+  id: nonempty, workspace: nonempty, owner: nonempty, title: notebookTitle, description: notebookDescription,
+  sourceCount: offset, noteCount: offset, version: { type: "integer", minimum: 1 }, createdAt: offset, updatedAt: offset,
+}, ["id", "workspace", "owner", "title", "description", "sourceCount", "noteCount", "version", "createdAt", "updatedAt"]);
+const notebookDetailSchema = object({
+  id: nonempty, workspace: nonempty, owner: nonempty, title: notebookTitle, description: notebookDescription,
+  sourceCount: offset, noteCount: offset, version: { type: "integer", minimum: 1 }, createdAt: offset, updatedAt: offset,
+  sources: { type: "array", items: notebookSourceSchema }, notes: { type: "array", items: notebookNoteSchema },
+}, ["id", "workspace", "owner", "title", "description", "sourceCount", "noteCount", "version", "createdAt", "updatedAt", "sources", "notes"]);
+const sourceIdList = { type: "array" as const, items: nonempty, maxItems: 100 };
+
+const notebookCommand = {
+  version: 1, module: "knowledge", kind: "command", execution: "inline",
+  requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli", "automation"],
+} as const;
+
+export const knowledgeNotebookCapabilities = {
+  list: {
+    ...query, id: "knowledge.notebook.list", openWorld: false,
+    acts: [{ act: "read", resource: "knowledge.notebook" }],
+    description: "Lists the caller's research notebooks in the current organization with source and note counts, newest updated first.",
+    input: object({}),
+    output: object({ notebooks: { type: "array", items: notebookSummarySchema } }),
+  },
+  get: {
+    ...query, id: "knowledge.notebook.get", openWorld: false,
+    acts: [{ act: "read", resource: "knowledge.notebook" }],
+    description: "Reads one research notebook with its selected sources, live source readability flags, and saved briefing notes.",
+    input: object({ id: nonempty }),
+    output: notebookDetailSchema,
+  },
+  create: {
+    ...notebookCommand, id: "knowledge.notebook.create", effect: "write", idempotent: false, openWorld: false,
+    acts: [{ act: "create", resource: "knowledge.notebook" }],
+    description: "Creates a new personal research notebook in the caller's organization with a title and optional description.",
+    input: object({ title: notebookTitle, description: notebookDescription }, ["title"]),
+    output: notebookDetailSchema,
+  },
+  update: {
+    ...notebookCommand, id: "knowledge.notebook.update", effect: "write", idempotent: true, openWorld: false,
+    acts: [{ act: "edit", resource: "knowledge.notebook" }],
+    description: "Updates the title or description of one of the caller's research notebooks, optionally checking its expected version.",
+    input: object({ id: nonempty, title: notebookTitle, description: notebookDescription, expectedVersion: { type: "integer", minimum: 1 } }, ["id"]),
+    output: notebookDetailSchema,
+  },
+  delete: {
+    ...notebookCommand, id: "knowledge.notebook.delete", effect: "destructive", idempotent: true, openWorld: false,
+    acts: [{ act: "delete", resource: "knowledge.notebook" }],
+    description: "Permanently deletes one of the caller's research notebooks along with its selected source references and saved notes.",
+    input: object({ id: nonempty }),
+    output: object({ deleted: { type: "boolean" }, id: nonempty }),
+  },
+  addSource: {
+    ...notebookCommand, id: "knowledge.notebook.source.add", effect: "write", idempotent: false, openWorld: false,
+    requires: { scopes: ["read", "write"] },
+    acts: [{ act: "edit", resource: "knowledge.notebook" }],
+    description: "Adds a readable workspace resource (Drive file, Chat space, transcript, mail, site) or a pasted text note to a research notebook after checking caller access.",
+    input: object({
+      notebookId: nonempty, kind: { enum: notebookSourceKinds }, title: notebookTitle,
+      resource, passageId: nonempty, content: { type: "string", minLength: 1, maxLength: 100_000 },
+    }, ["notebookId", "kind"]),
+    output: notebookSourceSchema,
+  },
+  removeSource: {
+    ...notebookCommand, id: "knowledge.notebook.source.remove", effect: "write", idempotent: true, openWorld: false,
+    acts: [{ act: "edit", resource: "knowledge.notebook" }],
+    description: "Removes a previously added source reference or pasted note from one of the caller's research notebooks.",
+    input: object({ notebookId: nonempty, sourceId: nonempty }),
+    output: object({ removed: { type: "boolean" }, notebookId: nonempty, sourceId: nonempty }),
+  },
+  ask: {
+    ...query, id: "knowledge.notebook.ask", openWorld: true,
+    acts: [
+      { act: "read", resource: "knowledge.notebook" },
+      { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
+      { act: "spend", resource: "models.use" },
+    ],
+    description: "Answers a question grounded strictly in the notebook's selected sources with inline numbered citations after re-checking live read permissions.",
+    input: object({ notebookId: nonempty, question: { ...nonempty, maxLength: 2000 }, sourceIds: sourceIdList }, ["notebookId", "question"]),
+    output: object({
+      notebookId: nonempty, found: { type: "boolean" }, answer: { type: "string" },
+      citations: { type: "array", items: notebookCitationSchema }, excludedSources: offset,
+    }, ["notebookId", "found", "citations", "excludedSources"]),
+  },
+  brief: {
+    ...notebookCommand, id: "knowledge.notebook.brief", effect: "write", idempotent: false, openWorld: true,
+    requires: { scopes: ["read", "write"] },
+    acts: [
+      { act: "edit", resource: "knowledge.notebook" },
+      { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
+      { act: "spend", resource: "models.use" },
+    ],
+    description: "Generates a cited study guide, briefing, FAQ or timeline from the notebook's currently readable selected sources and saves it as a notebook note.",
+    input: object({
+      notebookId: nonempty, kind: { enum: notebookBriefKinds }, title: notebookTitle,
+      instructions: { type: "string", maxLength: 2000 }, sourceIds: sourceIdList,
+    }, ["notebookId", "kind"]),
+    output: object({ note: notebookNoteSchema, excludedSources: offset }),
+  },
+} satisfies Record<string, CapabilityDefinition>;

@@ -33,7 +33,7 @@ permissions:
 jobs:
   build:
     if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -57,9 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { browser: chrome, os: ubuntu-latest, label: "Chrome (Linux)" }
-          - { browser: msedge, os: ubuntu-latest, label: "Microsoft Edge (Linux)" }
-          - { browser: firefox, os: ubuntu-latest, label: "Firefox (Linux)" }
+          - { browser: chrome, os: ubuntu-24.04, label: "Chrome (Linux)" }
+          - { browser: msedge, os: ubuntu-24.04, label: "Microsoft Edge (Linux)" }
+          - { browser: firefox, os: ubuntu-24.04, label: "Firefox (Linux)" }
           - { browser: webkit, os: macos-latest, label: "Safari / WebKit (macOS)" }
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}

@@ -62,6 +62,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
   test("CHT-BP-AT-01, CHT-BP-AT-02, CHT-BP-AT-03 and CHT-BP-AT-04: organization history defaults, per-conversation history toggle, automatic message expiry with legal hold preservation, and pending invitations", async () => {
     test.setTimeout(180_000);
     const [hedy, ada, grace] = accounts;
+    const spaces: string[] = [];
     try {
       // 1. Admin › Apps › Chat: set default history OFF and lock it, then save.
       await visit(hedy, "#/admin/p/chat.overview");
@@ -76,6 +77,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       const room = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "space", name: `History ${Date.now()}`, people: [ids.grace],
       });
+      spaces.push(room.id);
       expect(room.historyEnabled).toBe(false);
       expect(room.historyLocked).toBe(true);
 
@@ -123,6 +125,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       const invitedRoom = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "space", name: `Pending Invite ${Date.now()}`, people: [ids.grace],
       });
+      spaces.push(invitedRoom.id);
       await visit(grace, "#/chat");
       const inviteSection = grace.getByRole("region", { name: "Invitations" });
       await expect(inviteSection).toBeVisible();
@@ -130,13 +133,16 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await inviteSection.getByRole("button", { name: "Accept" }).first().click();
       await expect(grace.getByRole("heading", { name: invitedRoom.name, exact: true })).toBeVisible();
     } finally {
+      for (const id of spaces) await call(ada, "chat.conversation.delete", { conversation: id }).catch(() => {});
       await call(hedy, "chat.policy.update", DEFAULT_POLICY).catch(() => {});
     }
   });
 
   test("CHT-BP-AT-05, CHT-BP-AT-06, CHT-BP-AT-07 and CHT-BP-AT-08: external messaging, external spaces, trusted domains, and direct or group messages with external people", async () => {
     test.setTimeout(180_000);
-    const [hedy, ada, , katherine] = accounts;
+    const [hedy, ada, grace, katherine] = accounts;
+    let extGroupId: string | undefined;
+    let extSpaceId: string | undefined;
     try {
       await call(hedy, "organization.member.update", { userId: ids.katherine, role: "guest" });
       // Block external messaging and external spaces in Admin › Apps › Chat.
@@ -162,6 +168,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       const extGroup = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "group", people: [ids.grace, ids.katherine], allowsGuests: true,
       });
+      extGroupId = extGroup.id;
       expect(extGroup.external).toBe(true);
       await openConversation(ada, extGroup.id);
       await expect(ada.getByText("External", { exact: true }).first()).toBeVisible();
@@ -169,6 +176,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       const extSpace = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "space", name: `Partner Team ${Date.now()}`, people: [ids.grace, ids.katherine], allowsGuests: true,
       });
+      extSpaceId = extSpace.id;
       await openConversation(katherine, extSpace.id);
       await expect(katherine.getByText("External", { exact: true }).first()).toBeVisible();
       const box = katherine.getByRole("textbox", { name: "Message", exact: true });
@@ -182,6 +190,12 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await expect(message(ada, "Hello from partner guest")).toBeVisible();
       await ada.setViewportSize({ width: 1280, height: 720 });
     } finally {
+      if (extGroupId) {
+        for (const member of [ada, grace, katherine]) {
+          await call(member, "chat.conversation.leave", { conversation: extGroupId }).catch(() => {});
+        }
+      }
+      if (extSpaceId) await call(ada, "chat.conversation.delete", { conversation: extSpaceId }).catch(() => {});
       await call(hedy, "chat.policy.update", DEFAULT_POLICY).catch(() => {});
       await call(hedy, "organization.member.update", { userId: ids.katherine, role: "member" }).catch(() => {});
     }
@@ -191,14 +205,17 @@ test.describe("BP33 Chat policies on accounts server", () => {
     test.setTimeout(180_000);
     const [hedy, ada] = accounts;
     let fileId: string | undefined;
+    const spaces: string[] = [];
     try {
       await call(hedy, "organization.member.update", { userId: ids.katherine, role: "guest" });
       const internalSpace = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "space", name: `Internal Files ${Date.now()}`, people: [ids.grace],
       });
+      spaces.push(internalSpace.id);
       const externalSpace = await call<ConversationView>(ada, "chat.conversation.create", {
         kind: "space", name: `External Files ${Date.now()}`, people: [ids.grace, ids.katherine], allowsGuests: true,
       });
+      spaces.push(externalSpace.id);
       fileId = await make(ada, "doc", `PolicyDoc ${Date.now()}`);
 
       // Limit file sharing to internal_only and third-party apps to trusted_only in Admin › Apps › Chat.
@@ -235,6 +252,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await expect(ada.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
       await ada.keyboard.press("Escape");
     } finally {
+      for (const id of spaces) await call(ada, "chat.conversation.delete", { conversation: id }).catch(() => {});
       if (fileId) await remove(ada, fileId).catch(() => {});
       await call(hedy, "chat.policy.update", DEFAULT_POLICY).catch(() => {});
       await call(hedy, "organization.member.update", { userId: ids.katherine, role: "member" }).catch(() => {});

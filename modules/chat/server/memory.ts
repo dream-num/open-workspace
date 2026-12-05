@@ -418,6 +418,7 @@ export function memoryChat(): ChatRepository {
         if (clash) throw new Error("UNIQUE constraint failed: chat_conversations.direct_key");
         const id = key(entry.workspace, entry.id);
         const next = copy(entry);
+        next.historyEnabled = entry.historyEnabled ?? true;
         const department = t().conversations.get(id)?.department;
         if (department) next.department = department;
         else delete next.department;

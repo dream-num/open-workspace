@@ -81,7 +81,7 @@ async function clearCalendarRange(request: APIRequestContext, from: string, to: 
 
 test.beforeEach(startEmpty);
 
-test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admin controls work across desktop browsers", async ({ page }) => {
+test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admin controls work across desktop browsers", async ({ page, browserName }) => {
   test.setTimeout(90_000);
   const errors = await recordRuntimeErrors(page);
 
@@ -192,8 +192,9 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
   expect(Math.round(checkboxBox?.height ?? 0)).toBe(18);
 
   // Keyboard focus visibility: Tabbing onto an interactive control renders an actual outline or focus box-shadow.
+  // On macOS WebKit without Full Keyboard Access, Option+Tab (Alt+Tab) traverses non-text controls.
   await checkbox.focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   const focused = await page.evaluate(() => {
     const active = document.activeElement as HTMLElement | null;
     if (!active) return null;

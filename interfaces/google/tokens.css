@@ -69,6 +69,7 @@
   --ow-font-weight-medium: 500;
   --ow-font-weight-bold: 700;
   --ow-radius-0: 0px;
+  --ow-radius-2: 2px;
   --ow-radius-3: 3px;
   --ow-radius-4: 4px;
   --ow-radius-6: 6px;
@@ -88,6 +89,7 @@
   --ow-control-height-16: 16px;
   --ow-control-height-18: 18px;
   --ow-control-height-20: 20px;
+  --ow-control-height-22: 22px;
   --ow-control-height-24: 24px;
   --ow-control-height-26: 26px;
   --ow-control-height-28: 28px;
@@ -100,6 +102,7 @@
   --ow-control-height-46: 46px;
   --ow-control-height-47: 47px;
   --ow-control-height-48: 48px;
+  --ow-control-height-52: 52px;
   --ow-control-height-56: 56px;
   --ow-control-height-60: 60px;
   --ow-control-height-64: 64px;
@@ -140,6 +143,9 @@
   --ow-elevation-drawer: 0px 0px 16px 0px var(--ow-palette-overlay-shadow);
   --ow-elevation-compact-menu: 0px 2px 4px 0px var(--ow-palette-overlay-shadow-faint), 0px 0px 1px 0px var(--ow-palette-overlay-shadow-faint);
   --ow-elevation-switch-thumb: 0px 1px 3px 0px var(--ow-palette-overlay-shadow-deep);
+  --ow-motion-duration-short: 150ms;
+  --ow-motion-duration-medium: 250ms;
+  --ow-motion-easing: cubic-bezier(0.2, 0, 0, 1);
   --ow-color-page: var(--ow-palette-neutral-50);
   --ow-color-surface: var(--ow-palette-neutral-0);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
@@ -155,9 +161,29 @@
   --ow-color-on-primary: var(--ow-palette-neutral-0);
   --ow-color-primary-container: var(--ow-palette-primary-100);
   --ow-color-on-primary-container: var(--ow-palette-primary-600);
+  --ow-color-secondary: #00639b;
+  --ow-color-on-secondary: var(--ow-palette-neutral-0);
   --ow-color-secondary-container: #c2e7ff;
   --ow-color-on-secondary-container: #004a77;
+  --ow-color-surface-container-lowest: var(--ow-palette-neutral-0);
+  --ow-color-surface-container-low: var(--ow-palette-neutral-50);
   --ow-color-surface-container: #e9eef6;
+  --ow-color-surface-container-high: #e9eef6;
+  --ow-color-surface-container-highest: #dde3ea;
+  --ow-color-surface-disabled: rgb(31 31 31 / 0.12);
+  --ow-color-success: #146c2e;
+  --ow-color-on-success: var(--ow-palette-neutral-0);
+  --ow-color-success-container: #c4eed0;
+  --ow-color-on-success-container: #0f5223;
+  --ow-color-warning: #9a5400;
+  --ow-color-on-warning: var(--ow-palette-neutral-0);
+  --ow-color-warning-container: #fef7e0;
+  --ow-color-on-warning-container: #6e3b00;
+  --ow-color-tertiary: #6750a4;
+  --ow-color-tertiary-container: #e8def8;
+  --ow-color-on-tertiary-container: #1d192b;
+  --ow-color-scrollbar-thumb: rgb(196 199 197 / 0.75);
+  --ow-color-scrollbar-thumb-hover: rgb(116 119 117 / 0.8);
   --ow-color-state-hover: rgb(31 31 31 / 0.08);
   --ow-color-primary-hover: rgb(11 87 208 / 0.08);
   --ow-color-error: #b3261e;
@@ -202,9 +228,29 @@
   --ow-color-on-primary: var(--ow-palette-primary-800);
   --ow-color-primary-container: var(--ow-palette-primary-700);
   --ow-color-on-primary-container: var(--ow-palette-primary-100);
+  --ow-color-secondary: #7fcfff;
+  --ow-color-on-secondary: #003355;
   --ow-color-secondary-container: #004a77;
   --ow-color-on-secondary-container: #c2e7ff;
+  --ow-color-surface-container-lowest: #0e0e0e;
+  --ow-color-surface-container-low: var(--ow-color-page);
   --ow-color-surface-container: #35363a;
+  --ow-color-surface-container-high: #282a2c;
+  --ow-color-surface-container-highest: #333537;
+  --ow-color-surface-disabled: rgb(232 234 237 / 0.12);
+  --ow-color-success: #6dd58c;
+  --ow-color-on-success: #0a3818;
+  --ow-color-success-container: #0f5223;
+  --ow-color-on-success-container: #c4eed0;
+  --ow-color-warning: #fdd663;
+  --ow-color-on-warning: #472a00;
+  --ow-color-warning-container: #5c3500;
+  --ow-color-on-warning-container: #fef7e0;
+  --ow-color-tertiary: #d0bcff;
+  --ow-color-tertiary-container: #4f378b;
+  --ow-color-on-tertiary-container: #eaddff;
+  --ow-color-scrollbar-thumb: rgb(142 145 143 / 0.5);
+  --ow-color-scrollbar-thumb-hover: rgb(196 199 197 / 0.7);
   --ow-color-state-hover: rgb(232 234 237 / 0.08);
   --ow-color-primary-hover: rgb(168 199 250 / 0.08);
   --ow-color-error: #ffb4ab;
@@ -255,6 +301,7 @@
 }
 
 :root[data-shape="square"] {
+  --ow-radius-2: 0px;
   --ow-radius-3: 0px;
   --ow-radius-4: 0px;
   --ow-radius-6: 0px;

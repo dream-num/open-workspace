@@ -134,6 +134,18 @@ The light context starts with the existing shell and home values, including the 
 
 The dark context is selected with `data-theme="dark"` on the document element. The generated styles and the contrast checker use the same resolved token values. The text roles for panels, action buttons, selected states, errors and inverse surfaces must meet 4.5:1 in both contexts.
 
+### Material Design 3 form controls and tokens (2026-12-05)
+
+Compared against signed-in Google Workspace (`drive.google.com` Business Plus, Chrome 1440×900 light and dark themes) and rolled out across the `google` interface pack and module stylesheets:
+
+| Part | Measured / specified GM3 standard | Implementation |
+| --- | --- | --- |
+| Surface container ladder | Five tonal steps (`#ffffff`, `#f8fafd`, `#e9eef6`, `#e9eef6`, `#dde3ea` light; `#0e0e0e`, `#1b1b1b`, `#35363a`, `#282a2c`, `#333537` dark) plus semantic `secondary`, `success`, `warning`, `tertiary` and `scrollbar-thumb` roles | `interfaces/google/tokens/{shared,light,dark}.tokens.json`; 41 foreground/background pairs verified at ≥ 4.5:1 in light and dark by `interfaces/tools/tokens.mjs` |
+| Motion | Short 150ms / medium 250ms transitions with Material standard easing `cubic-bezier(0.2, 0, 0, 1)` | `--ow-motion-duration-{short,medium}` and `--ow-motion-easing` |
+| Outlined inputs & textareas | 40px single-line height, 4px radius, 1px `--ow-color-outline` border, 2px `--ow-color-primary` inset focus ring | Zero-specificity `:where(...)` rules in `interfaces/google/skin/controls.css`, excluding `.univer-mount *` and `[class*="univer-"]` hosts/portals |
+| Native selects (`<select>`) | 40px height, single-layer Material dropdown triangle chevron, rounded popup menu with checked state | Progressive `@supports (appearance: base-select)` with `::picker(select)` popup menu and rotating `::picker-icon`, plus a single-layer `conic-gradient` chevron fallback |
+| Checkboxes, radios & switches | 18×18px checkbox (2px radius, mask checkmark/minus), 20×20px radio (10px inner dot), 44×26px logical-RTL pill switch (`input[type="checkbox"][role="switch"]`) with 14px→18px thumb and checkmark | Styled globally in `interfaces/google/skin/controls.css` with logical properties for RTL and full light/dark/brand-color support |
+
 Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. Drive and the editor shell take their control sizes, typography, colors and elevations from the pack. The file preview keeps a dark stage and light document surface in both contexts. The signed-in comparison of 2026-11-23 follows.
 
 ### Drive and Docs, measured on 2026-11-23

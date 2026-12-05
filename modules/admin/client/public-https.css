@@ -1,11 +1,11 @@
 .ad-https { max-width: 828px; }
-.ad-https-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; border: 1px solid #dadce0; padding: 16px 20px 20px; border-radius: 12px; }
-.ad-https-fields legend, .ad-https h3 { font: 500 16px/24px var(--ph-heading); }
+.ad-https-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; border: 1px solid var(--ow-color-outline-variant); padding: 16px 20px 20px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ad-https-fields legend, .ad-https h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ad-https-fields .ad-field { max-width: none; min-width: 0; }
 .ad-https-fields .ad-hint, .ad-https-fields .ad-button { grid-column: 1 / -1; }
 .ad-https-fields .ad-hint { margin: 0; }
 .ad-https-fields .ad-button { justify-self: start; }
 .ad-https > section { margin-top: 24px; }
-.ad-https > section > .ad-button { margin: 4px 4px 4px 0; }
+.ad-https > section > .ad-button { margin-block: 4px; margin-inline: 0 4px; }
 .ad-https code { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .ad-https-fields { grid-template-columns: 1fr; } }

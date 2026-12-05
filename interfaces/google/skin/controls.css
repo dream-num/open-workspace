@@ -1,0 +1,345 @@
+/*
+ * Material Design 3 (GM3) form controls for the default Google Workspace pack: native inputs, textareas, selects,
+ * checkboxes, switches and radios styled at zero specificity (:where) so every screen inherits Google's look while
+ * any module or dialog can refine a control without fighting the cascade. Native HTML elements and ARIA roles stay
+ * untouched so keyboard navigation, forms, screen readers and automated selectors keep working everywhere.
+ */
+
+/* Outlined text fields and textareas (GM3 outlined field: 40px compact height, 4px corners, 2px primary focus ring). */
+:where(
+  input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
+  textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)
+) {
+  box-sizing: border-box;
+  height: var(--ow-control-height-40);
+  padding: 8px 12px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-4);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)) {
+  height: auto;
+  min-height: 84px;
+  resize: vertical;
+}
+:where(
+  input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
+  textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)
+)::placeholder {
+  color: var(--ow-color-on-surface-muted);
+  opacity: 1;
+}
+:where(
+  input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):hover:not(:disabled):not(:focus),
+  textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):hover:not(:disabled):not(:focus)
+) {
+  border-color: var(--ow-color-on-surface);
+}
+:where(
+  input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):focus,
+  textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):focus
+) {
+  border-color: var(--ow-color-primary);
+  box-shadow: inset 0 0 0 1px var(--ow-color-primary);
+  outline: none;
+}
+:where(
+  input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):disabled,
+  textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):disabled
+) {
+  border-color: var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface-disabled);
+  cursor: default;
+}
+
+/* Native dropdown selects: single-layer Material arrow_drop_down triangle in fallback browsers, and styled GM3 menu
+   popups where appearance: base-select is supported. */
+:where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size])) {
+  box-sizing: border-box;
+  appearance: none;
+  height: var(--ow-control-height-40);
+  padding-block: 0;
+  padding-inline: 12px 36px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-4);
+  background-color: var(--ow-color-surface);
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--ow-color-on-surface-variant) 0 90deg, transparent 90deg);
+  background-repeat: no-repeat;
+  background-size: 10px 5px;
+  background-position: calc(100% - 14px) 50%;
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  cursor: pointer;
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where([dir="rtl"] select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size])) {
+  background-position: 14px 50%;
+}
+:where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]):hover:not(:disabled):not(:focus)) {
+  border-color: var(--ow-color-on-surface);
+  background-color: var(--ow-color-surface-hover);
+}
+:where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]):focus) {
+  border-color: var(--ow-color-primary);
+  box-shadow: inset 0 0 0 1px var(--ow-color-primary);
+  outline: none;
+}
+:where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]):disabled) {
+  border-color: var(--ow-color-outline-variant);
+  background-color: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface-disabled);
+  cursor: default;
+}
+
+@supports (appearance: base-select) {
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size])) {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 12px 10px;
+    background-image: none;
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]))::picker-icon {
+    content: "";
+    display: block;
+    flex: none;
+    width: 10px;
+    height: 5px;
+    margin-inline-start: auto;
+    background: conic-gradient(from -45deg at 50% 100%, var(--ow-color-on-surface-variant) 0 90deg, transparent 90deg) center / 10px 5px no-repeat;
+    transition: transform var(--ow-motion-duration-short) var(--ow-motion-easing);
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]):open)::picker-icon {
+    transform: rotate(180deg);
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]))::picker(select) {
+    appearance: base-select;
+    margin-block: 4px;
+    padding-block: 6px;
+    border: 1px solid var(--ow-color-outline-variant);
+    border-radius: var(--ow-radius-8);
+    background: var(--ow-color-surface);
+    color: var(--ow-color-on-surface);
+    box-shadow: var(--ow-elevation-menu);
+    font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]) option) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--ow-control-height-36);
+    padding-block: 6px;
+    padding-inline: 14px;
+    color: var(--ow-color-on-surface);
+    background: transparent;
+    cursor: pointer;
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]) option:hover) {
+    background: var(--ow-color-state-hover);
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]) option:checked) {
+    background: var(--ow-color-primary-container);
+    color: var(--ow-color-on-primary-container);
+    font-weight: var(--ow-font-weight-medium);
+  }
+  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([multiple]):not([size]) option)::checkmark {
+    color: var(--ow-color-on-primary-container);
+  }
+}
+
+/* GM3 Checkboxes (18px square, 2px radius, 2px stroke, primary fill + on-primary check/minus mask). */
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"])) {
+  appearance: none;
+  box-sizing: border-box;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--ow-control-height-18);
+  height: var(--ow-control-height-18);
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--ow-color-on-surface-variant);
+  border-radius: var(--ow-radius-2);
+  background: transparent;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]))::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  background: var(--ow-color-on-primary);
+  opacity: 0;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M3.5 9.5L7.2 13.2L14.5 5'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):is(:checked, :indeterminate)) {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-primary);
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):checked)::after {
+  opacity: 1;
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):indeterminate)::after {
+  opacity: 1;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' d='M4 9H14'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):hover:not(:disabled)) {
+  box-shadow: 0 0 0 8px var(--ow-color-state-hover);
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):is(:checked, :indeterminate):hover:not(:disabled)) {
+  box-shadow: 0 0 0 8px var(--ow-color-primary-hover);
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):focus-visible) {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 2px;
+}
+:where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):not([role="switch"]):disabled) {
+  opacity: .38;
+  cursor: default;
+}
+
+/* GM3 Switches (44x26 pill track, logical thumb slide so RTL flips automatically, check mark when on). */
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)) {
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  display: inline-block;
+  width: 44px;
+  height: var(--ow-control-height-26);
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container-highest);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 4px;
+  width: 14px;
+  height: var(--ow-control-height-14);
+  border-radius: var(--ow-radius-circle);
+  background: var(--ow-color-outline);
+  transition: inset-inline-start var(--ow-motion-duration-short) var(--ow-motion-easing), inset-block-start var(--ow-motion-duration-short) var(--ow-motion-easing), width var(--ow-motion-duration-short) var(--ow-motion-easing), height var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 23px;
+  width: 12px;
+  height: 12px;
+  background: var(--ow-color-primary);
+  opacity: 0;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' d='M3.5 9.5L7.2 13.2L14.5 5'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked) {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-primary);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked)::before {
+  inset-block-start: 2px;
+  inset-inline-start: 20px;
+  width: 18px;
+  height: var(--ow-control-height-18);
+  background: var(--ow-color-on-primary);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked)::after {
+  opacity: 1;
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):hover:not(:disabled))::before {
+  box-shadow: 0 0 0 6px var(--ow-color-state-hover);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked:hover:not(:disabled))::before {
+  box-shadow: 0 0 0 6px var(--ow-color-primary-hover);
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):focus-visible) {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 2px;
+}
+:where(input[type="checkbox"][role="switch"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):disabled) {
+  opacity: .38;
+  cursor: default;
+}
+
+/* GM3 Radio buttons (20px outer ring, 2px stroke, 10px centered dot). */
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)) {
+  appearance: none;
+  box-sizing: border-box;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--ow-control-height-20);
+  height: var(--ow-control-height-20);
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--ow-color-on-surface-variant);
+  border-radius: var(--ow-radius-circle);
+  background: transparent;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: var(--ow-radius-circle);
+  background: var(--ow-color-primary);
+  transform: scale(0);
+  transition: transform var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked) {
+  border-color: var(--ow-color-primary);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked)::after {
+  transform: scale(1);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):hover:not(:disabled)) {
+  box-shadow: 0 0 0 8px var(--ow-color-state-hover);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):checked:hover:not(:disabled)) {
+  box-shadow: 0 0 0 8px var(--ow-color-primary-hover);
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):focus-visible) {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 2px;
+}
+:where(input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *):disabled) {
+  opacity: .38;
+  cursor: default;
+}
+
+/* Subtle M3 scrollbars in dialogs, panels and picker popups. */
+:where(.app-dialog, .ow-panel-body, .move-list, .ph-picker-list, .sh-people, .pp-popup) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ow-color-scrollbar-thumb) transparent;
+}
+
+@media (forced-colors: active) {
+  :where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)) { appearance: auto; }
+  :where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::before,
+  :where(input[type="checkbox"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), input[type="radio"]:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)),
+  :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::before,
+  :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after { transition: none; }
+  @supports (appearance: base-select) {
+    :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::picker-icon { transition: none; }
+  }
+}

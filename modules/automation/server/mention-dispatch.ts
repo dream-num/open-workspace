@@ -111,8 +111,8 @@ export function startMentionDispatch(options: Options) {
       || principal.workspace.role === "guest" || principal.via?.client !== task.connector || principal.via.grant !== grantId) throw noGrant();
     // A person waiting for first consent has an empty queue ceiling. Their newly admitted delegation starts here.
     // A worker already queued under this grant carries its original ceiling into every subsequent check.
-    const caller = author.delegation ? author : { workspace: author.workspace, actor: author.actor, requestId: author.requestId, correlationId: author.correlationId };
-    return { ...caller, role: principal.workspace.role, channel: "automation",
+    const caller = author.delegation ? author : { workspace: author.workspace, actor: author.actor, requestId: author.requestId, correlationId: task.id };
+    return { ...caller, role: principal.workspace.role, channel: "automation", correlationId: task.id,
       scopes: principal.scopes.filter(scope => scope !== "admin" && author.scopes.includes(scope)), taskId: task.id, delegation: principal.via };
   }
 

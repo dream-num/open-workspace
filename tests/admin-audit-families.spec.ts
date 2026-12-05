@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
-import { freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "../apps/api/src/rtc-media.testing.ts";
 import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
 
@@ -278,5 +278,151 @@ test("an administrator audits meeting recordings stored in Drive in Admin › Re
     await server.stop();
     // 3. Stop recorder and media stand-ins.
     for (const close of closing.reverse()) await close();
+  }
+});
+
+test("an administrator audits interactive OAuth authorizations and workspace password sign-ins in Admin › Reporting › Audit and investigation and Trends", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const server = await freshServer(`${CORE},files,drive`, "off", { WORKSPACE_TESTING: "1" });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const signInCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const signInPage = await signInCtx.newPage();
+  try {
+    // 1. Create the administrator account (ada@example.com) with a password on the isolated server.
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible({ timeout: 60_000 });
+
+    // 2. Ordinary workspace password sign-in attempts in a fresh browser session: one failure, then one success.
+    const wrongPassword = "wrong-audit-secret-password-987654";
+    const realPassword = "copper lantern orchard river";
+    await signInPage.goto(`${server.origin}/#/files`);
+    await expect(signInPage.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 30_000 });
+    await signInPage.getByLabel("Email", { exact: true }).fill("ada@example.com");
+    await signInPage.getByRole("button", { name: "Next", exact: true }).click();
+    const passwordInput = signInPage.getByLabel("Enter your password", { exact: true });
+    const usePasswordButton = signInPage.getByRole("button", { name: "Enter your password", exact: true });
+    await expect(passwordInput.or(usePasswordButton).first()).toBeVisible({ timeout: 15_000 });
+    if (await usePasswordButton.isVisible()) await usePasswordButton.click();
+    await expect(passwordInput).toBeVisible();
+
+    await passwordInput.fill(wrongPassword);
+    await signInPage.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(signInPage.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+
+    await passwordInput.fill(realPassword);
+    await signInPage.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(signInPage.getByRole("button", { name: /^Account: Ada Lovelace/ })).toBeVisible({ timeout: 30_000 });
+
+    // 3. Interactive OAuth authorization (/oauth/consent) and PKCE token exchange (/oauth/token).
+    const callback = "http://127.0.0.1:53997/callback";
+    const regRes = await page.request.post(`${server.origin}/workspace-api/oauth/register`, {
+      data: { client_name: "Audit OAuth Client", redirect_uris: [callback] },
+    });
+    expect(regRes.status()).toBe(201);
+    const registered = (await regRes.json()) as { client_id: string };
+    const verifier = randomBytes(32).toString("base64url");
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: registered.client_id,
+      redirect_uri: callback,
+      scope: "read write",
+      state: "audit-oauth-state",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    });
+    await page.route(`${callback}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Connected." }));
+    await page.goto(`${server.origin}/workspace-api/oauth/authorize?${query}`);
+    await page.getByRole("button", { name: /^Allow everything these permissions cover / }).click();
+    await page.waitForURL(`${callback}**`);
+    const authCode = new URL(page.url()).searchParams.get("code")!;
+    expect(authCode).toBeTruthy();
+
+    const tokenRes = await page.request.post(`${server.origin}/workspace-api/oauth/token`, {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      data: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: registered.client_id,
+        code: authCode,
+        redirect_uri: callback,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    expect(tokenRes.status()).toBe(200);
+    const tokens = (await tokenRes.json()) as { access_token: string; refresh_token?: string };
+    expect(tokens.access_token).toBeTruthy();
+
+    const secrets = [
+      wrongPassword,
+      realPassword,
+      verifier,
+      authCode,
+      tokens.access_token,
+      ...(tokens.refresh_token ? [tokens.refresh_token] : []),
+    ];
+
+    // 4. Open Admin › Reporting › Audit and investigation in Chrome and verify OAuth & password sign-in records.
+    await page.goto(`${server.origin}/#/admin`);
+    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
+
+    const kindSelect = page.getByLabel("Kind", { exact: true });
+    const searchInput = page.getByRole("textbox", { name: "Search", exact: true });
+    const table = page.getByRole("table", { name: "Audit and investigation" });
+
+    await kindSelect.selectOption("identity.");
+    await expect(table.locator("code", { hasText: "identity.oauth.consent" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(table.locator("code", { hasText: "identity.oauth.token" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(table.locator("code", { hasText: "identity.signin.password" }).first()).toBeVisible({ timeout: 15_000 });
+
+    // Filter to OAuth authorizations, inspect consent record, and export CSV with zero secrets exposed.
+    await searchInput.fill("identity.oauth.");
+    await expect(table.locator("code", { hasText: "identity.oauth.consent" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(table.locator("code", { hasText: "identity.oauth.token" }).first()).toBeVisible({ timeout: 15_000 });
+    await table.getByRole("row").filter({ hasText: "identity.oauth.consent" }).first().getByRole("button", { name: "Inspect" }).click();
+    const consentDetail = page.getByRole("dialog", { name: "identity.oauth.consent" });
+    await expect(consentDetail).toBeVisible();
+    await expect(consentDetail).toContainText("Done");
+    const consentText = await consentDetail.textContent();
+    for (const secret of secrets) expect(consentText).not.toContain(secret);
+    await consentDetail.getByRole("button", { name: "Close" }).click();
+
+    const [oauthCsv] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export CSV" }).click(),
+    ]);
+    const oauthCsvContent = await readFile(await oauthCsv.path(), "utf8");
+    expect(oauthCsvContent).toContain("identity.oauth.consent");
+    expect(oauthCsvContent).toContain("identity.oauth.token");
+    for (const secret of secrets) expect(oauthCsvContent).not.toContain(secret);
+
+    // Filter to password sign-in attempts: verify both failure ("Not signed in") and success ("Done") + CSV export.
+    await searchInput.fill("identity.signin.password");
+    await expect(table.getByRole("row").filter({ hasText: "identity.signin.password" }).filter({ hasText: "Not signed in" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(table.getByRole("row").filter({ hasText: "identity.signin.password" }).filter({ hasText: "Done" }).first()).toBeVisible({ timeout: 15_000 });
+
+    const [signInCsv] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export CSV" }).click(),
+    ]);
+    const signInCsvContent = await readFile(await signInCsv.path(), "utf8");
+    expect(signInCsvContent).toContain("identity.signin.password");
+    expect(signInCsvContent).toContain("unauthenticated");
+    expect(signInCsvContent).toContain("done");
+    for (const secret of secrets) expect(signInCsvContent).not.toContain(secret);
+
+    // 5. Verify Admin › Reporting › Reports › Trends reflects workspace sign-ins and failed sign-ins.
+    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+    const metrics = page.locator(".rp-metric");
+    const signInsText = await metrics.filter({ hasText: /^Sign-ins/ }).locator(".rp-metric-value").textContent();
+    const failedSignInsText = await metrics.filter({ hasText: /^Failed sign-ins/ }).locator(".rp-metric-value").textContent();
+    expect(Number(signInsText)).toBeGreaterThanOrEqual(1);
+    expect(Number(failedSignInsText)).toBeGreaterThanOrEqual(1);
+  } finally {
+    await signInCtx.close();
+    await ctx.close();
+    await server.stop();
   }
 });

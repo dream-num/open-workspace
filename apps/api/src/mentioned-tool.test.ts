@@ -271,6 +271,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       assert.ok(!JSON.stringify(completedRows).includes(answer));
       const logged = await server.database.work.audit.list({ workspace: "default", actor: "ada", capability: "automation.connection.write", limit: 20 });
       assert.equal(logged.some((record) => record.taskId === task && record.actor.agent?.id && record.outcome === "done"), allow);
+      // The mentioned tool task appears in its author's My agents activity with the mention source (AGP-087, AGP-042).
+      const activity = await ok("identity.activity.list", { task: `copilot.run:${task}` }) as { tasks: { id: string; agent: { kind: string }; from: { kind: string }; steps: { capability?: string; outcome?: string }[] }[] };
+      assert.equal(activity.tasks.length, 1);
+      assert.deepEqual([activity.tasks[0].id, activity.tasks[0].agent.kind, activity.tasks[0].from], [`copilot.run:${task}`, "inside", { kind: "mention" }]);
+      assert.ok(activity.tasks[0].steps.some(step => step.capability === "automation.connection.read"));
+      assert.equal(activity.tasks[0].steps.some(step => step.capability === "automation.connection.write" && step.outcome === "done"), allow);
+      assert.equal((await call("identity.activity.list", { task: `copilot.run:${task}` }, bob)).error, true);
       const count = (await modelTurns()).length;
       const priorDeliveries = starts().filter(([request]) => request.task === task);
       assert.ok(priorDeliveries.length > 0);

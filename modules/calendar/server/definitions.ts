@@ -32,6 +32,7 @@ export interface CalendarView {
   access: AccessLevel;
   organization: OrganizationAccess;
   remindersAvailable?: true;
+  defaultConferencing?: true;
   version: number;
 }
 
@@ -134,6 +135,7 @@ export const calendarSchema: JsonSchema = {
   properties: {
     id: calendarId, name: { type: "string" }, description: { type: "string" }, color, timeZone: timeZoneSchema, primary: { type: "boolean", description: "The person's own calendar, which cannot be deleted." },
     owner: person, access: level, organization, version, remindersAvailable: { type: "boolean", description: "Can the caller choose private reminders?" },
+    defaultConferencing: { type: "boolean", description: "Whether the organization automatically adds video conferencing to new events with guests." },
   },
 };
 const responseValue = { type: "string", enum: ["accepted", "declined", "tentative", "agent"], description: "Going (accepted), not going (declined), maybe (tentative), or sending your Workspace Agent to attend for you (agent)." };

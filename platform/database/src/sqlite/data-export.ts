@@ -23,9 +23,12 @@ export function sqliteDataExports(database: SqliteDatabase): DataExportRepositor
     },
     async list(workspace, options = {}) {
       const limit = options.limit ?? 50;
-      const rows = (options.status
-        ? selectByStatus.all(workspace, options.status, limit)
-        : selectAll.all(workspace, limit)) as DataExportRow[];
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (options.status) { where.push("status = ?"); values.push(options.status); }
+      if (options.scope) { where.push("scope = ?"); values.push(options.scope); }
+      if (options.requestedBy) { where.push("json_extract(requested_by, '$.id') = ?"); values.push(options.requestedBy); }
+      const rows = database.prepare(`SELECT * FROM data_exports WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values, limit) as DataExportRow[];
       return rows.map(dataExportOf);
     },
     async update(workspace, id, patch, options) {

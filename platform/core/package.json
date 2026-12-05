@@ -7,6 +7,7 @@
   "exports": {
     "./access": "./src/access.ts",
     "./admin-reports": "./src/admin-reports.ts",
+    "./audit-families": "./src/audit-families.ts",
     "./agent-activity": "./src/agent-activity.ts",
     "./agent-face": "./src/agent-face.ts",
     "./grant": "./src/grant.ts",

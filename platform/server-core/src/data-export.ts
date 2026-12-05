@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
-import type { DataExportJob, DataExportManifest, DataExportStatus } from "@open-workspace/core/data-export";
+import type { DataExportJob, DataExportManifest, DataExportScope, DataExportStatus } from "@open-workspace/core/data-export";
 import { token } from "./module.ts";
 import type { BlobStorage } from "./storage.ts";
 
@@ -85,11 +85,11 @@ export interface DataExportUpdateOptions {
   expectedStatus?: DataExportStatus | readonly DataExportStatus[];
 }
 
-/** Database repository for organization data export jobs (migration 346). */
+/** Database repository for organization and personal data export jobs (migrations 346, 560). */
 export interface DataExportRepository {
   create(entry: StoredDataExport): Promise<void>;
   get(workspace: string, id: string): Promise<StoredDataExport | undefined>;
-  list(workspace: string, options?: { status?: DataExportStatus; limit?: number }): Promise<StoredDataExport[]>;
+  list(workspace: string, options?: { status?: DataExportStatus; scope?: DataExportScope; requestedBy?: string; limit?: number }): Promise<StoredDataExport[]>;
   update(workspace: string, id: string, patch: DataExportPatch, options?: DataExportUpdateOptions): Promise<StoredDataExport | undefined>;
   remove(workspace: string, id: string): Promise<boolean>;
   /** Finds ready export jobs across all workspaces whose expiresAt <= now, oldest expiry first. */
@@ -117,7 +117,10 @@ export function memoryDataExports(): DataExportRepository {
     async list(workspace, options = {}) {
       const limit = options.limit ?? 50;
       return [...rows.values()]
-        .filter((entry) => entry.workspace === workspace && (!options.status || entry.status === options.status))
+        .filter((entry) => entry.workspace === workspace
+          && (!options.status || entry.status === options.status)
+          && (!options.scope || (entry.scope ?? "organization") === options.scope)
+          && (!options.requestedBy || entry.requestedBy.id === options.requestedBy))
         .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id))
         .slice(0, limit)
         .map(clone);

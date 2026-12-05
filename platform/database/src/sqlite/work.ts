@@ -1,3 +1,4 @@
+import { auditFamilyPrefixes, type AuditFamily } from "@open-workspace/core/audit-families";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -124,9 +125,13 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
   const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (${Array(auditColumnCount).fill("?").join(", ")})`;
   const add = database.prepare(insert);
   const addOnce = database.prepare(`${insert} ON CONFLICT(id) DO NOTHING`);
+  const familyJsonKey: Record<AuditFamily, string> = {
+    email: "mail", groups: "groupChange", search: "search", profile: "profileChange", rules: "ruleExecution", takeout: "takeout",
+  };
+  const likeEscape = (text: string) => `%${text.trim().toLowerCase().replaceAll(/[\\%_]/g, "\\$&")}%`;
   return repositoryOf<AuditRepository>(database, {
     add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
-    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, before, limit }) => {
+    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (actor) { where.push("actor_id = ?"); values.push(actor); }
@@ -142,6 +147,52 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
       if (grant) { where.push("grant_id = ?"); values.push(grant); }
       if (agent === true) where.push("agent_id IS NOT NULL");
       else if (agent) { where.push("agent_id = ?"); values.push(agent); }
+      if (family) {
+        const prefixes = auditFamilyPrefixes[family];
+        const parts = prefixes.map(() => "substr(capability, 1, length(?)) = ?");
+        for (const prefix of prefixes) values.push(prefix, prefix);
+        parts.push(`(operation IS NOT NULL AND json_extract(operation, '$.${familyJsonKey[family]}') IS NOT NULL)`);
+        where.push(`(${parts.join(" OR ")})`);
+      }
+      if (sender?.trim()) {
+        where.push("(operation IS NOT NULL AND LOWER(COALESCE(json_extract(operation, '$.mail.sender'), '')) LIKE ? ESCAPE '\\')");
+        values.push(likeEscape(sender));
+      }
+      if (recipient?.trim()) {
+        const needle = likeEscape(recipient);
+        where.push("(operation IS NOT NULL AND ((json_type(operation, '$.mail.recipients') = 'array' AND EXISTS (SELECT 1 FROM json_each(operation, '$.mail.recipients') WHERE LOWER(value) LIKE ? ESCAPE '\\')) OR (json_type(operation, '$.recipients') = 'array' AND EXISTS (SELECT 1 FROM json_each(operation, '$.recipients') WHERE LOWER(value) LIKE ? ESCAPE '\\'))))");
+        values.push(needle, needle);
+      }
+      if (messageId?.trim()) {
+        where.push("(operation IS NOT NULL AND LOWER(COALESCE(json_extract(operation, '$.mail.messageId'), '')) LIKE ? ESCAPE '\\')");
+        values.push(likeEscape(messageId));
+      }
+      if (deliveryStatus?.trim()) {
+        where.push("(operation IS NOT NULL AND LOWER(COALESCE(json_extract(operation, '$.mail.deliveryStatus'), '')) = ?)");
+        values.push(deliveryStatus.trim().toLowerCase());
+      }
+      if (ruleId?.trim()) {
+        const needle = ruleId.trim();
+        where.push("(operation IS NOT NULL AND (json_extract(operation, '$.ruleExecution.ruleId') = ? OR json_extract(operation, '$.mail.ruleId') = ? OR json_extract(operation, '$.retention.ruleId') = ?))");
+        values.push(needle, needle, needle);
+      }
+      if (exportStage?.trim()) {
+        where.push("(operation IS NOT NULL AND LOWER(COALESCE(json_extract(operation, '$.takeout.stage'), '')) = ?)");
+        values.push(exportStage.trim().toLowerCase());
+      }
+      if (exportScope?.trim()) {
+        where.push("(operation IS NOT NULL AND LOWER(COALESCE(json_extract(operation, '$.takeout.scope'), '')) = ?)");
+        values.push(exportScope.trim().toLowerCase());
+      }
+      if (searchScope?.trim()) {
+        where.push("(operation IS NOT NULL AND json_type(operation, '$.search.scope') = 'array' AND EXISTS (SELECT 1 FROM json_each(operation, '$.search.scope') WHERE LOWER(value) = ?))");
+        values.push(searchScope.trim().toLowerCase());
+      }
+      if (changeKind?.trim()) {
+        const needle = changeKind.trim().toLowerCase();
+        where.push("(operation IS NOT NULL AND (LOWER(COALESCE(json_extract(operation, '$.groupChange.action'), '')) = ? OR LOWER(COALESCE(json_extract(operation, '$.profileChange.changeKind'), '')) = ?))");
+        values.push(needle, needle);
+      }
       const trimmed = query?.trim();
       if (trimmed) {
         const escaped = `%${trimmed.toLowerCase().replaceAll(/[\\%_]/g, "\\$&")}%`;

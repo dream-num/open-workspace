@@ -888,7 +888,7 @@ export const departmentCapabilities = {
     output: memberProfileOutputSchema,
   },
   exportDirectory: {
-    ...base, ...directoryChannels, id: "organization.directory.export", kind: "query", effect: "none", idempotent: true,
+    ...base, ...directoryChannels, id: "organization.directory.export", kind: "query", effect: "none", idempotent: true, audited: true,
     acts: [{ act: "export", resource: "organization.directory" }],
     description: "Exports the visible organization member directory as OWASP-safe CSV. Enforces directory visibility (organization.directoryVisibility): callers who may not see the department structure receive no department columns.",
     input: {

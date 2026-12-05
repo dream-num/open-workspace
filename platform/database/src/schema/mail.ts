@@ -1,4 +1,6 @@
-import type { MailBindingRecord, MailDeliveryRecord, MailDeliverySearch, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "@open-workspace/mail-server/repository";
+import type {
+  MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailDeliverySearch, MailOrgRuleRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord,
+} from "@open-workspace/mail-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -136,7 +138,49 @@ const mailStarOperations = `CREATE TABLE mail_star_operations (
 );`;
 export const mailStarMigration: Migration = { id: 313, name: "recover pending provider message flag changes", sqlite: mailStarOperations, postgres: mailStarOperations };
 
-export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
+/*
+ * BP22: mailbox aliases, organization mail filtering rules, and per-user blocked senders.
+ */
+const corePolicies = (big: string) => `
+  CREATE TABLE mail_aliases (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    alias_address TEXT NOT NULL,
+    target_address TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, alias_address)
+  );
+  CREATE INDEX mail_aliases_target ON mail_aliases (workspace_id, target_address);
+  CREATE TABLE mail_org_rules (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    priority INTEGER NOT NULL,
+    conditions TEXT NOT NULL,
+    action TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX mail_org_rules_priority ON mail_org_rules (workspace_id, priority, id);
+  CREATE TABLE mail_blocked_senders (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    action TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, sender)
+  );
+`;
+export const mailCorePoliciesMigration: Migration = {
+  id: 455, name: "mail aliases, organization filtering rules, and personal blocked senders",
+  sqlite: corePolicies("INTEGER"), postgres: corePolicies("BIGINT"),
+};
+
+export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {
@@ -218,3 +262,30 @@ export function deliverySearchSql(workspace: string, search: MailDeliverySearch)
     values,
   };
 }
+
+export interface MailAliasRow { workspace_id: string; alias_address: string; target_address: string; created_by: string; created_at: Big }
+export const aliasValues = (record: MailAliasRecord) => [record.workspace, record.alias, record.mailbox, record.createdBy, record.createdAt];
+export const aliasRow = (row: MailAliasRow): MailAliasRecord => ({
+  workspace: row.workspace_id, alias: row.alias_address, mailbox: row.target_address, createdBy: row.created_by, createdAt: Number(row.created_at),
+});
+
+export interface MailOrgRuleRow {
+  workspace_id: string; id: string; name: string; direction: string; enabled: Big; priority: Big;
+  conditions: string; action: string; created_by: string; created_at: Big; updated_at: Big;
+}
+export const orgRuleValues = (rule: MailOrgRuleRecord) => [
+  rule.workspace, rule.id, rule.name, rule.direction, rule.enabled ? 1 : 0, rule.priority,
+  JSON.stringify(rule.conditions), JSON.stringify(rule.action), rule.createdBy, rule.createdAt, rule.updatedAt,
+];
+export const orgRuleRow = (row: MailOrgRuleRow): MailOrgRuleRecord => ({
+  workspace: row.workspace_id, id: row.id, name: row.name, direction: row.direction as MailOrgRuleRecord["direction"],
+  enabled: Number(row.enabled) === 1, priority: Number(row.priority),
+  conditions: JSON.parse(row.conditions), action: JSON.parse(row.action),
+  createdBy: row.created_by, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface MailBlockedSenderRow { workspace_id: string; user_id: string; sender: string; action: string; created_at: Big }
+export const blockedSenderValues = (record: MailBlockedSenderRecord) => [record.workspace, record.user, record.sender, record.action, record.createdAt];
+export const blockedSenderRow = (row: MailBlockedSenderRow): MailBlockedSenderRecord => ({
+  workspace: row.workspace_id, user: row.user_id, sender: row.sender, action: row.action as MailBlockedSenderRecord["action"], createdAt: Number(row.created_at),
+});

@@ -181,4 +181,58 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.ok(await store.send("default", "s3"));
     assert.equal((await store.deliveries("other", "s4")).length, 1);
   });
+
+  test(`${name}: mailbox aliases, organization filtering rules, and personal blocked senders are isolated per workspace`, async () => {
+    const store = await make();
+    // Aliases
+    assert.equal(await store.addAlias({ workspace: "default", alias: "sales@openworkspace.test", mailbox: "alice@openworkspace.test", createdBy: "hedy", createdAt: 100 }), true);
+    assert.equal(await store.addAlias({ workspace: "default", alias: "sales@openworkspace.test", mailbox: "bob@openworkspace.test", createdBy: "hedy", createdAt: 200 }), false);
+    assert.equal(await store.addAlias({ workspace: "default", alias: "info@openworkspace.test", mailbox: "alice@openworkspace.test", createdBy: "hedy", createdAt: 150 }), true);
+    assert.equal(await store.addAlias({ workspace: "other", alias: "sales@openworkspace.test", mailbox: "carol@other.test", createdBy: "other-admin", createdAt: 100 }), true);
+    assert.deepEqual((await store.aliases("default", "alice@openworkspace.test")).map((entry) => entry.alias), ["info@openworkspace.test", "sales@openworkspace.test"]);
+    assert.equal((await store.alias("default", "sales@openworkspace.test"))?.mailbox, "alice@openworkspace.test");
+    assert.equal(await store.removeAlias("default", "info@openworkspace.test"), true);
+    assert.equal(await store.removeAlias("default", "info@openworkspace.test"), false);
+    assert.deepEqual((await store.aliases("other")).map((entry) => entry.alias), ["sales@openworkspace.test"]);
+
+    // Organization filtering rules
+    await store.putOrgRule({
+      workspace: "default", id: "r2", name: "Tag Urgent", direction: "inbound", enabled: true, priority: 20,
+      conditions: { subjectContains: "URGENT" }, action: { type: "tag", tag: "PRIORITY" }, createdBy: "hedy", createdAt: 100, updatedAt: 100,
+    });
+    await store.putOrgRule({
+      workspace: "default", id: "r1", name: "Block Competitor", direction: "both", enabled: true, priority: 10,
+      conditions: { senderDomain: "blocked.example" }, action: { type: "reject", reason: "Policy" }, createdBy: "hedy", createdAt: 100, updatedAt: 100,
+    });
+    await store.putOrgRule({
+      workspace: "other", id: "r1", name: "Other Org Rule", direction: "inbound", enabled: true, priority: 1,
+      conditions: { sender: "x@y.test" }, action: { type: "quarantine" }, createdBy: "other", createdAt: 100, updatedAt: 100,
+    });
+    assert.deepEqual((await store.orgRules("default")).map((entry) => entry.id), ["r1", "r2"]);
+    await store.putOrgRule({
+      workspace: "default", id: "r1", name: "Block Competitor Updated", direction: "inbound", enabled: false, priority: 5,
+      conditions: { senderDomain: "blocked.example" }, action: { type: "quarantine" }, createdBy: "someone-else", createdAt: 999, updatedAt: 250,
+    });
+    const updated = await store.orgRule("default", "r1");
+    assert.equal(updated?.name, "Block Competitor Updated");
+    assert.equal(updated?.enabled, false);
+    assert.equal(updated?.createdBy, "hedy");
+    assert.equal(updated?.createdAt, 100);
+    assert.equal(await store.removeOrgRule("default", "r2"), true);
+    assert.equal(await store.removeOrgRule("default", "r2"), false);
+    assert.equal((await store.orgRules("other")).length, 1);
+
+    // Personal blocked senders
+    await store.putBlockedSender({ workspace: "default", user: "ada", sender: "spammer@bad.test", action: "spam", createdAt: 100 });
+    await store.putBlockedSender({ workspace: "default", user: "ada", sender: "@noise.test", action: "trash", createdAt: 120 });
+    await store.putBlockedSender({ workspace: "default", user: "grace", sender: "spammer@bad.test", action: "spam", createdAt: 110 });
+    await store.putBlockedSender({ workspace: "other", user: "ada", sender: "other@bad.test", action: "spam", createdAt: 100 });
+    assert.deepEqual((await store.blockedSenders("default", "ada")).map((entry) => [entry.sender, entry.action]), [["@noise.test", "trash"], ["spammer@bad.test", "spam"]]);
+    await store.putBlockedSender({ workspace: "default", user: "ada", sender: "spammer@bad.test", action: "trash", createdAt: 999 });
+    assert.deepEqual((await store.blockedSenders("default", "ada")).find((entry) => entry.sender === "spammer@bad.test"), { workspace: "default", user: "ada", sender: "spammer@bad.test", action: "trash", createdAt: 100 });
+    assert.equal(await store.removeBlockedSender("default", "ada", "@noise.test"), true);
+    assert.equal(await store.removeBlockedSender("default", "ada", "@noise.test"), false);
+    assert.equal((await store.blockedSenders("default", "grace")).length, 1);
+    assert.equal((await store.blockedSenders("other", "ada")).length, 1);
+  });
 }

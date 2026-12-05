@@ -6,6 +6,7 @@ import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } fr
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
+import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityPolicyAdmin } from "./AdminMailPolicies";
 import { MailImports } from "./MailImports";
 import { deliveryDetail } from "./delivery";
 
@@ -59,10 +60,20 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
   const t = useT();
   const [user, setUser] = useState("");
   const [address, setAddress] = useState("");
+  const [provisionNew, setProvisionNew] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const bind = async (input: { user: string; address: string; bound: boolean }) => {
-    setError("");
-    try { await callCapability("mail.admin.binding.set", input); onChange(); setAddress(""); } catch (failure) { setError(errorText(failure)); }
+    setError(""); setNotice("");
+    try {
+      if (input.bound && provisionNew) {
+        await mailApi.createMailbox({ user: input.user, address: input.address });
+        setNotice(t("mail.admin.mailboxCreated", { address: input.address }));
+      } else {
+        await callCapability("mail.admin.binding.set", input);
+      }
+      onChange(); setAddress("");
+    } catch (failure) { setError(errorText(failure)); }
   };
   return <>
     {overview.bindings?.length ? <table className="ad-table" aria-label={t("mail.admin.people")}>
@@ -81,8 +92,10 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
       <label className="ad-field">{t("mail.admin.mailbox")}
         <input className="ad-input" type="email" required value={address} list="mail-admin-addresses" onChange={(event) => setAddress(event.target.value)}/></label>
       <datalist id="mail-admin-addresses">{overview.testMailboxes.map((mailbox) => <option key={mailbox.address} value={mailbox.address}/>)}</datalist>
-      <button type="submit" className="ad-button">{t("mail.admin.give")}</button>
+      <label className="ad-field"><input type="checkbox" checked={provisionNew} onChange={event => setProvisionNew(event.target.checked)}/> {t("mail.admin.provisionNew")}</label>
+      <button type="submit" className="ad-button">{t(provisionNew ? "mail.admin.createMailbox" : "mail.admin.give")}</button>
     </form>
+    {notice && <p role="status">{notice}</p>}
     <RetainMailbox overview={overview} members={members} onChange={onChange}/>
     {error && <p className="ad-error" role="alert">{error}</p>}
   </>;
@@ -343,9 +356,14 @@ export default function AdminMail() {
           {overview.mode === "test" && <p className="ad-hint">{t("mail.admin.thisMachine")}</p>}
         </Row>
         <Row id="domains" title={t("mail.admin.domains")} hint={t("mail.admin.domainsHint")}>
-          {overview.domains.length ? <ul className="ad-value" aria-label={t("mail.admin.domains")}>{overview.domains.map((domain) => <li key={domain}>{domain}</li>)}</ul>
+          {overview.verifiedDomains?.length ? <ul className="ad-source" aria-label={t("mail.admin.domains")}>
+            {overview.verifiedDomains.map((item) => <li key={item.domain}>
+              <span>{item.domain}</span>{" "}
+              <span className={`ad-status${item.verified ? "" : " not_loaded"}`}>{t(item.verified ? "mail.admin.domainVerified" : "mail.admin.domainUnverified")}</span>
+            </li>)}
+          </ul> : overview.domains.length ? <ul className="ad-value" aria-label={t("mail.admin.domains")}>{overview.domains.map((domain) => <li key={domain}>{domain}</li>)}</ul>
             : <div className="ad-value">{t("mail.admin.none")}</div>}
-          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })}</p>
+          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })} · <a href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></p>
         </Row>
         {overview.mode === "test" && <Row id="mailboxes" title={t("mail.admin.testMailboxes")} hint={t("mail.admin.testMailboxesHint")}>
           {overview.testMailboxes.length ? <ul className="ad-value" aria-label={t("mail.admin.testMailboxes")}>
@@ -362,6 +380,21 @@ export default function AdminMail() {
           </Row>
           <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
             <SharedMailboxes overview={overview} members={members}/>
+          </Row>
+          <Row id="aliases" title={t("mail.admin.aliases.title")} hint={t("mail.admin.aliases.hint")}>
+            <AliasesAdmin overview={overview}/>
+          </Row>
+          <Row id="access" title={t("mail.admin.access.title")} hint={t("mail.admin.access.hint")}>
+            <AccessPolicyAdmin/>
+          </Row>
+          <Row id="security" title={t("mail.admin.security.title")} hint={t("mail.admin.security.hint")}>
+            <SecurityPolicyAdmin/>
+          </Row>
+          <Row id="rules" title={t("mail.admin.rules.title")} hint={t("mail.admin.rules.hint")}>
+            <OrgRulesAdmin/>
+          </Row>
+          <Row id="gateway" title={t("mail.admin.gateway.title")} hint={t("mail.admin.gateway.hint")}>
+            <GatewayAdmin/>
           </Row>
           <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
             <MailImports overview={overview} members={members}/>

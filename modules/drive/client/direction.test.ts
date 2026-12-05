@@ -12,7 +12,7 @@ import { physicalSides } from "@open-workspace/client-core/direction";
 test("GAT-23: no stylesheet of Drive names a physical left or right", () => {
   const here = import.meta.dirname;
   const files = readdirSync(here).filter((name) => name.endsWith(".css"));
-  assert.deepEqual(files.sort(), ["admin-files.css", "drive.css", "team-drive.css"]);
+  assert.deepEqual(files.sort(), ["admin-files.css", "admin-labels.css", "drive.css", "team-drive.css"]);
   const found = files.flatMap((file) => physicalSides(readFileSync(join(here, file), "utf8")).map((declaration) => `${file}: ${declaration}`));
   assert.deepEqual(found, []);
 });

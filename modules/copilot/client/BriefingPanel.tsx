@@ -1,0 +1,81 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import type { DailyBriefingView } from "@open-workspace/core/workspace-connectors";
+import { capability } from "./availability";
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export function BriefingPanel() {
+  const t = useT();
+  const [briefing, setBriefing] = useState<DailyBriefingView>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const loadExisting = useCallback(async () => {
+    try {
+      const res = await callCapability<{ briefings: DailyBriefingView[] }>(capability("copilot.briefing.list"), { limit: 5 });
+      if (res.briefings[0]) setBriefing(res.briefings[0]);
+    } catch { /* ignore initial load errors */ }
+  }, []);
+
+  useEffect(() => { void loadExisting(); }, [loadExisting]);
+
+  async function compile(refresh: boolean) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const res = await callCapability<{ briefing: DailyBriefingView }>(capability("copilot.briefing.daily"), { refresh });
+      setBriefing(res.briefing);
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+    setBusy(false);
+  }
+
+  return <section className="cp-bp-panel" aria-label={t("copilot.bp29.briefing.title")}>
+    <header className="cp-bp-head">
+      <div>
+        <h2>{t("copilot.bp29.briefing.title")}</h2>
+        <p className="cp-note">{t("copilot.bp29.briefing.subtitle")}</p>
+      </div>
+      <button type="button" className="cp-chip cp-plan-approve" disabled={busy} onClick={() => void compile(Boolean(briefing))}>
+        {t(busy ? "copilot.bp29.briefing.generating" : briefing ? "copilot.bp29.briefing.refresh" : "copilot.bp29.briefing.generate")}
+      </button>
+    </header>
+
+    {error && <p role="alert" className="cp-plan-error">{error}</p>}
+
+    {!briefing
+      ? <p className="cp-note">{t("copilot.bp29.briefing.empty")}</p>
+      : <article className="cp-bp-card" aria-label={t("copilot.bp29.briefing.card")}>
+        <div className="cp-bp-card-head">
+          <h3>{t("copilot.bp29.briefing.forDay", { day: briefing.day })}</h3>
+          <span className="cp-bp-badge">{t(briefing.spoken ? "copilot.bp29.briefing.spokenReady" : "copilot.bp29.briefing.textOnly")}</span>
+        </div>
+        <p>{briefing.summary}</p>
+
+        {briefing.spoken && briefing.audio && briefing.audioMediaType
+          ? <div className="cp-bp-audio">
+            <audio controls src={`data:${briefing.audioMediaType};base64,${briefing.audio}`}/>
+          </div>
+          : <p className="cp-note" role="status">
+            {t("copilot.bp29.briefing.speechUnavailable", { reason: briefing.speechUnavailableReason || t("copilot.bp29.common.modelUnavailable") })}
+          </p>}
+
+        <div className="cp-bp-section">
+          <h4>{t("copilot.bp29.briefing.script")}</h4>
+          <p className="cp-bp-answer">{briefing.script}</p>
+        </div>
+
+        {briefing.highlights.length > 0 && <div className="cp-bp-section">
+          <h4>{t("copilot.bp29.briefing.highlights")}</h4>
+          <ul className="cp-bp-citations">
+            {briefing.highlights.map((item, idx) => <li key={`${item.app}-${idx}`}>
+              <span className="cp-bp-badge">{item.app}</span> <strong>{item.title}</strong> — {item.detail}
+            </li>)}
+          </ul>
+        </div>}
+      </article>}
+  </section>;
+}

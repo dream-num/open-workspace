@@ -87,11 +87,16 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
   const add = sql("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES (?, ?, ?, ?, ?)");
   const position = sql("SELECT CAST(seq AS TEXT) AS position FROM outbox WHERE workspace_id = ? AND id = ?");
   const undispatched = sql("SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT ?");
+  const stats = sql("SELECT COUNT(*) AS undispatched, MIN(created_at) AS oldest FROM outbox WHERE dispatched_at IS NULL");
   const dispatched = sql("UPDATE outbox SET dispatched_at = ? WHERE id = ?");
   const get = sql("SELECT envelope FROM outbox WHERE id = ?");
   return repositoryOf<OutboxRepository>(database, {
     add: (event: EventEnvelope, at) => void add.run(event.id, event.workspace, event.type, JSON.stringify(event), at),
     undispatched: (limit) => (undispatched.all(limit) as { envelope: string }[]).map(envelopeOf),
+    stats: () => {
+      const row = stats.get() as { undispatched: number; oldest: number | null } | undefined;
+      return { undispatched: row?.undispatched ?? 0, ...(row?.oldest !== null && row?.oldest !== undefined ? { oldestUndispatchedAt: row.oldest } : {}) };
+    },
     dispatched: (ids, at) => { for (const id of ids) dispatched.run(at, id); },
     get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
     position: (workspace, id) => (position.get(workspace, id) as { position: string } | undefined)?.position,

@@ -250,7 +250,7 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   assert.deepEqual(listed.find((entry) => entry.id === "translation.chat")!.uses.map((use) => [use.id, use.model?.model]), [["translation.message", "gpt-4.1-mini"]]);
   // Voice input in Copilot was turned off, and document translation had no model: both stay off, as before, and so do
   // the agent's work on its own and call hosting.
-  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.agentWork", "copilot.answersAloud", "copilot.callHosting", "copilot.dictation", "models.tidying", "translation.documents"]);
+  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.agentWork", "copilot.answersAloud", "copilot.callHosting", "copilot.dictation", "copilot.images", "models.tidying", "translation.documents"]);
   assert.equal(listed.find((entry) => entry.id === "copilot.dictation")!.uses[0].enabled, false);
   assert.ok(listed.every((entry) => !entry.new), "what the deployment had when features came is not news");
   await upgraded.close();

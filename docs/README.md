@@ -23,6 +23,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How does an organization move incoming mail to Stalwart | [guides/mail-cutover.md](guides/mail-cutover.md) | Mail import and DNS cutover |
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | How do I run a local-network trial on a private IP (with local CA trust and phone QR) | [guides/trial.md](guides/trial.md) | How the code works today |
+| How does an administrator install, secure, monitor, back up, upgrade and troubleshoot one machine | [guides/administrator.md](guides/administrator.md) | How the code works today |
 | How is a deployment backed up, restored, watched in its logs and metrics and upgraded | [guides/operations.md](guides/operations.md) | How the code works today |
 | What security controls are verified against OWASP ASVS Level 2 | [security/asvs-l2-review.md](security/asvs-l2-review.md) | Self-review control matrix (`SEC-001` to `SEC-002`), ready for outside review |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |

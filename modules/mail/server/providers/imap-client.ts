@@ -1,4 +1,4 @@
-import { connect as connectTcp, type Socket } from "node:net";
+import { connect as connectTcp, type LookupFunction, type Socket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import type { MailSecurity } from "@open-workspace/mail-contracts";
 
@@ -10,7 +10,7 @@ import type { MailSecurity } from "@open-workspace/mail-contracts";
  * no CONDSTORE, no compression. Responses are read with their literals, so a message's bytes come as they are.
  */
 
-export interface ImapServer { host: string; port: number; security: MailSecurity }
+export interface ImapServer { host: string; port: number; security: MailSecurity; lookup?: LookupFunction }
 /** An IMAP or SMTP server refused the user name or the password. */
 export class SignInRefused extends Error {}
 /** A server did not answer, or broke the connection. */
@@ -53,7 +53,9 @@ const TIMEOUT_MS = 20_000;
 /** Opens a connection as the server's security asks: TLS at once, plain then STARTTLS, or plain on this machine. */
 export async function openSocket(server: ImapServer, greeting: (socket: Socket | TLSSocket) => Promise<void>, upgrade: (socket: Socket) => Promise<void>, timeoutMs = TIMEOUT_MS): Promise<Socket | TLSSocket> {
   const opened = await new Promise<Socket | TLSSocket>((resolve, reject) => {
-    const socket = server.security === "tls" ? connectTls({ host: server.host, port: server.port, servername: server.host }) : connectTcp({ host: server.host, port: server.port });
+    const socket = server.security === "tls"
+      ? connectTls({ host: server.host, port: server.port, servername: server.host, ...(server.lookup ? { lookup: server.lookup } : {}) })
+      : connectTcp({ host: server.host, port: server.port, ...(server.lookup ? { lookup: server.lookup } : {}) });
     const fail = (error: Error) => reject(new ServerUnreachable(`${server.host}:${server.port} does not answer: ${error.message}`));
     socket.once("error", fail);
     socket.once(server.security === "tls" ? "secureConnect" : "connect", () => { socket.off("error", fail); resolve(socket); });

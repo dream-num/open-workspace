@@ -1,7 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccount, MailCorrection, MailAttachment, MailCardCheck, MailDelivery, MailDraft, MailFolderList, MailLabel, MailMove, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress, MailSharedCandidate,
-  MailStatus, MailSummary, SendOutcome, SharedMailbox,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import type { VacationReply, VacationUpdate } from "@open-workspace/mail-contracts/vacation";
@@ -87,6 +87,34 @@ export const mailApi = {
   watch: (mailbox: string) => callCapability<{ until: number; every: number }>("mail.mailbox.watch", { mailbox }),
   deliverySearch: (input: { from?: string; recipient?: string; messageId?: string; after?: number; before?: number }) =>
     callCapability<{ sends: MailDelivery[]; keptDays: number }>("mail.admin.delivery.search", input),
+  // BP22: aliases, POP/IMAP access policy, spam/virus/legal signature policy, org rules, gateway, sender blocking, mail merge, domain mailbox provisioning.
+  aliases: async (mailbox?: string) => (await callCapability<{ aliases: MailAlias[] }>("mail.alias.list", mailbox ? { mailbox } : {})).aliases,
+  addAlias: (alias: string, mailbox: string) => callCapability<{ alias: MailAlias }>("mail.alias.add", { alias, mailbox }),
+  removeAlias: (alias: string) => callCapability<{ alias: string; mailbox: string; removed: boolean }>("mail.alias.remove", { alias }),
+  accessPolicy: (input?: { mailbox?: string; protocol?: "imap" | "pop"; enforce?: boolean }) =>
+    callCapability<MailAccessPolicy>("mail.access.policy.get", input ?? {}),
+  setAccessPolicy: (input: { imapEnabled?: boolean; popEnabled?: boolean }) =>
+    callCapability<MailAccessPolicy>("mail.access.policy.set", input),
+  securityPolicy: () => callCapability<MailSecurityPolicy>("mail.security.policy.get"),
+  setSecurityPolicy: (input: Partial<MailSecurityPolicy>) => callCapability<MailSecurityPolicy>("mail.security.policy.set", input),
+  orgRules: async () => (await callCapability<{ rules: MailOrgRule[] }>("mail.org.rule.list")).rules,
+  createOrgRule: (input: { name: string; direction: MailRuleDirection; enabled?: boolean; priority?: number; conditions: MailOrgRuleConditions; action: MailOrgRuleAction }) =>
+    callCapability<{ rule: MailOrgRule }>("mail.org.rule.create", input),
+  updateOrgRule: (input: { id: string; name?: string; direction?: MailRuleDirection; enabled?: boolean; priority?: number; conditions?: MailOrgRuleConditions; action?: MailOrgRuleAction }) =>
+    callCapability<{ rule: MailOrgRule }>("mail.org.rule.update", input),
+  deleteOrgRule: (id: string) => callCapability<{ id: string; deleted: boolean }>("mail.org.rule.delete", { id }),
+  gateway: () => callCapability<MailGatewayConfig>("mail.gateway.get"),
+  setGateway: (input: { enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string }) =>
+    callCapability<MailGatewayConfig>("mail.gateway.set", input),
+  testGateway: () => callCapability<{ ok: boolean; host?: string; port: number; security: string; detail: string }>("mail.gateway.test"),
+  blockedSenders: async () => (await callCapability<{ senders: MailBlockedSender[] }>("mail.sender.list")).senders,
+  blockSender: (sender: string, action: MailBlockedAction = "spam", mailbox?: string) =>
+    callCapability<{ blocked: MailBlockedSender; moved: number }>("mail.sender.block", { sender, action, ...(mailbox ? { mailbox } : {}) }),
+  unblockSender: (sender: string) => callCapability<{ sender: string; unblocked: boolean }>("mail.sender.unblock", { sender }),
+  bulkSend: (input: { mailbox: string; send?: string; subject: string; text: string; recipients: MailBulkRecipient[]; attachments?: { name: string; type: string; content: string }[] }) =>
+    callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
+  createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
+    callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

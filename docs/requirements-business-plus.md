@@ -308,3 +308,18 @@ WCAG 2.2 Level AA compliance across every workspace application for keyboard use
 | Scenario | Acceptance |
 | --- | --- |
 | A11Y-AT-01 | Automated Playwright tests (`tests/accessibility.spec.ts`) run `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) with zero violations across Drive, product home and editor shell (excluding `.univer-mount`), Calendar, Tasks, Chat, Meet, Contacts, Mail, Sites, Flows, Copilot, Settings, and Admin in both light and dark themes, verify keyboard Tab navigation, visible focus indicators, and `Escape` dismissal on modal dialogs, and [docs/ui/accessibility.md](ui/accessibility.md) documents keyboard shortcuts, landmarks, focus handling, contrast verification, and Univer 1.6.0 canvas limitations. |
+
+## Security review (BP49)
+
+Self-review of the workspace server, identity, authorization, storage, protocol adapters, and client boundaries against OWASP ASVS v4.0.3 Level 2, with all discovered gaps fixed in code and an automated regression suite so the installation is ready for the owner's chosen outside reviewer (#1154).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| SEC-001 | P0 | **OWASP ASVS Level 2 self-review and hardening.** Audit chapters V1 through V14 of OWASP ASVS v4.0.3 Level 2 against the live codebase (architecture, authentication, session management, access control, validation and encoding, stored cryptography, error handling and logging, data protection, communications, files and SSRF, API/MCP security headers, and configuration). Fix every genuine gap directly in code without breaking embedded picker/editor frames, SSO flows, or existing tests, and record verified controls, exact code paths, test evidence, and residual external-review items in [docs/security/asvs-l2-review.md](security/asvs-l2-review.md). Unfixed vulnerability details are never published in public documents or issues. |
+| SEC-002 | P0 | **Automated HTTP and MCP security regression suite.** Maintain an automated regression test suite running on both SQLite and PostgreSQL across HTTP and MCP that verifies baseline security response headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` / `frame-ancestors`, `Cache-Control: no-store`, conditional HSTS over trusted-proxy TLS), uploaded active-markup sandboxing, cross-origin `Origin` rejection on state-changing requests (and WebSocket CSWSH rejection), unauthenticated refusal on protected routes and MCP, cross-organization isolation and non-admin refusal on administrative capabilities, sanitized internal error responses and secret masking in logs, and path-traversal plus prototype-pollution payload rejection. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| SEC-AT-01 | `apps/api/src/security-asvs.test.ts` passes on both SQLite and PostgreSQL across HTTP and MCP; `apps/api/src/encrypted-connections.test.ts` passes; `pnpm check` and `pnpm build` pass; `tests/embed.spec.ts` passes with portal iframes intact; and [docs/security/asvs-l2-review.md](security/asvs-l2-review.md) maps ASVS Level 2 chapters V1–V14 to verified controls, automated tests, and handoff scope for the outside security reviewer (#1154). |

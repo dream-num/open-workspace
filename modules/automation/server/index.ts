@@ -105,6 +105,10 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Items a loop goes through", description: "The most items one loop of a run goes through. 5,000 is Power Automate's limit for an Apply to each in the low performance profile." },
   { key: "automation.aiStepsPerRun", version: 1, type: "integer", default: 50, minimum: 0, maximum: 500, scopes: ["organization"], narrows: true, effect: "live",
     label: "AI steps in a run", description: "The most AI steps (Ask, Extract, Summarize, Classify, Write, Decide) a run takes. No published default exists; 50 keeps a run's model calls bounded." },
+  { key: "automation.branchesPerFlow", version: 1, type: "integer", default: 20, minimum: 1, maximum: 200, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Branches in a flow", description: "The most conditional branch (Check if) steps one flow may contain. 20 keeps a flow readable and bounded." },
+  { key: "automation.activeScheduledActionsPerPerson", version: 1, type: "integer", default: 10, minimum: 1, maximum: 100, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Active scheduled assistant actions per person", description: "The most active scheduled flows with an AI or Workspace Agent step one person may have turned on at once. 10 matches Google Workspace's limit of up to 10 active scheduled actions at a time." },
   { key: "automation.runsPerDay", version: 1, type: "integer", default: 6000, minimum: 1, maximum: 1000000, scopes: ["organization"], narrows: true, effect: "live",
     label: "Runs of a flow in a day", description: "The most runs one flow starts in 24 hours; further events are recorded and not run. 6,000 is the Power Platform's daily request limit for a Microsoft 365 licence." },
   { key: "automation.pauseAfterFailedRuns", version: 1, type: "integer", default: 0, minimum: 0, maximum: 10000, scopes: ["organization"], effect: "live",
@@ -270,9 +274,9 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       (await configuration?.value<T>(key, { organization: workspace })) ?? automationSettings.find((setting) => setting.key === key)!.default as T;
     const settings: Settings = {
       async limits(workspace) {
-        const [steps, loop, aiSteps, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays] = await Promise.all(
-          ["stepsPerRun", "loopItems", "aiStepsPerRun", "runsPerDay", "pauseAfterFailedRuns", "pauseAfterFailingDays"].map((key) => value<number>(`automation.${key}`, workspace)));
-        return { steps, loop, aiSteps, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays };
+        const [steps, loop, aiSteps, branches, activeScheduledActionsPerPerson, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays] = await Promise.all(
+          ["stepsPerRun", "loopItems", "aiStepsPerRun", "branchesPerFlow", "activeScheduledActionsPerPerson", "runsPerDay", "pauseAfterFailedRuns", "pauseAfterFailingDays"].map((key) => value<number>(`automation.${key}`, workspace)));
+        return { steps, loop, aiSteps, branches, activeScheduledActionsPerPerson, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays };
       },
       allowed: (workspace) => value<boolean>("automation.allowFlows", workspace),
       blocked: (workspace) => value<string[]>("automation.blockedModules", workspace),

@@ -9,6 +9,7 @@ export default {
   "identity.platformLink.privateRefused": "The bot could not write to you privately to link your account. Let the bot send you private messages (on Teams, add its app for yourself), then mention it again.",
   "identity.platformLink.privateRefused.googlechat": "The app could not write to you privately to link your account. Write to the app in a direct message, then mention it again.",
   "identity.platformLink.privateRefused.dingtalk": "The robot could not write to you privately to link your account. Ask your administrator to check that the DingTalk app is available to you, then mention the robot again.",
+  "identity.platformLink.privateRefused.wecom": "The app could not write to you privately to link your account. Ask your administrator to check that you are within the WeCom app's visible scope, then mention it again.",
   "identity.platformAgent.defaultName": "Your Workspace Agent",
   "identity.platformAgent.queued": "{agent} is queued.",
   "identity.platformAgent.running": "{agent} is working.",

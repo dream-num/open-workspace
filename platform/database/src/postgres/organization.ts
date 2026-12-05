@@ -356,6 +356,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         workspace, userId,
       ],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

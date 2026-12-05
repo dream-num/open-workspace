@@ -1168,6 +1168,7 @@ export function createMeetAfterMeeting(options: MeetAfterMeetingOptions) {
         invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((id) => id !== meeting.host),
         ...(meeting.conversation ? { conversation: meeting.conversation } : {}),
         ...(minutesFile ? { minutesFile } : {}),
+        ...(meeting.autoCapture ? { autoCapture: meeting.autoCapture } : {}),
       };
     },
   };

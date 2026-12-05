@@ -2,8 +2,9 @@ import { flowOperations } from "@open-workspace/automation-contracts";
 import { ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  AdminFlow, FlowDocument, FlowFinding, FlowFunction, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowStarter, FlowView,
+  AdminFlow, FlowDocument, FlowExportView, FlowFinding, FlowFunction, FlowImportResult, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowScheduleOccurrence, FlowStarter, FlowView,
 } from "@open-workspace/automation-contracts";
+import type { DstPolicy } from "@open-workspace/core/localization";
 import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
 import type { FlowDecision } from "@open-workspace/automation-contracts/durable";
@@ -27,9 +28,19 @@ export interface EventPage { events: { id: string; time: string; subject?: strin
 interface ChatParticipant { id: string; name: string }
 interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
 
+export interface SchedulePreview {
+  cron: string;
+  timeZone: string;
+  dst: DstPolicy;
+  defaults: string[];
+  tzdb: string;
+  occurrences: FlowScheduleOccurrence[];
+}
+
 export const api = {
   folders: () => callCapability<{ id: string; name: string; kind: string }[]>("drive.file.list", {}),
   calendars: () => callCapability<{ id: string; name: string; access: string }[]>("calendar.calendar.list"),
+  timeZones: () => callCapability<{ zones: string[]; authoritative: boolean; tzdb: string }>("calendar.timezone.list").catch(() => undefined),
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),
   chatRooms: () => callCapability<ChatRoom[]>("chat.conversation.list"),
   async chatRoom(conversation: string) {
@@ -51,10 +62,13 @@ export const api = {
     } while (after);
     return { conversation, channels };
   },
-  flows: (starter?: "manual" | "event") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
+  flows: (starter?: "manual" | "event" | "schedule") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
   flow: (id: string) => callCapability<FlowView>("automation.flow.get", { id }),
   flowAt: (id: string, revision: number) => callCapability<FlowView>("automation.flow.get", { id, revision }),
   create: (definition: FlowDocument, name?: string) => callCapability<FlowView>("automation.flow.create", { definition, ...(name ? { name } : {}) }),
+  exportFlow: (id: string, format: "yaml" | "json", revision?: number) => callCapability<FlowExportView>("automation.flow.export", { id, format, ...(revision !== undefined ? { revision } : {}) }),
+  importFlow: (input: { content: string; format?: "auto" | "yaml" | "json"; name?: string }) => callCapability<FlowImportResult>("automation.flow.import", input),
+  previewSchedule: (input: { cron: string; timeZone?: string; dst?: DstPolicy; count?: number }) => callCapability<SchedulePreview>("automation.schedule.preview", input),
   save: (id: string, expectedRevision: number, definition: FlowDocument) => callCapability<FlowView>("automation.flow.update", { id, expectedRevision, definition }),
   verify: (id: string, revision: number) => callCapability<{ findings: FlowFinding[] }>("automation.flow.verify", { id, revision }),
   turnOn: (id: string, revision: number, organization?: { serviceAccount: string; taskOwner: string | null }) => callCapability<FlowView>(flowOperations.turnOn.id, { id, revision, ...organization }),

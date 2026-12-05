@@ -257,6 +257,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const bobJoin = (await ok("meet.session.join", { code: meeting.code, clientKind: "page" }, bob)).join as JoinAnswer;
     assert.equal(bobJoin.admission.outcome, "wait");
     assert.equal((await app.capability("meet.message.list", { call: callId }, bob)).status, 404);
+    // Unadmitted waiting-room participants cannot query meeting media via meet.media.get.
+    assert.equal((await app.capability("meet.media.get", { call: callId }, bob)).status, 404);
+    assert.equal((await app.capability("meet.media.get", { meeting: meeting.id }, bob)).status, 404);
 
     const untrustedJoin = await app.capability("meet.session.join", { code: meeting.code, clientKind: "page" }, untrustedGuest);
     assert.equal(untrustedJoin.status, 403);
@@ -304,6 +307,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Primary host transfer: Ada transfers primary host to Bob (Ada becomes co-host).
     assert.equal((await app.capability("meet.host.delegate", { meeting: meeting.id, user: "carol", role: "host" }, bob)).status, 403);
+    // Non-host probing a nonexistent user receives 403 (not 404) so host delegation is never a membership oracle.
+    assert.equal((await app.capability("meet.host.delegate", { meeting: meeting.id, user: "nonexistent-member", role: "cohost" }, bob)).status, 403);
     const transferred = await ok("meet.host.delegate", { meeting: meeting.id, user: "bob", role: "host" }, ada);
     assert.equal(transferred.role, "host");
     assert.equal(transferred.meeting.host.id, "bob");
@@ -315,10 +320,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(demoted.role, "participant");
     assert.equal(demoted.meeting.cohosts.includes("ada"), false);
 
-    // Revoke external invite.
+    // Revoke external invite and re-invite: re-inviting returns the persisted row's id cleanly on SQLite & Postgres.
     const revoked = await ok("meet.external.revoke", { meeting: meeting.id, email: "partner@partner.example" }, bob);
     assert.equal(revoked.revoked, true);
     assert.equal((revoked.meeting.externalInvitees ?? []).length, 0);
+    const reinvited = await ok("meet.external.invite", { meeting: meeting.id, email: "partner@partner.example", name: "Partner Guest Again" }, bob);
+    const reloadedMeeting = (await ok("meet.meeting.get", { meeting: meeting.id }, bob)).meeting;
+    assert.equal(reloadedMeeting.externalInvitees[0].id, reinvited.invite.id);
+    await ok("meet.external.revoke", { meeting: meeting.id, email: "partner@partner.example" }, bob);
 
     // Device & enhancement preferences (noise suppression, studio sound, appearance, lighting, recording quality) over HTTP & MCP.
     const initialPrefs = (await ok("meet.preferences.get", {}, ada)).preferences as MeetUserPreferences;
@@ -576,6 +585,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "auto-capture minutes ready",
     );
     assert.ok(readySummary.structuredResult.length >= 1);
+
+    // Regression: Drive filing never corrupts transcript revision history — editing, re-filing, and reopening originalRevision works cleanly.
+    const originalRevision = readyTranscript.revision;
+    const editedTranscript = (await ok("transcription.transcript.edit", {
+      transcript: transcriptId,
+      expectedRevision: originalRevision,
+      segmentId: readyTranscript.segments[0].segmentId,
+      text: "We finalized the Q4 rollout budget at 425k and Bob will ship the screen-sharing guide by Friday.",
+    }, ada)) as Transcript;
+    assert.equal(editedTranscript.revision, originalRevision + 1);
+    const refiledAfterEdit = await ok("transcription.transcript.file", { transcript: transcriptId }, ada);
+    assert.equal(refiledAfterEdit.file, readyTranscript.driveFile!.file);
+    const reopenedOriginal = (await ok("transcription.transcript.get", { transcript: transcriptId, revision: originalRevision }, ada)) as Transcript;
+    assert.equal(reopenedOriginal.revision, originalRevision);
+    assert.match(reopenedOriginal.segments[0].text, /420k/);
+    const latestAfterRefile = (await ok("transcription.transcript.get", { transcript: transcriptId }, ada)) as Transcript;
+    assert.equal(latestAfterRefile.revision, originalRevision + 1);
+    assert.match(latestAfterRefile.segments[0].text, /425k/);
+    const updatedDriveFile = await ok("drive.file.read", { id: readyTranscript.driveFile!.file }, ada);
+    assert.match(JSON.stringify(updatedDriveFile), /425k/);
 
     // Programmatic access to meeting media (`meet.media.get`, `meet.media.recording.get`, `meet.media.transcript.get`) over HTTP, MCP, and CLI!
     const overviewHttp = (await ok("meet.media.get", { meeting: meeting.id }, ada)) as MeetMediaOverview;

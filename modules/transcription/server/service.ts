@@ -278,8 +278,9 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
       const saved = await repository.atomically(async (store) => {
         const current = await store.get(context.workspace, id);
         if (!current) return undefined;
-        if (current.driveFile?.file === driveFile.file && current.driveFile?.name === driveFile.name) return current;
-        const next: TranscriptRecord = { ...current, driveFile, revision: current.revision + 1 };
+        if (current.driveFile?.file === driveFile.file && current.driveFile?.name === driveFile.name && current.driveFile?.folder === driveFile.folder) return current;
+        // Keep revision unchanged so transcript correction history (transcription_corrections) stays contiguous.
+        const next: TranscriptRecord = { ...current, driveFile };
         if (!await store.put(next, current.revision)) return false;
         await events.publish(context, "transcription.transcript.filed", { transcript: id, file: driveFile.file, revision: next.revision }, { subject: id });
         return next;

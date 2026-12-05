@@ -1,3 +1,4 @@
+import { callOver } from "@open-workspace/core/call";
 import type { RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 import { meetMediaOverviewSchema, type MeetMediaOverview } from "@open-workspace/core/call-management";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -62,7 +63,10 @@ export function createMeetMediaApi(options: MeetMediaApiOptions) {
     }
     if (!callId) throw new WorkspaceError("not_found", "No call was found for this meeting, or you do not have access to it.");
     const call = await calls.get(context, callId);
-    if (!call) throw new WorkspaceError("not_found", "This call is unavailable to you.");
+    const participant = call && await calls.participant(context, call.id);
+    if (!call || !participant || (participant.admission !== "admitted" && !(callOver(call.state) && participant.joinedAt !== undefined))) {
+      throw new WorkspaceError("not_found", "This call is unavailable to you.");
+    }
     if (!meetingRecord && call.origin.type === MEETING_ORIGIN) {
       meetingRecord = await repository.meeting(context.workspace, call.origin.id);
     }

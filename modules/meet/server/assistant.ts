@@ -145,7 +145,8 @@ export function createMeetAssistant(options: MeetAssistantOptions) {
       for (const fileId of fileIds) {
         const allowed = await docs.allowed(caller, fileId, "read").catch(() => false);
         if (!allowed) continue;
-        if (isPublic && audiences) {
+        if (isPublic) {
+          if (!audiences) continue;
           const check = await readableNow(audiences, { workspace: context.workspace, type: CALL_RESOURCE, id: callId }, [{ workspace: context.workspace, type: FILE_RESOURCE_TYPE, id: fileId }]).catch(() => ({ all: false }));
           if (!check.all) continue;
         }
@@ -267,7 +268,7 @@ export function createMeetAssistant(options: MeetAssistantOptions) {
         answer = `Action items so far:\n- ${actionLines.join("\n- ")}`;
       }
     } else if (mode === "questions") {
-      const questionMessages = gathered.spoken.filter((item) => item.text.includes("?") || item.text.includes("？"));
+      const questionMessages = gathered.spoken.filter((item) => item.text.includes("?") || item.text.includes("\uFF1F"));
       const combined = [...gathered.openQuestions, ...questionMessages.slice(-5)];
       if (!combined.length) {
         status = "unknown";

@@ -510,6 +510,10 @@ export function createMeetService(options: {
       const targetUser = input.user.trim();
       if (!targetUser) throw new WorkspaceError("invalid_input", "Name the organization member to delegate hosting to.");
       if (targetUser === context.actor.id) throw new WorkspaceError("invalid_input", "You cannot delegate hosting to yourself.");
+      // Verify primary host authorization before looking up target membership so non-hosts cannot probe directory members.
+      const existing = await repository.meeting(context.workspace, meetingId);
+      if (!existing || standing(existing, context.actor.id) === "none") throw noSuchMeeting();
+      if (existing.host !== context.actor.id) throw new WorkspaceError("forbidden", "Only the meeting's host can delegate hosting or assign co-hosts.");
       if (options.memberships) {
         const found = await options.memberships.people(context.workspace, [targetUser]);
         if (!found.length) throw new WorkspaceError("not_found", "That person is not an active member of your organization.");

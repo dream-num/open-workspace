@@ -718,7 +718,7 @@ export interface ExternalInviteRow {
   invited_by: string; invited_at: number | string; revoked_at: number | string | null;
 }
 export const externalInviteColumns = "id, workspace_id, meeting_id, email, name, invited_by, invited_at, revoked_at";
-export const externalInviteUpdate = "name = excluded.name, invited_by = excluded.invited_by, invited_at = excluded.invited_at, revoked_at = excluded.revoked_at";
+export const externalInviteUpdate = "id = excluded.id, name = excluded.name, invited_by = excluded.invited_by, invited_at = excluded.invited_at, revoked_at = excluded.revoked_at";
 export const externalInviteValues = (entry: ExternalInviteRecord) => [
   entry.id, entry.workspace, entry.meeting, entry.email.trim().toLowerCase(), entry.name ?? null,
   entry.invitedBy, entry.invitedAt, entry.revokedAt ?? null,

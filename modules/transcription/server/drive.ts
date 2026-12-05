@@ -135,7 +135,7 @@ export function createTranscriptDriveFiling(options: TranscriptDriveOptions) {
     const preview = text.slice(0, 280);
 
     const caller = callerOf(context);
-    const folder = await folderOf(documents, caller);
+    let resolvedFolder = transcript.driveFile?.folder;
 
     let fileId = transcript.driveFile?.file;
     let existingEntry = fileId ? await documents.entry(context.workspace, fileId) : undefined;
@@ -148,17 +148,32 @@ export function createTranscriptDriveFiling(options: TranscriptDriveOptions) {
         }
       }
       fileId = existingEntry.id;
+      resolvedFolder = existingEntry.parentId ?? resolvedFolder;
     } else {
       fileId = stableId("transcription.drive", context.workspace, transcript.id);
       const entryById = await documents.entry(context.workspace, fileId);
-      if (!entryById || entryById.inTrash) {
+      if (entryById && !entryById.inTrash) {
+        if (!await documents.allowed(caller, entryById.id, "read")) {
+          throw new WorkspaceError("forbidden", "You do not have permission to access the existing Drive file for this transcript.");
+        }
+        if (await documents.allowed(caller, entryById.id, "edit")) {
+          const current = await documents.read(caller, entryById.id).catch(() => undefined);
+          if (current) {
+            await documents.save(caller, entryById.id, { snapshot: docSnapshot(entryById.id, entryById.name, text), preview }, current.revision).catch(() => undefined);
+          }
+        }
+        existingEntry = entryById;
+        resolvedFolder = entryById.parentId ?? resolvedFolder;
+      } else {
+        const folder = await folderOf(documents, caller);
         if (entryById?.inTrash) fileId = stableId("transcription.drive", context.workspace, transcript.id, String(now()));
         await documents.create(caller, { id: fileId, kind: "doc", name: baseTitle, parentId: folder }, {
           snapshot: docSnapshot(fileId, baseTitle, text),
           preview,
         });
+        existingEntry = await documents.entry(context.workspace, fileId);
+        resolvedFolder = folder;
       }
-      existingEntry = await documents.entry(context.workspace, fileId);
     }
 
     const shared: { user: string; role: "viewer" | "editor" }[] = [];
@@ -167,14 +182,18 @@ export function createTranscriptDriveFiling(options: TranscriptDriveOptions) {
       const roles = await rolesOf(context.workspace, candidates);
       for (const user of candidates) {
         if (!ofOrganization(roles.get(user))) continue;
-        await authorization.grant(context, fileRef(context.workspace, fileId), { kind: "user", id: user }, "viewer").catch(() => undefined);
-        shared.push({ user, role: "viewer" });
+        try {
+          await authorization.grant(context, fileRef(context.workspace, fileId), { kind: "user", id: user }, "viewer");
+          shared.push({ user, role: "viewer" });
+        } catch {
+          // Only report invitees whose viewer grant actually succeeded.
+        }
       }
     }
 
     const driveFile: TranscriptDriveFile = {
       file: fileId,
-      folder,
+      ...(resolvedFolder ? { folder: resolvedFolder } : {}),
       name: existingEntry?.name ?? baseTitle,
       at: now(),
     };

@@ -3,6 +3,7 @@ import {
 } from "@open-workspace/core/address-book";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { ancestorIdsOf, formatDepartmentPath } from "@open-workspace/core/departments";
+import { DEFAULT_DIRECTORY_VISIBLE_FIELDS, directorySettingKeys, type DirectoryAdminSettings } from "@open-workspace/core/directory-admin";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Group, Member } from "@open-workspace/core/organization";
 import type { GroupCardMember } from "@open-workspace/core/people";
@@ -38,6 +39,37 @@ export function createAddressBookDirectory(options: {
   const { repository, configuration, sources } = options;
   const dir = peopleDirectory(repository, sources);
   const sightOfGroups = groupSight(repository);
+
+  async function loadDirectoryRules(workspace: string): Promise<DirectoryAdminSettings | undefined> {
+    if (sources.directorySettings) {
+      return await sources.directorySettings(workspace).catch(() => undefined);
+    }
+    if (!configuration) return undefined;
+    const at = { organization: workspace };
+    const [rawSharing, rawExternal, rawVisible] = await Promise.all([
+      configuration.value<string | boolean>(directorySettingKeys.sharing, at).catch(() => undefined),
+      configuration.value<string>(directorySettingKeys.externalSharing, at).catch(() => undefined),
+      configuration.value<string[]>(directorySettingKeys.visibleFields, at).catch(() => undefined),
+    ]);
+    const sharing = rawSharing === "disabled" || rawSharing === false ? "disabled" : "enabled";
+    const externalSharing = rawExternal === "none" || rawExternal === "all_contacts" ? rawExternal : "organization_users";
+    const visibleFields = Array.isArray(rawVisible) ? rawVisible : [...DEFAULT_DIRECTORY_VISIBLE_FIELDS];
+    return {
+      workspace,
+      sharing,
+      externalSharing,
+      directoryVisibility: "everyone",
+      directoryVisibleDepartments: [],
+      visibleFields: visibleFields as DirectoryAdminSettings["visibleFields"],
+      editableFields: [],
+      groupMembers: "organization",
+      customAttributes: [],
+    };
+  }
+
+  /** Whether BP38 `hiddenFromDirectory` hides `member` from `context` (admins and self always see). */
+  const memberHiddenFrom = (member: Member, context: ExecutionContext): boolean =>
+    !isOrgAdmin(context) && member.userId !== context.actor.id && Boolean(member.hiddenFromDirectory);
 
   async function visibleDepartmentIds(context: ExecutionContext): Promise<Set<string> | undefined> {
     if (context.role === "guest" || !context.role) return new Set();
@@ -136,7 +168,10 @@ export function createAddressBookDirectory(options: {
     member: Member,
     memberDepts: Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>,
     displayPaths: Map<string, string>,
+    visibility?: { fullView: boolean; visibleFields?: Set<string> },
   ): AddressBookEntry {
+    const showTitle = !visibility || visibility.fullView || !visibility.visibleFields || visibility.visibleFields.has("title");
+    const showDepartment = !visibility || visibility.fullView || !visibility.visibleFields || visibility.visibleFields.has("department");
     const primaryDeptId = memberDepts.get(member.userId)?.primaryDepartmentId ?? undefined;
     const visibleDeptPath = primaryDeptId ? displayPaths.get(primaryDeptId) : undefined;
     return {
@@ -147,8 +182,8 @@ export function createAddressBookDirectory(options: {
       ...(member.email ? { email: member.email } : {}),
       ...(member.picture ? { picture: member.picture } : {}),
       ...(member.reading ? { reading: member.reading } : {}),
-      ...(member.title ? { title: member.title } : {}),
-      ...(primaryDeptId && visibleDeptPath ? { departmentId: primaryDeptId, departmentPath: visibleDeptPath } : {}),
+      ...(member.title && showTitle ? { title: member.title } : {}),
+      ...(primaryDeptId && visibleDeptPath && showDepartment ? { departmentId: primaryDeptId, departmentPath: visibleDeptPath } : {}),
       ...(member.role === "guest" ? { guest: true as const } : {}),
       rank: "directory",
     };
@@ -168,6 +203,17 @@ export function createAddressBookDirectory(options: {
     if (context.role === "guest" || !context.role) {
       throw new WorkspaceError("forbidden", "Guests do not browse the organization directory.");
     }
+    const orgAdmin = isOrgAdmin(context);
+    const rules = await loadDirectoryRules(context.workspace);
+    if (!orgAdmin && rules?.sharing === "disabled") {
+      return {
+        entries: [],
+        departments: [],
+        groups: [],
+        directoryRestricted: true,
+      };
+    }
+    const visibleFields = rules ? new Set<string>(rules.visibleFields) : undefined;
     const locale = context.localization?.uiLocale ?? "en-US";
     const [allDepts, allMembers, allMemberDepts] = await Promise.all([
       repository.departments(context.workspace, { includeArchived: true }),
@@ -221,6 +267,7 @@ export function createAddressBookDirectory(options: {
     const active = allMembers.filter(m => m.state === "active" && m.role !== "guest");
     const entries: AddressBookEntry[] = [];
     for (const member of active) {
+      if (memberHiddenFrom(member, context)) continue;
       if (!memberVisibleUnder(member.userId, context.actor.id, visibleDepts, allMemberDepts)) continue;
       if (deptFilterSet) {
         const dm = allMemberDepts.get(member.userId);
@@ -229,7 +276,10 @@ export function createAddressBookDirectory(options: {
         if (!inTarget) continue;
       }
       if (groupMemberUserIds && !groupMemberUserIds.has(member.userId)) continue;
-      const entry = memberToEntry(member, allMemberDepts, displayPaths);
+      const entry = memberToEntry(member, allMemberDepts, displayPaths, {
+        fullView: orgAdmin || member.userId === context.actor.id,
+        visibleFields,
+      });
       if (filter.query && !matchesQuery(entry, filter.query, locale)) continue;
       entries.push(entry);
     }
@@ -271,6 +321,13 @@ export function createAddressBookDirectory(options: {
       return { entries: res.results.map(fromDirectoryEntry), more: res.more };
     }
 
+    const orgAdmin = isOrgAdmin(context);
+    const rules = await loadDirectoryRules(context.workspace);
+    if (!orgAdmin && rules?.sharing === "disabled") {
+      return { entries: [], more: false };
+    }
+    const visibleFields = rules ? new Set<string>(rules.visibleFields) : undefined;
+
     const among = new Set(input.among ?? []);
     const recent = new Map((input.recent ?? []).map((id, idx) => [id, idx] as const));
     const [allDepts, allMembers, allMemberDepts] = await Promise.all([
@@ -280,13 +337,18 @@ export function createAddressBookDirectory(options: {
     ]);
     const visibleDepts = await visibleDepartmentIdsFor(repository, configuration, context, allDepts);
     const { displayPaths } = buildDepartmentPaths(allDepts, visibleDepts);
+    const hiddenMemberIds = new Set(allMembers.filter(m => memberHiddenFrom(m, context)).map(m => m.userId));
 
     const results: AddressBookEntry[] = [];
     if (input.includePeople) {
       for (const member of allMembers) {
         if (member.state !== "active") continue;
+        if (memberHiddenFrom(member, context)) continue;
         if (member.role !== "guest" && !memberVisibleUnder(member.userId, context.actor.id, visibleDepts, allMemberDepts)) continue;
-        const entry = memberToEntry(member, allMemberDepts, displayPaths);
+        const entry = memberToEntry(member, allMemberDepts, displayPaths, {
+          fullView: orgAdmin || member.userId === context.actor.id,
+          visibleFields,
+        });
         if (!matchesQuery(entry, query, locale)) continue;
         const rank = among.has(entry.id) ? "place" : recent.has(entry.id) ? "recent" : "directory";
         results.push({ ...entry, rank });
@@ -312,6 +374,7 @@ export function createAddressBookDirectory(options: {
     if (input.includeAgents) {
       const agentSearch = await dir.search({ query, kinds: ["agent"], limit }, context);
       for (const entry of agentSearch.results) {
+        if (entry.of && hiddenMemberIds.has(entry.of)) continue;
         if (entry.of && !memberVisibleUnder(entry.of, context.actor.id, visibleDepts, allMemberDepts)) continue;
         results.push(fromDirectoryEntry(entry));
       }
@@ -359,11 +422,14 @@ export function createAddressBookDirectory(options: {
     if (!ids.length) return [];
     const { people } = await dir.get({ ids }, context);
     const isGuest = context.role === "guest" || !context.role || context.actor.kind === "system";
-    const visibleDepts = isGuest ? new Set<string>() : await visibleDepartmentIds(context);
-    const allowedGroupIds = isGuest
+    const orgAdmin = isOrgAdmin(context);
+    const rules = isGuest ? undefined : await loadDirectoryRules(context.workspace);
+    const sharingDisabled = !isGuest && !orgAdmin && rules?.sharing === "disabled";
+    const visibleDepts = isGuest || sharingDisabled ? new Set<string>() : await visibleDepartmentIds(context);
+    const allowedGroupIds = isGuest || sharingDisabled
       ? new Set<string>()
       : new Set((await visibleGroupsFor(context, visibleDepts)).map(g => g.id));
-    const memberDepts = !isGuest && visibleDepts !== undefined
+    const memberDepts = !isGuest && !sharingDisabled && visibleDepts !== undefined
       ? await repository.allMemberDepartments(context.workspace)
       : undefined;
 
@@ -407,6 +473,9 @@ export function createAddressBookDirectory(options: {
     const wanted = new Set(emails.map(fold).filter(Boolean));
     const result = new Map<string, { userId: string; name: string; email: string }>();
     if (!wanted.size || context.role === "guest" || !context.role || context.actor.kind === "system") return result;
+    const orgAdmin = isOrgAdmin(context);
+    const rules = await loadDirectoryRules(context.workspace);
+    if (!orgAdmin && rules?.sharing === "disabled") return result;
     const [all, visibleDepts] = await Promise.all([
       repository.members(context.workspace),
       visibleDepartmentIds(context),
@@ -416,6 +485,7 @@ export function createAddressBookDirectory(options: {
       : undefined;
     for (const m of all) {
       if (m.state !== "active" || m.role === "guest" || !m.email) continue;
+      if (memberHiddenFrom(m, context)) continue;
       if (visibleDepts !== undefined && memberDepts && !memberVisibleUnder(m.userId, context.actor.id, visibleDepts, memberDepts)) {
         continue;
       }

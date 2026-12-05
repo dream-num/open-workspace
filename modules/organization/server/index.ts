@@ -1142,7 +1142,7 @@ export const organization: ServerModule = {
         const allDepts = await repository.departments(caller.workspace, { includeArchived: true });
         return visibleDepartmentIdsFor(repository, configuration, caller, allDepts);
       },
-      directorySettings: (workspace) => directoryAdmin.effectiveSettings(workspace),
+      directorySettings: (workspace: string) => directoryAdmin.effectiveSettings(workspace),
       log,
     };
     const directory = directoryCapabilities(repository, directorySources);

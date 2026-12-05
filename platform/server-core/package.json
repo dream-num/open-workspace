@@ -8,6 +8,7 @@
     "./extension-module": "./src/extension-module.ts",
     "./extension-installation": "./src/extension-installation.ts",
     "./access-reasons": "./src/access-reasons.ts",
+    "./address-book": "./src/address-book.ts",
     "./handovers": "./src/handovers.ts",
     "./agents": "./src/agents.ts",
     "./requests": "./src/requests/service.ts",

@@ -15,7 +15,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
-import { ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
+import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
 
 /*
  * Bulk CSV user onboarding & updates (BP31):
@@ -125,7 +125,9 @@ export function memberCsvImportCapabilities(options: {
         repository.allMemberDepartments(context.workspace),
       ]);
 
+      const accountPort = provisioning();
       const memberByEmail = new Map(existingMembers.filter((m) => m.email).map((m) => [m.email!.toLowerCase(), m]));
+      const emailByUserId = new Map(existingMembers.filter((m) => m.email).map((m) => [m.userId, m.email!.toLowerCase()]));
       const deptById = new Map(existingDepartments.map((d) => [d.id, d]));
       const deptDisplayById = new Map<string, string>();
       const knownDeptPaths = new Set<string>();
@@ -138,10 +140,8 @@ export function memberCsvImportCapabilities(options: {
 
       let projectedOwners = existingMembers.filter((m) => m.role === "owner" && m.state === "active").length;
       const seenEmails = new Set<string>();
-      const validRows: ParsedRow[] = [];
+      let validRows: ParsedRow[] = [];
       const rowResults: MemberCsvImportRowResult[] = [];
-      const departmentsToCreate = new Set<string>();
-      const groupsToCreate = new Set<string>();
 
       for (let idx = 0; idx < parsed.rows.length; idx++) {
         const rowNum = idx + 2; // 1-based line number including header
@@ -216,6 +216,26 @@ export function memberCsvImportCapabilities(options: {
           projectedOwners++;
         }
 
+        // Reject provisioning foreign-org / deployment-admin accounts or overwriting global names on protected accounts.
+        if (accountPort) {
+          try {
+            if (!existing) {
+              const globalAccount = await accountPort.findAccountByEmail(email);
+              if (globalAccount) {
+                await accountPort.assertNotProtectedAccount(context.workspace, globalAccount.userId, { allowOwner: isOwner });
+              }
+            } else if (rawName && rawName !== existing.name) {
+              await accountPort.assertNotProtectedAccount(context.workspace, existing.userId, { allowOwner: isOwner });
+            }
+          } catch (error) {
+            if (error instanceof WorkspaceError) {
+              recordError(error.message);
+              continue;
+            }
+            throw error;
+          }
+        }
+
         const rawDept = cellAt(deptCol);
         let departmentSegments: string[] | undefined;
         let departmentDisplay: string | undefined;
@@ -232,13 +252,10 @@ export function memberCsvImportCapabilities(options: {
           departmentDisplay = formatDepartmentPath(departmentSegments);
           for (let depth = 1; depth <= departmentSegments.length; depth++) {
             const subPath = formatDepartmentPath(departmentSegments.slice(0, depth));
-            if (!knownDeptPaths.has(subPath.toLowerCase())) {
-              if (!createDepartments) {
-                recordError(`Department "${subPath}" does not exist and createDepartments is disabled.`);
-                departmentSegments = undefined;
-                break;
-              }
-              departmentsToCreate.add(subPath);
+            if (!knownDeptPaths.has(subPath.toLowerCase()) && !createDepartments) {
+              recordError(`Department "${subPath}" does not exist and createDepartments is disabled.`);
+              departmentSegments = undefined;
+              break;
             }
           }
           if (departmentSegments === undefined) continue;
@@ -252,13 +269,10 @@ export function memberCsvImportCapabilities(options: {
           for (const g of groups) {
             const err = validateSafeField(g, "group", 120);
             if (err) { recordError(err); groupFailed = true; break; }
-            if (!knownGroupNames.has(g.toLowerCase())) {
-              if (!createGroups) {
-                recordError(`Group "${g}" does not exist and createGroups is disabled.`);
-                groupFailed = true;
-                break;
-              }
-              groupsToCreate.add(g);
+            if (!knownGroupNames.has(g.toLowerCase()) && !createGroups) {
+              recordError(`Group "${g}" does not exist and createGroups is disabled.`);
+              groupFailed = true;
+              break;
             }
           }
           if (groupFailed) continue;
@@ -292,6 +306,7 @@ export function memberCsvImportCapabilities(options: {
           if (departmentDisplay) changes.push(`department: ${departmentDisplay}`);
           if (entry.title) changes.push(`title: ${entry.title}`);
           if (groups?.length) changes.push(`groups: ${groups.join(", ")}`);
+          if (entry.managerEmail) changes.push(`manager: ${entry.managerEmail}`);
           rowResults.push({ row: rowNum, email, name: rawName || email.split("@")[0], action: "create", changes });
         } else {
           if (rawName && rawName !== existing.name) changes.push(`name: ${existing.name} -> ${rawName}`);
@@ -306,6 +321,10 @@ export function memberCsvImportCapabilities(options: {
             changes.push(`department: ${departmentDisplay}`);
           }
           if (groups?.length) changes.push(`groups: ${groups.join(", ")}`);
+          const currentManagerEmail = existing.managerId ? emailByUserId.get(existing.managerId) : undefined;
+          if (entry.managerEmail && entry.managerEmail !== currentManagerEmail) {
+            changes.push(`manager: ${entry.managerEmail}`);
+          }
           const action: MemberCsvImportRowResult["action"] =
             state === "suspended" && existing.state === "active" ? "suspend"
             : state === "active" && existing.state === "suspended" ? "reactivate"
@@ -315,86 +334,208 @@ export function memberCsvImportCapabilities(options: {
         }
       }
 
+      // Cross-row manager_email validation (target existence, active non-guest status, and cycle detection across existing + batch).
+      const resultByRow = new Map(rowResults.map((r) => [r.row, r]));
+      const buildProjectedGraph = (rows: readonly ParsedRow[]) => {
+        const graph = new Map<string, { role: WorkspaceRole; state: MembershipState; managerEmail?: string }>();
+        for (const member of existingMembers) {
+          if (!member.email) continue;
+          graph.set(member.email.toLowerCase(), {
+            role: member.role,
+            state: member.state,
+            managerEmail: member.managerId ? emailByUserId.get(member.managerId) : undefined,
+          });
+        }
+        for (const row of rows) {
+          const prev = graph.get(row.email);
+          graph.set(row.email, {
+            role: row.role ?? prev?.role ?? "member",
+            state: row.state ?? prev?.state ?? "active",
+            managerEmail: row.managerEmail ?? prev?.managerEmail,
+          });
+        }
+        return graph;
+      };
+
+      let managerChanged = true;
+      while (managerChanged) {
+        managerChanged = false;
+        const projected = buildProjectedGraph(validRows);
+        const remaining: ParsedRow[] = [];
+        for (const row of validRows) {
+          if (!row.managerEmail) {
+            remaining.push(row);
+            continue;
+          }
+          let managerError: string | undefined;
+          const target = projected.get(row.managerEmail);
+          if (!target) {
+            managerError = `Manager "${row.managerEmail}" does not exist in this organization or CSV batch.`;
+          } else if (target.state !== "active" || target.role === "guest") {
+            managerError = `Manager "${row.managerEmail}" must be an active non-guest member of this organization.`;
+          } else {
+            const visited = new Set<string>([row.email]);
+            let cursor: string | undefined = row.managerEmail;
+            while (cursor) {
+              if (visited.has(cursor)) {
+                managerError = `Assigning manager "${row.managerEmail}" would create a reporting cycle.`;
+                break;
+              }
+              visited.add(cursor);
+              cursor = projected.get(cursor)?.managerEmail;
+            }
+          }
+          if (managerError) {
+            const rowResult = resultByRow.get(row.row);
+            if (rowResult) {
+              rowResult.action = "error";
+              rowResult.changes = [];
+              rowResult.error = managerError;
+            }
+            managerChanged = true;
+          } else {
+            remaining.push(row);
+          }
+        }
+        validRows = remaining;
+      }
+
+      const departmentsToCreate = new Set<string>();
+      const groupsToCreate = new Set<string>();
+      for (const row of validRows) {
+        if (row.departmentSegments) {
+          for (let depth = 1; depth <= row.departmentSegments.length; depth++) {
+            const subPath = formatDepartmentPath(row.departmentSegments.slice(0, depth));
+            if (!knownDeptPaths.has(subPath.toLowerCase())) departmentsToCreate.add(subPath);
+          }
+        }
+        for (const groupName of row.groups ?? []) {
+          if (!knownGroupNames.has(groupName.toLowerCase())) groupsToCreate.add(groupName);
+        }
+      }
+
       const appliedDepartmentsCreated: string[] = [];
       const appliedGroupsCreated: string[] = [];
 
       if (!dryRun) {
-        const accountPort = provisioning();
         if (!accountPort) throw new WorkspaceError("not_configured", "Account provisioning service is unavailable.");
         const now = Date.now();
         const userIdByEmail = new Map<string, string>(existingMembers.filter((m) => m.email).map((m) => [m.email!.toLowerCase(), m.userId]));
-        const resultByRow = new Map(rowResults.map((r) => [r.row, r]));
+        const appliedRows: ParsedRow[] = [];
 
         // Pass 1: Provision accounts, memberships, departments, profile fields (except manager), and groups.
         for (const item of validRows) {
           const existing = memberByEmail.get(item.email);
-          const account = await accountPort.ensureAccount({ email: item.email, name: item.name ?? existing?.name ?? item.email.split("@")[0] }, now);
-          if (existing && item.name && item.name !== existing.name) {
-            await accountPort.updateAccount(account.userId, { name: item.name }, now);
-          }
-          userIdByEmail.set(item.email, account.userId);
           const rowResult = resultByRow.get(item.row);
-          if (rowResult) rowResult.userId = account.userId;
-
-          const nextRole = item.role ?? existing?.role ?? "member";
-          const nextState = item.state ?? existing?.state ?? "active";
-          await repository.atomically(async (store) => {
-            await store.putMember(context.workspace, account.userId, nextRole, nextState, existing?.source ?? "csv", existing?.joinedAt ?? now);
-            const profile: { title?: string; employeeId?: string; costCenter?: string } = {};
-            if (item.title !== undefined) profile.title = item.title;
-            if (item.employeeId !== undefined) profile.employeeId = item.employeeId;
-            if (item.costCenter !== undefined) profile.costCenter = item.costCenter;
-            if (Object.keys(profile).length > 0) {
-              await store.updateMemberProfile(context.workspace, account.userId, profile);
-            }
-            if (item.departmentSegments) {
-              const { departmentId, createdPaths } = await ensureDepartmentPath(store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments);
-              for (const createdPath of createdPaths) {
-                if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
-              }
-              const currentDepts = await store.memberDepartments(context.workspace, account.userId);
-              const secondary = currentDepts.secondaryDepartmentIds.filter((id) => id !== departmentId);
-              await store.setMemberDepartments(context.workspace, account.userId, departmentId, secondary, now);
-            }
-            if (item.groups?.length) {
-              const allGroups = await store.groups(context.workspace);
-              const groupMap = new Map(allGroups.map((g) => [g.name.toLowerCase(), g]));
-              for (const groupName of item.groups) {
-                let targetGroup = groupMap.get(groupName.toLowerCase());
-                if (!targetGroup && createGroups) {
-                  const id = randomUUID();
-                  await store.putGroup({ id, workspace: context.workspace, name: groupName, createdAt: now });
-                  targetGroup = { id, workspace: context.workspace, name: groupName, createdAt: now, memberCount: 0 };
-                  groupMap.set(groupName.toLowerCase(), targetGroup);
-                  if (!appliedGroupsCreated.includes(groupName)) appliedGroupsCreated.push(groupName);
-                }
-                if (targetGroup) {
-                  await store.addGroupMember(context.workspace, targetGroup.id, "user", account.userId);
-                }
-              }
-            }
+          try {
+            let userId: string;
             if (!existing) {
-              await memberNews(context, "organization.member.joined", { userId: account.userId, role: nextRole, source: "csv" });
-            } else if (nextRole !== existing.role || nextState !== existing.state || item.title || item.departmentSegments) {
-              await memberNews(context, "organization.member.changed", {
-                userId: account.userId,
-                ...(nextRole !== existing.role ? { role: nextRole } : {}),
-                ...(nextState !== existing.state ? { state: nextState } : {}),
-              });
+              const account = await accountPort.ensureAccount(context.workspace, {
+                email: item.email,
+                name: item.name ?? item.email.split("@")[0],
+              }, now);
+              userId = account.userId;
+            } else {
+              userId = existing.userId;
             }
-          });
-          if (nextState === "suspended" && (!existing || existing.state === "active")) {
-            await accountPort.revokeMemberSessions(context.workspace, account.userId, now);
+
+            const nextRole = item.role ?? existing?.role ?? "member";
+            const nextState = item.state ?? existing?.state ?? "active";
+
+            await repository.atomically(async (store) => {
+              const live = await store.member(context.workspace, userId);
+              if (live && live.role === "owner" && live.state === "active") {
+                const losesOwner = nextRole !== "owner" || nextState === "suspended";
+                if (losesOwner && (await store.owners(context.workspace)) <= 1) {
+                  throw new WorkspaceError("conflict", "Cannot suspend or demote the last active organization owner.");
+                }
+              }
+              await store.putMember(context.workspace, userId, nextRole, nextState, live?.source ?? existing?.source ?? "csv", live?.joinedAt ?? existing?.joinedAt ?? now);
+              const profile: { title?: string; employeeId?: string; costCenter?: string } = {};
+              if (item.title !== undefined) profile.title = item.title;
+              if (item.employeeId !== undefined) profile.employeeId = item.employeeId;
+              if (item.costCenter !== undefined) profile.costCenter = item.costCenter;
+              if (Object.keys(profile).length > 0) {
+                await store.updateMemberProfile(context.workspace, userId, profile);
+              }
+              if (item.departmentSegments) {
+                const { departmentId, createdPaths } = await ensureDepartmentPath(store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments);
+                for (const createdPath of createdPaths) {
+                  if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
+                }
+                const currentDepts = await store.memberDepartments(context.workspace, userId);
+                const secondary = currentDepts.secondaryDepartmentIds.filter((id) => id !== departmentId);
+                await store.setMemberDepartments(context.workspace, userId, departmentId, secondary, now);
+              }
+              if (item.groups?.length) {
+                const allGroups = await store.groups(context.workspace);
+                const groupMap = new Map(allGroups.map((g) => [g.name.toLowerCase(), g]));
+                for (const groupName of item.groups) {
+                  let targetGroup = groupMap.get(groupName.toLowerCase());
+                  if (!targetGroup && createGroups) {
+                    const id = randomUUID();
+                    await store.putGroup({ id, workspace: context.workspace, name: groupName, createdAt: now });
+                    targetGroup = { id, workspace: context.workspace, name: groupName, createdAt: now, memberCount: 0 };
+                    groupMap.set(groupName.toLowerCase(), targetGroup);
+                    if (!appliedGroupsCreated.includes(groupName)) appliedGroupsCreated.push(groupName);
+                  }
+                  if (targetGroup) {
+                    await store.addGroupMember(context.workspace, targetGroup.id, "user", userId);
+                  }
+                }
+              }
+              if (!existing) {
+                await memberNews(context, "organization.member.joined", { userId, role: nextRole, source: "csv" });
+              } else if (nextRole !== existing.role || nextState !== existing.state || item.title || item.departmentSegments) {
+                await memberNews(context, "organization.member.changed", {
+                  userId,
+                  ...(nextRole !== existing.role ? { role: nextRole } : {}),
+                  ...(nextState !== existing.state ? { state: nextState } : {}),
+                });
+              }
+            });
+
+            if (existing && item.name && item.name !== existing.name) {
+              await accountPort.updateAccount(context.workspace, userId, { name: item.name, allowOwner: isOwner }, now);
+            }
+            userIdByEmail.set(item.email, userId);
+            if (rowResult) rowResult.userId = userId;
+            appliedRows.push(item);
+
+            if (nextState === "suspended" && (!existing || existing.state === "active")) {
+              await accountPort.revokeMemberSessions(context.workspace, userId, now);
+            }
+          } catch (error) {
+            if (error instanceof WorkspaceError && rowResult) {
+              rowResult.action = "error";
+              rowResult.changes = [];
+              rowResult.error = error.message;
+              continue;
+            }
+            throw error;
           }
         }
 
-        // Pass 2: Resolve manager_email references once all accounts in the batch exist.
-        for (const item of validRows) {
+        // Pass 2: Resolve manager_email references once all accounts in the batch exist, re-verifying cycles atomically.
+        for (const item of appliedRows) {
           if (!item.managerEmail) continue;
           const userId = userIdByEmail.get(item.email);
           const managerId = userIdByEmail.get(item.managerEmail);
-          if (userId && managerId && userId !== managerId) {
-            await repository.updateMemberProfile(context.workspace, userId, { managerId });
+          if (!userId || !managerId || userId === managerId) continue;
+          try {
+            await repository.atomically(async (store) => {
+              await checkManagerNoCycle(store, context.workspace, userId, managerId);
+              await store.updateMemberProfile(context.workspace, userId, { managerId });
+            });
+          } catch (error) {
+            const rowResult = resultByRow.get(item.row);
+            if (error instanceof WorkspaceError && rowResult) {
+              rowResult.action = "error";
+              rowResult.changes = [];
+              rowResult.error = error.message;
+              continue;
+            }
+            throw error;
           }
         }
       }

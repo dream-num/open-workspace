@@ -244,7 +244,7 @@ export function securityPostureCapabilities(options: SecurityPostureOptions): Ca
             : `Mail protection gaps detected (spam: ${spamFilter ? "on" : "off"}, virus scan: ${virusScan ? "on" : "off"}, block executables: ${blockExec ? "on" : "off"}).`,
           recommendation: "Keep spam filtering, malware scanning, and executable attachment blocking enabled, and verify SPF, DKIM, and DMARC records for all mail domains.",
           currentValue: `Spam: ${spamFilter ? "on" : "off"}, Virus: ${virusScan ? "on" : "off"}, Block executables: ${blockExec ? "on" : "off"}`,
-          remediationHref: "#/admin/mail",
+          remediationHref: "#/admin/p/mail.settings",
           remediationCapability: "admin.setting.change",
           settingKey: "mail.security.spamFilterEnabled",
           weight: 8,

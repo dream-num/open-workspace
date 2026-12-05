@@ -114,7 +114,7 @@ async function assertCanDeactivate(store: OrganizationRepository, workspace: str
   }
 }
 
-async function checkManagerNoCycle(store: OrganizationRepository, workspace: string, userId: string, managerId: string) {
+export async function checkManagerNoCycle(store: OrganizationRepository, workspace: string, userId: string, managerId: string) {
   if (managerId === userId) throw new WorkspaceError("invalid_input", "A member cannot be their own manager.");
   const members = await store.members(workspace);
   const byId = new Map(members.map((member) => [member.userId, member]));
@@ -141,6 +141,23 @@ export function createScimDirectory(options: {
   const depthLimitOf = async (workspace: string) =>
     (await configuration?.value<number>(departmentSettingKeys.depthLimit, { organization: workspace }).catch(() => undefined))
     ?? DEFAULT_DEPARTMENT_DEPTH_LIMIT;
+
+  async function transitiveGroupExceptions(workspace: string, groupId: string, store: OrganizationRepository): Promise<string[]> {
+    if (!configuration) return [];
+    const groupIds = [groupId, ...(await store.groupsHolding(workspace, groupId))];
+    const keys = new Set<string>();
+    for (const gid of groupIds) {
+      for (const settingKey of await configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
+    }
+    return [...keys].sort();
+  }
+
+  async function assertGroupNotItLocked(workspace: string, groupId: string, store: OrganizationRepository): Promise<void> {
+    const locks = await transitiveGroupExceptions(workspace, groupId, store);
+    if (locks.length > 0) {
+      throw new WorkspaceError("forbidden", `Group membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+    }
+  }
 
   async function enrichMember(workspace: string, member: Member): Promise<ScimUserRecord> {
     const [depts, memberDepts] = await Promise.all([
@@ -283,6 +300,9 @@ export function createScimDirectory(options: {
       await repository.atomically(async (store) => {
         const existing = await store.group(workspace, groupId);
         if (!existing) throw new WorkspaceError("not_found", "Group not found in this organization.");
+        if (input.memberIds !== undefined) {
+          await assertGroupNotItLocked(workspace, groupId, store);
+        }
         await store.putGroup({
           id: existing.id,
           workspace,
@@ -314,6 +334,7 @@ export function createScimDirectory(options: {
       await repository.atomically(async (store) => {
         const existing = await store.group(workspace, groupId);
         if (!existing) throw new WorkspaceError("not_found", "Group not found in this organization.");
+        await assertGroupNotItLocked(workspace, groupId, store);
         if (input.replace !== undefined) {
           const current = (await store.groupMembers(workspace, groupId)).filter((entry) => entry.kind === "user");
           for (const entry of current) await store.removeGroupMember(workspace, groupId, "user", entry.id);
@@ -337,10 +358,13 @@ export function createScimDirectory(options: {
       return (await enrichGroup(workspace, groupId))!;
     },
     async deleteGroup(workspace, groupId) {
-      const existing = await repository.group(workspace, groupId);
-      if (!existing) return false;
-      await repository.removeGroup(workspace, groupId);
-      return true;
+      return repository.atomically(async (store) => {
+        const existing = await store.group(workspace, groupId);
+        if (!existing) return false;
+        await assertGroupNotItLocked(workspace, groupId, store);
+        await store.removeGroup(workspace, groupId);
+        return true;
+      });
     },
   };
 }

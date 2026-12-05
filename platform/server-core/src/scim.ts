@@ -86,11 +86,16 @@ export interface ProvisionedAccount {
 export interface AccountProvisioning {
   /** Looks up an existing user account by email without creating one. */
   findAccountByEmail(email: string): Promise<{ userId: string; email: string; name: string } | undefined>;
-  /** Looks up an existing user account by email, or creates a verified account (and own-account login when applicable). */
-  ensureAccount(input: { email: string; name: string }, now: number): Promise<ProvisionedAccount>;
-  /** Updates a user's display name or email. */
-  updateAccount(userId: string, input: { name?: string; email?: string }, now: number): Promise<void>;
-  /** Immediately revokes active web sessions and OAuth app tokens for `userId` in `workspace`. */
+  /**
+   * Ensures `userId` is not a deployment administrator, an account belonging to another organization, or
+   * (unless `allowOwner` is true) an organization owner in `workspace`. Throws `WorkspaceError("forbidden")` otherwise.
+   */
+  assertNotProtectedAccount(workspace: string, userId: string, options?: { allowOwner?: boolean; allowMultiOrg?: boolean }): Promise<void>;
+  /** Looks up an existing user account by email (refusing deployment admins and foreign-org accounts), or creates a verified account. */
+  ensureAccount(workspace: string, input: { email: string; name: string }, now: number): Promise<ProvisionedAccount>;
+  /** Updates a user's display name or email atomically while preserving picture and refusing protected or conflicting accounts. */
+  updateAccount(workspace: string, userId: string, input: { name?: string; email?: string; allowOwner?: boolean }, now: number): Promise<void>;
+  /** Immediately revokes active web sessions and OAuth app tokens for `userId` strictly in `workspace`. */
   revokeMemberSessions(workspace: string, userId: string, now: number): Promise<void>;
 }
 

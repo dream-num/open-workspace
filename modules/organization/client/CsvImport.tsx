@@ -125,6 +125,7 @@ export default function CsvImport() {
           created: result.created,
           updated: result.updated,
           suspended: result.suspended,
+          reactivated: result.reactivated,
           errors: result.errors,
         })}
       </p>

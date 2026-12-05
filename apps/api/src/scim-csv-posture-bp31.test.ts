@@ -233,14 +233,14 @@ for (const engine of engines) {
     assert.equal((putRes.body as { displayName: string; title: string }).displayName, "Dana K. Scully");
     assert.equal(((putRes.body as Record<string, unknown>)[scimSchemas.enterpriseUser] as { department: string }).department, "/Engineering/Core");
 
-    // 9. Last-owner / last-admin protection: deactivating Ada (sole owner/admin) MUST fail with 409!
+    // 9. Protected org owner: SCIM MUST refuse modifying or deactivating an organization owner (403)!
     const deactivateOwner = await inject("PATCH", scimRoutes.user(adaMember.userId), JSON.stringify({
       schemas: [scimSchemas.patchOp],
       Operations: [{ op: "Replace", path: "active", value: false }],
     }), scimHeaders(created.bearerToken));
-    assert.equal(deactivateOwner.status, 409);
+    assert.equal(deactivateOwner.status, 403);
     const deleteOwner = await inject("DELETE", scimRoutes.user(adaMember.userId), undefined, { authorization: `Bearer ${created.bearerToken}` });
-    assert.equal(deleteOwner.status, 409);
+    assert.equal(deleteOwner.status, 403);
 
     // 10. Deactivating Bob via SCIM PATCH active: false MUST immediately revoke Bob's live web session AND OAuth token!
     assert.equal((await inject("GET", "/workspace-api/session", undefined, bob)).status, 200);
@@ -396,5 +396,247 @@ for (const engine of engines) {
     assert.equal(hardened.checks.find((c) => c.id === "sharing.trusted_domains")?.status, "pass");
     assert.equal(hardened.checks.find((c) => c.id === "auth.session_lifetime")?.status, "pass");
     assert.equal(hardened.checks.find((c) => c.id === "directory.scim")?.status, "pass");
+    assert.equal(hardened.checks.find((c) => c.id === "mail.security")?.remediationHref, "#/admin/p/mail.settings");
+  });
+
+  test(`BP31 Security hardening regression (cross-org takeover, IT-locked groups, atomic SCIM, CSV cycles, headers & posture isolation) on ${label}`, { skip: needsPostgres(engine) }, async (context) => {
+    const { ws, ada, bob, carol, inject, cap } = await setupWorkspace(context, engine);
+    const scimHeaders = (token: string): Headers => ({
+      authorization: `Bearer ${token}`,
+      "content-type": SCIM_CONTENT_TYPE,
+    });
+
+    const orgAToken = ((await cap(scimCapabilities.create.id, { name: "Hardening SCIM A" }, ada)).body as ScimTokenCreated).bearerToken;
+    const now = Date.now();
+
+    // 1. Security headers (Cache-Control: no-store, X-Content-Type-Options: nosniff) & foreign Origin 403.
+    const spc = await inject("GET", scimRoutes.serviceProviderConfig, undefined, { authorization: `Bearer ${orgAToken}` });
+    assert.equal(spc.status, 200);
+    assert.match(String(spc.headers["cache-control"] ?? ""), /no-store/i);
+    assert.equal(spc.headers["x-content-type-options"], "nosniff");
+
+    const evilCap = await inject("POST", `/workspace-api/capabilities/${scimCapabilities.create.id}`, { name: "CSRF" }, {
+      ...ada, origin: "https://evil.example",
+    });
+    assert.equal(evilCap.status, 403);
+    const evilScim = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user], userName: "evil@acme.example", displayName: "Evil",
+    }), { ...scimHeaders(orgAToken), origin: "https://evil.example" });
+    assert.equal(evilScim.status, 403);
+
+    // 2. Finding 1: Cross-org account takeover & deployment-admin hijack refused via SCIM and CSV.
+    await ws.database.accounts.putUser({ id: "carol", name: "Carol Original", email: "carol@example.com", picture: "https://cdn.example/carol.png" }, now, true);
+    const takeoverCarol = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user], userName: "carol@example.com", displayName: "Hijacked Carol",
+    }), scimHeaders(orgAToken));
+    assert.equal(takeoverCarol.status, 403);
+    const carolAfter = await ws.database.accounts.scim?.userById("carol");
+    assert.equal(carolAfter?.name, "Carol Original");
+    assert.equal(carolAfter?.picture, "https://cdn.example/carol.png");
+    assert.equal(await ws.database.organization.member("default", "carol"), undefined);
+
+    // Deployment admin outside Org A (POST) and inside Org A (PUT/PATCH/DELETE) both refused with 403.
+    await ws.database.accounts.putUser({ id: "sysadmin-ext", name: "Global Admin Ext", email: "sysadmin-ext@example.com" }, now, true);
+    await ws.database.accounts.addAdministrator("sysadmin-ext@example.com", now);
+    await ws.database.accounts.claimAdministrator("sysadmin-ext@example.com", "sysadmin-ext");
+    const hijackExtAdmin = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user], userName: "sysadmin-ext@example.com", displayName: "Hijacked Admin",
+    }), scimHeaders(orgAToken));
+    assert.equal(hijackExtAdmin.status, 403);
+
+    await ws.person("sysadmin-in", "member", "default");
+    await ws.database.accounts.addAdministrator("sysadmin-in@example.com", now);
+    await ws.database.accounts.claimAdministrator("sysadmin-in@example.com", "sysadmin-in");
+    assert.equal((await inject("PUT", scimRoutes.user("sysadmin-in"), JSON.stringify({
+      schemas: [scimSchemas.user], userName: "sysadmin-in@example.com", displayName: "Hijacked", active: true,
+    }), scimHeaders(orgAToken))).status, 403);
+    assert.equal((await inject("PATCH", scimRoutes.user("sysadmin-in"), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "active", value: false }],
+    }), scimHeaders(orgAToken))).status, 403);
+    assert.equal((await inject("DELETE", scimRoutes.user("sysadmin-in"), undefined, { authorization: `Bearer ${orgAToken}` })).status, 403);
+
+    // Picture preservation & global email uniqueness on single-org user.
+    const createSingle = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user], externalId: "ext-u-1", userName: "single@acme.example", displayName: "Single User",
+    }), scimHeaders(orgAToken));
+    assert.equal(createSingle.status, 201);
+    const singleId = (createSingle.body as { id: string }).id;
+    await ws.database.accounts.putUser({ id: singleId, name: "Single User", email: "single@acme.example", picture: "https://cdn.example/single.png" }, now, true);
+
+    const renameSingle = await inject("PATCH", scimRoutes.user(singleId), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "displayName", value: "Single Renamed" }],
+    }), scimHeaders(orgAToken));
+    assert.equal(renameSingle.status, 200);
+    assert.equal((await ws.database.accounts.scim?.userById(singleId))?.picture, "https://cdn.example/single.png");
+
+    // Global email collision on PUT/PATCH returns 409 uniqueness and does not mutate account.
+    const emailCollide = await inject("PATCH", scimRoutes.user(singleId), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "userName", value: "carol@example.com" }],
+    }), scimHeaders(orgAToken));
+    assert.equal(emailCollide.status, 409);
+    assert.equal((emailCollide.body as { scimType?: string }).scimType, "uniqueness");
+    assert.equal((await ws.database.accounts.scim?.userById(singleId))?.email, "single@acme.example");
+
+    // Multi-org user: Org A SCIM cannot overwrite global name/email (403), and deactivating in Org A preserves Org B session & OAuth token!
+    const multiHeaders = await ws.person("multi", "member", "default");
+    await ws.database.accounts.putUser({ id: "multi", name: "Multi User", email: "multi@example.com", picture: "https://cdn.example/multi.png" }, now, true);
+    await ws.database.organization.putMember("org-b", "multi", "member", "active", "test", now);
+    const multiOrgAApp = (await ws.app("Multi Org A", multiHeaders, "read write", "default")).headers;
+    const multiOrgBApp = (await ws.app("Multi Org B", multiHeaders, "read write", "org-b")).headers;
+
+    const multiRename = await inject("PATCH", scimRoutes.user("multi"), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "displayName", value: "Overwritten Multi" }],
+    }), scimHeaders(orgAToken));
+    assert.equal(multiRename.status, 403);
+    assert.equal((await ws.database.accounts.scim?.userById("multi"))?.name, "Multi User");
+
+    const multiDeactivate = await inject("PATCH", scimRoutes.user("multi"), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "active", value: false }],
+    }), scimHeaders(orgAToken));
+    assert.equal(multiDeactivate.status, 200);
+    assert.equal((await cap("organization.group.list", {}, multiOrgAApp)).status, 401);
+    assert.equal((await cap("organization.group.list", {}, multiOrgBApp)).status, 200);
+    assert.equal(((await inject("GET", "/workspace-api/session", undefined, multiHeaders)).body as { principal: unknown }).principal !== null, true);
+
+    // 3. Finding 3 + Polish: duplicate externalId (Users & Groups), duplicate case-insensitive group name, atomic ordering, parenthesized filter.
+    const createSecond = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user], externalId: "ext-u-2", userName: "second@acme.example", displayName: "Second User",
+    }), scimHeaders(orgAToken));
+    assert.equal(createSecond.status, 201);
+    const secondId = (createSecond.body as { id: string }).id;
+
+    const dupUserExtPut = await inject("PUT", scimRoutes.user(secondId), JSON.stringify({
+      schemas: [scimSchemas.user], externalId: "ext-u-1", userName: "second@acme.example", displayName: "Should Not Change", active: true,
+    }), scimHeaders(orgAToken));
+    assert.equal(dupUserExtPut.status, 409);
+    assert.equal((dupUserExtPut.body as { scimType?: string }).scimType, "uniqueness");
+    assert.equal((await ws.database.accounts.scim?.userById(secondId))?.name, "Second User");
+
+    const dupUserExtPatch = await inject("PATCH", scimRoutes.user(secondId), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "externalId", value: "ext-u-1" }],
+    }), scimHeaders(orgAToken));
+    assert.equal(dupUserExtPatch.status, 409);
+    assert.equal((dupUserExtPatch.body as { scimType?: string }).scimType, "uniqueness");
+
+    // Atomic validation order: failing directory validation (self-manager) MUST NOT mutate users.name!
+    const badPut = await inject("PUT", scimRoutes.user(secondId), JSON.stringify({
+      schemas: [scimSchemas.user, scimSchemas.enterpriseUser],
+      userName: "second@acme.example",
+      displayName: "Mutated Despite Error",
+      active: true,
+      [scimSchemas.enterpriseUser]: { manager: { value: secondId } },
+    }), scimHeaders(orgAToken));
+    assert.equal(badPut.status, 400);
+    assert.equal((await ws.database.accounts.scim?.userById(secondId))?.name, "Second User");
+
+    // Parenthesized compound SCIM filter & invalid space-in-attribute filter.
+    const parenFilter = await inject(
+      "GET",
+      `${scimRoutes.users}?filter=${encodeURIComponent('(userName eq "second@acme.example" and active eq true)')}`,
+      undefined,
+      { authorization: `Bearer ${orgAToken}` },
+    );
+    assert.equal(parenFilter.status, 200);
+    assert.equal((parenFilter.body as { totalResults: number }).totalResults, 1);
+
+    const invalidSpaceFilter = await inject(
+      "GET",
+      `${scimRoutes.users}?filter=${encodeURIComponent('user name eq "x"')}`,
+      undefined,
+      { authorization: `Bearer ${orgAToken}` },
+    );
+    assert.equal(invalidSpaceFilter.status, 400);
+    assert.equal((invalidSpaceFilter.body as { scimType?: string }).scimType, "invalidFilter");
+
+    // 4. Finding 2 & Finding 3 (Groups): IT-locked group (direct + transitive) refused 403 in RFC 7644 format; duplicate externalId & case-insensitive displayName return 409.
+    const g1 = (await inject("POST", scimRoutes.groups, JSON.stringify({
+      schemas: [scimSchemas.group], externalId: "ext-g-1", displayName: "Alpha Team", members: [{ value: singleId }],
+    }), scimHeaders(orgAToken))).body as { id: string };
+    const g2 = (await inject("POST", scimRoutes.groups, JSON.stringify({
+      schemas: [scimSchemas.group], externalId: "ext-g-2", displayName: "Beta Team", members: [{ value: secondId }],
+    }), scimHeaders(orgAToken))).body as { id: string };
+
+    // Duplicate externalId and case-insensitive name collision on PUT/PATCH Group.
+    const dupGroupExt = await inject("PATCH", scimRoutes.group(g2.id), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "replace", path: "externalId", value: "ext-g-1" }],
+    }), scimHeaders(orgAToken));
+    assert.equal(dupGroupExt.status, 409);
+    assert.equal((dupGroupExt.body as { scimType?: string }).scimType, "uniqueness");
+
+    const dupGroupName = await inject("PUT", scimRoutes.group(g2.id), JSON.stringify({
+      schemas: [scimSchemas.group], displayName: "alpha team", members: [{ value: secondId }],
+    }), scimHeaders(orgAToken));
+    assert.equal(dupGroupName.status, 409);
+    assert.equal((dupGroupName.body as { scimType?: string }).scimType, "uniqueness");
+
+    // Lock g1 with a policy exception AND nest g2 inside g1 to verify transitive IT lock (DEP-017).
+    await ws.database.organization.addGroupMember("default", g1.id, "group", g2.id);
+    const lockSetting = await cap("admin.setting.change", {
+      key: "files.allowFileCreation", value: false, groupId: g1.id, expectedVersion: 0,
+    }, ada);
+    assert.equal(lockSetting.status, 200);
+
+    const lockedPut = await inject("PUT", scimRoutes.group(g1.id), JSON.stringify({
+      schemas: [scimSchemas.group], displayName: "Alpha Team", members: [],
+    }), scimHeaders(orgAToken));
+    assert.equal(lockedPut.status, 403);
+    assert.match(String(lockedPut.headers["content-type"] ?? ""), /application\/scim\+json/i);
+
+    const lockedPatch = await inject("PATCH", scimRoutes.group(g1.id), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "add", path: "members", value: [{ value: secondId }] }],
+    }), scimHeaders(orgAToken));
+    assert.equal(lockedPatch.status, 403);
+
+    const lockedDelete = await inject("DELETE", scimRoutes.group(g1.id), undefined, { authorization: `Bearer ${orgAToken}` });
+    assert.equal(lockedDelete.status, 403);
+    assert.match(String(lockedDelete.headers["content-type"] ?? ""), /application\/scim\+json/i);
+
+    // Transitive lock: child group g2 inside locked g1 is also locked!
+    const transitivePatch = await inject("PATCH", scimRoutes.group(g2.id), JSON.stringify({
+      schemas: [scimSchemas.patchOp], Operations: [{ op: "remove", path: `members[value eq "${secondId}"]` }],
+    }), scimHeaders(orgAToken));
+    assert.equal(transitivePatch.status, 403);
+
+    // 5. Finding 4 + Finding 1 (CSV): manager cycles, suspended/guest managers, unknown managers, foreign-org & deployment-admin emails rejected in BOTH dryRun and apply.
+    const guestHeaders = await ws.person("guest-mgr", "guest", "default");
+    void guestHeaders;
+    const badCsv = [
+      "email,name,role,status,manager_email",
+      "cyc1@acme.example,Cycle One,member,active,cyc2@acme.example",
+      "cyc2@acme.example,Cycle Two,member,active,cyc1@acme.example",
+      "bad-susp@acme.example,Bad Suspended Mgr,member,active,multi@example.com",
+      "bad-guest@acme.example,Bad Guest Mgr,member,active,guest-mgr@example.com",
+      "bad-ghost@acme.example,Bad Missing Mgr,member,active,nobody@acme.example",
+      "carol@example.com,Hijack Carol CSV,member,active,",
+      "sysadmin-ext@example.com,Hijack Sysadmin CSV,member,active,",
+      "good-user@acme.example,Good User,member,active,bob@example.com",
+    ].join("\n");
+
+    const badDry = (await cap(memberCsvImportCapability.id, { csv: badCsv, dryRun: true }, ada)).body as MemberCsvImportResult;
+    assert.equal(badDry.created, 1);
+    assert.equal(badDry.errors, 7);
+    assert.match(badDry.rows.find((r) => r.email === "cyc1@acme.example")?.error ?? "", /cycle/i);
+    assert.match(badDry.rows.find((r) => r.email === "bad-susp@acme.example")?.error ?? "", /active non-guest/i);
+    assert.match(badDry.rows.find((r) => r.email === "bad-guest@acme.example")?.error ?? "", /active non-guest/i);
+    assert.match(badDry.rows.find((r) => r.email === "bad-ghost@acme.example")?.error ?? "", /does not exist/i);
+    assert.equal(badDry.rows.find((r) => r.email === "carol@example.com")?.action, "error");
+    assert.equal(badDry.rows.find((r) => r.email === "sysadmin-ext@example.com")?.action, "error");
+
+    const badApply = (await cap(memberCsvImportCapability.id, { csv: badCsv, dryRun: false }, ada)).body as MemberCsvImportResult;
+    assert.equal(badApply.created, 1);
+    assert.equal(badApply.errors, 7);
+    assert.equal(await ws.database.organization.member("default", "carol"), undefined);
+    assert.equal(await ws.database.organization.member("default", "sysadmin-ext"), undefined);
+
+    // 6. Security posture cross-org isolation: hardening default org does NOT affect org-b's posture!
+    assert.equal((await cap("admin.setting.change", { key: signInRequirementKeys.secondStep, value: "required", expectedVersion: 0 }, ada)).status, 200);
+    const orgAPosture = (await cap(securityPostureCapability.id, {}, ada)).body as SecurityPostureReport;
+    const orgBPosture = (await cap(securityPostureCapability.id, {}, carol)).body as SecurityPostureReport;
+    assert.equal(orgAPosture.checks.find((c) => c.id === "auth.mfa")?.status, "pass");
+    assert.equal(orgAPosture.checks.find((c) => c.id === "directory.scim")?.status, "pass");
+    assert.equal(orgBPosture.checks.find((c) => c.id === "auth.mfa")?.status, "action_needed");
+    assert.equal(orgBPosture.checks.find((c) => c.id === "directory.scim")?.status, "action_needed");
+    assert.ok(orgAPosture.score > orgBPosture.score);
+    void bob;
   });
 }

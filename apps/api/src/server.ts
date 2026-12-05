@@ -566,7 +566,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
   if (!hasAccounts) {
     bindings.bind(IDENTITY, localIdentity(local));
-    bindings.bind(ACCOUNT_PROVISIONING, createAccountProvisioning({ accounts: database.accounts, apps: database.apps, ownAccountsEnabled: false }));
+    bindings.bind(ACCOUNT_PROVISIONING, createAccountProvisioning({ accounts: database.accounts, apps: database.apps, memberships: () => started?.find(MEMBERSHIPS), ownAccountsEnabled: false }));
     // That person is a member like any other, so the organization's pages list them as its owner. When the
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();

@@ -10,6 +10,7 @@ import {
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AccountProvisioning, ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
 import type { TransportRequest } from "@open-workspace/server-core/transport";
 import type { AppsRepository } from "./apps-repository.ts";
@@ -313,58 +314,134 @@ function extractMemberIdsFromValue(value: unknown): string[] {
 export function createAccountProvisioning(options: {
   accounts: AccountsRepository;
   apps?: AppsRepository;
+  memberships?: Memberships | (() => Memberships | undefined);
   ownAccountsEnabled: boolean;
 }): AccountProvisioning {
   const { accounts, apps, ownAccountsEnabled } = options;
+  const resolveMemberships = (): Memberships | undefined =>
+    typeof options.memberships === "function" ? options.memberships() : options.memberships;
+
+  async function findAccountRecord(rawEmail: string): Promise<{ userId: string; email: string; name: string; picture?: string } | undefined> {
+    const email = rawEmail.trim().toLowerCase();
+    const own = await accounts.ownAccount(email);
+    if (own) {
+      const user = await accounts.scim?.userById(own.userId);
+      return { userId: own.userId, email, name: user?.name ?? email, ...(user?.picture ? { picture: user.picture } : {}) };
+    }
+    const existing = await accounts.scim?.userByEmail(email);
+    if (existing) {
+      return { userId: existing.id, email: existing.email ?? email, name: existing.name, ...(existing.picture ? { picture: existing.picture } : {}) };
+    }
+    const verified = (await accounts.verifiedAccounts([email])).get(email) ?? [];
+    if (verified.length > 0) {
+      const user = await accounts.scim?.userById(verified[0]);
+      return { userId: verified[0], email, name: user?.name ?? email, ...(user?.picture ? { picture: user.picture } : {}) };
+    }
+    return undefined;
+  }
+
   return {
     async findAccountByEmail(rawEmail) {
-      const email = rawEmail.trim().toLowerCase();
-      const own = await accounts.ownAccount(email);
-      if (own) {
-        const user = await accounts.scim?.userById(own.userId);
-        return { userId: own.userId, email, name: user?.name ?? email };
-      }
-      const existing = await accounts.scim?.userByEmail(email);
-      if (existing) return { userId: existing.id, email: existing.email ?? email, name: existing.name };
-      return undefined;
+      const found = await findAccountRecord(rawEmail);
+      return found ? { userId: found.userId, email: found.email, name: found.name } : undefined;
     },
-    async ensureAccount({ email: rawEmail, name }, now) {
-      const email = rawEmail.trim().toLowerCase();
-      const existing = await this.findAccountByEmail(email);
-      if (existing) {
-        const trimmedName = name.trim();
-        if (trimmedName && trimmedName !== existing.name) {
-          await accounts.putUser({ id: existing.userId, name: trimmedName, email }, now, true);
+    async assertNotProtectedAccount(workspace, userId, checkOptions = {}) {
+      if (await accounts.isAdministrator(userId)) {
+        throw new WorkspaceError("forbidden", "Deployment administrator accounts cannot be modified or deactivated through organization provisioning.");
+      }
+      const memberships = resolveMemberships();
+      if (memberships) {
+        const orgs = await memberships.of(userId);
+        if (!checkOptions.allowMultiOrg && orgs.some((entry) => entry.id !== workspace)) {
+          throw new WorkspaceError("forbidden", "Accounts belonging to another organization cannot have their global identity modified through this organization's provisioning.");
         }
-        return { userId: existing.userId, email, name: trimmedName || existing.name, created: false };
+        if (!checkOptions.allowOwner) {
+          const ownMembership = await memberships.membership?.(workspace, userId);
+          if (ownMembership?.role === "owner" || orgs.some((entry) => entry.id === workspace && entry.role === "owner")) {
+            throw new WorkspaceError("forbidden", "Organization owner accounts cannot be modified or deactivated through SCIM provisioning.");
+          }
+        }
+      }
+    },
+    async ensureAccount(workspace, { email: rawEmail, name }, now) {
+      const email = rawEmail.trim().toLowerCase();
+      const existing = await findAccountRecord(email);
+      if (existing) {
+        if (await accounts.isAdministrator(existing.userId)) {
+          throw new WorkspaceError("forbidden", "Deployment administrator accounts cannot be provisioned or modified through organization provisioning.");
+        }
+        const memberships = resolveMemberships();
+        let belongsElsewhere = false;
+        let inTargetOrg = false;
+        if (memberships) {
+          const orgs = await memberships.of(existing.userId);
+          belongsElsewhere = orgs.some((entry) => entry.id !== workspace);
+          inTargetOrg = Boolean(await memberships.membership?.(workspace, existing.userId)) || orgs.some((entry) => entry.id === workspace);
+        }
+        if (belongsElsewhere && !inTargetOrg) {
+          throw new WorkspaceError("forbidden", "An account with this email already belongs to another organization and cannot be provisioned here.");
+        }
+        // Never overwrite global name, picture, or email_verified on an existing account during lookup/ensure.
+        return { userId: existing.userId, email: existing.email, name: existing.name, created: false };
       }
       const userId = randomUUID();
       const displayName = name.trim() || email.split("@")[0] || email;
       await accounts.atomically(async (store) => {
-        await store.putUser({ id: userId, name: displayName, email }, now, true);
+        await store.putUser({ id: userId, name: displayName, email }, now, false);
         if (ownAccountsEnabled) {
-          await store.createOwnAccount(email, userId, now);
+          const created = await store.createOwnAccount(email, userId, now);
+          if (!created) {
+            throw new WorkspaceError("conflict", `An account with email "${email}" already exists.`);
+          }
         }
       });
       return { userId, email, name: displayName, created: true };
     },
-    async updateAccount(userId, input, now) {
+    async updateAccount(workspace, userId, input, now) {
+      await this.assertNotProtectedAccount(workspace, userId, { allowOwner: input.allowOwner });
       const existing = await accounts.scim?.userById(userId);
       if (!existing) return;
       const nextName = input.name?.trim() || existing.name;
       const nextEmail = input.email?.trim().toLowerCase() || existing.email;
-      await accounts.putUser({ id: userId, name: nextName, email: nextEmail, picture: existing.picture }, now, true);
-      if (ownAccountsEnabled && nextEmail && nextEmail !== existing.email?.toLowerCase()) {
-        await accounts.readdressOwnAccount(userId, nextEmail);
+      const emailChanged = Boolean(nextEmail && nextEmail !== existing.email?.toLowerCase());
+      if (emailChanged && nextEmail) {
+        const collision = await findAccountRecord(nextEmail);
+        if (collision && collision.userId !== userId) {
+          throw new WorkspaceError("conflict", `The email address "${nextEmail}" is already in use by another account.`);
+        }
       }
+      await accounts.atomically(async (store) => {
+        const wasVerified = existing.email
+          ? ((await store.verifiedAccounts([existing.email])).get(existing.email.toLowerCase()) ?? []).includes(userId)
+          : false;
+        if (ownAccountsEnabled && emailChanged && nextEmail) {
+          const currentLogin = await store.ownAccountOf(userId);
+          if (currentLogin !== undefined) {
+            const moved = await store.readdressOwnAccount(userId, nextEmail);
+            if (!moved) {
+              throw new WorkspaceError("conflict", `The email address "${nextEmail}" is already in use by another account.`);
+            }
+          }
+        }
+        await store.putUser({
+          id: userId,
+          name: nextName,
+          email: nextEmail,
+          ...(existing.picture ? { picture: existing.picture } : {}),
+        }, now, emailChanged ? false : wasVerified);
+      });
     },
     async revokeMemberSessions(workspace, userId, now) {
       // Per-organization sign-out watermark invalidates every web session and app refresh/access token in this org.
       await accounts.signOut(workspace, userId, now);
-      // Also remove active web sessions currently targeting this workspace and revoke OAuth tokens for grants in this org.
+      // Only delete web sessions pinned to `workspace`, or unscoped sessions when the user belongs to no other active org.
+      const memberships = resolveMemberships();
+      const hasOtherActiveOrg = memberships
+        ? (await memberships.of(userId)).some((entry) => entry.id !== workspace)
+        : false;
       const sessions = await accounts.sessionsOf(userId, now);
       for (const session of sessions) {
-        if (!session.workspace || session.workspace === workspace) {
+        if (session.workspace === workspace || (!session.workspace && !hasOtherActiveOrg)) {
           await accounts.removeSession(session.id);
         }
       }
@@ -723,7 +800,7 @@ export function scimService(options: ScimServiceOptions) {
         const ext = extractEnterpriseExtension(body);
         try {
           const managerId = await resolveManagerReference(dir, auth.token.workspace, ext.managerId);
-          const account = await provisioning.ensureAccount({ email, name }, now);
+          const account = await provisioning.ensureAccount(auth.token.workspace, { email, name }, now);
           const member = await dir.upsertMember(auth.context, {
             userId: account.userId,
             role: "member",
@@ -771,15 +848,26 @@ export function scimService(options: ScimServiceOptions) {
         const ext = extractEnterpriseExtension(body);
         const externalId = textValue(body.externalId);
         try {
+          const identityChanged = name !== existing.name || email !== existing.email?.toLowerCase();
+          await provisioning.assertNotProtectedAccount(auth.token.workspace, existing.userId, { allowOwner: false, allowMultiOrg: !identityChanged });
+          if (externalId) {
+            const dupExt = await scim.mappingByExternalId(auth.token.workspace, "User", externalId);
+            if (dupExt && dupExt.resourceId !== existing.userId) {
+              return scimError(reply, 409, `A user with externalId "${externalId}" already exists in this organization.`, "uniqueness");
+            }
+          }
           if (email !== existing.email?.toLowerCase()) {
             const conflict = await dir.findMemberByEmail(auth.token.workspace, email);
             if (conflict && conflict.userId !== existing.userId) {
               return scimError(reply, 409, `Another user with userName "${email}" already exists.`, "uniqueness");
             }
+            const globalConflict = await provisioning.findAccountByEmail(email);
+            if (globalConflict && globalConflict.userId !== existing.userId) {
+              return scimError(reply, 409, `The email address "${email}" is already in use by another account.`, "uniqueness");
+            }
           }
           const managerId = await resolveManagerReference(dir, auth.token.workspace, ext.managerId ?? null);
-          await provisioning.updateAccount(existing.userId, { name, email }, now);
-          const updated = await dir.upsertMember(auth.context, {
+          await dir.upsertMember(auth.context, {
             userId: existing.userId,
             state: active ? "active" : "suspended",
             source: "scim",
@@ -790,6 +878,10 @@ export function scimService(options: ScimServiceOptions) {
             departmentPath: ext.department ?? null,
             createDepartments: true,
           }, now);
+          if (identityChanged) {
+            await provisioning.updateAccount(auth.token.workspace, existing.userId, { name, email, allowOwner: false }, now);
+          }
+          const updated = (await dir.getMember(auth.token.workspace, existing.userId))!;
           if (externalId) {
             await scim.putMapping({ workspace: auth.token.workspace, resourceType: "User", resourceId: updated.userId, externalId, updatedAt: now });
           } else {
@@ -898,17 +990,26 @@ export function scimService(options: ScimServiceOptions) {
 
         const now = clock();
         try {
+          const identityChanged = nextName !== existing.name || nextEmail !== existing.email;
+          await provisioning.assertNotProtectedAccount(auth.token.workspace, existing.userId, { allowOwner: false, allowMultiOrg: !identityChanged });
+          if (nextExternalId) {
+            const dupExt = await scim.mappingByExternalId(auth.token.workspace, "User", nextExternalId);
+            if (dupExt && dupExt.resourceId !== existing.userId) {
+              return scimError(reply, 409, `A user with externalId "${nextExternalId}" already exists in this organization.`, "uniqueness");
+            }
+          }
           if (nextEmail && nextEmail !== existing.email?.toLowerCase()) {
             const conflict = await dir.findMemberByEmail(auth.token.workspace, nextEmail);
             if (conflict && conflict.userId !== existing.userId) {
               return scimError(reply, 409, `Another user with userName "${nextEmail}" already exists.`, "uniqueness");
             }
+            const globalConflict = await provisioning.findAccountByEmail(nextEmail);
+            if (globalConflict && globalConflict.userId !== existing.userId) {
+              return scimError(reply, 409, `The email address "${nextEmail}" is already in use by another account.`, "uniqueness");
+            }
           }
           const managerId = await resolveManagerReference(dir, auth.token.workspace, nextManagerRaw);
-          if (nextName !== existing.name || nextEmail !== existing.email) {
-            await provisioning.updateAccount(existing.userId, { name: nextName, email: nextEmail }, now);
-          }
-          const updated = await dir.upsertMember(auth.context, {
+          await dir.upsertMember(auth.context, {
             userId: existing.userId,
             state: nextActive ? "active" : "suspended",
             source: "scim",
@@ -918,6 +1019,10 @@ export function scimService(options: ScimServiceOptions) {
             ...(nextCostCenter !== undefined ? { costCenter: nextCostCenter } : {}),
             ...(nextDepartment !== undefined ? { departmentPath: nextDepartment, createDepartments: true } : {}),
           }, now);
+          if (identityChanged) {
+            await provisioning.updateAccount(auth.token.workspace, existing.userId, { name: nextName, email: nextEmail, allowOwner: false }, now);
+          }
+          const updated = (await dir.getMember(auth.token.workspace, existing.userId))!;
           if (nextExternalId) {
             await scim.putMapping({ workspace: auth.token.workspace, resourceType: "User", resourceId: updated.userId, externalId: nextExternalId, updatedAt: now });
           } else if (existingMapping) {
@@ -947,6 +1052,7 @@ export function scimService(options: ScimServiceOptions) {
         if (!existing) return scimError(reply, 404, "User not found in this organization.");
         const now = clock();
         try {
+          await provisioning.assertNotProtectedAccount(auth.token.workspace, existing.userId, { allowOwner: false, allowMultiOrg: true });
           await dir.deactivateMember(auth.context, existing.userId, now);
           await provisioning.revokeMemberSessions(auth.token.workspace, existing.userId, now);
           await scim.removeMapping(auth.token.workspace, "User", existing.userId);
@@ -1036,6 +1142,16 @@ export function scimService(options: ScimServiceOptions) {
         const externalId = textValue(body?.externalId);
         const now = clock();
         try {
+          if (externalId) {
+            const dupExt = await scim.mappingByExternalId(auth.token.workspace, "Group", externalId);
+            if (dupExt && dupExt.resourceId !== existing.id) {
+              return scimError(reply, 409, `A group with externalId "${externalId}" already exists in this organization.`, "uniqueness");
+            }
+          }
+          const nameConflict = await dir.findGroupByName(auth.token.workspace, displayName);
+          if (nameConflict && nameConflict.id !== existing.id) {
+            return scimError(reply, 409, `A group named "${displayName}" already exists in this organization.`, "uniqueness");
+          }
           const memberIds = extractMemberIdsFromValue(body?.members);
           const updated = await dir.updateGroup(auth.token.workspace, existing.id, { name: displayName, memberIds });
           if (externalId) {
@@ -1108,14 +1224,29 @@ export function scimService(options: ScimServiceOptions) {
 
         const now = clock();
         try {
+          if (nextExternalId) {
+            const dupExt = await scim.mappingByExternalId(auth.token.workspace, "Group", nextExternalId);
+            if (dupExt && dupExt.resourceId !== existing.id) {
+              return scimError(reply, 409, `A group with externalId "${nextExternalId}" already exists in this organization.`, "uniqueness");
+            }
+          }
+          if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+            const nameConflict = await dir.findGroupByName(auth.token.workspace, nextName);
+            if (nameConflict && nameConflict.id !== existing.id) {
+              return scimError(reply, 409, `A group named "${nextName}" already exists in this organization.`, "uniqueness");
+            }
+          }
           if (nextName !== existing.name) {
             await dir.updateGroup(auth.token.workspace, existing.id, { name: nextName });
           }
-          const updated = await dir.patchGroupMembers(auth.token.workspace, existing.id, {
-            ...(replaceMembers !== undefined ? { replace: replaceMembers } : {}),
-            ...(adds.length ? { add: adds } : {}),
-            ...(removes.length ? { remove: removes } : {}),
-          });
+          const hasMemberOps = replaceMembers !== undefined || adds.length > 0 || removes.length > 0;
+          const updated = hasMemberOps
+            ? await dir.patchGroupMembers(auth.token.workspace, existing.id, {
+              ...(replaceMembers !== undefined ? { replace: replaceMembers } : {}),
+              ...(adds.length ? { add: adds } : {}),
+              ...(removes.length ? { remove: removes } : {}),
+            })
+            : (await dir.getGroup(auth.token.workspace, existing.id))!;
           if (nextExternalId) {
             await scim.putMapping({ workspace: auth.token.workspace, resourceType: "Group", resourceId: updated.id, externalId: nextExternalId, updatedAt: now });
           } else if (existingMapping) {
@@ -1134,12 +1265,16 @@ export function scimService(options: ScimServiceOptions) {
         if (!auth) return;
         const dir = directory();
         if (!dir) return scimError(reply, 503, "Organization directory is unavailable.");
-        const deleted = await dir.deleteGroup(auth.token.workspace, request.params.id);
-        if (!deleted) return scimError(reply, 404, "Group not found in this organization.");
-        await scim.removeMapping(auth.token.workspace, "Group", request.params.id);
-        await recordAudit(auth.context, scimAuditActions.groupDeleted, "organization.group", request.params.id);
-        await events?.publish(auth.context, scimEvents.groupSynced.type, { groupId: request.params.id, tokenId: auth.token.id, action: "deleted" }, { subject: request.params.id });
-        return reply.code(204).header("Cache-Control", "no-store").send();
+        try {
+          const deleted = await dir.deleteGroup(auth.token.workspace, request.params.id);
+          if (!deleted) return scimError(reply, 404, "Group not found in this organization.");
+          await scim.removeMapping(auth.token.workspace, "Group", request.params.id);
+          await recordAudit(auth.context, scimAuditActions.groupDeleted, "organization.group", request.params.id);
+          await events?.publish(auth.context, scimEvents.groupSynced.type, { groupId: request.params.id, tokenId: auth.token.id, action: "deleted" }, { subject: request.params.id });
+          return reply.code(204).header("Cache-Control", "no-store").send();
+        } catch (error) {
+          return handleDirectoryError(reply, error);
+        }
       });
     });
   }

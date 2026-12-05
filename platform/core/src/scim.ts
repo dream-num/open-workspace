@@ -95,8 +95,41 @@ export interface ScimFilterClause {
  * `emails[type eq "work"].value eq "ada@acme.example"`) and `and`-joined conjunctions.
  * Returns `undefined` when the filter is invalid or unsupported.
  */
+function stripOuterParens(input: string): string {
+  let text = input.trim();
+  while (text.startsWith("(") && text.endsWith(")")) {
+    let depth = 0;
+    let inQuotes = false;
+    let escaped = false;
+    let balanced = true;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (escaped) { escaped = false; continue; }
+      if (inQuotes) {
+        if (ch === "\\") escaped = true;
+        else if (ch === "\"") inQuotes = false;
+        continue;
+      }
+      if (ch === "\"") { inQuotes = true; continue; }
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0 && i < text.length - 1) { balanced = false; break; }
+        if (depth < 0) { balanced = false; break; }
+      }
+    }
+    if (!balanced || depth !== 0) break;
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+const SCIM_ATTR_PATTERN = "([A-Za-z](?:[A-Za-z0-9._:-]|\\[[^\\]]+\\])*)";
+const SCIM_PR_RE = new RegExp(`^${SCIM_ATTR_PATTERN}\\s+pr$`, "i");
+const SCIM_CMP_RE = new RegExp(`^${SCIM_ATTR_PATTERN}\\s+(eq|co|sw)\\s+(.+)$`, "i");
+
 export function parseScimFilter(raw: string): ScimFilterClause[] | undefined {
-  const trimmed = raw.trim();
+  const trimmed = stripOuterParens(raw);
   if (!trimmed || trimmed.length > 512) return undefined;
   const parts: string[] = [];
   let depth = 0;
@@ -128,14 +161,14 @@ export function parseScimFilter(raw: string): ScimFilterClause[] | undefined {
   parts.push(trimmed.slice(start).trim());
   const clauses: ScimFilterClause[] = [];
   for (let part of parts) {
-    while (part.startsWith("(") && part.endsWith(")")) part = part.slice(1, -1).trim();
+    part = stripOuterParens(part);
     if (!part) return undefined;
-    const prMatch = /^([A-Za-z][A-Za-z0-9._:[\]"=\s-]*?)\s+pr$/i.exec(part);
+    const prMatch = SCIM_PR_RE.exec(part);
     if (prMatch) {
       clauses.push({ attribute: normalizeFilterAttribute(prMatch[1]), operator: "pr" });
       continue;
     }
-    const cmpMatch = /^([A-Za-z][A-Za-z0-9._:[\]"=\s-]*?)\s+(eq|co|sw)\s+(.+)$/i.exec(part);
+    const cmpMatch = SCIM_CMP_RE.exec(part);
     if (!cmpMatch) return undefined;
     const attribute = normalizeFilterAttribute(cmpMatch[1]);
     const operator = cmpMatch[2].toLowerCase() as ScimFilterOperator;

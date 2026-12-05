@@ -698,7 +698,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }) : undefined;
 
   // Inbound SCIM 2.0 provisioning & account provisioning helper (BP31).
-  const provisioning = createAccountProvisioning({ accounts: repository, apps: extra.apps, ownAccountsEnabled: own });
+  const provisioning = createAccountProvisioning({ accounts: repository, apps: extra.apps, memberships, ownAccountsEnabled: own });
   const scim = repository.scim && !installation ? scimService({
     page, scim: repository.scim, accounts: repository, provisioning,
     directory: extra.scimDirectory ?? (() => undefined),

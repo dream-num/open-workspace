@@ -60,14 +60,8 @@ function readSoon(id: string): Promise<(DirectoryCard | AddressBookCard) | undef
     const done = new Promise<Map<string, DirectoryCard | AddressBookCard>>((resolve) => setTimeout(() => {
       if (batch?.ids === ids) batch = undefined;
       const list = [...ids];
-      const hasPrefixed = list.some(entry => entry.startsWith("contact:") || entry.startsWith("other:") || entry.startsWith("external:") || entry.startsWith("label:"));
-      if (hasPrefixed) {
-        void resolveAddressBook(list)
-          .then(entries => resolve(new Map(entries.map(card => [card.id, card]))), () => resolve(new Map()));
-      } else {
-        void callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: list })
-          .then(({ people }) => resolve(new Map(people.map((card) => [card.id, card]))), () => resolve(new Map()));
-      }
+      void resolveAddressBook(list)
+        .then(entries => resolve(new Map(entries.map(card => [card.id, card]))), () => resolve(new Map()));
     }, 0));
     batch = { ids, done };
   }

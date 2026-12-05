@@ -15,10 +15,12 @@ export const MAX_CSV_ROWS = 500;
 
 const invalid = (reason: string): never => { throw new WorkspaceError("invalid_input", reason); };
 
-/** Neutralizes spreadsheet formula injection (OWASP CSV injection) and quotes per RFC 4180. */
+const FORMULA_TRIGGER = /^[ \t\r\n\u0000-\u001F]*[=+\-@]|^[\t\r]/;
+
+/** Neutralizes spreadsheet formula injection (OWASP CSV injection, including leading whitespace) and quotes per RFC 4180. */
 export function safeCsvCell(value: string | undefined | null): string {
   let text = value === undefined || value === null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (FORMULA_TRIGGER.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -97,7 +99,7 @@ function parseBirthday(raw: string): ContactChanges["birthday"] {
 
 function unquoteNeutralized(value: string): string {
   // Strip single leading apostrophe only if it was neutralizing a formula character on a previous export.
-  if (value.startsWith("'") && value.length > 1 && /^[=+\-@\t\r]/.test(value.slice(1))) {
+  if (value.startsWith("'") && value.length > 1 && FORMULA_TRIGGER.test(value.slice(1))) {
     return value.slice(1);
   }
   return value;
@@ -127,7 +129,7 @@ export function readCsvContacts(input: string, format: ContactImportCsvFormat = 
     for (const name of names) {
       const idx = index.get(name.toLowerCase());
       if (idx !== undefined && row[idx] !== undefined) {
-        const val = unquoteNeutralized(row[idx].trim());
+        const val = unquoteNeutralized(row[idx].trim()).trim();
         if (val) return val;
       }
     }

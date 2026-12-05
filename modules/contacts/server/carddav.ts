@@ -21,13 +21,16 @@ import { readVCards, writeVCard } from "./vcard.ts";
  * - `/workspace-api/carddav/addressbooks/:userId/contacts/` (personal contacts collection)
  * - `/workspace-api/carddav/addressbooks/:userId/contacts/:contactId.vcf` (vCard resource)
  *
- * Standard HTTP methods (OPTIONS, GET, HEAD, PUT, DELETE) are mounted as Fastify routes;
- * WebDAV extension methods (PROPFIND, REPORT) are dispatched via a scoped `onRequest` hook
- * with strict bounded body reading so both `app.inject()` and real HTTP CardDAV clients work.
+ * Security hardening:
+ * - Safe URI decoding returning 400 on malformed percent-encoding (no unhandled URIError 500s).
+ * - Strict UID validation rejecting empty, >256 chars, `.`, `..`, `/`, `\`, `"`, and control chars.
+ * - Bounded REPORT multiget fan-out (<= 500 hrefs, O(1) batched DB read via Map).
  */
 
 const CARDDAV_BASE = "/workspace-api/carddav";
 const MAX_BODY_BYTES = 262_144;
+const MAX_MULTIGET_HREFS = 500;
+const FORBIDDEN_UID_CHARS = /[\\/"\u0000-\u001F\u007F]/;
 
 const escapeXml = (value: string) =>
   value
@@ -38,6 +41,30 @@ const escapeXml = (value: string) =>
     .replaceAll("'", "&apos;");
 
 const etagOf = (contact: Pick<Contact, "id" | "version">) => `"${contact.id}-v${contact.version}"`;
+
+function safeDecode(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
+}
+
+function isValidContactUid(id: string): boolean {
+  if (!id || id.length > 256) return false;
+  if (id === "." || id === "..") return false;
+  if (FORBIDDEN_UID_CHARS.test(id)) return false;
+  return true;
+}
+
+function parseResourceUid(rawResource: string): string | undefined {
+  const decoded = safeDecode(rawResource);
+  if (decoded === undefined) return undefined;
+  // Reject path separators or control chars even before stripping .vcf
+  if (FORBIDDEN_UID_CHARS.test(decoded)) return undefined;
+  const uid = decoded.endsWith(".vcf") ? decoded.slice(0, -4) : decoded;
+  return isValidContactUid(uid) ? uid : undefined;
+}
 
 function normalizeEtag(header: string | undefined): string[] {
   if (!header) return [];
@@ -62,6 +89,7 @@ function extractHrefs(xml: string): string[] {
   while ((match = pattern.exec(xml)) !== null) {
     const raw = match[1].trim();
     if (raw) hrefs.push(raw);
+    if (hrefs.length > MAX_MULTIGET_HREFS) break;
   }
   return hrefs;
 }
@@ -171,7 +199,6 @@ export function registerCardDavRoutes(options: {
       reply.code(301).header("Location", `${CARDDAV_BASE}/`).send();
       return reply;
     }
-    // Root discovery: /workspace-api/carddav(/)
     if (path === CARDDAV_BASE || path === `${CARDDAV_BASE}/`) {
       const caller = await authenticate(request, reply, "read");
       if (!caller) return reply;
@@ -186,10 +213,11 @@ export function registerCardDavRoutes(options: {
       return reply;
     }
 
-    // Principal: /workspace-api/carddav/principals/:userId(/)
     const principalMatch = /^\/workspace-api\/carddav\/principals\/([^/]+)\/?$/.exec(path);
     if (principalMatch) {
-      const caller = await authenticate(request, reply, "read", decodeURIComponent(principalMatch[1]));
+      const userIdParam = safeDecode(principalMatch[1]);
+      if (userIdParam === undefined) { reply.code(400).send("Malformed URI encoding."); return reply; }
+      const caller = await authenticate(request, reply, "read", userIdParam);
       if (!caller) return reply;
       const encoded = encodeURIComponent(caller.userId);
       const principalHref = `${CARDDAV_BASE}/principals/${encoded}/`;
@@ -205,10 +233,11 @@ export function registerCardDavRoutes(options: {
       return reply;
     }
 
-    // Home set: /workspace-api/carddav/addressbooks/:userId(/)
     const homeMatch = /^\/workspace-api\/carddav\/addressbooks\/([^/]+)\/?$/.exec(path);
     if (homeMatch) {
-      const caller = await authenticate(request, reply, "read", decodeURIComponent(homeMatch[1]));
+      const userIdParam = safeDecode(homeMatch[1]);
+      if (userIdParam === undefined) { reply.code(400).send("Malformed URI encoding."); return reply; }
+      const caller = await authenticate(request, reply, "read", userIdParam);
       if (!caller) return reply;
       const depth = String(request.headers.depth ?? "1").trim();
       const encoded = encodeURIComponent(caller.userId);
@@ -234,10 +263,11 @@ export function registerCardDavRoutes(options: {
       return reply;
     }
 
-    // Collection: /workspace-api/carddav/addressbooks/:userId/contacts(/)
     const bookMatch = /^\/workspace-api\/carddav\/addressbooks\/([^/]+)\/contacts\/?$/.exec(path);
     if (bookMatch) {
-      const caller = await authenticate(request, reply, "read", decodeURIComponent(bookMatch[1]));
+      const userIdParam = safeDecode(bookMatch[1]);
+      if (userIdParam === undefined) { reply.code(400).send("Malformed URI encoding."); return reply; }
+      const caller = await authenticate(request, reply, "read", userIdParam);
       if (!caller) return reply;
       const depth = String(request.headers.depth ?? "1").trim();
       const encoded = encodeURIComponent(caller.userId);
@@ -275,7 +305,9 @@ export function registerCardDavRoutes(options: {
       reply.code(404).send("CardDAV collection not found.");
       return reply;
     }
-    const caller = await authenticate(request, reply, "read", decodeURIComponent(bookMatch[1]));
+    const userIdParam = safeDecode(bookMatch[1]);
+    if (userIdParam === undefined) { reply.code(400).send("Malformed URI encoding."); return reply; }
+    const caller = await authenticate(request, reply, "read", userIdParam);
     if (!caller) return reply;
     const body = await readBoundedText(request);
     if (body === null) {
@@ -284,16 +316,24 @@ export function registerCardDavRoutes(options: {
     }
     const encoded = encodeURIComponent(caller.userId);
     const bookHref = `${CARDDAV_BASE}/addressbooks/${encoded}/contacts/`;
-    const labels = await labelNameMap(caller.workspace, caller.userId);
     const isMultiget = /addressbook-multiget/i.test(body);
     const responses: string[] = [];
 
     if (isMultiget) {
       const hrefs = extractHrefs(body);
+      if (hrefs.length > MAX_MULTIGET_HREFS) {
+        reply.code(400).send(`CardDAV multiget accepts at most ${MAX_MULTIGET_HREFS} href entries.`);
+        return reply;
+      }
+      const [allContacts, labels] = await Promise.all([
+        repository.list(caller.workspace, caller.userId),
+        labelNameMap(caller.workspace, caller.userId),
+      ]);
+      const byId = new Map(allContacts.map(c => [c.id, c]));
       for (const href of hrefs) {
         const match = /\/([^/]+)\.vcf$/i.exec(href);
-        const id = match ? decodeURIComponent(match[1]) : "";
-        const contact = id ? await repository.get(caller.workspace, caller.userId, id) : undefined;
+        const id = match ? parseResourceUid(match[1]) : undefined;
+        const contact = id ? byId.get(id) : undefined;
         if (!contact) {
           responses.push(davResponse(href, "", "HTTP/1.1 404 Not Found"));
           continue;
@@ -306,7 +346,10 @@ export function registerCardDavRoutes(options: {
       }
     } else {
       const needles = extractTextMatches(body);
-      const contacts = await repository.list(caller.workspace, caller.userId);
+      const [contacts, labels] = await Promise.all([
+        repository.list(caller.workspace, caller.userId),
+        labelNameMap(caller.workspace, caller.userId),
+      ]);
       for (const contact of contacts) {
         const vcard = writeVCard(contact, labels);
         if (needles.length > 0 && !needles.every(n => vcard.toLowerCase().includes(n))) continue;
@@ -320,7 +363,6 @@ export function registerCardDavRoutes(options: {
     return reply;
   }
 
-  // Dispatch WebDAV extension methods (PROPFIND, REPORT) cleanly on Fastify 5.
   host.app.addHook("onRequest", async (request, reply) => {
     const method = request.method.toUpperCase();
     if (method !== "PROPFIND" && method !== "REPORT") return;
@@ -337,7 +379,6 @@ export function registerCardDavRoutes(options: {
       });
     }
 
-    // RFC 6764 well-known discovery redirect
     for (const method of ["GET", "OPTIONS"] as const) {
       scope.route({
         method,
@@ -349,7 +390,6 @@ export function registerCardDavRoutes(options: {
       });
     }
 
-    // OPTIONS across CardDAV hierarchy
     for (const url of [
       CARDDAV_BASE,
       `${CARDDAV_BASE}/`,
@@ -363,9 +403,7 @@ export function registerCardDavRoutes(options: {
       scope.route({ method: "OPTIONS", url, schema: { hide: true }, handler: sendOptions });
     }
 
-    // Individual vCard resource: /workspace-api/carddav/addressbooks/:userId/contacts/:resource
     const itemUrl = `${CARDDAV_BASE}/addressbooks/:userId/contacts/:resource`;
-    const contactIdOf = (resource: string) => resource.endsWith(".vcf") ? resource.slice(0, -4) : resource;
 
     scope.route({ method: "OPTIONS", url: itemUrl, schema: { hide: true }, handler: sendOptions });
 
@@ -376,7 +414,8 @@ export function registerCardDavRoutes(options: {
       handler: async (request, reply) => {
         const caller = await authenticate(request, reply, "read", request.params.userId);
         if (!caller) return;
-        const id = contactIdOf(request.params.resource);
+        const id = parseResourceUid(request.params.resource);
+        if (!id) { reply.code(400).send("Invalid contact identifier."); return; }
         const contact = await repository.get(caller.workspace, caller.userId, id);
         if (!contact) { reply.code(404).send("Contact not found."); return; }
         const etag = etagOf(contact);
@@ -398,6 +437,8 @@ export function registerCardDavRoutes(options: {
       handler: async (request, reply) => {
         const caller = await authenticate(request, reply, "write", request.params.userId);
         if (!caller) return;
+        const id = parseResourceUid(request.params.resource);
+        if (!id) { reply.code(400).send("Invalid contact identifier."); return; }
         const raw = typeof request.body === "string" ? request.body : "";
         if (!raw.trim()) { reply.code(400).send("Empty vCard body."); return; }
         let parsed;
@@ -409,8 +450,6 @@ export function registerCardDavRoutes(options: {
           reply.code(400).send(isWorkspaceError(err) ? err.message : "Invalid vCard payload.");
           return;
         }
-        const id = contactIdOf(request.params.resource);
-        if (!id || id.length > 256 || /[\\/]/.test(id)) { reply.code(400).send("Invalid contact identifier."); return; }
 
         const ifMatch = normalizeEtag(request.headers["if-match"]);
         const ifNoneMatch = normalizeEtag(request.headers["if-none-match"]);
@@ -458,7 +497,8 @@ export function registerCardDavRoutes(options: {
       handler: async (request, reply) => {
         const caller = await authenticate(request, reply, "write", request.params.userId);
         if (!caller) return;
-        const id = contactIdOf(request.params.resource);
+        const id = parseResourceUid(request.params.resource);
+        if (!id) { reply.code(400).send("Invalid contact identifier."); return; }
         const ifMatch = normalizeEtag(request.headers["if-match"]);
         const result = await repository.atomically(async (store) => {
           const before = await store.get(caller.workspace, caller.userId, id);

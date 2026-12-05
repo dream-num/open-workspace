@@ -52,7 +52,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"people" | "adding" | "settings">("people");
   const [query, setQuery] = useState("");
-  const [addressSuggestions, setAddressSuggestions] = useState<AddressBookEntry[]>([]);
+  const [addressSuggestions, setAddressSuggestions] = useState<AddressBookEntry[] | null>(null);
+  const [addressFallback, setAddressFallback] = useState(false);
   const [picked, setPicked] = useState<Person[]>([]);
   const [role, setRole] = useState<Role>("editor");
   const [copied, setCopied] = useState(false);
@@ -149,11 +150,12 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const granted = new Set(people.map((entry) => keyOf(entry.subject)));
   const needle = query.trim().toLowerCase();
   useEffect(() => {
-    if (!needle || !canShare) { setAddressSuggestions([]); return; }
+    if (!needle || !canShare) { setAddressSuggestions(null); setAddressFallback(false); return; }
     let live = true;
     const timer = window.setTimeout(() => {
       void searchAddressBook({ query: needle, sources: ["directory", "group", "label"], limit: 12 })
-        .then(({ results }) => { if (live) setAddressSuggestions(results); }, () => { if (live) setAddressSuggestions([]); });
+        .then(({ results }) => { if (live) { setAddressSuggestions(results); setAddressFallback(false); } },
+          () => { if (live) { setAddressSuggestions(null); setAddressFallback(true); } });
     }, 100);
     return () => { live = false; window.clearTimeout(timer); };
   }, [needle, canShare]);
@@ -164,7 +166,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     ...groups.map((group): ShareSuggestion => ({ kind: "group", id: group.id, name: group.name, email: group.email, source: "group" })),
   ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
     .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
-  const addressMapped: ShareSuggestion[] = addressSuggestions.flatMap((entry): ShareSuggestion[] => {
+  const addressMapped: ShareSuggestion[] = (addressSuggestions ?? []).flatMap((entry): ShareSuggestion[] => {
     if (entry.kind === "person" && entry.source === "directory") {
       if (entry.id === access?.owner || granted.has(`user:${entry.id}`) || picked.some((c) => c.kind === "user" && c.id === entry.id)) return [];
       return [{ kind: "user", id: entry.id, name: entry.name, email: entry.email, source: "directory" }];
@@ -180,7 +182,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     }
     return [];
   });
-  const suggestions: ShareSuggestion[] = addressMapped.length ? addressMapped.slice(0, 10) : fallbackSuggestions;
+  const suggestions: ShareSuggestion[] = addressFallback ? fallbackSuggestions : addressSuggestions !== null ? addressMapped.slice(0, 10) : [];
   const add = (entry: ShareSuggestion) => {
     if (entry.source === "label" && entry.memberUserIds?.length) {
       const additions: Person[] = entry.memberUserIds.map((uid) => {

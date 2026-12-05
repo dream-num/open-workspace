@@ -41,8 +41,15 @@ export interface AddressBookDirectoryPort {
   cards(context: ExecutionContext, ids: string[]): Promise<AddressBookCard[]>;
   /** Returns visible department ids for the caller (`undefined` = all visible; empty Set = none). */
   visibleDepartmentIds(context: ExecutionContext): Promise<Set<string> | undefined>;
-  /** Maps lowercased email addresses to active non-guest organization member info in `workspace`. */
-  membersByEmail(workspace: string, emails: string[]): Promise<Map<string, { userId: string; name: string; email: string }>>;
+  /**
+   * Returns the concrete set of department ids matching the caller's own department memberships
+   * (including ancestor departments and delegated admin scopes, intersected with `visibleDepartmentIds`
+   * when directory visibility is restricted). Used to enforce department-scoped external contacts
+   * even under default `directoryVisibility = "everyone"`.
+   */
+  memberDepartmentScopes(context: ExecutionContext): Promise<Set<string>>;
+  /** Maps lowercased email addresses to active non-guest organization members visible to `context`. */
+  membersByEmail(context: ExecutionContext, emails: string[]): Promise<Map<string, { userId: string; name: string; email: string }>>;
   /** Maps user ids to active organization member email and name in `workspace`. */
   membersById(workspace: string, userIds: string[]): Promise<Map<string, { userId: string; name: string; email?: string }>>;
 }

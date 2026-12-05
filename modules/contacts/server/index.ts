@@ -210,10 +210,16 @@ function stripOtherMeta(row: OtherContact & { dismissed?: boolean }): OtherConta
 function visibleExternalFor(
   contacts: SharedExternalContact[],
   ctx: ExecutionContext,
-  visibleDepts: Set<string> | undefined,
+  allowedDeptIds: Set<string> | undefined,
 ): SharedExternalContact[] {
-  if (isOrgAdmin(ctx) || visibleDepts === undefined) return contacts;
-  return contacts.filter(c => !c.departmentIds?.length || c.departmentIds.some(deptId => visibleDepts.has(deptId)));
+  if (isOrgAdmin(ctx)) return contacts;
+  // Fail closed when allowedDeptIds is unavailable: department-scoped external contacts remain hidden from non-admins.
+  return contacts.filter(c => !c.departmentIds?.length || (allowedDeptIds !== undefined && c.departmentIds.some(deptId => allowedDeptIds.has(deptId))));
+}
+
+async function externalScopesFor(ctx: ExecutionContext, dir: AddressBookDirectoryPort | undefined): Promise<Set<string> | undefined> {
+  if (isOrgAdmin(ctx)) return undefined;
+  return dir ? dir.memberDepartmentScopes(ctx) : new Set<string>();
 }
 
 function createAddressBookService(options: {
@@ -234,7 +240,7 @@ function createAddressBookService(options: {
     const contacts = (await repository.list(ctx.workspace, ctx.actor.id)).filter(c => memberIds.has(c.id));
     const emails = unique(contacts.flatMap(c => c.emails), fold);
     const dir = directory();
-    const resolved = dir && emails.length ? await dir.membersByEmail(ctx.workspace, emails) : new Map();
+    const resolved = dir && emails.length ? await dir.membersByEmail(ctx, emails) : new Map();
     const userIds = unique([...resolved.values()].map(m => m.userId), id => id);
     return { label: { id: label.id, name: label.name }, emails, userIds };
   }
@@ -303,10 +309,10 @@ function createAddressBookService(options: {
         }
       }
 
-      // 3. Shared external contacts (respecting BP51 visibleDepartments)
+      // 3. Shared external contacts (strictly enforcing departmentIds + BP51 visibility, fail-closed)
       if (requestedSources.has("external") && requestedKinds.has("person")) {
-        const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-        const visibleExternal = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, visibleDepts);
+        const allowedDepts = await externalScopesFor(ctx, dir);
+        const visibleExternal = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, allowedDepts);
         for (const c of visibleExternal) {
           if (!matchesContactQuery(c, queryText, locale)) continue;
           entries.push({
@@ -356,7 +362,7 @@ function createAddressBookService(options: {
             personalContacts.filter(c => c.labelIds?.some(id => matchedLabels.some(l => l.id === id))).flatMap(c => c.emails),
             fold,
           );
-          const emailToUser = dir && allLabelEmails.length ? await dir.membersByEmail(ctx.workspace, allLabelEmails) : new Map();
+          const emailToUser = dir && allLabelEmails.length ? await dir.membersByEmail(ctx, allLabelEmails) : new Map();
           for (const label of matchedLabels) {
             const members = personalContacts.filter(c => c.labelIds?.includes(label.id));
             const memberEmails = unique(members.flatMap(c => c.emails), fold);
@@ -502,8 +508,8 @@ function createAddressBookService(options: {
         }
       }
       if (externalIds.length) {
-        const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-        const visibleExternal = new Map(visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, visibleDepts).map(c => [c.id, c]));
+        const allowedDepts = await externalScopesFor(ctx, dir);
+        const visibleExternal = new Map(visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, allowedDepts).map(c => [c.id, c]));
         for (const eid of externalIds) {
           const found = visibleExternal.get(eid);
           if (found) byId.set(`external:${eid}`, toExternalCard(found));
@@ -538,7 +544,7 @@ function createAddressBookService(options: {
         if (!seen.has(card.id)) { seen.add(card.id); ordered.push(card); }
       };
       if (dir) {
-        const members = await dir.membersByEmail(ctx.workspace, emails);
+        const members = await dir.membersByEmail(ctx, emails);
         const memberIds = [...members.values()].map(m => m.userId);
         if (memberIds.length) {
           for (const card of await dir.cards(ctx, memberIds)) {
@@ -551,8 +557,8 @@ function createAddressBookService(options: {
         for (const c of personalContacts) {
           if (c.emails.some(e => emailSet.has(fold(e)))) addIfNew(toPersonalCard(c));
         }
-        const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-        for (const c of visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, visibleDepts)) {
+        const allowedDepts = await externalScopesFor(ctx, dir);
+        for (const c of visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, allowedDepts)) {
           if (c.emails.some(e => emailSet.has(fold(e)))) addIfNew(toExternalCard(c));
         }
         for (const o of await repository.listOther(ctx.workspace, ctx.actor.id)) {
@@ -895,8 +901,8 @@ function contactCapabilities(options: {
 
       if (scope === "external") {
         const dir = directory();
-        const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-        list = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, visibleDepts);
+        const allowedDepts = await externalScopesFor(ctx, dir);
+        list = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, allowedDepts);
       } else {
         const allPersonal = await repository.list(ctx.workspace, ctx.actor.id);
         const labels = await repository.listLabels(ctx.workspace, ctx.actor.id);
@@ -995,8 +1001,8 @@ function contactCapabilities(options: {
       description: "Add or remove personal contacts from one of your contact labels by passing labelId with add and remove contact id lists, returning the updated label.",
       input: object({
         labelId: identifier,
-        add: listOf(identifier),
-        remove: listOf(identifier),
+        add: { type: "array", items: identifier, maxItems: 500 },
+        remove: { type: "array", items: identifier, maxItems: 500 },
       }, ["labelId"]),
       output: contactLabelSchema,
     }, (input, ctx) => repository.atomically(async store => {
@@ -1121,8 +1127,8 @@ function contactCapabilities(options: {
       output: object({ contacts: listOf(sharedExternalContactSchema), next: identifier }, ["contacts"]),
     }, async (input, ctx) => {
       const dir = directory();
-      const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-      const visible = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, visibleDepts);
+      const allowedDepts = await externalScopesFor(ctx, dir);
+      const visible = visibleExternalFor(await repository.listExternal(ctx.workspace), ctx, allowedDepts);
       return searchExternalContacts(
         visible,
         String(input.query ?? ""),
@@ -1140,8 +1146,8 @@ function contactCapabilities(options: {
       const found = await repository.getExternal(ctx.workspace, String(input.id));
       if (!found) throw new WorkspaceError("not_found", "Shared external contact not found.");
       const dir = directory();
-      const visibleDepts = dir ? await dir.visibleDepartmentIds(ctx) : undefined;
-      if (!visibleExternalFor([found], ctx, visibleDepts).length) {
+      const allowedDepts = await externalScopesFor(ctx, dir);
+      if (!visibleExternalFor([found], ctx, allowedDepts).length) {
         throw new WorkspaceError("not_found", "Shared external contact not found.");
       }
       return found;
@@ -1344,11 +1350,7 @@ export const contacts: ServerModule = {
         if (!ids.includes(workspace)) return new Map();
         const membership = await resolveMemberWorkspace(workspace, ctx);
         if (!membership || membership.role === "guest") return new Map();
-        return new Map([[workspace, {
-          owner: administers(membership.role) ? ctx.actor.id : "workspace:admin",
-          parents: [],
-          grants: [{ subject: { kind: "members" }, role: "viewer" }],
-        }]]);
+        return new Map([[workspace, { owner: ctx.actor.id, parents: [] }]]);
       },
     });
 

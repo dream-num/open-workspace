@@ -1,7 +1,7 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type {
   ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, AttendeeAgentRecord, AttendeeNotesRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
-  CallOpenQuestionRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord,
+  CallOpenQuestionRecord, ExternalInviteRecord, MeetRepository, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord, UserPreferencesRecord,
 } from "./repository.ts";
 
 /* Meetings and their messages/interactions in memory: the repository's second implementation, for tests. */
@@ -25,6 +25,8 @@ export function memoryMeet(): MeetRepository {
     actionFollowups: new Map<string, ActionFollowupRecord>(),
     attendeeAgents: new Map<string, AttendeeAgentRecord>(),
     attendeeNotes: new Map<string, AttendeeNotesRecord>(),
+    externalInvites: new Map<string, ExternalInviteRecord>(),
+    userPreferences: new Map<string, UserPreferencesRecord>(),
   };
   const key = (workspace: string, id: string) => JSON.stringify([workspace, id]);
   const key3 = (a: string, b: string, c: string) => JSON.stringify([a, b, c]);
@@ -262,6 +264,35 @@ export function memoryMeet(): MeetRepository {
     },
     async putAttendeeNotes(record) {
       state.attendeeNotes.set(key3(record.workspace, record.call, record.person), copy(record));
+    },
+    async externalInvites(workspace, meeting) {
+      return [...state.externalInvites.values()]
+        .filter((entry) => entry.workspace === workspace && entry.meeting === meeting && entry.revokedAt === undefined)
+        .sort((left, right) => left.invitedAt - right.invitedAt || left.email.localeCompare(right.email))
+        .map(copy);
+    },
+    async externalInviteByEmail(workspace, meeting, email) {
+      const normalized = email.trim().toLowerCase();
+      const found = state.externalInvites.get(key3(workspace, meeting, normalized));
+      return found && found.revokedAt === undefined ? copy(found) : undefined;
+    },
+    async putExternalInvite(record) {
+      const normalized = { ...record, email: record.email.trim().toLowerCase() };
+      state.externalInvites.set(key3(normalized.workspace, normalized.meeting, normalized.email), copy(normalized));
+    },
+    async revokeExternalInvite(workspace, meeting, email, at) {
+      const normalized = email.trim().toLowerCase();
+      const found = state.externalInvites.get(key3(workspace, meeting, normalized));
+      if (!found || found.revokedAt !== undefined) return false;
+      state.externalInvites.set(key3(workspace, meeting, normalized), { ...found, revokedAt: at });
+      return true;
+    },
+    async userPreferences(workspace, user) {
+      const found = state.userPreferences.get(key(workspace, user));
+      return found && copy(found);
+    },
+    async putUserPreferences(record) {
+      state.userPreferences.set(key(record.workspace, record.user), copy(record));
     },
   };
   let turn: Promise<unknown> = Promise.resolve();

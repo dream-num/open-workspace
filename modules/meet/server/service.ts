@@ -1,5 +1,12 @@
 import type { MeetingConversationLink, MeetingPostMinutesSettings } from "@open-workspace/core/call-after-meeting";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
+import {
+  DEFAULT_MEET_USER_PREFERENCES,
+  type HostDelegateRole,
+  type MeetExternalInvite,
+  type MeetUserPreferences,
+  type MeetingAutoCapture,
+} from "@open-workspace/core/call-management";
 import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
@@ -8,14 +15,15 @@ import { namesAgent } from "@open-workspace/core/agent-delegation";
 import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer, ListeningState } from "@open-workspace/core/call";
 import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addLocal, createTimeService, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { AppointmentMeetings, CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
+import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
+import type { ExternalInviteRecord, MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
 
 /*
  * Meetings (R2; RTC-009, RTC-012, RTC-022, RTC-026). A meeting is a business object with a code people join by; each
@@ -72,6 +80,10 @@ export interface MeetingView {
   guests: boolean;
   /** Whether invited members may send their personal agent to attend this meeting (MA10; AGH-190). */
   allowAttendingAgents: boolean;
+  /** Per-meeting automatic capture settings chosen by the host (BP27). */
+  autoCapture?: MeetingAutoCapture;
+  /** External guest emails invited to this meeting (visible to host and co-hosts; BP27). */
+  externalInvitees?: MeetExternalInvite[];
   /** Invitees who configured their personal agent to attend this meeting (host sees all without private update; invitee sees own with update). */
   attendingAgents?: AttendeeAgentView[];
   createdAt: number;
@@ -85,7 +97,7 @@ export interface MeetingView {
 export interface MessageView { id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 /** What a meeting is made or changed with. */
-export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "allowAttendingAgents" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
+export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "allowAttendingAgents" | "autoCapture" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
 
 export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
@@ -95,6 +107,15 @@ export interface MeetService {
   get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
   update(context: ExecutionContext, id: string, change: MeetingInput, expectedRevision?: number): Promise<MeetingView>;
+  /** Promote/demote a co-host or transfer primary host to another active organization member (BP27). */
+  delegateHost(context: ExecutionContext, input: { meeting?: string; call?: string; user: string; role: HostDelegateRole }): Promise<{ meeting: MeetingView; previousRole: HostDelegateRole; role: HostDelegateRole }>;
+  /** Invite an external guest by email, honoring meet.guests and organization.trustedDomainsOnly (BP27). */
+  inviteExternal(context: ExecutionContext, input: { meeting: string; email: string; name?: string }): Promise<{ invite: MeetExternalInvite; meeting: MeetingView }>;
+  /** Revoke an external guest invitation for a meeting (BP27). */
+  revokeExternal(context: ExecutionContext, input: { meeting: string; email: string }): Promise<{ revoked: boolean; meeting: MeetingView }>;
+  /** Read or update the caller's persisted Meet device/enhancement/recording preferences (BP27). */
+  preferencesGet(context: ExecutionContext): Promise<MeetUserPreferences>;
+  preferencesUpdate(context: ExecutionContext, patch: Partial<Omit<MeetUserPreferences, "updatedAt">>): Promise<MeetUserPreferences>;
   /** Starts the meeting's call now, or answers the one that runs. */
   startSession(context: ExecutionContext, which: { meeting?: string; title?: string }): Promise<{ meeting: MeetingView; call: CallView }>;
   join(context: ExecutionContext, which: { meeting?: string; code?: string }, options: JoinCall): Promise<{ meeting: MeetingView; join: JoinAnswer }>;
@@ -143,6 +164,7 @@ export function createMeetService(options: {
   attendance?: CallAttendance;
   events?: Events;
   memberships?: Memberships;
+  trustedDomains?: () => TrustedDomains | undefined;
   defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean; attendingAgents?: boolean }>;
   now?: () => number;
   /** The zone rules; the system's own when none is given. */
@@ -200,6 +222,16 @@ export function createMeetService(options: {
     const rawAttending = (manages || you === "invited")
       ? (await repository.attendeeAgents(meeting.workspace, meeting.id)).filter((entry) => entry.enabled)
       : [];
+    const externalInvitees: MeetExternalInvite[] = manages
+      ? (await repository.externalInvites(meeting.workspace, meeting.id)).map((entry) => ({
+        id: entry.id,
+        meeting: entry.meeting,
+        email: entry.email,
+        ...(entry.name ? { name: entry.name } : {}),
+        invitedBy: entry.invitedBy,
+        invitedAt: entry.invitedAt,
+      }))
+      : [];
     const attendingAgents: AttendeeAgentView[] = rawAttending
       .filter((entry) => manages || entry.person === context.actor.id)
       .map((entry) => ({
@@ -227,6 +259,8 @@ export function createMeetService(options: {
       ...(meeting.conversation ? { conversation: meeting.conversation } : {}),
       ...(meeting.postMinutes ? { postMinutes: meeting.postMinutes } : {}),
       access: meeting.access, guests: meeting.guests, allowAttendingAgents,
+      ...(meeting.autoCapture ? { autoCapture: meeting.autoCapture } : {}),
+      ...(externalInvitees.length ? { externalInvitees } : {}),
       ...(attendingAgents.length ? { attendingAgents } : {}),
       createdAt: meeting.createdAt, revision: meeting.revision,
       you,
@@ -288,11 +322,27 @@ export function createMeetService(options: {
     if (context.role === "guest" && (!meeting.guests || !(await options.defaults(context.workspace)).guests)) {
       return { outcome: "deny", role: "guest", reason: "Guests cannot join this meeting.", source: "meeting.guests.off" };
     }
+    if (context.role === "guest") {
+      const trusted = options.trustedDomains?.();
+      if (trusted) {
+        try {
+          await trusted.checkUser(context.workspace, context.actor.id, "invite");
+        } catch (error) {
+          const reason = isWorkspaceError(error) ? error.message : "Your organization only allows guests from trusted partner domains.";
+          return { outcome: "deny", role: "guest", reason, source: "organization.trusted_domains" };
+        }
+      }
+    }
     if (you === "host") return { outcome: "admit", role: "host", reason: "Hosts the meeting", source: "meeting.host" };
     if (you === "cohost") return { outcome: "admit", role: "cohost", reason: "Co-hosts the meeting", source: "meeting.cohost" };
     const guest = context.role === "guest";
     if (you === "invited") return { outcome: "admit", role: guest ? "guest" : "participant", reason: "Invited to the meeting", source: "meeting.invitee" };
     if (guest) {
+      const person = (await options.memberships?.people(context.workspace, [context.actor.id]).catch(() => []))?.[0];
+      if (person?.email) {
+        const ext = await repository.externalInviteByEmail(context.workspace, meeting.id, person.email);
+        if (ext) return { outcome: "admit", role: "guest", reason: "Invited externally to the meeting", source: "meeting.external_invitee" };
+      }
       return { outcome: "wait", role: "guest", reason: "Guests ask to join, and a host lets them in", source: "meeting.guests" };
     }
     if (meeting.access === "restricted") return { outcome: "wait", role: "participant", reason: "Only people invited join this meeting directly; others ask", source: "meeting.access.restricted" };
@@ -331,6 +381,7 @@ export function createMeetService(options: {
         ...(postMinutes && Object.keys(postMinutes).length ? { postMinutes } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests,
         ...(input.allowAttendingAgents === false ? { allowAttendingAgents: false } : {}),
+        ...(input.autoCapture ? { autoCapture: { ...input.autoCapture } } : {}),
         createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
       while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
@@ -390,6 +441,7 @@ export function createMeetService(options: {
           ...current, ...(change.title !== undefined ? { title: change.title.trim() } : {}), ...(change.access ? { access: change.access } : {}),
           ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}),
           ...(change.allowAttendingAgents !== undefined ? { allowAttendingAgents: change.allowAttendingAgents && defaults.attendingAgents !== false } : {}),
+          ...(change.autoCapture !== undefined ? { autoCapture: { ...current.autoCapture, ...change.autoCapture } } : {}),
           ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
           ...(cohosts ? { cohosts: cohosts.filter((user) => user !== current.host) } : {}), ...(change.start !== undefined ? { start: change.start } : {}),
           ...(change.end !== undefined ? { end: change.end } : {}), ...(change.timeZone ? { timeZone: change.timeZone } : {}),
@@ -441,7 +493,135 @@ export function createMeetService(options: {
       if (!meeting) return undefined;
       const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
       const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
-      return { organizer: meeting.host, timeZone: meeting.timeZone, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
+      return {
+        organizer: meeting.host, timeZone: meeting.timeZone,
+        invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host),
+        ...(scheduled ? { scheduled } : {}),
+        ...(meeting.autoCapture ? { autoCapture: meeting.autoCapture } : {}),
+      };
+    },
+    async delegateHost(context, input) {
+      let meetingId = input.meeting?.trim();
+      if (!meetingId && input.call) {
+        const originFound = await calls.originOf?.(context.workspace, input.call.trim());
+        if (originFound?.type === MEETING_ORIGIN) meetingId = originFound.id;
+      }
+      if (!meetingId) throw new WorkspaceError("invalid_input", "Name a meeting or call to delegate hosting for.");
+      const targetUser = input.user.trim();
+      if (!targetUser) throw new WorkspaceError("invalid_input", "Name the organization member to delegate hosting to.");
+      if (targetUser === context.actor.id) throw new WorkspaceError("invalid_input", "You cannot delegate hosting to yourself.");
+      if (options.memberships) {
+        const found = await options.memberships.people(context.workspace, [targetUser]);
+        if (!found.length) throw new WorkspaceError("not_found", "That person is not an active member of your organization.");
+        const roleMap = options.memberships.roles ? await options.memberships.roles(context.workspace, [targetUser]) : undefined;
+        const orgRole = roleMap?.get(targetUser) ?? (await options.memberships.of(targetUser)).find((w) => w.id === context.workspace)?.role;
+        if (orgRole === "guest") throw new WorkspaceError("forbidden", "Guests cannot be made meeting hosts or co-hosts.");
+      }
+      let previousRole: HostDelegateRole = "participant";
+      const updated = await repository.atomically(async (store) => {
+        const current = await store.meeting(context.workspace, meetingId!);
+        if (!current || standing(current, context.actor.id) === "none") throw noSuchMeeting();
+        if (current.host !== context.actor.id) throw new WorkspaceError("forbidden", "Only the meeting's host can delegate hosting or assign co-hosts.");
+        previousRole = current.host === targetUser ? "host" : current.cohosts.includes(targetUser) ? "cohost" : "participant";
+        let nextHost = current.host;
+        let nextCohosts = current.cohosts.filter((id) => id !== targetUser);
+        let nextInvitees = current.invitees.filter((id) => id !== targetUser);
+        if (input.role === "cohost") {
+          nextCohosts = [...nextCohosts, targetUser];
+        } else if (input.role === "host") {
+          nextHost = targetUser;
+          nextCohosts = [...new Set([...nextCohosts.filter((id) => id !== current.host), current.host])];
+          nextInvitees = nextInvitees.filter((id) => id !== current.host);
+        } else {
+          // Demoting back to participant keeps them invited so they remain admitted without waiting.
+          nextInvitees = [...new Set([...nextInvitees, targetUser])];
+        }
+        const next: MeetingRecord = { ...current, host: nextHost, cohosts: nextCohosts, invitees: nextInvitees, revision: current.revision + 1 };
+        await store.putMeeting(next);
+        await options.events?.publish(context, "meet.host.delegated", {
+          meeting: next.id, ...(input.call ? { call: input.call } : {}), user: targetUser, previousRole, role: input.role, by: context.actor.id,
+        }, { subject: next.id });
+        await options.events?.publish(context, "meet.meeting.changed", { meeting: next.id, revision: next.revision, fields: ["host", "cohosts"] }, { subject: next.id });
+        return next;
+      });
+      await calls.revisit(context, origin(updated));
+      return { meeting: await view(context, updated), previousRole, role: input.role };
+    },
+    async inviteExternal(context, input) {
+      const email = input.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new WorkspaceError("invalid_input", "Enter a valid email address for the external attendee.");
+      const meeting = await find(context, { meeting: input.meeting });
+      hostOnly(meeting, context);
+      const defaults = await options.defaults(context.workspace);
+      if (!defaults.guests) throw new WorkspaceError("forbidden", "Your organization does not allow external guests in meetings.");
+      if (!meeting.guests) throw new WorkspaceError("forbidden", "Guests are turned off for this meeting. Enable guests in Host controls first.");
+      const trusted = options.trustedDomains?.();
+      if (trusted) await trusted.checkAddress(context.workspace, email, "invite");
+      const record: ExternalInviteRecord = {
+        id: randomUUID(),
+        workspace: context.workspace,
+        meeting: meeting.id,
+        email,
+        ...(input.name?.trim() ? { name: input.name.trim().slice(0, 120) } : {}),
+        invitedBy: context.actor.id,
+        invitedAt: now(),
+      };
+      await repository.atomically(async (store) => {
+        const existing = await store.externalInviteByEmail(context.workspace, meeting.id, email);
+        if (existing) record.id = existing.id;
+        await store.putExternalInvite(record);
+        await options.events?.publish(context, "meet.external.invited", { meeting: meeting.id, invite: record.id, email }, { subject: meeting.id });
+      });
+      return {
+        invite: { id: record.id, meeting: record.meeting, email: record.email, ...(record.name ? { name: record.name } : {}), invitedBy: record.invitedBy, invitedAt: record.invitedAt },
+        meeting: await view(context, meeting),
+      };
+    },
+    async revokeExternal(context, input) {
+      const email = input.email.trim().toLowerCase();
+      const meeting = await find(context, { meeting: input.meeting });
+      hostOnly(meeting, context);
+      const revoked = await repository.revokeExternalInvite(context.workspace, meeting.id, email, now());
+      if (revoked) await calls.revisit(context, origin(meeting));
+      return { revoked, meeting: await view(context, meeting) };
+    },
+    async preferencesGet(context) {
+      const stored = await repository.userPreferences(context.workspace, context.actor.id);
+      return stored
+        ? {
+          noiseSuppression: stored.noiseSuppression,
+          studioSound: stored.studioSound,
+          appearanceTouchUp: stored.appearanceTouchUp,
+          lightingAdjustment: stored.lightingAdjustment,
+          recordingQuality: stored.recordingQuality,
+          updatedAt: stored.updatedAt,
+        }
+        : { ...DEFAULT_MEET_USER_PREFERENCES, updatedAt: 0 };
+    },
+    async preferencesUpdate(context, patch) {
+      const current = await repository.userPreferences(context.workspace, context.actor.id);
+      const next = {
+        workspace: context.workspace,
+        user: context.actor.id,
+        noiseSuppression: patch.noiseSuppression ?? current?.noiseSuppression ?? DEFAULT_MEET_USER_PREFERENCES.noiseSuppression,
+        studioSound: patch.studioSound ?? current?.studioSound ?? DEFAULT_MEET_USER_PREFERENCES.studioSound,
+        appearanceTouchUp: patch.appearanceTouchUp ?? current?.appearanceTouchUp ?? DEFAULT_MEET_USER_PREFERENCES.appearanceTouchUp,
+        lightingAdjustment: patch.lightingAdjustment ?? current?.lightingAdjustment ?? DEFAULT_MEET_USER_PREFERENCES.lightingAdjustment,
+        recordingQuality: patch.recordingQuality ?? current?.recordingQuality ?? DEFAULT_MEET_USER_PREFERENCES.recordingQuality,
+        updatedAt: now(),
+      };
+      await repository.atomically(async (store) => {
+        await store.putUserPreferences(next);
+        await options.events?.publish(context, "meet.preferences.updated", { user: context.actor.id }, { subject: context.actor.id });
+      });
+      return {
+        noiseSuppression: next.noiseSuppression,
+        studioSound: next.studioSound,
+        appearanceTouchUp: next.appearanceTouchUp,
+        lightingAdjustment: next.lightingAdjustment,
+        recordingQuality: next.recordingQuality,
+        updatedAt: next.updatedAt,
+      };
     },
     async callPeople(context, invitees) {
       const people = [...new Set(invitees)].filter((user) => user !== context.actor.id);

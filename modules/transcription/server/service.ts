@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ProcessingState, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { ProcessingState, TranscriptDriveFile, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -122,6 +122,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     if (row.recordingRef) await permissions.artifact(context, row.recordingRef, "recording.read");
     const transcript = await revisionOf({ id, source: row.source ?? (row.liveSource ? "live" : "recording"),
       ...(row.recordingRef ? { recordingRef: row.recordingRef } : {}), ...(row.liveSource ? { liveSource: row.liveSource } : {}),
+      ...(row.driveFile ? { driveFile: row.driveFile } : {}),
       state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments,
       sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace);
     return { transcript, call: row.call, ...(row.clock && { clock: row.clock }) };
@@ -272,10 +273,26 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     await commit(row, { ...row, revision: row.revision + 1, state: "ready" });
     return { transcript: id };
   }
+  async function recordDriveFile(context: ExecutionContext, id: string, driveFile: TranscriptDriveFile) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const saved = await repository.atomically(async (store) => {
+        const current = await store.get(context.workspace, id);
+        if (!current) return undefined;
+        if (current.driveFile?.file === driveFile.file && current.driveFile?.name === driveFile.name) return current;
+        const next: TranscriptRecord = { ...current, driveFile, revision: current.revision + 1 };
+        if (!await store.put(next, current.revision)) return false;
+        await events.publish(context, "transcription.transcript.filed", { transcript: id, file: driveFile.file, revision: next.revision }, { subject: id });
+        return next;
+      });
+      if (saved) return saved;
+      if (saved === undefined) return undefined;
+    }
+    return undefined;
+  }
   async function notifyOrganizer(context: ExecutionContext, transcript: string) {
     if (!ready) return;
     const row = await repository.get(context.workspace, transcript);
     if (row && await automaticSource.eligible(context, transcript, row.revision)) await ready(context, transcript, row.revision);
   }
-  return { create, find, read, appendLive, finalizeLive, notifyOrganizer, automatic: automaticSource, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
+  return { create, find, read, appendLive, finalizeLive, recordDriveFile, notifyOrganizer, automatic: automaticSource, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
 }

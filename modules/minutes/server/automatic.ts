@@ -1,6 +1,7 @@
 import { minutesDocumentCommand } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { CallMeetingInfo } from "@open-workspace/server-core/call-agents";
 import type { MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -15,14 +16,20 @@ interface Source { transcript: string; revision: number }
 const documentTask = (workspace: string, summary: string) => `minutes-file:${encodeURIComponent(workspace)}:${summary}`;
 const waiting = "The organizer's cited minutes to finish.";
 
-export function automaticMinutes(source: MeetingTranscriptSource, configuration: ConfigurationService, tasks: Tasks, events: Events, registry: CapabilityRegistry) {
-  const enabled = (workspace: string) => configuration.value<boolean>("minutes.automatic", placesOf(workspace));
+export function automaticMinutes(source: MeetingTranscriptSource, configuration: ConfigurationService, tasks: Tasks, events: Events, registry: CapabilityRegistry, meetingInfo?: () => CallMeetingInfo | undefined) {
+  const enabled = async (context: ExecutionContext, transcript: string) => {
+    if (await configuration.value<boolean>("minutes.automatic", placesOf(context.workspace))) return true;
+    const loaded = await source.read(context, transcript).catch(() => undefined);
+    if (!loaded) return false;
+    const info = await meetingInfo?.()?.forCall(context.workspace, loaded.call).catch(() => undefined);
+    return Boolean(info?.autoCapture?.notes);
+  };
   async function eligible(context: ExecutionContext, transcript: string, revision: number) {
-    if (!await enabled(context.workspace) || !await source.automatic?.eligible(context, transcript, revision))
+    if (!await enabled(context, transcript) || !await source.automatic?.eligible(context, transcript, revision))
       throw new WorkspaceError("forbidden", "Automatic minutes are no longer enabled for this organizer and transcript.");
   }
   source.automatic?.onReady(async (context, transcript, revision) => {
-    if (await enabled(context.workspace)) await tasks.enqueue(requestKind, { transcript, revision }, context, {
+    if (await enabled(context, transcript)) await tasks.enqueue(requestKind, { transcript, revision }, context, {
       idempotencyKey: `minutes-follow:${transcript}:${revision}`, priority: "batch",
     });
   });

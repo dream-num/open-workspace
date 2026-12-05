@@ -1,3 +1,4 @@
+import { recordingQualities } from "@open-workspace/core/call-artifacts";
 import { DEFAULT_EXIT_ADDRESSES, exitAddressEntry } from "@open-workspace/core/media-service";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -12,6 +13,10 @@ export const recordingSettings: ServerConfigDefinition[] = [
     label: "Allow recording", description: "Allow an authorized host to record. Organizations can turn recording off when the deployment allows it." },
   { key: "recording.autoStart", version: 1, type: "boolean", default: false, effect: "live", scopes: ["organization"],
     label: "Automatically record meetings", description: "Start recording microphones, cameras and screen shares when a host joins a Meet call with media. Recording must be allowed. Once stopped, it stays stopped until a host starts it again." },
+  { key: "recording.quality", version: 1, type: "enum", options: [...recordingQualities],
+    optionLabels: { standard: "Standard (720p)", high: "High (1080p)", screen_hd: "High-detail shared screen (1080p)" },
+    default: "standard", effect: "live", scopes: ["organization"],
+    label: "Recording quality for shared screens", description: "Default video and shared-screen recording quality: standard 720p, high 1080p, or high-detail shared screen for crisp slides and text." },
   { key: "recording.retentionDays", version: 1, type: "integer", minimum: 1, effect: "live", scopes: ["organization"], narrows: true,
     label: "Recording retention", description: "Maximum days to keep a recording. An organization may shorten the deployment's limit. Unset, no time limit is specified here." },
   { ...deployment, key: "recording.recorderUrl", env: "WORKSPACE_RECORDING_URL", type: "url", label: "Recorder address",

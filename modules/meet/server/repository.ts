@@ -2,6 +2,8 @@ import type { DelegationLists } from "@open-workspace/core/agent-delegation";
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { AttendeeLeaveReason, AttendeeNoteItem, CallAgentAdmitRule, CallAnswerChannel, CallAnswerStatus, CallHostActNotice, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
+import type { AppearanceTouchUp, MeetingAutoCapture } from "@open-workspace/core/call-management";
+import type { RecordingQuality } from "@open-workspace/core/call-artifacts";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -56,6 +58,8 @@ export interface MeetingRecord {
   guests: boolean;
   /** Whether invited members may send their personal agent to attend this meeting for them (MA10; AGH-190). Default true. */
   allowAttendingAgents?: boolean;
+  /** Per-meeting auto-capture settings (recording, transcript, notes, quality) chosen by the host (BP27). */
+  autoCapture?: MeetingAutoCapture;
   createdBy: string;
   createdAt: number;
   revision: number;
@@ -314,6 +318,30 @@ export interface AttendeeNotesRecord {
   updatedAt: number;
   deliveredAt?: number;
 }
+/** An external guest email invited to a meeting, subject to meet.guests and trusted-domain policy (BP27). */
+export interface ExternalInviteRecord {
+  id: string;
+  workspace: string;
+  meeting: string;
+  email: string;
+  name?: string;
+  invitedBy: string;
+  invitedAt: number;
+  revokedAt?: number;
+}
+
+/** Per-user Meet device, enhancement and recording quality preferences (BP27). */
+export interface UserPreferencesRecord {
+  workspace: string;
+  user: string;
+  noiseSuppression: boolean;
+  studioSound: boolean;
+  appearanceTouchUp: AppearanceTouchUp;
+  lightingAdjustment: boolean;
+  recordingQuality: RecordingQuality;
+  updatedAt: number;
+}
+
 export interface MeetRepository {
   agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
   /** The appointment in force for a call. */
@@ -392,6 +420,14 @@ export interface MeetRepository {
   attendeeNotesByMeeting(workspace: string, meeting: string, person: string): Promise<AttendeeNotesRecord | undefined>;
   attendeeNotesOfPerson(workspace: string, person: string, limit?: number): Promise<AttendeeNotesRecord[]>;
   putAttendeeNotes(record: AttendeeNotesRecord): Promise<void>;
+  /** External guest invitations for a meeting (BP27). */
+  externalInvites(workspace: string, meeting: string): Promise<ExternalInviteRecord[]>;
+  externalInviteByEmail(workspace: string, meeting: string, email: string): Promise<ExternalInviteRecord | undefined>;
+  putExternalInvite(record: ExternalInviteRecord): Promise<void>;
+  revokeExternalInvite(workspace: string, meeting: string, email: string, at: number): Promise<boolean>;
+  /** Per-user Meet audio/video enhancement and recording quality preferences (BP27). */
+  userPreferences(workspace: string, user: string): Promise<UserPreferencesRecord | undefined>;
+  putUserPreferences(record: UserPreferencesRecord): Promise<void>;
   atomically<T>(change: (store: MeetRepository) => Promise<T>): Promise<T>;
 }
 

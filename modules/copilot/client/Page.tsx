@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -36,10 +36,25 @@ export default function Page({ app, route }: AppPageProps) {
   const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const initial = routeTab(route);
   const [tab, setTab] = useState<Tab>(initial.tab);
+  const pendingTab = useRef<Tab | undefined>(undefined);
   useEffect(() => {
-    const next = routeTab(route);
-    if (next.tab !== "history") setTab(next.tab);
+    if (pendingTab.current) {
+      const target = pendingTab.current;
+      pendingTab.current = undefined;
+      setTab(target);
+      return;
+    }
+    setTab(routeTab(route).tab);
   }, [route]);
+
+  function selectTab(next: Tab) {
+    setTab(next);
+    const targetHash = next === "search" ? "#/copilot/search" : next === "notebooks" ? "#/copilot/notebooks" : "#/copilot";
+    if (window.location.hash !== targetHash) {
+      pendingTab.current = next;
+      window.location.hash = targetHash;
+    }
+  }
 
   const wideTool = tab === "search" || tab === "notebooks";
 
@@ -47,14 +62,14 @@ export default function Page({ app, route }: AppPageProps) {
     <ProductBar app={app}/>
     <div className="cp-page-body">
       <aside className="cp-sources">
-        <button type="button" className="cp-new" onClick={() => { setTab("history"); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
+        <button type="button" className="cp-new" onClick={() => { selectTab("history"); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
         <div className="cp-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>{t("copilot.conversations")}</button>
-          <button type="button" role="tab" aria-selected={tab === "search"} onClick={() => setTab("search")}>{t("copilot.search.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "notebooks"} onClick={() => setTab("notebooks")}>{t("copilot.notebooks.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "profile"} onClick={() => setTab("profile")}>{t("copilot.profile.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "agent"} onClick={() => setTab("agent")}>{t("copilot.agent.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => setTab("skills")}>{t("copilot.skills.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "history"} onClick={() => selectTab("history")}>{t("copilot.conversations")}</button>
+          <button type="button" role="tab" aria-selected={tab === "search"} onClick={() => selectTab("search")}>{t("copilot.search.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "notebooks"} onClick={() => selectTab("notebooks")}>{t("copilot.notebooks.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "profile"} onClick={() => selectTab("profile")}>{t("copilot.profile.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "agent"} onClick={() => selectTab("agent")}>{t("copilot.agent.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => selectTab("skills")}>{t("copilot.skills.title")}</button>
         </div>
         {!wideTool && (
           <div className="cp-sources-body" role="tabpanel">

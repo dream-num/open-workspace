@@ -64,4 +64,6 @@
 .nb-muted { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 @media (max-width: 960px) {
   .nb-shell, .nb-grid { grid-template-columns: 1fr; }
+  .nb-shell { overflow: auto; }
+  .nb-list-pane, .nb-workspace { overflow: visible; }
 }

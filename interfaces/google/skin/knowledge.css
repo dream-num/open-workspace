@@ -1,5 +1,5 @@
 .app-dialog.ws-knowledge { width: min(720px, calc(100vw - 32px)); max-height: 82dvh; overflow: auto; padding: 24px; color: var(--ow-color-on-surface); background: var(--ow-color-surface); }
-.ws-search-page { max-width: 900px; margin: 0 auto; padding: 16px 24px 32px; color: var(--ow-color-on-surface); }
+.ws-search-page { width: 100%; max-width: 900px; box-sizing: border-box; margin: 0 auto; padding: 16px 24px 32px; color: var(--ow-color-on-surface); }
 .ws-search-page header { margin-bottom: 16px; }
 .ws-search-page h2 { margin: 0; font-size: var(--ow-font-size-22); font-weight: var(--ow-font-weight-medium); }
 .ws-knowledge header, .ws-query, .ws-options, .ws-ask { display: flex; align-items: center; gap: 8px; }

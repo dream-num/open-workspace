@@ -118,7 +118,7 @@ export const knowledgeOcrMigration: Migration = {
 
 const notebooks = (integer: string) => `
   CREATE TABLE knowledge_notebooks (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
     owner_id TEXT NOT NULL,
     title TEXT NOT NULL,

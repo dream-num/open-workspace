@@ -234,14 +234,14 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
 
   async function askQuestion(event: FormEvent) {
     event.preventDefault();
-    if (!detail || !question.trim()) return;
+    if (!detail || !question.trim() || selectedSources.size === 0) return;
     const prompt = question.trim();
     setBusy("ask"); setError("");
     try {
       const result = await callCapability<NotebookAskResult>("knowledge.notebook.ask", {
         notebookId: detail.id,
         question: prompt,
-        ...(selectedSources.size ? { sourceIds: [...selectedSources] } : {}),
+        sourceIds: [...selectedSources],
       });
       setTurns(prev => [...prev, { id: String(Date.now()), question: prompt, result }]);
       setQuestion("");
@@ -250,13 +250,13 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
   }
 
   async function generateBrief(kind: NotebookBriefKind) {
-    if (!detail) return;
+    if (!detail || selectedSources.size === 0) return;
     setBusy("brief"); setError("");
     try {
       await callCapability<NotebookBriefResult>("knowledge.notebook.brief", {
         notebookId: detail.id,
         kind,
-        ...(selectedSources.size ? { sourceIds: [...selectedSources] } : {}),
+        sourceIds: [...selectedSources],
       });
       await loadDetail(detail.id);
       await refreshList(detail.id);
@@ -393,7 +393,7 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
                 <input value={question} maxLength={2000} disabled={aiDisabled || Boolean(busy)}
                   placeholder={t("copilot.notebooks.questionPlaceholder")} aria-label={t("copilot.notebooks.questionPlaceholder")}
                   onChange={e => setQuestion(e.target.value)}/>
-                <button type="submit" className="nb-btn" disabled={aiDisabled || Boolean(busy) || !question.trim()}
+                <button type="submit" className="nb-btn" disabled={aiDisabled || Boolean(busy) || !question.trim() || selectedSources.size === 0}
                   title={aiDisabled ? modelStatus.reason : undefined}>
                   <Send size={16}/>{t("copilot.notebooks.ask")}
                 </button>

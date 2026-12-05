@@ -14,6 +14,7 @@ import {
 } from "@open-workspace/core/knowledge";
 import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { IndexedSource, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
@@ -251,10 +252,11 @@ export interface NotebookDeps {
   models: ModelService | undefined;
   events: Events;
   capabilities: CapabilityRegistry | undefined;
+  authorization?: Authorization;
 }
 
 export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
-  const { store, types, queries, index, searchSources, off, models, events, capabilities } = deps;
+  const { store, types, queries, index, searchSources, off, models, events, capabilities, authorization } = deps;
 
   async function modelAvailability(context: ExecutionContext): Promise<Availability> {
     if (!models) {
@@ -324,8 +326,8 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
         return { readable: false, passages: [] };
       }
       if (!capabilities) return { readable: false, passages: [] };
-      const conv = await productRead<{ id: string; name?: string }>(capabilities, context, "chat.conversation.get", { conversation: resource.id });
-      if (!conv) return { readable: false, passages: [] };
+      const conv = await productRead<{ id: string; name?: string; encrypted?: boolean }>(capabilities, context, "chat.conversation.get", { conversation: resource.id });
+      if (!conv || conv.encrypted) return { readable: false, passages: [] };
       const derivedTitle = sourceTitle || conv.name?.trim() || "Chat space";
       if (options.checkOnly) return { readable: true, title: derivedTitle, passages: [] };
       const raw = await store.placePassages(context.workspace, resource, MAX_PASSAGES_PER_SOURCE * 2);
@@ -390,13 +392,29 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
       }
       if (!capabilities) return { readable: false, passages: [] };
       const transcript = await productRead<{
-        id: string; state: string; revision: number; recordingRef?: { id: string };
+        id: string; state: string; revision: number; recordingRef?: { id: string }; liveSource?: { call: string };
         segments: { segmentId: string; text: string; startMs: number }[];
       }>(capabilities, context, "transcription.transcript.get", { transcript: resource.id });
       if (!transcript || transcript.state !== "ready") return { readable: false, passages: [] };
       if (transcript.recordingRef) {
-        const rec = await productRead(capabilities, context, "recording.recording.get", { recording: transcript.recordingRef.id });
+        const rec = await productRead<{ id: string; callId: string; drive?: { file: string } }>(
+          capabilities, context, "recording.recording.get", { recording: transcript.recordingRef.id },
+        );
         if (!rec) return { readable: false, passages: [] };
+        if (rec.drive && (await authorization?.protectedPlaces?.(context.workspace, { workspace: context.workspace, type: "drive.file", id: rec.drive.file }))?.length) {
+          return { readable: false, passages: [] };
+        }
+        const places: ResourceRef[] = [
+          { workspace: context.workspace, type: "rtc.call", id: rec.callId },
+          { workspace: context.workspace, type: "recording.recording", id: rec.id },
+        ];
+        if (!await store.enabled(context.workspace, "transcription", places)) return { readable: false, passages: [] };
+      } else if (transcript.liveSource) {
+        if (!await store.enabled(context.workspace, "transcription", [{ workspace: context.workspace, type: "rtc.call", id: transcript.liveSource.call }])) {
+          return { readable: false, passages: [] };
+        }
+      } else {
+        return { readable: false, passages: [] };
       }
       const derivedTitle = sourceTitle || "Meeting transcript";
       if (options.checkOnly) return { readable: true, title: derivedTitle, revision: String(transcript.revision), passages: [] };
@@ -416,6 +434,9 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
     // 5. Published Site.
     if (resource.type === "sites.site") {
       if (disabled.has("sites") || !await store.enabled(context.workspace, "sites", [resource])) {
+        return { readable: false, passages: [] };
+      }
+      if ((await authorization?.protectedPlaces?.(context.workspace, { workspace: context.workspace, type: "drive.file", id: resource.id }))?.length) {
         return { readable: false, passages: [] };
       }
       if (!capabilities) return { readable: false, passages: [] };
@@ -489,8 +510,13 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
 
     if (resource.type === "calendar.event" && capabilities) {
       if (disabled.has("calendar") || !await store.enabled(context.workspace, "calendar", [])) return { readable: false, passages: [] };
-      const ev = await productRead<{ id: string; title?: string; description?: string; location?: string }>(capabilities, context, "calendar.event.get", { event: resource.id });
-      if (!ev) return { readable: false, passages: [] };
+      const ev = await productRead<{ id: string; calendar: string; hidden?: boolean; title?: string; description?: string; location?: string }>(
+        capabilities, context, "calendar.event.get", { event: resource.id },
+      );
+      if (!ev || ev.hidden) return { readable: false, passages: [] };
+      if (!await store.enabled(context.workspace, "calendar", [{ workspace: context.workspace, type: "calendar.calendar", id: ev.calendar }])) {
+        return { readable: false, passages: [] };
+      }
       const derivedTitle = sourceTitle || ev.title?.trim() || "Calendar event";
       const body = [ev.title, ev.location, ev.description].filter(Boolean).join("\n").trim();
       const href = `#/calendar/event/${encodeURIComponent(ev.id)}`;
@@ -502,8 +528,13 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
 
     if ((resource.type === "todos.item" || resource.type === "todos.todo") && capabilities) {
       if (disabled.has("todos") || !await store.enabled(context.workspace, "todos", [])) return { readable: false, passages: [] };
-      const todo = await productRead<{ id: string; title?: string; notes?: string }>(capabilities, context, "todos.item.get", { id: resource.id });
-      if (!todo) return { readable: false, passages: [] };
+      const todo = await productRead<{ id: string; list: string; state?: string; title?: string; notes?: string }>(
+        capabilities, context, "todos.item.get", { item: resource.id },
+      );
+      if (!todo || todo.state === "dismissed") return { readable: false, passages: [] };
+      if (!await store.enabled(context.workspace, "todos", [{ workspace: context.workspace, type: "todos.list", id: todo.list }])) {
+        return { readable: false, passages: [] };
+      }
       const derivedTitle = sourceTitle || todo.title?.trim() || "Task";
       const body = [todo.title, todo.notes].filter(Boolean).join("\n").trim();
       const href = `#/calendar/tasks/item/${encodeURIComponent(todo.id)}`;
@@ -514,7 +545,9 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
     }
 
     if (resource.type === "contacts.contact" && capabilities) {
-      if (disabled.has("contacts") || !await store.enabled(context.workspace, "contacts", [])) return { readable: false, passages: [] };
+      if (disabled.has("contacts") || !await store.enabled(context.workspace, "contacts", [{ workspace: context.workspace, type: "contacts.list", id: context.actor.id }])) {
+        return { readable: false, passages: [] };
+      }
       const contact = await productRead<{ id: string; name?: { full?: string }; notes?: string; emails?: string[] }>(capabilities, context, "contacts.contact.get", { id: resource.id });
       if (!contact) return { readable: false, passages: [] };
       const derivedTitle = sourceTitle || contact.name?.full?.trim() || "Contact";
@@ -592,7 +625,7 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
     context: ExecutionContext,
     queryHint?: string,
   ): Promise<{ passages: CandidatePassage[]; checkedResources: { source: StoredNotebookSource; revision?: string }[]; excludedSources: number }> {
-    const chosen = sourceIds?.length ? sources.filter(s => sourceIds.includes(s.id)) : sources;
+    const chosen = sourceIds !== undefined ? sources.filter(s => sourceIds.includes(s.id)) : sources;
     const passages: CandidatePassage[] = [];
     const checkedResources: { source: StoredNotebookSource; revision?: string }[] = [];
     let excludedSources = 0;

@@ -439,7 +439,7 @@ export const knowledge: ServerModule = {
     ];
     const notebooks = knowledgeNotebooks({
       store, types, queries, index, searchSources, off, models,
-      events: services.get(EVENTS), capabilities: services.find(CAPABILITIES),
+      events: services.get(EVENTS), capabilities: services.find(CAPABILITIES), authorization: services.find(AUTHORIZATION),
     });
     return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks] as Capability[] };
   },

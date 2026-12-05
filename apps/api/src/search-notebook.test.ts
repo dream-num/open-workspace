@@ -130,12 +130,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("mail.message.send", { mailbox: adaMailbox, to: [adaMailbox], subject: `${token} vendor invoice`, text: `${token} invoice approved for settlement.` });
 
     const calList = await ok<{ id: string }[]>("calendar.calendar.list", {});
-    await ok("calendar.event.create", {
+    const calEvent = await ok<{ id: string }>("calendar.event.create", {
       calendar: calList[0].id, title: `${token} kickoff`,
       time: { kind: "instant", start: "2031-06-10T09:00:00.000Z", end: "2031-06-10T10:00:00.000Z" },
     });
-    await ok("todos.item.create", { title: `${token} finalize checklist` });
-    await ok("contacts.contact.create", { contact: { name: { full: `${token} Partner Contact` }, emails: ["partner@meridian.test"] } });
+    const privateEvent = await ok<{ id: string }>("calendar.event.create", {
+      calendar: calList[0].id, title: `${token} confidential HR`, visibility: "private",
+      time: { kind: "instant", start: "2031-06-11T09:00:00.000Z", end: "2031-06-11T10:00:00.000Z" },
+    });
+    await ok("calendar.access.share", { calendar: calList[0].id, subject: { kind: "user", id: "bob" }, level: "read" });
+    const todo = await ok<{ id: string; list: string }>("todos.item.create", { title: `${token} finalize checklist` });
+    const contact = await ok<{ id: string }>("contacts.contact.create", { contact: { name: { full: `${token} Partner Contact` }, emails: ["partner@meridian.test"] } });
 
     const site = await ok<{ id: string }>("sites.project.create", { name: "Meridian Handbook" });
     await ok("sites.draft.update", { site: site.id, baseVersion: 1, put: [{ path: "index.html", content: `<h1>${token} guide</h1><p>Onboarding portal</p>` }] });
@@ -256,6 +261,50 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, bob);
     assert.equal(deniedCrossOrg.status, 404);
 
+    // Regression: hidden private calendar event on a shared calendar is refused to Bob (ev.hidden === true).
+    const deniedHiddenEvent = await api.capability("knowledge.notebook.source.add", {
+      notebookId: bobNb.id, kind: "resource", resource: { workspace: "default", type: "calendar.event", id: privateEvent.id },
+    }, bob);
+    assert.equal(deniedHiddenEvent.status, 404);
+
+    // Regression: Ada can add her own todos.item, calendar.event, and contacts.contact; place-level indexing disable enforces exclusion.
+    const todoSrc = await ok<{ id: string; readable?: boolean }>("knowledge.notebook.source.add", {
+      notebookId: adaNb.id, kind: "resource", resource: { workspace: "default", type: "todos.item", id: todo.id },
+    }, admin);
+    assert.equal(todoSrc.readable, true);
+
+    const calSrc = await ok<{ id: string; readable?: boolean }>("knowledge.notebook.source.add", {
+      notebookId: adaNb.id, kind: "resource", resource: { workspace: "default", type: "calendar.event", id: calEvent.id },
+    }, admin);
+    assert.equal(calSrc.readable, true);
+
+    const contactSrc = await ok<{ id: string; readable?: boolean }>("knowledge.notebook.source.add", {
+      notebookId: adaNb.id, kind: "resource", resource: { workspace: "default", type: "contacts.contact", id: contact.id },
+    }, admin);
+    assert.equal(contactSrc.readable, true);
+
+    // Disable place-level indexing for Ada's todo list, calendar, and contacts list -> all three immediately become readable: false.
+    const todoPlace = { workspace: "default", type: "todos.list", id: todo.list };
+    const calPlace = { workspace: "default", type: "calendar.calendar", id: calList[0].id };
+    const contactPlace = { workspace: "default", type: "contacts.list", id: "ada" };
+    for (const [mod, place] of [["todos", todoPlace], ["calendar", calPlace], ["contacts", contactPlace]] as const) {
+      await api.database.knowledge.setEnabled({ workspace: "default", module: mod, place }, false);
+    }
+    const adaDisabledCheck = await ok<NotebookDetail>("knowledge.notebook.get", { id: adaNb.id }, admin);
+    for (const srcId of [todoSrc.id, calSrc.id, contactSrc.id]) {
+      assert.equal(adaDisabledCheck.sources.find(s => s.id === srcId)?.readable, false, `disabled place must mark ${srcId} unreadable`);
+    }
+    for (const [mod, place] of [["todos", todoPlace], ["calendar", calPlace], ["contacts", contactPlace]] as const) {
+      await api.database.knowledge.setEnabled({ workspace: "default", module: mod, place }, true);
+    }
+    const adaReenabledCheck = await ok<NotebookDetail>("knowledge.notebook.get", { id: adaNb.id }, admin);
+    for (const srcId of [todoSrc.id, calSrc.id, contactSrc.id]) {
+      assert.equal(adaReenabledCheck.sources.find(s => s.id === srcId)?.readable, true, `re-enabled place must restore ${srcId}`);
+    }
+    for (const srcId of [todoSrc.id, calSrc.id, contactSrc.id]) {
+      await ok("knowledge.notebook.source.remove", { notebookId: adaNb.id, sourceId: srcId }, admin);
+    }
+
     // Graceful disabled reason before a model is configured (KNO-BP-AT-04).
     const askDisabled = await api.capability("knowledge.notebook.ask", { notebookId: bobNb.id, question: "What is the budget?" }, bob);
     assert.notEqual(askDisabled.status, 200);
@@ -306,6 +355,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(noteOnly.citations[0].sourceId, noteSrc.id);
     const prompt2 = (await stub.asked())[1];
     assert.equal(prompt2.user.includes("420 thousand euros"), false, "unchecked source excluded from model prompt");
+
+    // Regression: explicit empty sourceIds: [] queries zero sources and never falls back to all sources.
+    const askedCountBeforeEmpty = (await stub.asked()).length;
+    const emptySelection = await ok<NotebookAskResult>("knowledge.notebook.ask", {
+      notebookId: bobNb.id, question: "What is the budget?", sourceIds: [],
+    }, bob);
+    assert.equal(emptySelection.found, false);
+    assert.deepEqual(emptySelection.citations, []);
+    assert.equal((await stub.asked()).length, askedCountBeforeEmpty, "empty sourceIds must not call the model");
 
     // LIVE PERMISSION REVOCATION RE-CHECK (KNO-BP-AT-03):
     // Ada revokes Bob's viewer access on sharedDoc!

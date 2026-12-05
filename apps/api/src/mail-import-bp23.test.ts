@@ -238,14 +238,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(refused.status, 403, `${cap} should refuse non-admin`);
     }
 
-    // 2. SSRF blocking: cloud metadata and RFC 1918 private IPs are blocked even in test mode.
-    for (const badHost of ["169.254.169.254", "10.0.0.1", "192.168.1.50", "fc00::1"]) {
+    // 2. SSRF blocking: cloud metadata, RFC 1918, and IPv6 bypass representations are blocked even in test mode.
+    for (const badHost of ["169.254.169.254", "10.0.0.1", "192.168.1.50", "100.100.100.200", "fc00::1", "fd00:ec2::254", "::ffff:a9fe:a9fe", "0:0:0:0:0:ffff:169.254.169.254", "2002:a9fe:a9fe::"]) {
       const blocked = await capability("mail.import.job.create", {
         host: badHost, port: 993, security: "tls",
         items: [{ sourceAddress: "alice@legacy.example", targetAddress: "alice@openworkspace.test", password: alicePass }],
       }, ada);
       assert.equal(blocked.status, 403, `SSRF host ${badHost} must be refused`);
     }
+
+    // 2b. Cross-org / unbound target mailbox isolation: an address not actively bound in this workspace is refused.
+    const unboundRefused = await capability("mail.import.job.create", {
+      host: imap.host, port: imap.port, security: "none",
+      items: [{ sourceAddress: "alice@legacy.example", targetAddress: "unbound@openworkspace.test", password: alicePass }],
+      runNow: false,
+    }, ada);
+    assert.equal(unboundRefused.status, 403, "unbound target mailbox must be refused");
 
     // 3. Admin bulk migration over HTTP using CSV + folderMap (with partial error on UID 2).
     const created = await ok<{
@@ -328,6 +336,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
       content: "From: x@y.test\r\nTo: alice@openworkspace.test\r\nSubject: Intrusion\r\n\r\nNope.",
     }, grace);
     assert.equal(wrongMailbox.status, 403);
+
+    // Admin ALSO cannot use personal import to write into another member's bound mailbox or a shared mailbox!
+    const adminIntoGrace = await capability("mail.import.personal.job.start", {
+      sourceKind: "eml", targetAddress: "grace@openworkspace.test",
+      content: "From: x@y.test\r\nTo: grace@openworkspace.test\r\nSubject: Admin Intrusion\r\n\r\nNope.",
+    }, ada);
+    assert.equal(adminIntoGrace.status, 403, "admin personal import must not target another user's bound mailbox");
+    await ok("mail.shared.create", { address: "support@openworkspace.test", name: "Support" }, ada);
+    const adminIntoShared = await capability("mail.import.personal.job.start", {
+      sourceKind: "eml", targetAddress: "support@openworkspace.test",
+      content: "From: x@y.test\r\nTo: support@openworkspace.test\r\nSubject: Shared Intrusion\r\n\r\nNope.",
+    }, ada);
+    assert.equal(adminIntoShared.status, 403, "personal import must not target a shared mailbox");
 
     // Member imports MBOX archive over HTTP (and repeats over MCP to prove deduplication!).
     const mboxPayload = [

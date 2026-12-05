@@ -199,7 +199,7 @@ export function PersonalImportJobs({ mailbox }: { mailbox: string }) {
           completed: job.completedItems, total: job.totalItems, copied: job.messagesCopied, skipped: job.messagesSkipped, failed: job.messagesFailed,
         })}</p>
         {job.items?.some((item) => item.folders.length > 0) && <div className="mail-wizard-folders">
-          {job.items.flatMap((item) => item.folders.map((folder) => <span key={`${item.id}-${folder.targetFolder}`} className="mail-wizard-chip">
+          {job.items.flatMap((item) => item.folders.map((folder) => <span key={`${item.id}-${folder.sourceFolder}`} className="mail-wizard-chip">
             {folder.targetFolder}: {folder.copied} / {folder.total}
           </span>))}
         </div>}

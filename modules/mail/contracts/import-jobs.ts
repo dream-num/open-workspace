@@ -112,6 +112,13 @@ export interface ParsedMailboxMapping {
   password?: string;
 }
 
+/** Sanitizes an imported folder/label name by stripping ASCII control characters, collapsing whitespace, and capping length. */
+export function sanitizeFolderName(raw: string | undefined): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = (raw ?? "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  return cleaned || "INBOX";
+}
+
 /**
  * Parses CSV lines of `sourceAddress,targetAddress[,sourceUser[,password]]` for the <100-person migration wizard.
  * Skips blank lines and an optional header row starting with `source`.

@@ -151,12 +151,59 @@ export const mail = {
       }
     });
     const capabilities = mailCapabilities(service, accounts, imports, importJobs);
-    services.find(REQUESTS)?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
+    const requests = services.find(REQUESTS);
+    requests?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;
       // Attachment names and versions are already in the confirmed facts. Never copy their bytes into a preview.
       return { mailbox, to, ...(cc !== undefined && { cc }), ...(bcc !== undefined && { bcc }),
         ...(subject !== undefined && { subject }), ...(text !== undefined && { text }) };
     });
+    // BP23: Strip all credentials, raw CSV lines, and archive message content before agent approval requests are persisted.
+    requests?.registerReviewInput("mail.import.job.create", ({ name, provider, host, port, security, folderMap, items, csv, runNow }) => {
+      const safeItems = Array.isArray(items)
+        ? items.map((entry) => {
+          const row = entry as Record<string, unknown>;
+          return {
+            ...(typeof row.sourceAddress === "string" ? { sourceAddress: row.sourceAddress } : {}),
+            ...(typeof row.targetAddress === "string" ? { targetAddress: row.targetAddress } : {}),
+            ...(typeof row.sourceUser === "string" ? { sourceUser: row.sourceUser } : {}),
+          };
+        })
+        : undefined;
+      return {
+        ...(typeof name === "string" ? { name } : {}),
+        ...(typeof provider === "string" ? { provider } : {}),
+        ...(typeof host === "string" ? { host } : {}),
+        ...(typeof port === "number" ? { port } : {}),
+        ...(typeof security === "string" ? { security } : {}),
+        ...(folderMap !== undefined ? { folderMap } : {}),
+        ...(safeItems !== undefined ? { items: safeItems } : {}),
+        ...(typeof csv === "string" && csv.length > 0 ? { hasCsv: true } : {}),
+        ...(typeof runNow === "boolean" ? { runNow } : {}),
+      };
+    });
+    requests?.registerReviewInput("mail.import.job.retry", ({ jobId, credentials }) => ({
+      ...(typeof jobId === "string" ? { jobId } : {}),
+      ...(credentials && typeof credentials === "object" ? { hasReplacementCredentials: Object.keys(credentials as object).length > 0 } : {}),
+    }));
+    requests?.registerReviewInput("mail.import.personal.job.start", ({
+      sourceKind, targetAddress, name, provider, host, port, security, sourceAddress, sourceUser, folderMap, targetFolder, content, messages, runNow,
+    }) => ({
+      ...(typeof sourceKind === "string" ? { sourceKind } : {}),
+      ...(typeof targetAddress === "string" ? { targetAddress } : {}),
+      ...(typeof name === "string" ? { name } : {}),
+      ...(typeof provider === "string" ? { provider } : {}),
+      ...(typeof host === "string" ? { host } : {}),
+      ...(typeof port === "number" ? { port } : {}),
+      ...(typeof security === "string" ? { security } : {}),
+      ...(typeof sourceAddress === "string" ? { sourceAddress } : {}),
+      ...(typeof sourceUser === "string" ? { sourceUser } : {}),
+      ...(folderMap !== undefined ? { folderMap } : {}),
+      ...(typeof targetFolder === "string" ? { targetFolder } : {}),
+      ...(typeof content === "string" && content.length > 0 ? { hasArchiveContent: true } : {}),
+      ...(Array.isArray(messages) ? { messageCount: messages.length } : {}),
+      ...(typeof runNow === "boolean" ? { runNow } : {}),
+    }));
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

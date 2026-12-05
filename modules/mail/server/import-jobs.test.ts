@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { createServer, type AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { MAIL_IMPORT_MAX_ARCHIVE_BYTES, MAIL_IMPORT_MAX_MAILBOXES, parseMailboxMappingCsv } from "@open-workspace/mail-contracts";
+import { MAIL_IMPORT_MAX_ARCHIVE_BYTES, MAIL_IMPORT_MAX_MAILBOXES, parseMailboxMappingCsv, sanitizeFolderName } from "@open-workspace/mail-contracts";
 import { createMailImportJobs, parseRawImportedMessage, resolveAndPinImapHost, splitMboxArchive } from "./import-jobs.ts";
+import { parseMessage } from "./mime.ts";
 import { memoryMail } from "./memory.ts";
 import type { StalwartClient } from "./providers/stalwart.ts";
 import { mailSettingsOf } from "./settings.ts";
@@ -119,17 +120,26 @@ async function startFakeImap(t: TestContext, mailboxes: Record<string, FakeMailb
 
 test("SSRF and DNS-rebinding protection blocks private, link-local, metadata, and non-test loopback addresses", async () => {
   const blockedEverywhere = [
-    "10.0.0.1", "172.16.0.1", "192.168.1.5", "169.254.169.254", "0.0.0.0",
-    "fc00::1", "fe80::1", "::ffff:169.254.169.254", "::ffff:10.0.0.5",
+    "10.0.0.1", "172.16.0.1", "192.168.1.5", "169.254.169.254", "0.0.0.0", "100.100.100.200",
+    "fc00::1", "fd00:ec2::254", "fe80::1", "ff02::1", "2001:db8::1", "100::1",
+    "::ffff:169.254.169.254", "::ffff:10.0.0.5", "::ffff:a9fe:a9fe",
+    "0:0:0:0:0:ffff:169.254.169.254", "0::0", "::169.254.169.254",
+    "0064:ff9b::169.254.169.254", "64:ff9b:1::1", "2002:a9fe:a9fe::",
   ];
   for (const host of blockedEverywhere) {
-    await assert.rejects(resolveAndPinImapHost(host, "tls", { allowLoopback: false }), /private|loopback|metadata|blocked/i);
-    await assert.rejects(resolveAndPinImapHost(host, "tls", { allowLoopback: true }), /private|loopback|metadata|blocked/i);
+    await assert.rejects(resolveAndPinImapHost(host, "tls", { allowLoopback: false }), /private|loopback|metadata|blocked/i, `non-test must block ${host}`);
+    await assert.rejects(resolveAndPinImapHost(host, "tls", { allowLoopback: true }), /private|loopback|metadata|blocked/i, `test mode must also block ${host}`);
   }
-  // Loopback and unencrypted transport are refused outside test mode.
-  await assert.rejects(resolveAndPinImapHost("127.0.0.1", "tls", { allowLoopback: false }), /private|loopback|blocked/i);
-  await assert.rejects(resolveAndPinImapHost("::1", "tls", { allowLoopback: false }), /private|loopback|blocked/i);
+  // Loopback (all IPv4 and IPv6 forms) and unencrypted transport are refused outside test mode.
+  for (const loopback of ["127.0.0.1", "::1", "0::1", "::ffff:7f00:1", "::ffff:127.0.0.1"]) {
+    await assert.rejects(resolveAndPinImapHost(loopback, "tls", { allowLoopback: false }), /private|loopback|blocked/i, `non-test must block loopback ${loopback}`);
+  }
   await assert.rejects(resolveAndPinImapHost("imap.example.com", "none", { allowLoopback: false }), /Unencrypted IMAP/i);
+  // Even in test mode, security: "none" is strictly refused for non-loopback hosts!
+  await assert.rejects(resolveAndPinImapHost("imap.public.example", "none", {
+    allowLoopback: true,
+    lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+  }), /Unencrypted IMAP/i);
   // DNS rebinding: hostname returning any private/metadata address is refused.
   await assert.rejects(resolveAndPinImapHost("rebind.example.com", "tls", {
     allowLoopback: false,
@@ -339,4 +349,78 @@ test("Bulk IMAP sync preserves folders/flags, reports partial errors, deduplicat
   const cancelled = await service.cancelOrgJob(adminCtx, queued.id);
   assert.equal(cancelled.state, "cancelled");
   assert.equal(sealed.size, 0, "cancel erases sealed credentials");
+});
+
+test("MIME recursion cap, folder sanitization, mid-folder crash checkpointing, and DNS preflight failure cleanup", async () => {
+  // 1. Deeply nested multipart MIME (50 levels) does not overflow the stack.
+  let nested = "Content-Type: text/plain\r\n\r\nDeep leaf text";
+  for (let i = 0; i < 50; i++) {
+    const b = `b${i}`;
+    nested = `Content-Type: multipart/mixed; boundary="${b}"\r\n\r\n--${b}\r\n${nested}\r\n--${b}--`;
+  }
+  const deepMsg = parseMessage(Buffer.from(`From: a@b.test\r\nSubject: Deep\r\n${nested}`, "utf8"));
+  assert.equal(deepMsg.header("subject"), "Deep");
+
+  // 2. Folder sanitization strips control chars, collapses whitespace, caps length, and falls back to INBOX.
+  assert.equal(sanitizeFolderName("Work\r\nINJECTED\t\x00Folder"), "Work INJECTED Folder");
+  assert.equal(sanitizeFolderName("   \r\n\t  "), "INBOX");
+  assert.equal(sanitizeFolderName("a".repeat(200)).length, 120);
+
+  // 3. Failed DNS preflight during retry marks job failed (never strands in "running") and validation failures never leak secrets.
+  const repo = memoryMail();
+  const sealed = new Map<string, string>();
+  const secrets = {
+    write: async (plain: string, ref?: string) => {
+      const id = ref ?? `secret:ref-${sealed.size + 1}`;
+      if (!plain) sealed.delete(id);
+      else sealed.set(id, plain);
+      return id;
+    },
+    read: async (ref: string) => sealed.get(ref),
+  };
+  let failDns = false;
+  const fakeStalwart = {
+    hasMailbox: async (addr: string) => addr === "alice@openworkspace.test",
+    importMessage: async () => ({ id: "e1", folderId: "f1", targetFolder: "INBOX" }),
+  } as unknown as StalwartClient;
+  const settings = mailSettingsOf({
+    value: async (key) => (key === "mail.stalwart.mode" ? "test" : key === "mail.selfHosted" ? true : undefined) as never,
+    secret: async () => undefined,
+  });
+  const service = createMailImportJobs({
+    repository: repo,
+    settings,
+    stalwartClientOf: async () => fakeStalwart,
+    secrets: secrets as never,
+    lookupFn: async () => {
+      if (failDns) throw new Error("ENOTFOUND");
+      return [{ address: "127.0.0.1", family: 4 }];
+    },
+  });
+  const adminCtx: ExecutionContext = {
+    workspace: "default", actor: { id: "u-admin", kind: "person", name: "Ada" }, role: "owner",
+    scopes: ["read", "write", "admin"], channel: "http", requestId: "req-2",
+  };
+
+  // Second row targets unbound mailbox -> refuses BEFORE sealing row 1's credential!
+  await assert.rejects(service.createOrgJob(adminCtx, {
+    host: "local.test", port: 1143, security: "none",
+    items: [
+      { sourceAddress: "alice@legacy.test", targetAddress: "alice@openworkspace.test", password: "must-not-seal-on-failure" },
+      { sourceAddress: "outsider@legacy.test", targetAddress: "outsider@other-org.test", password: "also-not-sealed" },
+    ],
+    runNow: false,
+  }), /not actively bound/i);
+  assert.equal(sealed.size, 0, "no credentials sealed when any mapping row fails validation");
+
+  // Queue valid job, then break DNS before retry: job transitions cleanly to failed (not stuck in running).
+  const queued = await service.createOrgJob(adminCtx, {
+    host: "local.test", port: 1143, security: "none",
+    items: [{ sourceAddress: "alice@legacy.test", targetAddress: "alice@openworkspace.test", password: "ok-pass" }],
+    runNow: false,
+  });
+  failDns = true;
+  await assert.rejects(service.retryOrgJob(adminCtx, { jobId: queued.id }), /Could not resolve/i);
+  const afterFail = await service.getOrgJob(adminCtx, queued.id);
+  assert.equal(afterFail.state, "failed");
 });

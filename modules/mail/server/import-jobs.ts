@@ -13,6 +13,7 @@ import {
   MAIL_IMPORT_MAX_MESSAGES_PER_ITEM,
   MAIL_IMPORT_PRESET_SERVERS,
   parseMailboxMappingCsv,
+  sanitizeFolderName,
   type MailImportFolderProgress,
   type MailImportItemError,
   type MailImportItemView,
@@ -25,9 +26,9 @@ import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { parseMessage } from "./mime.ts";
-import { imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, type ImapSecret, type ImapSession } from "./providers/imap-client.ts";
+import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, type ImapSecret, type ImapSession } from "./providers/imap-client.ts";
 import type { StalwartClient } from "./providers/stalwart.ts";
-import { privateAddress } from "./remote.ts";
+import { parseIpv6Groups, privateAddress } from "./remote.ts";
 import type { MailImportItemRecord, MailImportJobRecord, MailRepository } from "./repository.ts";
 import { hostAllowed, type MailSettings } from "./settings.ts";
 
@@ -47,15 +48,23 @@ import { hostAllowed, type MailSettings } from "./settings.ts";
 
 const EMAIL_RE = /^[A-Za-z0-9_%+'~-]+(?:\.[A-Za-z0-9_%+'~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 const HOST_RE = /^(?:[a-zA-Z0-9.-]+|[a-fA-F0-9:]+|\[[a-fA-F0-9:]+\])$/;
+const TEST_DEMO_MAILBOXES = new Set(["alice@openworkspace.test", "bob@openworkspace.test"]);
 
 export type DnsLookupAll = (hostname: string, options: { all: true }) => Promise<{ address: string; family: number }[]>;
 
-/** Whether an IP literal is loopback (127.0.0.0/8, ::1, or ::ffff:127.x). */
+/** Whether an IP literal is loopback (127.0.0.0/8, ::1, 0::1, ::ffff:127.x, ::ffff:7f00:1). */
 export function isLoopbackAddress(address: string): boolean {
-  const lower = address.toLowerCase();
-  if (lower === "::1") return true;
-  if (lower.startsWith("::ffff:")) return isLoopbackAddress(lower.slice(7));
-  if (isIP(lower) === 4) return lower.startsWith("127.");
+  const bare = address.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const family = isIP(bare);
+  if (family === 4) return bare.startsWith("127.");
+  if (family === 6) {
+    const g = parseIpv6Groups(bare);
+    if (!g) return false;
+    // ::1/128
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && g[6] === 0 && g[7] === 1) return true;
+    // ::ffff:127.0.0.0/104
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff && (g[6] >> 8) === 127) return true;
+  }
   return false;
 }
 
@@ -99,6 +108,9 @@ export async function resolveAndPinImapHost(
       if (options.allowLoopback && isLoopbackAddress(entry.address)) continue;
       throw new WorkspaceError("forbidden", "This IMAP server resolves to a private, loopback, link-local, or metadata address, which is blocked.");
     }
+  }
+  if (security === "none" && (!options.allowLoopback || !resolved.every((entry) => isLoopbackAddress(entry.address)))) {
+    throw new WorkspaceError("forbidden", "Unencrypted IMAP connections are only allowed to loopback hosts in test mode.");
   }
   const pinned = resolved[0];
   const lookup: LookupFunction = (_name, lookupOptions, callback) => {
@@ -193,7 +205,7 @@ export function parseRawImportedMessage(raw: Buffer, defaultFolder: string, extr
     ...extraKeywords,
   };
   const gmailLabels = parsed.header("x-gmail-labels")?.split(",").map((entry) => entry.trim()).filter(Boolean) ?? [];
-  const folder = defaultFolder || gmailLabels[0] || "INBOX";
+  const folder = sanitizeFolderName(defaultFolder || gmailLabels[0] || "INBOX");
   const sentAt = parseDateIso(dateHeader);
   return {
     folder,
@@ -228,7 +240,7 @@ export function splitMboxArchive(content: string): Buffer[] {
   const chunks: string[][] = [];
   let current: string[] | null = null;
   for (const line of lines) {
-    if (/^From \S+/.test(line)) {
+    if (/^From \S+ .+/.test(line)) {
       if (current && current.length > 0) chunks.push(current);
       current = [];
       continue;
@@ -248,14 +260,25 @@ export function splitMboxArchive(content: string): Buffer[] {
 }
 
 function mapImapFolder(name: string, flags: string[], folderMap: Record<string, string>): string {
-  if (folderMap[name]) return folderMap[name];
+  if (folderMap[name]) return sanitizeFolderName(folderMap[name]);
   const lowerFlags = flags.map((flag) => flag.toLowerCase());
   if (lowerFlags.includes("\\sent")) return "Sent";
   if (lowerFlags.includes("\\drafts")) return "Drafts";
   if (lowerFlags.includes("\\trash")) return "Trash";
   if (lowerFlags.includes("\\junk")) return "Spam";
   if (lowerFlags.includes("\\archive")) return "Archive";
-  return name;
+  return sanitizeFolderName(name);
+}
+
+function sanitizeFolderMap(raw: Record<string, string> | undefined): Record<string, string> {
+  if (!raw) return {};
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const k = key.trim();
+    if (!k) continue;
+    cleaned[k] = sanitizeFolderName(value);
+  }
+  return cleaned;
 }
 
 function imapKeywords(rawFlags: unknown): Record<string, boolean> {
@@ -441,22 +464,29 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
     }
   }
 
-  async function resolveTargetUser(workspace: string, targetAddress: string, fallbackUser: string): Promise<string> {
-    const bindings = await deps.repository.bindings(workspace);
-    const found = bindings.find((b) => b.address.toLowerCase() === targetAddress.toLowerCase() && b.provider === "stalwart" && b.state === "active");
-    return found?.user ?? fallbackUser;
+  async function isWorkspaceMember(workspace: string, userId: string): Promise<boolean> {
+    if (!deps.memberships) return true;
+    return (await deps.memberships.of(userId)).some((org) => org.id === workspace);
   }
 
   async function verifyPersonalTarget(context: ExecutionContext, targetAddress: string): Promise<string> {
     const normalized = targetAddress.trim().toLowerCase();
     if (!EMAIL_RE.test(normalized)) throw new WorkspaceError("invalid_input", "Provide a valid target mailbox address.");
+    if (!(await isWorkspaceMember(context.workspace, context.actor.id))) {
+      throw new WorkspaceError("forbidden", "Only active members of this organization may import personal mail.");
+    }
     const bindings = await deps.repository.bindings(context.workspace, context.actor.id);
     const owned = bindings.some((b) => b.address.toLowerCase() === normalized && b.provider === "stalwart" && b.state === "active" && (!b.kind || b.kind === "personal"));
     if (owned) return normalized;
-    // In local test mode, administrators also have access to the demonstration mailboxes.
-    if (await isTestMode(context.workspace) && administers(context.role)) {
-      const client = await deps.stalwartClientOf(context.workspace);
-      if (await client.hasMailbox(normalized)) return normalized;
+    // In local test mode, administrators may also use the unowned demonstration mailboxes (never another user's or a shared mailbox).
+    if (await isTestMode(context.workspace) && administers(context.role) && TEST_DEMO_MAILBOXES.has(normalized)) {
+      const allBindings = await deps.repository.bindings(context.workspace);
+      const boundToOther = allBindings.some((b) => b.address.toLowerCase() === normalized && b.user !== context.actor.id);
+      const isShared = Boolean(await deps.repository.sharedMailbox(context.workspace, normalized));
+      if (!boundToOther && !isShared) {
+        const client = await deps.stalwartClientOf(context.workspace);
+        if (await client.hasMailbox(normalized)) return normalized;
+      }
     }
     throw new WorkspaceError("forbidden", "You may only import personal mail into your own assigned workspace mailbox.");
   }
@@ -515,13 +545,20 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
 
     if (!secret) {
       current = {
-        ...current, state: "failed", lastError: "Missing source mailbox credentials.",
+        ...current, secretRef: undefined, state: "failed", lastError: "Missing source mailbox credentials.",
         errors: [...current.errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM - 1), { code: "missing_credentials", message: "Missing source mailbox credentials." }],
         updatedAt: now(),
       };
       await deps.repository.putImportItem(current);
       return current;
     }
+
+    const importedSet = new Set(current.importedKeys);
+    const folderMap = new Map<string, MailImportFolderProgress>(current.folders.map((entry) => [entry.sourceFolder, { ...entry }]));
+    const errors: MailImportItemError[] = [];
+    let totalCopied = current.messagesCopied;
+    let totalSkipped = current.messagesSkipped;
+    let totalFailed = 0;
 
     let session: ImapSession | undefined;
     try {
@@ -531,19 +568,18 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         secret,
       );
       const discovered = (await session.list()).filter((folder) => !folder.flags.includes("\\noselect"));
-      const importedSet = new Set(current.importedKeys);
-      const folderMap = new Map<string, MailImportFolderProgress>(current.folders.map((entry) => [entry.sourceFolder, { ...entry }]));
-      const errors: MailImportItemError[] = [];
-      let totalCopied = current.messagesCopied;
-      let totalSkipped = current.messagesSkipped;
-      let totalFailed = 0;
       let processedThisRun = 0;
 
       for (const folder of discovered) {
         // Re-check cancellation before every folder.
         const latestJob = await deps.repository.importJob(job.workspace, job.id);
         if (latestJob?.state === "cancelled") {
-          current = { ...current, state: "cancelled", updatedAt: now() };
+          if (current.secretRef) await eraseCredential(current.secretRef);
+          current = {
+            ...current, secretRef: undefined, state: "cancelled", folders: [...folderMap.values()],
+            importedKeys: [...importedSet], messagesCopied: totalCopied, messagesSkipped: totalSkipped,
+            messagesFailed: totalFailed, errors: errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM), updatedAt: now(),
+          };
           await deps.repository.putImportItem(current);
           return current;
         }
@@ -556,7 +592,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         folderMap.set(folder.name, progress);
 
         try {
-          await session.run("EXAMINE ", `"${folder.name.replace(/[\\"]/g, "\\$&")}"`);
+          await session.run("EXAMINE ", astring(folder.name));
         } catch {
           await session.select(folder.name);
         }
@@ -567,8 +603,9 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         for (let offset = 0; offset < uids.length; offset += batchSize) {
           const checkCancel = await deps.repository.importJob(job.workspace, job.id);
           if (checkCancel?.state === "cancelled") {
+            if (current.secretRef) await eraseCredential(current.secretRef);
             current = {
-              ...current, state: "cancelled", folders: [...folderMap.values()],
+              ...current, secretRef: undefined, state: "cancelled", folders: [...folderMap.values()],
               importedKeys: [...importedSet], messagesCopied: totalCopied, messagesSkipped: totalSkipped,
               messagesFailed: totalFailed, errors: errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM), updatedAt: now(),
             };
@@ -642,22 +679,27 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
               }
             }
           }
+          // Checkpoint progress after every batch so a mid-folder crash preserves importedKeys.
+          current = {
+            ...current, folders: [...folderMap.values()], importedKeys: [...importedSet],
+            messagesCopied: totalCopied, messagesSkipped: totalSkipped, messagesFailed: totalFailed,
+            errors: errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM), updatedAt: now(),
+          };
+          await deps.repository.putImportItem(current);
         }
-        current = {
-          ...current, folders: [...folderMap.values()], importedKeys: [...importedSet],
-          messagesCopied: totalCopied, messagesSkipped: totalSkipped, messagesFailed: totalFailed,
-          errors: errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM), updatedAt: now(),
-        };
-        await deps.repository.putImportItem(current);
       }
 
       const finalState = totalFailed > 0 ? "completed_with_errors" : "completed";
-      const secretRef = finalState === "completed" ? undefined : current.secretRef;
-      if (finalState === "completed" && current.secretRef) {
+      const shouldErase = finalState === "completed" || job.scope === "personal";
+      const secretRef = shouldErase ? undefined : current.secretRef;
+      if (shouldErase && current.secretRef) {
         await eraseCredential(current.secretRef);
       }
       current = {
         ...current, secretRef, state: finalState,
+        folders: [...folderMap.values()], importedKeys: [...importedSet],
+        messagesCopied: totalCopied, messagesSkipped: totalSkipped, messagesFailed: totalFailed,
+        errors: errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM),
         lastError: errors[0]?.message, updatedAt: now(),
       };
       await deps.repository.putImportItem(current);
@@ -668,10 +710,17 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
           : error instanceof ServerUnreachable ? "source_unreachable"
             : "sync_failed";
       const message = sanitizeErrorMessage(error, redact);
+      const shouldErase = job.scope === "personal";
+      const secretRef = shouldErase ? undefined : current.secretRef;
+      if (shouldErase && current.secretRef) {
+        await eraseCredential(current.secretRef);
+      }
+      const nextErrors = [...errors, { code, message }].slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM);
       current = {
-        ...current, state: "failed", lastError: message,
-        errors: [...current.errors.slice(0, MAIL_IMPORT_MAX_ERRORS_PER_ITEM - 1), { code, message }],
-        updatedAt: now(),
+        ...current, secretRef, state: "failed",
+        folders: [...folderMap.values()], importedKeys: [...importedSet],
+        messagesCopied: totalCopied, messagesSkipped: totalSkipped, messagesFailed: totalFailed,
+        lastError: message, errors: nextErrors, updatedAt: now(),
       };
       await deps.repository.putImportItem(current);
       return current;
@@ -686,36 +735,74 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
     if (job.state === "cancelled") {
       return jobView(job, await deps.repository.importItems(context.workspace, jobId));
     }
-    const client = await deps.stalwartClientOf(context.workspace);
     const items = await deps.repository.importItems(context.workspace, jobId);
 
-    const runningJob: MailImportJobRecord = { ...job, state: "running", updatedAt: now() };
+    // Pre-flight Stalwart client and SSRF/DNS pinning BEFORE transitioning job to "running",
+    // and catch any failure so jobs never strand in "running" or leak active-job slots.
+    let client: StalwartClient;
+    let pinned: { host: string; lookup: LookupFunction } | undefined;
+    try {
+      client = await deps.stalwartClientOf(context.workspace);
+      if (job.sourceKind === "imap") {
+        const allowLoopback = await isTestMode(context.workspace);
+        const allowedHosts = job.scope === "personal" ? await deps.settings.imapServers(context.workspace) : undefined;
+        pinned = await resolveAndPinImapHost(job.sourceHost ?? "", job.sourceSecurity ?? "tls", {
+          allowLoopback,
+          lookupFn: deps.lookupFn,
+          allowedHosts,
+        });
+      }
+    } catch (preflightError) {
+      const ts = now();
+      const message = sanitizeErrorMessage(preflightError);
+      for (const item of items) {
+        if (job.scope === "personal" && item.secretRef) await eraseCredential(item.secretRef);
+        if (item.state !== "completed" && item.state !== "cancelled") {
+          await deps.repository.putImportItem({
+            ...item,
+            secretRef: job.scope === "personal" ? undefined : item.secretRef,
+            state: "failed", lastError: message, updatedAt: ts,
+          });
+        }
+      }
+      const failedJob: MailImportJobRecord = {
+        ...job, state: "failed", error: message, updatedAt: ts, completedAt: ts,
+      };
+      await deps.repository.putImportJob(failedJob);
+      await emit(context, "mail.import.job.failed", failedJob);
+      throw preflightError;
+    }
+
+    const runningJob: MailImportJobRecord = { ...job, state: "running", error: undefined, updatedAt: now() };
     await deps.repository.putImportJob(runningJob);
     await emit(context, "mail.import.job.updated", runningJob);
 
-    if (job.sourceKind === "imap") {
-      const allowLoopback = await isTestMode(context.workspace);
-      const allowedHosts = job.scope === "personal" ? await deps.settings.imapServers(context.workspace) : undefined;
-      const pinned = await resolveAndPinImapHost(job.sourceHost ?? "", job.sourceSecurity ?? "tls", {
-        allowLoopback,
-        lookupFn: deps.lookupFn,
-        allowedHosts,
-      });
-
-      for (const item of items) {
-        if (item.state === "completed" || item.state === "cancelled") continue;
-        const freshJob = await deps.repository.importJob(context.workspace, jobId);
-        if (freshJob?.state === "cancelled") break;
-        await syncImapItem(runningJob, item, client, pinned);
+    try {
+      if (job.sourceKind === "imap" && pinned) {
+        for (const item of items) {
+          if (item.state === "completed" || item.state === "cancelled") continue;
+          const freshJob = await deps.repository.importJob(context.workspace, jobId);
+          if (freshJob?.state === "cancelled") break;
+          await syncImapItem(runningJob, item, client, pinned);
+        }
       }
-    }
 
-    const final = await recomputeJob(context.workspace, jobId);
-    const eventType = final.job.state === "cancelled" ? "mail.import.job.cancelled"
-      : final.job.state === "failed" ? "mail.import.job.failed"
-        : "mail.import.job.completed";
-    await emit(context, eventType, final.job);
-    return jobView(final.job, final.items);
+      const final = await recomputeJob(context.workspace, jobId);
+      const eventType = final.job.state === "cancelled" ? "mail.import.job.cancelled"
+        : final.job.state === "failed" ? "mail.import.job.failed"
+          : "mail.import.job.completed";
+      await emit(context, eventType, final.job);
+      return jobView(final.job, final.items);
+    } catch (unexpected) {
+      const ts = now();
+      const message = sanitizeErrorMessage(unexpected);
+      const failedJob: MailImportJobRecord = {
+        ...runningJob, state: "failed", error: message, updatedAt: ts, completedAt: ts,
+      };
+      await deps.repository.putImportJob(failedJob);
+      await emit(context, "mail.import.job.failed", failedJob);
+      throw unexpected;
+    }
   }
 
   async function runArchiveImport(
@@ -831,8 +918,10 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       }
 
       const client = await deps.stalwartClientOf(context.workspace);
+      const orgBindings = await deps.repository.bindings(context.workspace);
       const seenTargets = new Set<string>();
-      const prepared: { sourceAddress: string; sourceUser: string; targetAddress: string; targetUser: string; secretRef?: string }[] = [];
+      const validated: { sourceAddress: string; sourceUser: string; targetAddress: string; targetUser: string; credential?: SealedCredential }[] = [];
+      // Pass 1: validate every row, mailbox existence, and cross-org/membership isolation BEFORE sealing any credentials.
       for (const row of rawItems) {
         const sourceAddress = row.sourceAddress.trim().toLowerCase();
         const targetAddress = row.targetAddress.trim().toLowerCase();
@@ -843,14 +932,34 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         const pairKey = `${sourceAddress}\u0000${targetAddress}`;
         if (seenTargets.has(pairKey)) continue;
         seenTargets.add(pairKey);
+        const binding = orgBindings.find((b) => b.address.toLowerCase() === targetAddress && b.provider === "stalwart" && b.state === "active");
+        if (binding) {
+          if (!binding.kind || binding.kind === "personal") {
+            if (!(await isWorkspaceMember(context.workspace, binding.user))) {
+              throw new WorkspaceError("forbidden", `Target mailbox ${targetAddress} belongs to a user who is not an active member of this organization.`);
+            }
+          }
+        } else if (!(allowLoopback && TEST_DEMO_MAILBOXES.has(targetAddress))) {
+          throw new WorkspaceError("forbidden", `Target mailbox ${targetAddress} is not actively bound to this organization.`);
+        }
         if (!(await client.hasMailbox(targetAddress))) {
           throw new WorkspaceError("not_found", `Target mailbox ${targetAddress} does not exist on the organization's mail server.`);
         }
-        const targetUser = await resolveTargetUser(context.workspace, targetAddress, context.actor.id);
-        let secretRef: string | undefined;
-        if ("token" in row && row.token) secretRef = await sealCredential({ kind: "token", value: row.token });
-        else if (row.password) secretRef = await sealCredential({ kind: "password", value: row.password });
-        prepared.push({ sourceAddress, sourceUser, targetAddress, targetUser, secretRef });
+        const targetUser = binding?.user ?? context.actor.id;
+        const credential: SealedCredential | undefined = "token" in row && row.token
+          ? { kind: "token", value: row.token }
+          : row.password ? { kind: "password", value: row.password } : undefined;
+        validated.push({ sourceAddress, sourceUser, targetAddress, targetUser, credential });
+      }
+      // Pass 2: seal credentials only after all rows pass validation.
+      const prepared: { sourceAddress: string; sourceUser: string; targetAddress: string; targetUser: string; secretRef?: string }[] = [];
+      for (const entry of validated) {
+        const secretRef = entry.credential ? await sealCredential(entry.credential) : undefined;
+        prepared.push({
+          sourceAddress: entry.sourceAddress, sourceUser: entry.sourceUser,
+          targetAddress: entry.targetAddress, targetUser: entry.targetUser,
+          ...(secretRef ? { secretRef } : {}),
+        });
       }
 
       const ts = now();
@@ -860,7 +969,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         provider: server.provider, name: (input.name?.trim() || `IMAP migration (${server.host})`).slice(0, 120),
         ownerId: context.actor.id, createdBy: context.actor.id,
         sourceHost: server.host, sourcePort: server.port, sourceSecurity: server.security,
-        folderMap: input.folderMap ?? {}, state: "queued",
+        folderMap: sanitizeFolderMap(input.folderMap), state: "queued",
         totalItems: prepared.length, completedItems: 0, failedItems: 0,
         messagesCopied: 0, messagesSkipped: 0, messagesFailed: 0,
         createdAt: ts, updatedAt: ts,
@@ -932,6 +1041,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       const job = await deps.repository.importJob(context.workspace, input.jobId);
       if (!job || job.scope !== "organization") throw new WorkspaceError("not_found", "Mail import job not found.");
       if (job.state === "cancelled") throw new WorkspaceError("conflict", "A cancelled migration job cannot be retried. Create a new job instead.");
+      if (job.state !== "queued" && job.state !== "running") await checkActiveLimit(context.workspace);
       const items = await deps.repository.importItems(context.workspace, input.jobId);
       const ts = now();
       let retryable = 0;
@@ -1012,7 +1122,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
           provider: server.provider, name: (input.name?.trim() || `Personal IMAP import (${sourceAddress})`).slice(0, 120),
           ownerId: context.actor.id, createdBy: context.actor.id,
           sourceHost: server.host, sourcePort: server.port, sourceSecurity: server.security,
-          folderMap: input.folderMap ?? {}, state: "queued",
+          folderMap: sanitizeFolderMap(input.folderMap), state: "queued",
           totalItems: 1, completedItems: 0, failedItems: 0,
           messagesCopied: 0, messagesSkipped: 0, messagesFailed: 0,
           createdAt: ts, updatedAt: ts,
@@ -1034,7 +1144,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       }
 
       // MBOX or EML personal archive import
-      const defaultFolder = input.targetFolder?.trim() || "INBOX";
+      const defaultFolder = sanitizeFolderName(input.targetFolder);
       const rawMessages: { folder: string; raw: Buffer }[] = [];
       let totalBytes = 0;
 
@@ -1053,7 +1163,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
           if (totalBytes > MAIL_IMPORT_MAX_ARCHIVE_BYTES) {
             throw new WorkspaceError("invalid_input", `EML upload exceeds the ${Math.round(MAIL_IMPORT_MAX_ARCHIVE_BYTES / (1024 * 1024))} MB limit.`);
           }
-          rawMessages.push({ folder: msg.folder?.trim() || defaultFolder, raw: buf });
+          rawMessages.push({ folder: sanitizeFolderName(msg.folder ?? defaultFolder), raw: buf });
         }
       }
       if (!rawMessages.length) throw new WorkspaceError("invalid_input", "No messages were found in the uploaded archive.");
@@ -1065,7 +1175,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         workspace: context.workspace, id: jobId, scope: "personal", sourceKind: input.sourceKind,
         name: (input.name?.trim() || `Personal ${input.sourceKind.toUpperCase()} import`).slice(0, 120),
         ownerId: context.actor.id, createdBy: context.actor.id,
-        folderMap: input.folderMap ?? {}, state: "queued",
+        folderMap: sanitizeFolderMap(input.folderMap), state: "queued",
         totalItems: 1, completedItems: 0, failedItems: 0,
         messagesCopied: 0, messagesSkipped: 0, messagesFailed: 0,
         createdAt: ts, updatedAt: ts,

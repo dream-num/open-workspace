@@ -1,9 +1,8 @@
 import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type {
-  DeliveryStatus, MailAbilities, MailStarChange, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
-  MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
+import { sanitizeFolderName, type DeliveryStatus, type MailAbilities, type MailStarChange, type MailAttachment, type MailboxAccess, type MailFolder, type MailFolderList, type MailLabel, type MailMessage, type MailMove, type MailPage, type MailProvider, type MailProviderState, type MailSearch,
+  type MailSummary, type MailThread, type OutgoingDraft, type OutgoingMessage, type RecipientOutcome, type ReportedDelivery, type SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { nativeVacation } from "./vacation.ts";
@@ -959,7 +958,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     }): Promise<{ id: string; folderId: string; targetFolder: string }> {
       const where = await reach({ address });
       const found = await folders(where);
-      const rawFolder = input.folder.trim() || "INBOX";
+      const rawFolder = sanitizeFolderName(input.folder);
       const lower = rawFolder.toLowerCase();
       let boxId: string | undefined;
       let targetFolder = rawFolder;

@@ -136,6 +136,8 @@ function decodeBody(body: Buffer, encoding: string | undefined): Buffer {
   }
 }
 
+const MAX_MIME_DEPTH = 32;
+
 /**
  * Reads a message. A message cut short, as a list reads only its start, is read as far as it goes: a part without its
  * end still gives its text.
@@ -145,7 +147,8 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
   const texts: string[] = [];
   const htmls: string[] = [];
   const attachments: ParsedMessage["attachments"] = [];
-  const walk = (partHeaders: Map<string, string[]>, partBody: Buffer, path: string) => {
+  const walk = (partHeaders: Map<string, string[]>, partBody: Buffer, path: string, depth: number) => {
+    if (depth >= MAX_MIME_DEPTH) return;
     const type = parameters(partHeaders.get("content-type")?.[0] ?? "text/plain");
     const disposition = parameters(partHeaders.get("content-disposition")?.[0] ?? "");
     if (type.value.startsWith("multipart/")) {
@@ -157,7 +160,7 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
       pieces.slice(1).forEach((piece, index) => {
         if (!piece.trim()) return;
         const inner = splitHead(Buffer.from(piece, "latin1"));
-        walk(inner.headers, inner.body, path ? `${path}.${index + 1}` : String(index + 1));
+        walk(inner.headers, inner.body, path ? `${path}.${index + 1}` : String(index + 1), depth + 1);
       });
       return;
     }
@@ -176,7 +179,7 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
     if (type.value === "text/html") htmls.push(decodeCharset(decoded, type.params.get("charset")));
     else if (type.value.startsWith("text/") || !type.value) texts.push(decodeCharset(decoded, type.params.get("charset")));
   };
-  walk(headers, body, "");
+  walk(headers, body, "", 0);
   const text = texts.length ? texts.join("\n").replace(/\r\n/g, "\n").trim() : htmls.length ? textOfHtml(htmls.join("\n")) : "";
   return { headers, header: (name) => headers.get(name.toLowerCase())?.[0], text, ...(htmls.length ? { html: htmls.join("\n") } : {}), attachments };
 }

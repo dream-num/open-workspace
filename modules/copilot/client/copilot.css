@@ -184,6 +184,20 @@
 .cp-narration-script { margin: 0; white-space: pre-wrap; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-image-preview { padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); }
 .cp-image-preview img { display: block; max-width: 100%; height: auto; margin: 0 auto 8px; border-radius: 6px; }
+.cp-checkerboard { background-image: linear-gradient(45deg, var(--ow-color-surface-container) 25%, transparent 25%), linear-gradient(-45deg, var(--ow-color-surface-container) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--ow-color-surface-container) 75%), linear-gradient(-45deg, transparent 75%, var(--ow-color-surface-container) 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.cp-table-preview { width: 100%; border-collapse: collapse; margin: 8px 0; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-table-preview th, .cp-table-preview td { padding: 4px 6px; border: 1px solid var(--ow-color-outline-variant); text-align: left; }
+.cp-table-preview th { background: var(--ow-color-surface-container); font-weight: var(--ow-font-weight-medium); }
+.cp-table-preview input[type="text"] { padding: 2px 4px; border-radius: 4px; font: inherit; }
+.cp-canvas-editor { display: flex; flex-direction: column; gap: 10px; }
+.cp-canvas-kpis { display: flex; flex-direction: column; gap: 6px; }
+.cp-canvas-kpi { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cp-proofread-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cp-proofread-item { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.cp-proofread-item:last-child { padding-bottom: 0; border-bottom: none; }
+.cp-proofread-diff { margin: 0; }
+.cp-proofread-diff del { color: var(--ow-color-error); }
+.cp-proofread-diff ins { text-decoration: none; font-weight: var(--ow-font-weight-medium); color: var(--ow-color-primary); }
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .cp-doc-sources > div { max-height: 160px; overflow: auto; }

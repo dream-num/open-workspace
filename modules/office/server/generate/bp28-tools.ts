@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Availability } from "@open-workspace/core/capability";
+import { selectCapabilityActs, type Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
@@ -202,7 +202,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const owner = callerOf(context);
     const file = await kit.fileOf(context, input.id, "sheet");
     requireNonProtected(file);
-    if (apply) await requireEditable(context, file, "spreadsheet");
+    await requireEditable(context, file, "spreadsheet");
     const sheetName = present(input.sheet)?.trim();
     const explicitPrompt = present(input.prompt)?.trim();
     if (explicitPrompt && explicitPrompt.length > MAX_CELL_PROMPT) {
@@ -259,13 +259,15 @@ export function bp28Tools(options: Bp28Options): Capability[] {
           const parsed = parseAiFormula(formula);
           if (!parsed) continue;
           let contextValues: Cell[][] | undefined;
+          let contextRange: string | undefined;
           if (parsed.contextRange) {
-            contextValues = readSheet(workbook, base.sheet, parsed.contextRange).values;
+            contextValues = readSheet(workbook, parsed.contextSheet ?? base.sheet, parsed.contextRange).values;
+            contextRange = parsed.contextSheet ? `${parsed.contextSheet}!${parsed.contextRange}` : parsed.contextRange;
           }
           tasks.push({
             cell: address,
             prompt: parsed.prompt,
-            ...(parsed.contextRange ? { contextRange: parsed.contextRange, contextValues } : {}),
+            ...(contextRange ? { contextRange, contextValues } : {}),
           });
           if (tasks.length >= MAX_AI_CELLS) break;
         }
@@ -287,7 +289,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       const now = await documents.find(owner, file.id);
       if (!now) throw new WorkspaceError("forbidden", "The spreadsheet can no longer be read. Nothing was sent to a model.");
       requireNonProtected(now);
-      if (apply && !await documents.allowed(owner, file.id, "edit")) {
+      if (!await documents.allowed(owner, file.id, "edit")) {
         throw new WorkspaceError("forbidden", "Editing this spreadsheet is no longer allowed.");
       }
     };
@@ -419,7 +421,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const target = adding ? await kit.fileOf(context, input.id!, "sheet") : undefined;
     if (target) {
       requireNonProtected(target);
-      if (apply) await requireEditable(context, target, "spreadsheet");
+      await requireEditable(context, target, "spreadsheet");
       const { revision } = await options.snapshots.read(owner, target.id);
       if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
         throw new WorkspaceError("precondition_failed", "The spreadsheet changed since the preview was prepared. Generate a fresh preview.");
@@ -453,6 +455,9 @@ export function bp28Tools(options: Bp28Options): Capability[] {
             const now = await documents.find(owner, target.id);
             if (!now) throw new WorkspaceError("forbidden", "The spreadsheet can no longer be read. Nothing was sent to a model.");
             requireNonProtected(now);
+            if (!await documents.allowed(owner, target.id, "edit")) {
+              throw new WorkspaceError("forbidden", "Editing this spreadsheet is no longer allowed.");
+            }
           }
         },
         messages: sheetGenerateMessages({ instructions: words!, sheetName: present(input.sheet)?.trim(), startCell, sources: sources.list }),
@@ -552,7 +557,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const owner = callerOf(context);
     const file = await kit.fileOf(context, input.id, "sheet");
     requireNonProtected(file);
-    if (apply) await requireEditable(context, file, "spreadsheet");
+    await requireEditable(context, file, "spreadsheet");
     const words = present(input.instructions)?.trim();
     if (!input.edits && !words) throw new WorkspaceError("invalid_input", "Describe how to revise the spreadsheet, or supply reviewed edits.");
     if (words && words.length > MAX_SHEET_INSTRUCTIONS) {
@@ -584,7 +589,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
           const now = await documents.find(owner, file.id);
           if (!now) throw new WorkspaceError("forbidden", "The spreadsheet can no longer be read. Nothing was sent to a model.");
           requireNonProtected(now);
-          if (apply && !await documents.allowed(owner, file.id, "edit")) {
+          if (!await documents.allowed(owner, file.id, "edit")) {
             throw new WorkspaceError("forbidden", "Editing this spreadsheet is no longer allowed.");
           }
         },
@@ -696,7 +701,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const target = adding ? await kit.fileOf(context, input.id!, "sheet") : undefined;
     if (target) {
       requireNonProtected(target);
-      if (apply) await requireEditable(context, target, "spreadsheet");
+      await requireEditable(context, target, "spreadsheet");
       const { revision } = await options.snapshots.read(owner, target.id);
       if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
         throw new WorkspaceError("precondition_failed", "The spreadsheet changed since the canvas was opened. Apply again against the latest revision.");
@@ -729,6 +734,9 @@ export function bp28Tools(options: Bp28Options): Capability[] {
             const now = await documents.find(owner, target.id);
             if (!now) throw new WorkspaceError("forbidden", "The spreadsheet can no longer be read. Nothing was sent to a model.");
             requireNonProtected(now);
+            if (!await documents.allowed(owner, target.id, "edit")) {
+              throw new WorkspaceError("forbidden", "Editing this spreadsheet is no longer allowed.");
+            }
           }
         },
         messages: sheetCanvasMessages({ instructions: words, current: existingCanvas, sources: sources.list }),
@@ -1093,15 +1101,15 @@ export function bp28Tools(options: Bp28Options): Capability[] {
   // ---------------------------------------------------------------------------
   // 6. Isolate an image subject — office.image.isolate (SAI-007)
   // ---------------------------------------------------------------------------
+  const isolateReadTarget = { act: "read", resource: "drive.file", target: "id", when: "id" } as const;
+  const isolateExportSource = { act: "export", resource: "drive.file", target: "sourceFileId", when: "sourceFileId" } as const;
+  const isolateReadAny = { act: "read", resource: "drive.file", unless: "id" } as const;
   const imageIsolate = capability<{
     data?: string; mediaType?: AllowedImageType; sourceFileId?: string; subject?: string;
     shape?: ImageShape; id?: string; expectedRevision?: number;
   }>({
     ...query, id: "office.image.isolate", openWorld: true,
-    acts: [
-      { act: "read", resource: "drive.file", target: "id", when: "id" },
-      { act: "read", resource: "drive.file", unless: "id" },
-    ],
+    acts: [isolateReadTarget, isolateExportSource, isolateReadAny],
     description: "Isolates the main subject of a PNG, JPEG or WebP image and removes its background through the organization's `office.imageIsolate` image model, returning a validated transparent PNG preview ready for insertion with `office.doc.image.place` or `office.slide.image.place`. Accepts raw base64 image bytes or a readable non-protected Drive image file ID; refuses unreadable or protected files before calling any model.",
     input: {
       type: "object", additionalProperties: false,
@@ -1159,6 +1167,9 @@ export function bp28Tools(options: Bp28Options): Capability[] {
         throw new WorkspaceError("forbidden", `The image ${input.sourceFileId} cannot be read: there is no file with that id, or you may not read it. Nothing was sent to a model.`);
       }
       requireNonProtected(sourceFile);
+      if (!await documents.allowed(owner, sourceFile.id, "export")) {
+        throw new WorkspaceError("forbidden", `Exporting ${sourceFile.name} is not allowed. Nothing was sent to a model.`);
+      }
       const blob = await documents.bytes?.(owner, sourceFile.id);
       if (!blob || !options.blobs) {
         throw new WorkspaceError("invalid_input", `${sourceFile.name} has no readable image bytes.`);
@@ -1192,6 +1203,9 @@ export function bp28Tools(options: Bp28Options): Capability[] {
           const now = await documents.find(owner, sourceFile.id);
           if (!now) throw new WorkspaceError("forbidden", `The image ${sourceFile.id} can no longer be read. Nothing was sent to a model.`);
           requireNonProtected(now);
+          if (!await documents.allowed(owner, sourceFile.id, "export")) {
+            throw new WorkspaceError("forbidden", `Exporting ${now.name} is no longer allowed. Nothing was sent to a model.`);
+          }
         }
       },
     }, context);
@@ -1225,6 +1239,13 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       return ready.state === "ready" ? models.available(DRAFT_USE, context) : ready;
     };
   }
+  // Narrow away the collection-level read act when sourceFileId is given so per-file export grants work without an untargeted grant.
+  imageIsolate.acts = async (input) => {
+    const declared = selectCapabilityActs(imageIsolate.definition.acts, input);
+    return typeof input.sourceFileId === "string" && input.sourceFileId.length > 0
+      ? declared.filter((act) => act !== isolateReadAny)
+      : declared;
+  };
   const isolateHeadless = imageIsolate.availability!;
   imageIsolate.availability = async (context): Promise<Availability> => {
     const ready = await isolateHeadless(context);

@@ -34,14 +34,14 @@ interface Preview {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function readFileAsBase64(file: File): Promise<{ data: string; mediaType: string }> {
+function readFileAsBase64(file: File, errors: { read: string; invalid: string }): Promise<{ data: string; mediaType: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read the selected image file."));
+    reader.onerror = () => reject(new Error(errors.read));
     reader.onload = () => {
       const text = String(reader.result ?? "");
       const comma = text.indexOf(",");
-      if (comma < 0) { reject(new Error("Invalid image data.")); return; }
+      if (comma < 0) { reject(new Error(errors.invalid)); return; }
       resolve({ data: text.slice(comma + 1), mediaType: file.type || "image/png" });
     };
     reader.readAsDataURL(file);
@@ -63,7 +63,10 @@ export function ImageIsolate({ target, onClose }: { target: IsolateTarget; onClo
     if (!file) return;
     setError(undefined);
     try {
-      const encoded = await readFileAsBase64(file);
+      const encoded = await readFileAsBase64(file, {
+        read: t("copilot.imageIsolate.readError"),
+        invalid: t("copilot.imageIsolate.invalidData"),
+      });
       setSource({ name: file.name, ...encoded });
       setPreview(undefined);
     } catch (failure) {

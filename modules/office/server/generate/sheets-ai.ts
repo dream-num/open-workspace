@@ -76,7 +76,7 @@ export function expandRangeCells(bounds: RangeBounds): { cell: string; row: numb
  * Strictly parses an `=AI("prompt")` or `=AI("prompt", A2:B2)` formula string without evaluating arbitrary code.
  * Supports doubled quotes `""` inside the prompt literal and an optional A1 range reference (with optional sheet prefix).
  */
-export function parseAiFormula(formula: string): { prompt: string; contextRange?: string } | undefined {
+export function parseAiFormula(formula: string): { prompt: string; contextSheet?: string; contextRange?: string } | undefined {
   const trimmed = formula.trim();
   const head = /^=\s*AI\s*\(([\s\S]*)\)\s*$/i.exec(trimmed);
   if (!head) return undefined;
@@ -108,22 +108,39 @@ export function parseAiFormula(formula: string): { prompt: string; contextRange?
   if (!rest.startsWith(",")) return undefined;
   const arg = rest.slice(1).trim();
   if (!arg) return undefined;
-  // Accept A1 or A1:B5 (with optional SheetName! prefix); reject nested expressions or arbitrary tokens.
-  const refMatch = /^(?:(?:'[^']+'|[A-Za-z0-9_]+)!)?\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6})?$/.exec(arg);
+  // Accept A1 or A1:B5 (with optional SheetName! or 'Sheet Name'! prefix); reject nested expressions or arbitrary tokens.
+  const refMatch = /^(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_]+))!)?(\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6})?)$/.exec(arg);
   if (!refMatch) return undefined;
-  const bang = arg.lastIndexOf("!");
-  const rangePart = bang >= 0 ? arg.slice(bang + 1) : arg;
-  return { prompt: cleanPrompt, contextRange: rangePart.replace(/\$/g, "").toUpperCase() };
+  const contextSheet = (refMatch[1]?.replace(/''/g, "'") ?? refMatch[2])?.trim() || undefined;
+  const rangePart = refMatch[3];
+  return {
+    prompt: cleanPrompt,
+    ...(contextSheet ? { contextSheet } : {}),
+    contextRange: rangePart.replace(/\$/g, "").toUpperCase(),
+  };
 }
 
 export const stripControls = (value: string) =>
   value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029]/gu, " ").replace(/\s+/g, " ").trim();
 
+const PLAIN_SIGNED_NUMBER = /^[+-]\d+(?:[.,]\d+)?%?$/;
+
 /** Sanitizes an AI cell result so untrusted model text can never inject an executable spreadsheet formula. */
 export function sanitizeAiCellValue(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
-  const text = typeof raw === "string" ? stripControls(raw) : String(raw);
-  const safe = text.replace(/^=+/, "").trim();
+  let safe = typeof raw === "string" ? stripControls(raw) : String(raw).trim();
+  while (safe.length > 0) {
+    const stripped = safe.replace(/^[\s=@]+/, "").trim();
+    if (stripped !== safe) {
+      safe = stripped;
+      continue;
+    }
+    if ((safe.startsWith("+") || safe.startsWith("-")) && !PLAIN_SIGNED_NUMBER.test(safe)) {
+      safe = safe.replace(/^[+-]+/, "").trim();
+      continue;
+    }
+    break;
+  }
   return safe.slice(0, 4_000);
 }
 

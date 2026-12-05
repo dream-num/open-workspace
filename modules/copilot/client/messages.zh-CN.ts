@@ -943,4 +943,6 @@ export default {
   "copilot.imageIsolate.transparentReady": "背景已移除（透明 PNG 可直接插入）。",
   "copilot.imageIsolate.working": "正在提取图像主体…",
   "copilot.imageIsolate.run": "提取主体",
+  "copilot.imageIsolate.readError": "无法读取所选图片文件。",
+  "copilot.imageIsolate.invalidData": "图片数据无效。",
 } satisfies Record<string, string>;

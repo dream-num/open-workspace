@@ -936,4 +936,6 @@ export default {
   "copilot.imageIsolate.transparentReady": "Background removed (transparent PNG ready to insert).",
   "copilot.imageIsolate.working": "Isolating image subject…",
   "copilot.imageIsolate.run": "Isolate subject",
+  "copilot.imageIsolate.readError": "Could not read the selected image file.",
+  "copilot.imageIsolate.invalidData": "Invalid image data.",
 } satisfies Record<string, string>;

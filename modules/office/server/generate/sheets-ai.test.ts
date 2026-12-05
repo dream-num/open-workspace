@@ -5,17 +5,28 @@ import {
   parseAiFormula, parsedAiCellAnswers, parseRangeBounds, sanitizeAiCellValue,
 } from "./sheets-ai.ts";
 
-test("parseAiFormula parses =AI(prompt) and =AI(prompt, range) strictly and rejects arbitrary formulas", () => {
+test("parseAiFormula parses =AI(prompt) and =AI(prompt, range) strictly and preserves contextSheet", () => {
   assert.deepEqual(parseAiFormula('=AI("Summarize feedback")'), { prompt: "Summarize feedback" });
   assert.deepEqual(parseAiFormula('=ai("Classify ""VIP"" tier", A2:B2)'), { prompt: 'Classify "VIP" tier', contextRange: "A2:B2" });
-  assert.deepEqual(parseAiFormula('=AI("Score", Sheet1!$A$2:$C$5)'), { prompt: "Score", contextRange: "A2:C5" });
+  assert.deepEqual(parseAiFormula('=AI("Score", Sheet1!$A$2:$C$5)'), { prompt: "Score", contextSheet: "Sheet1", contextRange: "A2:C5" });
+  assert.deepEqual(parseAiFormula(`=AI("Score", 'Q3 Data'!$A$2:$C$5)`), { prompt: "Score", contextSheet: "Q3 Data", contextRange: "A2:C5" });
+  assert.deepEqual(parseAiFormula(`=AI("Score", 'Bob''s Sheet'!A1:B2)`), { prompt: "Score", contextSheet: "Bob's Sheet", contextRange: "A1:B2" });
   assert.equal(parseAiFormula("=SUM(A1:A5)"), undefined);
   assert.equal(parseAiFormula('=AI("bad", SUM(A1:A2))'), undefined);
   assert.equal(parseAiFormula('=AI("")'), undefined);
 });
 
-test("sanitizeAiCellValue strips leading equals signs to prevent formula injection", () => {
+test("sanitizeAiCellValue prevents formula injection while preserving valid signed numbers", () => {
   assert.equal(sanitizeAiCellValue('=HYPERLINK("https://evil.example")'), 'HYPERLINK("https://evil.example")');
+  assert.equal(sanitizeAiCellValue('= =HYPERLINK("https://evil.example")'), 'HYPERLINK("https://evil.example")');
+  assert.equal(sanitizeAiCellValue("=\n=SUM(A1:A5)"), "SUM(A1:A5)");
+  assert.equal(sanitizeAiCellValue("+cmd|' /C calc'!A0"), "cmd|' /C calc'!A0");
+  assert.equal(sanitizeAiCellValue("-2+3+cmd|' /C calc'!A0"), "2+3+cmd|' /C calc'!A0");
+  assert.equal(sanitizeAiCellValue("@SUM(1+1)"), "SUM(1+1)");
+  assert.equal(sanitizeAiCellValue("+ =@HYPERLINK()"), "HYPERLINK()");
+  assert.equal(sanitizeAiCellValue("-42.5"), "-42.5");
+  assert.equal(sanitizeAiCellValue("+15%"), "+15%");
+  assert.equal(sanitizeAiCellValue("-100"), "-100");
   assert.equal(sanitizeAiCellValue("  Positive \n sentiment "), "Positive sentiment");
   assert.equal(sanitizeAiCellValue(42), "42");
 });

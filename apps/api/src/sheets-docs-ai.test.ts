@@ -7,10 +7,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { routes } from "@open-workspace/core/api";
+import { authorizationDetailType } from "@open-workspace/core/grant";
 import type { DocumentWorktree } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, PAGE, type Headers } from "./testing.ts";
 
 /*
  * BP28: AI in Sheets and Docs (SAI-001 to SAI-007, SAI-AT-01 to SAI-AT-07) over HTTP and MCP on SQLite and
@@ -204,6 +206,34 @@ scenario("SAI-AT-01..07: all 7 S1 capabilities obey feature toggles, work over H
   assert.equal(mcpFormulaEval.output.results[0].value, "Praise");
   assert.deepEqual((await ok("office.sheet.read", { id: sheetId, range: "D2" })).values, [["Praise"]]);
 
+  // Formula-injection hardening across multi-char / whitespace / operator prefixes while preserving signed numbers.
+  await scriptStub("gpt-4.1", [{
+    text: JSON.stringify({
+      results: [
+        { cell: "E2", value: '= =HYPERLINK("https://evil.example")' },
+        { cell: "E3", value: "=\n=SUM(A1:A5)" },
+        { cell: "E4", value: "+cmd|' /C calc'!A0" },
+        { cell: "E5", value: "-2+3+cmd|' /C calc'!A0" },
+        { cell: "E6", value: "@SUM(1+1)" },
+        { cell: "E7", value: "-42.5" },
+        { cell: "E8", value: "+15%" },
+      ],
+    }),
+  }]);
+  const injectionEval = await ok("office.sheet.ai.cell", { id: sheetId, range: "E2:E8", prompt: "Normalize scores" });
+  assert.deepEqual(
+    injectionEval.results.map((r: { value: string }) => r.value),
+    ['HYPERLINK("https://evil.example")', "SUM(A1:A5)", "cmd|' /C calc'!A0", "2+3+cmd|' /C calc'!A0", "SUM(1+1)", "-42.5", "+15%"],
+  );
+
+  // Cross-sheet =AI() formula preserves contextSheet and reads the named worksheet.
+  await ok("office.sheet.write", { id: sheetId, sheet: "Lookup", cell: "A1", rows: [["Tier", "Gold"]] });
+  await ok("office.sheet.write", { id: sheetId, cell: "D3", rows: [['=AI("Summarize tier", Lookup!A1:B1)']] });
+  await scriptStub("gpt-4.1", [{ text: JSON.stringify({ results: [{ cell: "D3", value: "Gold tier" }] }) }]);
+  const crossSheetEval = await ok("office.sheet.ai.cell", { id: sheetId, range: "D3:D3" });
+  assert.equal(crossSheetEval.results[0].contextRange, "Lookup!A1:B1");
+  assert.equal(crossSheetEval.results[0].value, "Gold tier");
+
   // -------------------------------------------------------------------------
   // 2. SAI-002: Generate and revise spreadsheets (preview, apply, formulas, allowance)
   // -------------------------------------------------------------------------
@@ -367,6 +397,37 @@ scenario("SAI-AT-01..07: all 7 S1 capabilities obey feature toggles, work over H
   });
   assert.ok(placed.drawingId);
 
+  // Per-file OAuth grant enforcement on sourceFileId: app granted access only to file A is refused for file B.
+  const uploadPng = async (name: string) => {
+    const made = (await server.call("POST", routes.files, { kind: "upload", name, mediaType: "image/png", parentId: null }, { ...ada, "content-type": "application/json" })).body as { id: string };
+    const stored = await server.server.app.inject({
+      method: "PUT",
+      url: routes.fileBytes(made.id),
+      payload: Buffer.from(sampleRgbPngBase64(), "base64"),
+      headers: { host: new URL(PAGE).host, ...ada, "content-type": "application/octet-stream" },
+    });
+    assert.equal(stored.statusCode, 200, stored.body);
+    return made.id;
+  };
+  const fileA = await uploadPng("allowed-photo.png");
+  const fileB = await uploadPng("other-photo.png");
+  const scopedImageApp = await server.app("Scoped Image App", ada, {
+    items: [
+      { type: authorizationDetailType, actions: ["read"], resource: { kind: "drive.file", id: docId } },
+      { type: authorizationDetailType, actions: ["read", "export"], resource: { kind: "drive.file", id: fileA } },
+    ],
+  });
+  const editCallsBeforeDenied = (await stubRequests()).filter((req) => req.path === "/v1/images/edits").length;
+  const deniedWithTarget = await server.capability("office.image.isolate", { id: docId, sourceFileId: fileB }, scopedImageApp.headers);
+  assert.equal(deniedWithTarget.status, 403, JSON.stringify(deniedWithTarget.body));
+  const deniedSourceOnly = await server.capability("office.image.isolate", { sourceFileId: fileB }, scopedImageApp.headers);
+  assert.equal(deniedSourceOnly.status, 403, JSON.stringify(deniedSourceOnly.body));
+  assert.equal((await stubRequests()).filter((req) => req.path === "/v1/images/edits").length, editCallsBeforeDenied);
+  // Granted fileA succeeds cleanly without requiring an untargeted drive.file grant.
+  const allowedSource = await server.capability("office.image.isolate", { id: docId, sourceFileId: fileA }, scopedImageApp.headers);
+  assert.equal(allowedSource.status, 200, JSON.stringify(allowedSource.body));
+  assert.equal(allowedSource.body.image.hasTransparency, true);
+
   // -------------------------------------------------------------------------
   // 7. AP5 worktree review compliance: agent call on review-enabled sheet writes only to worktree
   // -------------------------------------------------------------------------
@@ -387,7 +448,19 @@ scenario("SAI-AT-01..07: all 7 S1 capabilities obey feature toggles, work over H
   const canvasAllowance = (await ok("models.allowances.get", { allowance: "sheetCanvas" }, ada)).allowances[0];
   assert.equal(canvasAllowance.limit, 60);
 
-  // Non-editor Bob cannot invoke write AI capabilities on Ada's sheet.
+  // Non-editor Bob cannot invoke write AI capabilities on Ada's sheet, including preview-only calls as a read-only viewer.
   const bobDenied = await server.capability("office.sheet.ai.cell", { id: sheetId, cell: "C2", prompt: "Test" }, bob);
   assert.equal(bobDenied.status, 404);
+  await ok("drive.access.grant", { id: sheetId, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const callsBeforeViewer = (await stubRequests()).length;
+  for (const [cap, payload] of [
+    ["office.sheet.ai.cell", { id: sheetId, cell: "C2", prompt: "Test", apply: false }],
+    ["office.sheet.generate", { id: sheetId, instructions: "Add table", apply: false }],
+    ["office.sheet.revise", { id: sheetId, instructions: "Add total", apply: false }],
+    ["office.sheet.canvas", { id: sheetId, instructions: "Build canvas", apply: false }],
+  ] as const) {
+    const refused = await server.capability(cap, payload, bob);
+    assert.equal(refused.status, 403, `${cap} should refuse read-only viewer: ${JSON.stringify(refused.body)}`);
+  }
+  assert.equal((await stubRequests()).length, callsBeforeViewer);
 });

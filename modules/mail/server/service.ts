@@ -37,6 +37,7 @@ import { microsoftReasons } from "./providers/microsoft.ts";
 import { smtpGatewayCheck, smtpGatewaySend } from "./providers/smtp-client.ts";
 import { evaluateOrgRules, evaluateSpam, matchesBlockedSender, scanForMalware } from "./security.ts";
 import { isLoopback, type MailSettings } from "./settings.ts";
+import type { AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
@@ -222,6 +223,7 @@ export function createMail(deps: {
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
   memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
+  addressBook?: () => AddressBookPort | undefined;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
@@ -788,6 +790,13 @@ export function createMail(deps: {
         ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
         operation: { service: "mail", onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from } },
       }).catch(() => undefined);
+    }
+    if (outcome.state !== "refused") {
+      const sentAddresses = [...(effectiveMessage.to ?? []), ...(effectiveMessage.cc ?? []), ...(effectiveMessage.bcc ?? [])]
+        .map(addr => ({ email: addr }));
+      if (sentAddresses.length) {
+        await deps.addressBook?.()?.recordInteraction(context, { people: sentAddresses, source: "mail" }).catch(() => undefined);
+      }
     }
     return outcome;
   }

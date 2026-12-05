@@ -1,5 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Availability } from "@open-workspace/core/capability";
+import type { AddressBookEntry } from "@open-workspace/core/address-book";
+import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { searchAddressBook } from "@open-workspace/client-core/people/directory";
 import { WritingHelp } from "./WritingHelp";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { describe } from "@open-workspace/client-core/apps";
@@ -126,6 +129,32 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [retry, setRetry] = useState(false);
   const [small, setSmall] = useState(false);
   const [copies, setCopies] = useState(Boolean(draft.cc || draft.bcc));
+  const [acField, setAcField] = useState<"to" | "cc" | "bcc" | null>(null);
+  const [acResults, setAcResults] = useState<AddressBookEntry[]>([]);
+  const [acActive, setAcActive] = useState(0);
+  const acToken = acField ? (draft[acField].split(/[,;]/).at(-1) ?? "").trim() : "";
+  useEffect(() => {
+    if (!acField || !acToken) { setAcResults([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void searchAddressBook({ query: acToken, sources: ["directory", "contact", "other", "external", "group", "label"], limit: 10 })
+        .then(({ results }) => {
+          if (live) {
+            setAcResults(results.filter(entry => Boolean(entry.email || (entry.kind === "label" && entry.memberEmails?.length))));
+            setAcActive(0);
+          }
+        }, () => { if (live) setAcResults([]); });
+    }, 120);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [acField, acToken]);
+  function pickAddressEntry(field: "to" | "cc" | "bcc", entry: PickerEntry) {
+    const added = entry.kind === "label" ? (entry.memberEmails ?? []) : entry.email ? [entry.email] : [];
+    if (!added.length) return;
+    const parts = draft[field].split(/[,;]/).slice(0, -1).map(s => s.trim()).filter(Boolean);
+    const next = [...parts, ...added].join(", ");
+    set({ [field]: next });
+    setAcResults([]);
+  }
   const picker = useRef<HTMLInputElement>(null);
   const [choosing, setChoosing] = useState(false);
   const [checks, setChecks] = useState<Record<string, MailCardCheck | string>>({});
@@ -294,13 +323,40 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           <Users size={16} aria-hidden="true"/> {t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
         </button>}
       </div>
-      {!mergeMode && <label className="ml-field"><span>{t("mail.compose.to")}</span>
-        <input aria-label={t("mail.compose.to")} value={draft.to} onChange={(event) => set({ to: event.target.value })} autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
-        {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
-      </label>}
+      {!mergeMode && <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
+        <label className="ml-field"><span>{t("mail.compose.to")}</span>
+          <input aria-label={t("mail.compose.to")} value={draft.to} autoComplete="off"
+            onFocus={() => setAcField("to")} onBlur={() => setAcField(null)}
+            onChange={(event) => { set({ to: event.target.value }); setAcField("to"); }}
+            onKeyDown={(event) => {
+              if (acField !== "to" || !acResults.length) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setAcActive((acActive + (event.key === "ArrowDown" ? 1 : acResults.length - 1)) % acResults.length); }
+              else if (event.key === "Enter" && acResults[acActive] && !event.nativeEvent.isComposing) { event.preventDefault(); pickAddressEntry("to", acResults[acActive] as PickerEntry); }
+              else if (event.key === "Escape") { setAcResults([]); }
+            }}
+            autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
+          {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
+        </label>
+        {acField === "to" && acResults.length > 0 && <div className="pp-popup">
+          <PeopleList id="ml-to-ac" label={t("mail.compose.to")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
+            onPick={(entry) => pickAddressEntry("to", entry)} onActive={setAcActive}/>
+        </div>}
+      </div>}
       {!mergeMode && copies && <>
-        <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} onChange={(event) => set({ cc: event.target.value })}/></label>
-        <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} onChange={(event) => set({ bcc: event.target.value })}/></label>
+        <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
+          <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} autoComplete="off" onFocus={() => setAcField("cc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ cc: event.target.value }); setAcField("cc"); }}/></label>
+          {acField === "cc" && acResults.length > 0 && <div className="pp-popup">
+            <PeopleList id="ml-cc-ac" label={t("mail.compose.cc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
+              onPick={(entry) => pickAddressEntry("cc", entry)} onActive={setAcActive}/>
+          </div>}
+        </div>
+        <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
+          <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} autoComplete="off" onFocus={() => setAcField("bcc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ bcc: event.target.value }); setAcField("bcc"); }}/></label>
+          {acField === "bcc" && acResults.length > 0 && <div className="pp-popup">
+            <PeopleList id="ml-bcc-ac" label={t("mail.compose.bcc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
+              onPick={(entry) => pickAddressEntry("bcc", entry)} onActive={setAcActive}/>
+          </div>}
+        </div>
       </>}
       {mergeMode && <section className="ml-merge-box" aria-label={t("mail.merge.title")}>
         <p className="ml-muted">{t("mail.merge.help")}</p>

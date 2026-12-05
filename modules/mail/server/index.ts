@@ -12,6 +12,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { ADDRESS_BOOK } from "@open-workspace/server-core/address-book";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -64,7 +65,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
     models: [
       { id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
         description: "Proposes email wording from the writer’s instructions, refines tone or length, or proofreads the draft body they submit." },
@@ -125,7 +126,7 @@ export const mail = {
       },
     });
     const service = createMail({
-      memberships, trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
+      memberships, addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {

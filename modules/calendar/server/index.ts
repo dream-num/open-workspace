@@ -14,6 +14,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource, type BusyTime } from "@open-workspace/server-core/busy";
+import { ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
 import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { APPOINTMENT_MEETINGS, CALL_EVENTS, MEET_ATTENDEE_SYNC } from "@open-workspace/server-core/calls";
@@ -399,7 +400,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
@@ -513,7 +514,7 @@ export const calendar: ServerModule = {
         ...workLocationCapabilities({ repository, access, events: services.get(EVENTS), time, workingLocationEnabled }),
         insightsCapability({ repository, time, ...(memberships ? { memberships } : {}), timeInsightsEnabled }),
         ...mailEventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(configuration ? { configuration } : {}), registry: () => services.find(CAPABILITIES) }),
-        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

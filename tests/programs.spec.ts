@@ -255,8 +255,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_approvals_get", "copilot_approvals_set",
     // Personal scheduled assistant actions backed by zoned flows (BP36).
     "copilot_schedule_list", "copilot_schedule_create",
-    ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",
-      "source_import", "source_list"].map(name => "contacts_" + name),
+    ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_duplicates_all", "contact_merge",
+      "source_import", "csv_import", "source_export", "source_list",
+      "label_list", "label_create", "label_update", "label_delete", "label_assign", "label_resolve",
+      "other_list", "other_record", "other_promote", "other_dismiss",
+      "external_list", "external_get",
+      "addressbook_search", "addressbook_resolve", "directory_list"].map(name => "contacts_" + name),
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

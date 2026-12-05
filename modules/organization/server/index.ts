@@ -10,6 +10,7 @@ import {
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
+import { ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -35,6 +36,7 @@ import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-cor
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { createAddressBookDirectory } from "./address-book.ts";
 import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
@@ -855,7 +857,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, TRUSTED_DOMAINS],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS],
     configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings],
     optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
@@ -1017,21 +1019,23 @@ export const organization: ServerModule = {
       registerAgents(source) { agents.set(source.module, source); },
     });
     const localization = services.find(LOCALIZATION);
-    const directory = directoryCapabilities(repository, {
+    const directorySources = {
       places: () => [...places.values()], agents: () => [...agents.values()],
       ...(localization ? { timeZone: async (workspace: string, user: string) => (await localization.resolve({ workspace, user })).timeZone } : {}),
-      news: (context, data) => news(context, "organization.member.changed", data),
-      canManageMember: async (caller, targetUserId) => {
+      news: (context: ExecutionContext, data: { userId: string; role: string; state: string; reading: string }) => news(context, "organization.member.changed", data),
+      canManageMember: async (caller: ExecutionContext, targetUserId: string) => {
         const matched = await matchMemberAdmin(repository, caller.workspace, caller.actor.id, targetUserId, "people.manage");
         if (matched) noteAudit(caller, { adminScope: matched });
         return Boolean(matched);
       },
-      visibleDepartments: async (caller) => {
+      visibleDepartments: async (caller: ExecutionContext) => {
         const allDepts = await repository.departments(caller.workspace, { includeArchived: true });
         return visibleDepartmentIdsFor(repository, configuration, caller, allDepts);
       },
       log,
-    });
+    };
+    const directory = directoryCapabilities(repository, directorySources);
+    services.provide(ADDRESS_BOOK_DIRECTORY, createAddressBookDirectory({ repository, configuration, sources: directorySources }));
     const organizationNews: OrganizationNews = async (context, data) => { await events?.publish(context, "organization.organization.changed", data, { subject: context.workspace }); };
     // The workspace's own mail is from the organization, at its primary domain: the one it verified first (K3).
     mail?.register?.({

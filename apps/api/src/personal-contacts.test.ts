@@ -19,10 +19,10 @@ copilotScenario("AT-35 and GAT-27: private international contacts, repeatable vC
     return result.body;
   }
   const source = await ok("contacts.source.list");
-  assert.deepEqual(source.find((row: {id: string}) => row.id === "vcard").operations, ["import"]);
+  assert.deepEqual(source.find((row: {id: string}) => row.id === "vcard").operations, ["import", "export"]);
   assert.equal((await app.capability("contacts.contact.list", {}, guest)).status, 403);
   const starters = await ok("automation.starter.list");
-  assert.deepEqual(starters.filter((s: {type: string}) => s.type.startsWith("contacts.")).map((s: {type: string}) => s.type).sort(),
+  assert.deepEqual(starters.filter((s: {type: string}) => s.type.startsWith("contacts.contact.")).map((s: {type: string}) => s.type).sort(),
     ["created", "deleted", "merged", "updated"].map(s => "contacts.contact." + s));
   async function observe(who: typeof ada) {
     const flow = await ok("automation.flow.create", { definition: {

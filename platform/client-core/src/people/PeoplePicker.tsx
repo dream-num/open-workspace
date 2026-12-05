@@ -1,28 +1,39 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import {
+  fromDirectoryEntry, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
+} from "@open-workspace/core/address-book";
 import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind } from "@open-workspace/core/people";
 import { useT } from "../i18n";
-import { Users } from "../ui/icons";
-import { recentPeople, rememberPick, searchPeople } from "./directory";
+import { Tag, Users } from "../ui/icons";
+import { recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
 import { editDraft, insideMention, mentionQueryAt, pickMention, type MentionDraft } from "./mentions";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("people");
 
 /*
- * One picker of people for every app (PEO-003; decision 0030): the @ menu of any text that takes mentions, and the
- * same list in a field that picks people where there is no text (the To of a mail, an event's guests, a space's or a
- * group's members). People already in the place come first, then those the reader picked lately, then the directory;
- * groups and the members' agents follow where the place accepts them. Who is offered is the server's to decide
- * (organization.people.search): a guest is offered only the people they share a place with.
- *
- * It is used from the keyboard (arrows, Enter or Tab to pick, Escape to close), is a listbox that assistive technology
- * reads with the active option, and follows the composer's direction. Measures follow Google Chat's mention picker
- * (docs/ui/chat.md, "Mention picker").
+ * One picker of people for every app (PEO-003, BP50; decision 0030):
+ * - In directory mode (default): searches the organization directory.
+ * - In unified address-book mode (includeContacts, includeLabels, or sources): queries
+ *   the workspace address book aggregating Directory, Groups, Personal Contacts, Other Contacts,
+ *   Shared External Contacts and Labels, with GM3 source badges and ARIA combobox semantics.
  */
 
+export type PickerEntry = Omit<DirectoryEntry, "kind" | "rank"> & Partial<Omit<AddressBookEntry, "kind" | "rank">> & {
+  kind: AddressBookKind;
+  source?: AddressBookSource;
+  rank?: AddressBookEntry["rank"];
+};
+
 export interface PeopleQuery {
-  /** What the place accepts: people, groups, agents. All when absent. */
-  kinds?: DirectoryKind[];
+  /** What the place accepts: people, groups, agents (and labels in unified mode). All when absent. */
+  kinds?: AddressBookKind[];
+  /** Unified address-book sources to query; setting this or includeContacts/includeLabels uses the workspace address book. */
+  sources?: AddressBookSource[];
+  /** Include personal contacts, Other contacts and shared external contacts alongside the directory. */
+  includeContacts?: boolean;
+  /** Include personal contact labels alongside people and groups. */
+  includeLabels?: boolean;
   /** The people already in the place, ranked first. */
   among?: string[];
   /** Ids not to offer: those already picked. */
@@ -31,19 +42,48 @@ export interface PeopleQuery {
 
 const WAIT = 120;
 
-/** The directory's answer to a question as it is typed, a moment after the typing stops. */
-export function usePeopleSearch(query: string | undefined, { kinds, among, exclude }: PeopleQuery) {
-  const [state, setState] = useState<{ results: DirectoryEntry[]; more: boolean; loading: boolean; failed: boolean }>({ results: [], more: false, loading: false, failed: false });
-  const key = JSON.stringify([query, kinds, among, exclude]);
+/** The directory or unified address book's answer to a question as it is typed, a moment after typing stops. */
+export function usePeopleSearch(query: string | undefined, { kinds, sources, includeContacts, includeLabels, among, exclude }: PeopleQuery) {
+  const [state, setState] = useState<{ results: PickerEntry[]; more: boolean; loading: boolean; failed: boolean }>({ results: [], more: false, loading: false, failed: false });
+  const unified = Boolean(sources?.length || includeContacts || includeLabels || kinds?.includes("label"));
+  const key = JSON.stringify([query, kinds, sources, includeContacts, includeLabels, among, exclude]);
   useEffect(() => {
     if (query === undefined) { setState({ results: [], more: false, loading: false, failed: false }); return; }
     let live = true;
     setState((previous) => ({ ...previous, loading: true }));
     const timer = setTimeout(() => {
       const skip = new Set(exclude ?? []);
-      searchPeople({ query, ...(kinds ? { kinds } : {}), ...(among?.length ? { among: among.slice(0, 500) } : {}), recent: recentPeople(), limit: Math.min(SEARCH_LIMIT, 20 + skip.size) })
-        .then(({ results, more }) => { if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20), more, loading: false, failed: false }); })
-        .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
+      const limit = Math.min(SEARCH_LIMIT, 20 + skip.size);
+      if (unified) {
+        const effectiveSources: AddressBookSource[] = sources?.length
+          ? sources
+          : [
+              "directory",
+              ...(includeContacts ? (["contact", "other", "external"] as AddressBookSource[]) : []),
+              ...(!kinds || kinds.includes("group") ? (["group"] as AddressBookSource[]) : []),
+              ...(includeLabels || kinds?.includes("label") ? (["label"] as AddressBookSource[]) : []),
+              ...(!kinds || kinds.includes("agent") ? (["agent"] as AddressBookSource[]) : []),
+            ];
+        searchAddressBook({
+          query,
+          sources: effectiveSources,
+          ...(kinds ? { kinds } : {}),
+          ...(among?.length ? { among: among.slice(0, 500) } : {}),
+          recent: recentPeople(),
+          limit,
+        })
+          .then(({ results, more }) => {
+            if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20) as PickerEntry[], more, loading: false, failed: false });
+          })
+          .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
+      } else {
+        const dirKinds = kinds?.filter((k): k is DirectoryKind => k !== "label");
+        searchPeople({ query, ...(dirKinds ? { kinds: dirKinds } : {}), ...(among?.length ? { among: among.slice(0, 500) } : {}), recent: recentPeople(), limit })
+          .then(({ results, more }) => {
+            if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20).map(fromDirectoryEntry) as PickerEntry[], more, loading: false, failed: false });
+          })
+          .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
+      }
     }, WAIT);
     return () => { live = false; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -52,32 +92,37 @@ export function usePeopleSearch(query: string | undefined, { kinds, among, exclu
 }
 
 /** A person's picture, or the first letter of their name on a tint. */
-export function Avatar({ entry, size = 32 }: { entry: Pick<DirectoryEntry, "name" | "picture" | "kind">; size?: number }) {
+export function Avatar({ entry, size = 32 }: { entry: { name: string; picture?: string; kind: AddressBookKind }; size?: number }) {
   const first = [...(entry.name.trim() || "?")][0].toLocaleUpperCase();
   if (entry.picture) return <img className="pp-avatar" src={entry.picture} alt="" width={size} height={size} referrerPolicy="no-referrer"/>;
   return <span className={`pp-avatar ${entry.kind}`} style={{ width: size, height: size }} aria-hidden="true">
-    {entry.kind === "group" ? <Users size={Math.round(size * 0.6)}/> : first}
+    {entry.kind === "group" ? <Users size={Math.round(size * 0.6)}/> : entry.kind === "label" ? <Tag size={Math.round(size * 0.55)}/> : first}
   </span>;
 }
 
-/** What a row says under the name: an address, a guest's mark, an agent's person, a group's size. */
+/** What a row says under the name: an address, a guest's mark, an agent's person, a group's or label's size. */
 function useDetail() {
   const t = useT();
-  return (entry: DirectoryEntry) => {
+  return (entry: PickerEntry) => {
     if (entry.kind === "agent") return t("workspace.people.agentOf", { name: entry.ofName ?? "" });
     if (entry.kind === "group") return [entry.email, t("workspace.people.members", { count: entry.memberCount ?? 0 })].filter(Boolean).join(" · ");
-    return [entry.email, entry.guest ? t("workspace.people.guest") : ""].filter(Boolean).join(" · ");
+    if (entry.kind === "label") return t("workspace.people.labelContacts", { count: entry.memberCount ?? 0 });
+    return [entry.email, entry.company ?? entry.departmentPath, entry.title, entry.guest ? t("workspace.people.guest") : ""].filter(Boolean).join(" · ");
   };
 }
 
-const SECTIONS: { kind: DirectoryKind; heading: string }[] = [
-  { kind: "person", heading: "workspace.people.people" }, { kind: "group", heading: "workspace.people.groups" }, { kind: "agent", heading: "workspace.people.agents" },
+const SECTIONS: { kind: AddressBookKind; heading: string }[] = [
+  { kind: "person", heading: "workspace.people.people" },
+  { kind: "group", heading: "workspace.people.groups" },
+  { kind: "label", heading: "workspace.people.labels" },
+  { kind: "agent", heading: "workspace.people.agents" },
 ];
 
 /** The list itself, a listbox whose active option the field that owns it names. */
-export function PeopleList({ id, label, results, active, loading, failed, more, onPick, onActive }: {
-  id: string; label: string; results: DirectoryEntry[]; active: number; loading?: boolean; failed?: boolean; more?: boolean;
-  onPick: (entry: DirectoryEntry) => void; onActive: (index: number) => void;
+export function PeopleList({ id, label, results, active, loading, failed, more, showSourceBadge, onPick, onActive }: {
+  id: string; label: string; results: PickerEntry[]; active: number; loading?: boolean; failed?: boolean; more?: boolean;
+  showSourceBadge?: boolean;
+  onPick: (entry: PickerEntry) => void; onActive: (index: number) => void;
 }) {
   const t = useT();
   const detail = useDetail();
@@ -92,7 +137,13 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
       rows.push(<li key={`${entry.kind}:${entry.id}`} id={`${id}-${at}`} role="option" aria-selected={at === active} className="pp-option"
         onMouseDown={(event) => { event.preventDefault(); onPick(entry); }} onMouseMove={() => { if (at !== active) onActive(at); }}>
         <Avatar entry={entry}/>
-        <span className="pp-who"><span className="pp-name">{entry.name}</span>{detail(entry) && <span className="pp-detail">{detail(entry)}</span>}</span>
+        <span className="pp-who">
+          <span className="pp-name-row">
+            <span className="pp-name">{entry.name}</span>
+            {showSourceBadge && entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}
+          </span>
+          {detail(entry) && <span className="pp-detail">{detail(entry)}</span>}
+        </span>
       </li>);
     }
   }
@@ -104,7 +155,7 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
 }
 
 /** Keys that move through a list and pick from it, shared by the field and the @ behavior. Answers whether it used the key. */
-function listKeys(event: KeyboardEvent, results: DirectoryEntry[], active: number, setActive: (index: number) => void, pick: (entry: DirectoryEntry) => void, close: () => void) {
+function listKeys(event: KeyboardEvent, results: PickerEntry[], active: number, setActive: (index: number) => void, pick: (entry: PickerEntry) => void, close: () => void) {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (!results.length) return false;
     event.preventDefault();
@@ -120,31 +171,32 @@ function listKeys(event: KeyboardEvent, results: DirectoryEntry[], active: numbe
   return false;
 }
 
-/** The results in the order the list shows them: people, then groups, then agents. */
-const ordered = (results: DirectoryEntry[]) => SECTIONS.flatMap(({ kind }) => results.filter((entry) => entry.kind === kind));
+/** The results in the order the list shows them: people, then groups, then labels, then agents. */
+const ordered = (results: PickerEntry[]) => SECTIONS.flatMap(({ kind }) => results.filter((entry) => entry.kind === kind));
 
 /**
  * A field that picks people where there is no text to mention them in. Typing narrows the list from the first
  * character; an empty field shows the place and recent people on focus.
  */
-export function PeoplePicker({ label, placeholder, onPick, kinds, among, exclude, disabled }: PeopleQuery & {
-  label: string; placeholder?: string; onPick: (entry: DirectoryEntry) => void; disabled?: boolean;
+export function PeoplePicker({ label, placeholder, onPick, kinds, sources, includeContacts, includeLabels, among, exclude, disabled, showSourceBadge }: PeopleQuery & {
+  label: string; placeholder?: string; onPick: (entry: PickerEntry) => void; disabled?: boolean; showSourceBadge?: boolean;
 }) {
   const id = useId();
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const found = usePeopleSearch(open ? text : undefined, { kinds, among, exclude });
+  const unified = Boolean(sources?.length || includeContacts || includeLabels || kinds?.includes("label"));
+  const found = usePeopleSearch(open ? text : undefined, { kinds, sources, includeContacts, includeLabels, among, exclude });
   const results = ordered(found.results);
   useEffect(() => setActive(0), [found.results]);
-  const pick = (entry: DirectoryEntry) => { rememberPick(entry); onPick(entry); setText(""); setOpen(false); };
+  const pick = (entry: PickerEntry) => { rememberPick(entry); onPick(entry); setText(""); setOpen(false); };
   return <div className="pp-field">
     <input type="text" role="combobox" aria-label={label} placeholder={placeholder} value={text} disabled={disabled} autoComplete="off"
       aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && results[active] ? `${id}-list-${active}` : undefined}
       onChange={(event) => { setText(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
       onKeyDown={(event) => { if (!open && event.key === "ArrowDown") { setOpen(true); return; } listKeys(event, results, active, setActive, pick, () => setOpen(false)); }}/>
     {open && <div className="pp-popup"><PeopleList id={`${id}-list`} label={label} results={results} active={active} loading={found.loading} failed={found.failed} more={found.more}
-      onPick={pick} onActive={setActive}/></div>}
+      showSourceBadge={showSourceBadge ?? unified} onPick={pick} onActive={setActive}/></div>}
   </div>;
 }
 
@@ -167,10 +219,10 @@ export function useMentions(field: RefObject<HTMLTextAreaElement | HTMLInputElem
     caret.current = at;
     setAsking(insideMention(next, at) ? undefined : mentionQueryAt(next.text, at));
   };
-  const pick = (entry: DirectoryEntry) => {
-    if (!asking) return;
+  const pick = (entry: PickerEntry) => {
+    if (!asking || entry.kind === "label") return;
     rememberPick(entry);
-    const done = pickMention(draft, asking.start, caret.current, entry);
+    const done = pickMention(draft, asking.start, caret.current, entry as DirectoryEntry);
     setDraft(done.draft);
     setAsking(undefined);
     requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(done.caret, done.caret); });

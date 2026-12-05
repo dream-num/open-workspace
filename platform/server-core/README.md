@@ -80,6 +80,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | EN3 | The journal of revocations outside the machine, backup sets and their check, the hold of a restored server and its release, the registry's gate, `ACCESS_REASONS` (ENT-041 to ENT-045) | done: `src/operations/*.test.ts`, with the database's and the server's tests ([decision 0045](../../docs/decisions/0045-restore-keeps-revocations.md)) |
 | U4 | The brand's settings (`workspace.brand.*`, `config/brand.ts`): definitions, limits and defaults, the ramp a color gives and the contrast rule every interface pack is checked against; with `interfaces` and `modules/admin` | done |
 | FR1 | Set-up steps declared in manifests (`ModuleManifest.setup`, checked in `manifest.ts`), the `SETUP` port and `SETUP_PROBES` (`src/setup.ts`) | in progress |
+| BP21 | `RETENTION_PORT` and `RETENTION_REPOSITORY` (`src/retention/`): organization retention rules, legal holds (holds always override rules), `canDeleteByPolicy` and `recordPolicyDeletion` with `admin.retention.deleted` event and audit record (RET-001 to RET-005) | done: `src/retention/service.test.ts` |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

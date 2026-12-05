@@ -1,4 +1,4 @@
-import { HorizontalAlign, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
+import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { localTemplate, templateStyles } from "./templates";
@@ -48,6 +48,16 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
     const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
+    const model = univer.__getInjector().get(IUniverInstanceService).getUnit<WorkbookModel>(file.id);
+    // Register =AI(prompt, [range]) so formulas parse without #NAME? and direct the person to evaluate via the Sheets assistant (BP28; SAI-001).
+    const aiFormula = univerAPI.getFormula().registerFunction(
+      "AI",
+      (prompt: unknown) => {
+        const text = typeof prompt === "string" ? prompt.trim() : "";
+        return text ? `AI: ${text.slice(0, 60)}` : "AI: enter a prompt";
+      },
+      "Call the workspace AI model from a cell. Evaluate via the Sheets assistant.",
+    );
     // A shared workbook opens on its first sheet, as Google's does: the sheet someone else, or a program, last
     // added or chose is theirs.
     const first = loaded?.getSheets().find((each) => !each.isSheetHidden());
@@ -84,7 +94,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         target.scrollToCell(row, column, 0);
         return true;
       },
-      save: () => workbook.save(), dispose: () => univer.dispose(),
+      save: () => workbook.save(), dispose: () => { aiFormula.dispose(); univer.dispose(); },
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],
         importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),
@@ -96,7 +106,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
       // What is selected, for a reader such as Copilot (the context protocol): the sheet and the range, and how to read
       // them with the person's own permission through office.sheet.read. The cells themselves are not copied here.
-      surface: () => {
+      surface: (saved) => {
         const active = workbook.getActiveSheet();
         const name = active.getSheetName();
         const sheetId = active.getSheetId();
@@ -104,7 +114,11 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         return {
           providerId: providerId("office", "sheet"),
           selection: { sheet: name, sheetId, ...(range ? { range } : {}) },
-          viewState: { sheets: workbook.getSheets().map((each) => each.getSheetName()), activeSheet: name },
+          viewState: {
+            sheets: workbook.getSheets().map((each) => each.getSheetName()),
+            activeSheet: name,
+            sheet: together ? (saved ? { revision: model?.getRev() } : { unsaved: true }) : { standalone: true },
+          },
           contentRefs: [
             ...(range ? [capability("office.sheet.read", { id: file.id, sheet: name, sheetId, range }, "The selected cells")] : []),
             capability("office.sheet.read", { id: file.id, sheet: name, sheetId }, "Everything on the open sheet"),

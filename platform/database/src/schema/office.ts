@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, SpokenDocumentRecord, WorktreeRecord } from "@open-workspace/office-server/repository";
+import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, SpokenDocumentRecord, WorktreeRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -105,7 +105,31 @@ export const officeSpokenMigration: Migration = {
   sqlite: spokenTable("INTEGER"), postgres: spokenTable("BIGINT"),
 };
 
-export const officeTables = ["office_document_locales", "office_exports", "office_document_reviews", "office_worktrees", "office_spoken_documents"] as const;
+const aiProvenanceTable = (big: string) => `
+  CREATE TABLE office_ai_provenance (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    sheet_name TEXT NOT NULL,
+    target_range TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    source_revision ${big} NOT NULL,
+    result_revision ${big} NOT NULL,
+    cells TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    created_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX office_ai_provenance_file ON office_ai_provenance (workspace_id, file_id, created_at);
+`;
+
+/** BP28 (SAI-001): provenance of `=AI()` cell and batch range model evaluations on spreadsheets. */
+export const officeAiProvenanceMigration: Migration = {
+  id: 465, name: "office: AI cell evaluation provenance",
+  sqlite: aiProvenanceTable("INTEGER"), postgres: aiProvenanceTable("BIGINT"),
+};
+
+export const officeTables = ["office_document_locales", "office_exports", "office_document_reviews", "office_worktrees", "office_spoken_documents", "office_ai_provenance"] as const;
 
 export interface LocaleRow {
   workspace_id: string; file_id: string; content_language: string; calculation_locale: string; calculation_time_zone: string; origin: string;
@@ -170,4 +194,18 @@ export const spokenDocumentRow = (row: SpokenDocumentRow): SpokenDocumentRecord 
   sourceRevision: Number(row.source_revision), mediaType: row.media_type,
   sections: JSON.parse(row.sections), ...(row.task_id !== null ? { task: row.task_id } : {}),
   createdAt: Number(row.created_at), createdBy: row.created_by,
+});
+
+export interface AiProvenanceRow {
+  workspace_id: string; id: string; file_id: string; sheet_name: string; target_range: string; capability: string;
+  source_revision: number | string; result_revision: number | string; cells: string; created_at: number | string; created_by: string;
+}
+export const aiProvenanceValues = (record: AiCellProvenanceRecord) => [
+  record.workspace, record.id, record.file, record.sheet, record.targetRange, record.capability,
+  record.sourceRevision, record.resultRevision, JSON.stringify(record.cells), record.createdAt, record.createdBy,
+];
+export const aiProvenanceRow = (row: AiProvenanceRow): AiCellProvenanceRecord => ({
+  workspace: row.workspace_id, id: row.id, file: row.file_id, sheet: row.sheet_name, targetRange: row.target_range,
+  capability: row.capability, sourceRevision: Number(row.source_revision), resultRevision: Number(row.result_revision),
+  cells: JSON.parse(row.cells), createdAt: Number(row.created_at), createdBy: row.created_by,
 });

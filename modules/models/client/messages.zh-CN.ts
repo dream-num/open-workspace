@@ -234,6 +234,8 @@ export default {
   "models.policies.allowance.docStyleImitation": "模仿文档格式或写作风格（每月）",
   "models.policies.allowance.imageGeneration": "生成图片（每月）",
   "models.policies.allowance.presentationGeneration": "生成演示文稿（每日）",
+  "models.policies.allowance.sheetGeneration": "生成与修订电子表格（每月）",
+  "models.policies.allowance.sheetCanvas": "创建电子表格画布（每月）",
   "models.policies.diagnosis": "提示和回答不会被保存。暂不支持为诊断而限时保存它们。",
   "models.setup.connection.title": "可用的模型",
   "models.setup.connection.description": "选择提供方并输入其密钥。只有当模型通过它作出回答后才会保存，而这个回答就是你的智能体说的第一句话。此步骤可以稍后进行：没有模型时，工作区照常工作，只是没有 AI。",

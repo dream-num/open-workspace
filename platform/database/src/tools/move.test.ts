@@ -68,6 +68,8 @@ import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
+import { sqliteRetention } from "../sqlite/retention.ts";
+import { postgresRetention } from "../postgres/retention.ts";
 import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
@@ -129,6 +131,11 @@ async function seeded() {
   await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
   await organization.addGroupAdministrator("default", "sales", "u-ada");
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
+  await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
+  await organization.createDepartment({ id: "dept-core", workspaceId: "default", parentId: "dept-eng", name: "Core", code: "ENG-CORE", sortOrder: 0, path: "/dept-eng/dept-core", state: "active", createdAt: now, updatedAt: now, version: 1 });
+  await organization.setDepartmentHeads("default", "dept-eng", ["u-ada"]);
+  await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
+  await organization.updateMemberProfile("default", "u-ada", { title: "VP Engineering", employeeId: "E-001", costCenter: "CC-ENG" });
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -411,6 +418,17 @@ async function seeded() {
     firstSeenAt: now, lastSeenAt: now + 200, assignee: "u-ada", resolutionNote: "Reviewing certificate.",
     updatedBy: "u-ada", updatedAt: now + 300, auditFilter: { kind: "identity.saml.", resource: "idp-move" },
   });
+  const retention = sqliteRetention(database);
+  await retention.saveRule({
+    id: "rule-move-1", workspace: "default", app: "chat", name: "Chat 30d expiry",
+    retentionDays: 30, action: "expire", enabled: true, scope: "studio",
+    createdBy: "u-ada", createdAt: now, updatedBy: "u-ada", updatedAt: now,
+  });
+  await retention.createHold({
+    id: "hold-move-1", workspace: "default", name: "Audit hold 2026", app: "chat",
+    targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
+    state: "active", createdBy: "u-ada", createdAt: now + 50,
+  });
   const todos = sqliteTodos(database);
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
@@ -435,6 +453,7 @@ function expectedTables() {
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
+    { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -487,7 +506,7 @@ function expectedTables() {
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
-    { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 },
+    { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 }, { table: "office_ai_provenance", rows: 0 },
     { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
@@ -501,6 +520,8 @@ function expectedTables() {
     { table: "setup_steps", rows: 0 },
     { table: "data_exports", rows: 1 },
     { table: "admin_security_alerts", rows: 1 },
+    { table: "workspace_retention_rules", rows: 1 },
+    { table: "workspace_legal_holds", rows: 1 },
   ];
 }
 
@@ -585,6 +606,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
+  assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
+  assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
   const [todosBefore, todosMoved] = [sqliteTodos(source), postgresTodos(target)];
   assert.deepEqual(await todosMoved.todo("default", "todo-starred"), await todosBefore.todo("default", "todo-starred"));
   assert.equal((await todosMoved.todo("default", "todo-starred"))?.starred, true);
@@ -624,6 +647,33 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
   assert.deepEqual(await postgresOrganization(target).administeredGroups("default", "u-ada"), [{ id: "sales", name: "Sales" }]);
+  assert.deepEqual(await postgresOrganization(target).departments("default"), await sqliteOrganization(source).departments("default"));
+  assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
+  assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
+  assert.equal((await postgresOrganization(target).member("default", "u-ada"))?.title, "VP Engineering");
+  // Deleting a workspace cascades cleanly across nested workspace_departments on both engines.
+  const pgClient = await target.pool.connect();
+  try {
+    await pgClient.query("BEGIN");
+    await pgClient.query("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('cascade-test', 'Cascade', 'invitation', $1, 'system')", [now]);
+    await pgClient.query("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-root', 'cascade-test', NULL, 'Root', 0, '/c-root', 'active', $1, $1, 1)", [now]);
+    await pgClient.query("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-child', 'cascade-test', 'c-root', 'Child', 0, '/c-root/c-child', 'active', $1, $1, 1)", [now]);
+    await pgClient.query("DELETE FROM workspaces WHERE id = 'cascade-test'");
+    assert.equal((await pgClient.query<{ n: number }>("SELECT COUNT(*)::integer AS n FROM workspace_departments WHERE workspace_id = 'cascade-test'")).rows[0].n, 0);
+    await pgClient.query("ROLLBACK");
+  } finally {
+    pgClient.release();
+  }
+  source.exec("BEGIN");
+  try {
+    source.prepare("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('cascade-test', 'Cascade', 'invitation', ?, 'system')").run(now);
+    source.prepare("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-root', 'cascade-test', NULL, 'Root', 0, '/c-root', 'active', ?, ?, 1)").run(now, now);
+    source.prepare("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-child', 'cascade-test', 'c-root', 'Child', 0, '/c-root/c-child', 'active', ?, ?, 1)").run(now, now);
+    source.prepare("DELETE FROM workspaces WHERE id = 'cascade-test'").run();
+    assert.equal((source.prepare("SELECT COUNT(*) AS n FROM workspace_departments WHERE workspace_id = 'cascade-test'").get() as { n: number }).n, 0);
+  } finally {
+    source.exec("ROLLBACK");
+  }
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");

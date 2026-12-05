@@ -666,6 +666,8 @@ const allowanceFields = [
   ["docStyleImitation", "models.policies.allowance.docStyleImitation"],
   ["imageGeneration", "models.policies.allowance.imageGeneration"],
   ["presentationGeneration", "models.policies.allowance.presentationGeneration"],
+  ["sheetGeneration", "models.policies.allowance.sheetGeneration"],
+  ["sheetCanvas", "models.policies.allowance.sheetCanvas"],
 ] as const;
 
 /**

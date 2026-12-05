@@ -171,6 +171,19 @@ export const usage = `Open Workspace from a terminal.
   restore <directory> [--key-file <file>] [--journal <file>] [--secret-key-file <file>] [--apart [--address <url>]]
                                   Into an empty data directory or database: held, with every session ended and the
                                   journal's later revocations applied again, until an administrator releases it.
+  install [--data <dir>] [--port <port>] [--ip <private-ipv4> | --domain <fqdn>] [--platform linux|darwin|win32] [--dry-run] [--json]
+                                  Prepare a single-machine installation: local CA or ACME TLS plan, OS service unit
+                                  (systemd, launchd, Windows helper) and firewall rules.
+  https init --ip <private-ipv4> [--extra-ip <ip>] [--hostname <name>] [--data <dir>]
+                                  Initialize the local HTTPS certificate authority for a bare private IP.
+  https export --out <file> | https trust --os macos|windows|linux [--out <file>] | https enroll --out <file.svg>
+                                  Export public root certificates, one-click OS trust scripts or phone QR codes.
+  upgrade [--check] [--data <dir>] [--json]
+                                  Run pre-upgrade checks on the data directory, database, TLS bundle and license.
+  license set [--data <dir>] [--file <file>]
+                                  Store the deployment Univer license pair securely (mode 0600) without printing secrets.
+  firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]
+                                  Output host firewall rules for HTTPS (TCP) and Meet media (UDP range).
 
 A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
 An act you must approve first (deleting, sending outside) gives the page that decides it. A person at the
@@ -1026,6 +1039,10 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
     if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args, jsonErrors);
     // Backing up and restoring, on the server's machine and over its data rather than its API (EN3, operations.ts).
     if (command === "backup" || command === "restore") return await (await import("./operations.ts")).operations(command, args, terminal, env);
+    // Single-machine host lifecycle commands: install, upgrade pre-check, license set, firewall rules, local HTTPS (BP41, host.ts).
+    if (command === "install" || command === "upgrade" || command === "license" || command === "firewall" || command === "https") {
+      return await (await import("./host.ts")).hostCommand(command, args, terminal, env, jsonErrors);
+    }
     switch (command) {
       case "login":
         await rm(setupWhere(terminal), { force: true });

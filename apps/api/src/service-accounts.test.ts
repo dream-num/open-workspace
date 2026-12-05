@@ -10,6 +10,10 @@ import { accountsServer, bearer, kindGrant, PAGE, type Headers } from "./testing
 
 /** Reading the organization's brand is Admin's one tool for everyone (U4), and not administration. */
 const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
+/** Member self-service tools hosted under the admin module that human apps may list, never service accounts (BP53). */
+const memberNonAdmin = new Set([
+  "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
+]);
 
 /*
  * Service accounts and consent (K6, decision 0056; AGF-030 to AGF-032): the acceptance scenarios AGT-24, AGT-25 and
@@ -532,7 +536,7 @@ for (const engine of engines) {
       const plain = await app("Hedy's assistant", hedy, { items: [kindGrant("drive.file", "reach", "read")] }, "acme");
       const tools = await toolNames(server, plain.headers);
       assert.ok(tools.includes("drive_file_list"));
-      assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
+      assert.deepEqual(tools.filter((name) => !everyone.has(name) && !memberNonAdmin.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
       assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
       assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
       assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Acme books", "Acme's ledger", "Box", "Shelf"]);

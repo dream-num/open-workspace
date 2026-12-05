@@ -20,6 +20,12 @@ export function sqliteExportImports(database: SqliteDatabase): ExportImportRepos
   const selectJob = database.prepare("SELECT * FROM archive_import_jobs WHERE workspace_id = ? AND id = ?");
   const selectItems = database.prepare("SELECT * FROM archive_import_items WHERE workspace_id = ? AND job_id = ? ORDER BY item_index ASC");
   const deleteJob = database.prepare("DELETE FROM archive_import_jobs WHERE workspace_id = ? AND id = ?");
+  const selectExpiredPreviews = database.prepare(
+    "SELECT * FROM archive_import_jobs WHERE status = 'preview' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at ASC, id ASC LIMIT ?",
+  );
+  const countActivePreviewsStmt = database.prepare(
+    "SELECT COUNT(*) AS cnt FROM archive_import_jobs WHERE workspace_id = ? AND requested_by_id = ? AND status = 'preview' AND (expires_at IS NULL OR expires_at > ?)",
+  );
 
   const insertAll = database.transaction((workspace: string, jobValues: unknown[], itemValuesList: unknown[][]) => {
     insertJob.run(...jobValues);
@@ -99,6 +105,13 @@ export function sqliteExportImports(database: SqliteDatabase): ExportImportRepos
     },
     async removeJob(workspace, id) {
       return deleteJob.run(workspace, id).changes > 0;
+    },
+    async expiredPreviews(now, limit) {
+      return (selectExpiredPreviews.all(now, limit) as ExportImportJobRow[]).map(exportImportJobOf);
+    },
+    async countActivePreviews(workspace, requestedById, now) {
+      const row = countActivePreviewsStmt.get(workspace, requestedById, now) as { cnt: number | bigint } | undefined;
+      return Number(row?.cnt ?? 0);
     },
   };
 }

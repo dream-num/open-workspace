@@ -3,6 +3,7 @@ import {
   emptyExportImportCounts,
   EXPORT_IMPORT_MAX_CONTACTS_PER_FILE,
   EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES,
+  EXPORT_IMPORT_MAX_VCARD_BYTES,
   type ExportImportCounts,
   type ExportImportDetectedSource,
   type ExportImportItem,
@@ -208,12 +209,18 @@ export function isChatHistoryPath(path: string): boolean {
     }
   }
 
-  // Chat history filenames (e.g. `messages.json`, `team-chat.json`, `聊天记录.json`).
+  // Chat history filenames (e.g. `messages.json`, `team-chat.json`, `chat_history.html`, `hangouts.csv`, `聊天记录.json`).
+  const hasChatTextExt = base.endsWith(".json")
+    || base.endsWith(".html")
+    || base.endsWith(".htm")
+    || base.endsWith(".csv")
+    || base.endsWith(".txt");
   if (
     base.includes("\u804a\u5929\u8bb0\u5f55") // 聊天记录
     || base.includes("\u6d88\u606f\u8bb0\u5f55") // 消息记录
     || base.includes("\u4f1a\u8bdd\u8bb0\u5f55") // 会话记录
     || (base.endsWith(".json") && (base.includes("chat") || base === "messages.json" || base.includes("message_history") || base.includes("conversation")))
+    || (hasChatTextExt && (base.includes("chat_history") || base.includes("chathistory") || base.includes("hangouts")))
   ) {
     return true;
   }
@@ -505,6 +512,24 @@ export function classifyImportBundle(
 
     // 6. Contacts vCard (.vcf / .vcard) files.
     if (ext === "vcf" || ext === "vcard") {
+      if (sizeBytes > EXPORT_IMPORT_MAX_VCARD_BYTES) {
+        counts.willSkip++;
+        items.push({
+          id,
+          jobId,
+          index,
+          sourcePath: entry.path,
+          kind: "invalid",
+          targetApp: "contacts",
+          targetPath: "Personal contacts",
+          mediaType: "text/vcard",
+          sizeBytes,
+          estimatedCount: 0,
+          status: "will_skip",
+          reason: `vCard file exceeds maximum allowed size (${Math.floor(EXPORT_IMPORT_MAX_VCARD_BYTES / (1024 * 1024))} MiB).`,
+        });
+        continue;
+      }
       const checked = countVCardEntries(entry.data.toString("utf8"));
       if (checked.error || checked.count === 0) {
         counts.willSkip++;

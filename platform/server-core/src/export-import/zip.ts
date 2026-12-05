@@ -99,7 +99,7 @@ function checkCompressionRatio(
   uncompressedSize: number,
   maxRatio: number,
 ): void {
-  if (uncompressedSize === 0) return;
+  if (uncompressedSize === 0 || !Number.isFinite(maxRatio)) return;
   // Enforce ratio strictly for any entry whose uncompressed output exceeds 64 KiB
   // OR whose compressed size is >= 1024 bytes, preventing tiny plain CSVs from false-positiving
   // while blocking all zip bombs (including tiny 100-byte deflate streams expanding to megabytes).
@@ -188,7 +188,6 @@ export function readArchiveSafely(
       throw new WorkspaceError("invalid_input", "ZIP archive contains an invalid central directory header.");
     }
 
-    const versionMadeBy = archive.readUInt16LE(cursor + 4);
     const flags = archive.readUInt16LE(cursor + 8);
     const method = archive.readUInt16LE(cursor + 10);
     const expectedCrc = archive.readUInt32LE(cursor + 16);
@@ -213,27 +212,24 @@ export function readArchiveSafely(
       throw new WorkspaceError("invalid_input", `Archive entry "${rawName.slice(0, 64)}" is password-protected; encrypted ZIP entries are not supported.`);
     }
 
-    // Reject symbolic links (Unix host OS = 3 or explicit S_IFLNK mode bits in upper 16 bits of external attributes).
-    const hostOs = versionMadeBy >> 8;
+    // Reject symbolic links (explicit S_IFLNK mode bits in upper 16 bits of external attributes).
     const unixMode = (externalAttrs >>> 16) & UNIX_MODE_MASK;
-    if (unixMode === UNIX_SYMLINK_MODE || (hostOs === 3 && ((externalAttrs >>> 16) & 0o120000) === 0o120000 && unixMode === UNIX_SYMLINK_MODE)) {
+    if (unixMode === UNIX_SYMLINK_MODE) {
       throw new WorkspaceError("invalid_input", `Archive entry "${rawName.slice(0, 64)}" is a symbolic link, which is not allowed.`);
     }
 
-    // Directory entries: validate against zip-slip and skip (folders are created from file paths).
+    // Directory entries: validate against zip-slip BEFORE skipping junk so traversal like "../.DS_Store/" always rejects.
     if (rawName.endsWith("/") || rawName.endsWith("\\")) {
       const trimmed = rawName.replace(/[\\/]+$/, "");
-      if (trimmed.length > 0 && !isOsArchiveJunk(trimmed)) {
-        // Still reject traversal directory entries like "../evil/".
+      if (trimmed.length > 0) {
         sanitizeRelativeImportPath(`${trimmed}/placeholder`);
       }
       continue;
     }
 
-    if (isOsArchiveJunk(rawName)) continue;
-
-    // Strict zip-slip validation on every non-junk entry.
+    // Strict zip-slip validation on every entry BEFORE skipping OS archive junk (rejects "../../../.DS_Store").
     const cleanPath = sanitizeRelativeImportPath(rawName);
+    if (isOsArchiveJunk(cleanPath)) continue;
     if (seenPaths.has(cleanPath)) {
       throw new WorkspaceError("invalid_input", `Archive contains duplicate entry path "${cleanPath}".`);
     }
@@ -281,10 +277,10 @@ export function readArchiveSafely(
       raw = Buffer.from(compressed);
     } else if (method === 8) {
       const remainingBudget = Math.min(maxSingleFileBytes, maxUncompressedBytes - cumulativeBytes);
-      // Also cap by declared ratio guard so forged uncompressedSize=0 streams can't expand infinitely.
-      const ratioBudget = compressedSize > 0
-        ? Math.max(65_536, compressedSize * maxCompressionRatio)
-        : 65_536;
+      // Also cap by declared ratio guard when finite so forged uncompressedSize=0 streams can't expand infinitely.
+      const ratioBudget = Number.isFinite(maxCompressionRatio)
+        ? (compressedSize > 0 ? Math.max(65_536, compressedSize * maxCompressionRatio) : 65_536)
+        : remainingBudget;
       const maxOutputLength = Math.min(remainingBudget, ratioBudget);
       try {
         raw = inflateRawSync(compressed, { maxOutputLength });

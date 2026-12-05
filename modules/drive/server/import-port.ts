@@ -40,12 +40,17 @@ export interface DriveImportPortDeps {
 }
 
 function targetCallerFor(workspace: string, targetUserId: string, actorContext: ExecutionContext): Caller {
+  const isSelf = actorContext.actor.id === targetUserId;
   const context: ExecutionContext = {
     ...actorContext,
     workspace,
-    actor: actorContext.actor.id === targetUserId
-      ? actorContext.actor
-      : { id: targetUserId, name: targetUserId, kind: "person" },
+    ...(isSelf
+      ? { actor: actorContext.actor }
+      : {
+        role: "member",
+        scopes: actorContext.scopes.filter((scope) => scope !== "admin"),
+        actor: { id: targetUserId, name: targetUserId, kind: "person" },
+      }),
   };
   return { workspace, user: targetUserId, context };
 }

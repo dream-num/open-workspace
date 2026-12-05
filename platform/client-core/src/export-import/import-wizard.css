@@ -142,12 +142,12 @@
   color: var(--ow-color-on-error-container);
 }
 
-.ow-iw-alert.info {
+.ow-iw-alert.ow-iw-info {
   background: var(--ow-color-primary-container);
   color: var(--ow-color-on-primary-container);
 }
 
-.ow-iw-alert.warn {
+.ow-iw-alert.ow-iw-warn {
   border: 1px solid var(--ow-color-outline-variant);
   background: var(--ow-color-surface-tonal);
   color: var(--ow-color-on-surface);
@@ -188,18 +188,18 @@
   white-space: nowrap;
 }
 
-.ow-iw-pill.ok {
+.ow-iw-pill.ow-iw-ok {
   background: var(--ow-color-primary-container);
   color: var(--ow-color-on-primary-container);
 }
 
-.ow-iw-pill.warn {
+.ow-iw-pill.ow-iw-warn {
   border: 1px solid var(--ow-color-outline-variant);
   background: var(--ow-color-surface-tonal);
   color: var(--ow-color-on-surface-variant);
 }
 
-.ow-iw-pill.err {
+.ow-iw-pill.ow-iw-err {
   background: var(--ow-color-error-container);
   color: var(--ow-color-on-error-container);
 }

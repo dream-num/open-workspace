@@ -85,8 +85,12 @@ test("administration is not offered to apps over MCP until the organization open
   const bobs = await app("Bob's assistant", bob);
 
   // By default an administering app does not even see administration over MCP, and cannot call it there.
-  // What Admin offers everyone, apps included, is not administration: reading the organization's brand (U4).
-  const forEveryone = ["admin_brand_get", "admin_brand_color_check"];
+  // What Admin offers everyone, apps included, is not administration: reading the organization's brand (U4)
+  // and member self-service file-based export imports (BP53).
+  const forEveryone = [
+    "admin_brand_get", "admin_brand_color_check",
+    "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
+  ];
   const before = (await toolNames(mcp, adas.headers));
   assert.ok(forEveryone.every((name) => before.includes(name)));
   assert.ok(!before.some((name) => (name.startsWith("admin_") && !forEveryone.includes(name)) || name === "organization_member_update" || name === "identity_client_policy"));

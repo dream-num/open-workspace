@@ -47,6 +47,7 @@ const tables = (time: string) => `
     warnings_json TEXT NOT NULL,
     quota_check_json TEXT,
     created_at ${time} NOT NULL,
+    expires_at ${time},
     started_at ${time},
     completed_at ${time},
     error TEXT,
@@ -54,6 +55,7 @@ const tables = (time: string) => `
   );
   CREATE INDEX idx_archive_import_jobs_workspace_created ON archive_import_jobs (workspace_id, created_at DESC, id ASC);
   CREATE INDEX idx_archive_import_jobs_workspace_target ON archive_import_jobs (workspace_id, target_user_id, created_at DESC);
+  CREATE INDEX idx_archive_import_jobs_preview_expiry ON archive_import_jobs (status, expires_at);
 
   CREATE TABLE archive_import_items (
     workspace_id TEXT NOT NULL,
@@ -110,6 +112,7 @@ export interface ExportImportJobRow {
   warnings_json: string;
   quota_check_json: string | null;
   created_at: number | string;
+  expires_at: number | string | null;
   started_at: number | string | null;
   completed_at: number | string | null;
   error: string | null;
@@ -156,6 +159,7 @@ export function exportImportJobOf(row: ExportImportJobRow): StoredExportImportJo
     warnings: JSON.parse(row.warnings_json) as string[],
     ...(row.quota_check_json !== null ? { quotaCheck: JSON.parse(row.quota_check_json) as ExportImportQuotaCheck } : {}),
     createdAt: Number(row.created_at),
+    ...(row.expires_at !== null ? { expiresAt: Number(row.expires_at) } : {}),
     ...(row.started_at !== null ? { startedAt: Number(row.started_at) } : {}),
     ...(row.completed_at !== null ? { completedAt: Number(row.completed_at) } : {}),
     ...(row.error !== null ? { error: row.error } : {}),
@@ -189,8 +193,8 @@ export const insertExportImportJob = `INSERT INTO archive_import_jobs (
   requested_by_id, requested_by_name, target_user_id, target_user_name,
   destination_folder_id, destination_folder_name, calendar_id, convert_office,
   task_id, payload_key, counts_json, warnings_json, quota_check_json,
-  created_at, started_at, completed_at, error
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  created_at, expires_at, started_at, completed_at, error
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function insertExportImportJobValues(job: StoredExportImportJob) {
   return [
@@ -214,6 +218,7 @@ export function insertExportImportJobValues(job: StoredExportImportJob) {
     JSON.stringify(job.warnings),
     job.quotaCheck ? JSON.stringify(job.quotaCheck) : null,
     job.createdAt,
+    job.expiresAt ?? null,
     job.startedAt ?? null,
     job.completedAt ?? null,
     job.error ?? null,
@@ -260,6 +265,7 @@ const jobPatchColumns: readonly { field: keyof ExportImportJobPatch; column: str
   { field: "counts", column: "counts_json", encode: (v) => JSON.stringify(v) },
   { field: "warnings", column: "warnings_json", encode: (v) => JSON.stringify(v) },
   { field: "quotaCheck", column: "quota_check_json", encode: (v) => v === undefined ? null : JSON.stringify(v) },
+  { field: "expiresAt", column: "expires_at", encode: (v) => v ?? null },
   { field: "startedAt", column: "started_at", encode: (v) => v ?? null },
   { field: "completedAt", column: "completed_at", encode: (v) => v ?? null },
   { field: "error", column: "error", encode: (v) => v ?? null },

@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { test, type TestContext } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
-import { exportImportCapabilities, type ExportImportJob } from "@open-workspace/core/export-import";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import {
+  EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER,
+  EXPORT_IMPORT_PREVIEW_TTL_MS,
+  exportImportCapabilities,
+  type ExportImportJob,
+} from "@open-workspace/core/export-import";
+import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
+import { EXPORT_IMPORT_AREA, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { nameFirstAdministrator } from "./first-administrator.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
 
 /*
  * BP53: File-based export importers (Google Takeout, Feishu, DingTalk, generic files / .ics / .vcf),
@@ -115,18 +123,31 @@ async function waitForTerminal(getJob: () => Promise<ExportImportJob>, timeoutMs
   throw new Error("Timed out waiting for export import job to finish on worker.");
 }
 
-async function setupEnv(context: TestContext, engine: Engine) {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
+let pgServer: TestPostgres | undefined;
+before(async () => {
+  if (process.env.WORKSPACE_TEST_DATABASE_URL) {
+    pgServer = await startTestPostgres();
+  }
+});
+after(async () => {
+  await pgServer?.stop();
+});
 
-  const server = await accountsServer(context, {
-    WORKSPACE_AUTH: "accounts",
-    WORKSPACE_OIDC_ISSUER: "",
-    WORKSPACE_OIDC_CLIENT_ID: "",
-    WORKSPACE_WORKER: "embedded",
-    WORKSPACE_WORKER_INTERVAL: "50",
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-  });
+async function setupEnv(context: TestContext, engine: Engine) {
+  let nowMs = Date.now();
+  const server = await accountsServer(
+    context,
+    {
+      WORKSPACE_AUTH: "accounts",
+      WORKSPACE_OIDC_ISSUER: "",
+      WORKSPACE_OIDC_CLIENT_ID: "",
+      WORKSPACE_WORKER: "embedded",
+      WORKSPACE_WORKER_INTERVAL: "50",
+      ...(engine === "postgres" ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pgServer!.database() } : {}),
+    },
+    undefined,
+    { clock: () => nowMs, taskClock: () => nowMs },
+  );
   const { call, capability } = server;
 
   const sessionOf = (response: { headers: Record<string, unknown> }): Headers => {
@@ -193,12 +214,30 @@ async function setupEnv(context: TestContext, engine: Engine) {
     return { refused: Boolean(result.isError), body: result.structuredContent ?? body };
   };
 
-  return { server, call, capability, tool, ada, adaId, grace, linus, guest, bob, bobId, memberApp };
+  return {
+    server,
+    call,
+    capability,
+    tool,
+    ada,
+    adaId,
+    grace,
+    linus,
+    guest,
+    bob,
+    bobId,
+    memberApp,
+    getNow: () => nowMs,
+    advanceTime: (deltaMs: number) => { nowMs += deltaMs; },
+  };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BP53 file-based export importers (Google Takeout, Feishu, DingTalk, generic files, .ics, audit, quota, security, authz)`, async (context) => {
-    const { capability, tool, ada, adaId, grace, linus, guest, bob, bobId, memberApp } = await setupEnv(context, engine);
+  test(
+    `${engine}: BP53 file-based export importers (Google Takeout, Feishu, DingTalk, generic files, .ics, audit, quota, security, authz)`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL ? "requires WORKSPACE_TEST_DATABASE_URL" : false },
+    async (context) => {
+      const { server, call, capability, tool, ada, adaId, grace, linus, guest, bob, bobId, memberApp, getNow, advanceTime } = await setupEnv(context, engine);
 
     // -------------------------------------------------------------------------
     // 1. Realistic Google Takeout .zip (member self-service: Grace)
@@ -619,5 +658,134 @@ for (const engine of ["sqlite", "postgres"] as const) {
       archiveBase64: bombZip.toString("base64"),
     }, grace.headers);
     assert.equal(bombRes.status, 400);
+
+    // -------------------------------------------------------------------------
+    // 8. Regression: >100:1 compressible legitimate file uploaded via `files: [...]`
+    //    must import cleanly through preview -> staged ZIP -> start -> completed!
+    // -------------------------------------------------------------------------
+    assert.equal((await capability("admin.storage.limits.set", {
+      enforceHardLimit: false,
+      userLimit: { userId: grace.id, limitBytes: 50_000_000 },
+    }, ada)).status, 200);
+    const sparseBytes = Buffer.alloc(256 * 1024, 0x20); // 256 KiB of spaces -> deflates >500:1 in server-staged ZIP
+    const sparsePreviewRes = await capability(exportImportCapabilities.preview.id, {
+      source: "files",
+      archiveName: "sparse-upload",
+      destinationFolderName: "Sparse Import",
+      files: [{ path: "padded/spaces.txt", contentBase64: sparseBytes.toString("base64") }],
+    }, grace.headers);
+    assert.equal(sparsePreviewRes.status, 200, JSON.stringify(sparsePreviewRes.body));
+    const sparsePreview = sparsePreviewRes.body as ExportImportJob;
+    assert.equal(sparsePreview.counts.willImport, 1);
+
+    const sparseStartRes = await capability(exportImportCapabilities.start.id, { id: sparsePreview.id }, grace.headers);
+    assert.equal(sparseStartRes.status, 200, JSON.stringify(sparseStartRes.body));
+    const sparseDone = await waitForTerminal(async () =>
+      (await capability(exportImportCapabilities.get.id, { id: sparsePreview.id }, grace.headers)).body as ExportImportJob,
+    );
+    assert.equal(sparseDone.status, "completed", JSON.stringify(sparseDone));
+    assert.equal(sparseDone.counts.succeeded, 1);
+    assert.equal(sparseDone.counts.failed, 0);
+
+    // -------------------------------------------------------------------------
+    // 9. Regression: Service account & guest MUST NOT see admin_import_* in MCP tools/list
+    // -------------------------------------------------------------------------
+    const saCreated = await capability(serviceAccountCapabilities.create.id, {
+      name: "Import Isolation Bot",
+      purpose: "Verifies service accounts cannot access member export import tools",
+      responsible: adaId,
+    }, ada);
+    assert.equal(saCreated.status, 200, JSON.stringify(saCreated.body));
+    const saIssue = saCreated.body as ServiceAccountIssue;
+    const saTokenRes = await call(
+      "POST",
+      "/workspace-api/oauth/token",
+      new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: saIssue.account.id,
+        client_secret: saIssue.credential.secret!,
+      }).toString(),
+      { "content-type": "application/x-www-form-urlencoded" },
+    );
+    assert.equal(saTokenRes.status, 200, JSON.stringify(saTokenRes.body));
+    const saHeaders = bearer(saTokenRes.body.access_token as string);
+    const listAllMcpTools = async (headers: Headers) => {
+      const names: string[] = [];
+      let cursor: string | undefined;
+      for (let pageIndex = 0; pageIndex < 50; pageIndex++) {
+        const listed = await server.mcp("tools/list", cursor ? { cursor } : {}, headers);
+        assert.equal(listed.status, 200, JSON.stringify(listed.body));
+        names.push(...(listed.body.result.tools as { name: string }[]).map((entry) => entry.name));
+        cursor = listed.body.result.nextCursor as string | undefined;
+        if (!cursor) break;
+      }
+      return names;
+    };
+    const saTools = await listAllMcpTools(saHeaders);
+    assert.deepEqual(saTools.filter((name) => name.startsWith("admin_import_")), []);
+    assert.equal((await capability(exportImportCapabilities.list.id, {}, saHeaders)).status, 403);
+
+    // -------------------------------------------------------------------------
+    // 10. Regression: Per-user active preview cap + TTL expiry + staged blob cleanup
+    // -------------------------------------------------------------------------
+    const blobStores = openBlobStores(server.config.storage, server.config.data);
+    context.after(() => blobStores.stores.close());
+    const importBlobs = blobStores.stores.area(EXPORT_IMPORT_AREA);
+
+    // Cancel any leftover active previews for Linus first, then create up to the active cap (5).
+    const capPreviews: ExportImportJob[] = [];
+    for (let i = 0; i < EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER; i++) {
+      const res = await capability(exportImportCapabilities.preview.id, {
+        source: "files",
+        archiveName: `cap-${i}`,
+        files: [{ path: `cap/f${i}.txt`, contentBase64: Buffer.from(`payload-${i}`).toString("base64") }],
+      }, linus.headers);
+      assert.equal(res.status, 200, `preview ${i}: ${JSON.stringify(res.body)}`);
+      const job = res.body as ExportImportJob;
+      assert.ok(typeof job.expiresAt === "number" && job.expiresAt > job.createdAt);
+      capPreviews.push(job);
+    }
+    // 6th simultaneous active preview for Linus must be refused with 409.
+    const sixth = await capability(exportImportCapabilities.preview.id, {
+      source: "files",
+      archiveName: "cap-overflow",
+      files: [{ path: "cap/overflow.txt", contentBase64: Buffer.from("overflow").toString("base64") }],
+    }, linus.headers);
+    assert.equal(sixth.status, 409, JSON.stringify(sixth.body));
+
+    // Confirm staged payload blobs exist before expiry.
+    const firstStored = await server.database.exportImports.getJob("default", capPreviews[0].id);
+    const secondStored = await server.database.exportImports.getJob("default", capPreviews[1].id);
+    assert.ok(firstStored?.payloadKey);
+    assert.ok(secondStored?.payloadKey);
+    assert.ok(await importBlobs.stat(firstStored.payloadKey));
+    assert.ok(await importBlobs.stat(secondStored.payloadKey));
+
+    // Advance clock past 24h preview TTL: start must refuse with 409 and remove staged blob!
+    advanceTime(EXPORT_IMPORT_PREVIEW_TTL_MS + 1_000);
+    const startExpired = await capability(exportImportCapabilities.start.id, { id: capPreviews[0].id }, linus.headers);
+    assert.equal(startExpired.status, 409, JSON.stringify(startExpired.body));
+    assert.match(String(startExpired.body.message ?? ""), /expired/i);
+
+    const expiredRead = (await capability(exportImportCapabilities.get.id, { id: capPreviews[0].id }, linus.headers)).body as ExportImportJob;
+    assert.equal(expiredRead.status, "expired");
+    assert.equal(await importBlobs.stat(firstStored.payloadKey), undefined, "expired preview blob must be removed on lazy settle");
+
+    // Background worker purge helper cleans up all remaining expired previews & their staged blobs.
+    await purgeExpiredImportPreviews(server.database.exportImports, importBlobs, getNow(), 100);
+    for (const previewJob of capPreviews.slice(1)) {
+      const stored = await server.database.exportImports.getJob("default", previewJob.id);
+      assert.equal(stored?.status, "expired");
+      assert.equal(stored?.payloadKey, undefined);
+    }
+    assert.equal(await importBlobs.stat(secondStored.payloadKey), undefined, "expired preview blob must be removed by purge sweep");
+
+    // Once expired previews are purged, Linus can immediately create a fresh preview again.
+    const freshAfterExpiry = await capability(exportImportCapabilities.preview.id, {
+      source: "files",
+      archiveName: "after-expiry",
+      files: [{ path: "fresh.txt", contentBase64: Buffer.from("fresh").toString("base64") }],
+    }, linus.headers);
+    assert.equal(freshAfterExpiry.status, 200, JSON.stringify(freshAfterExpiry.body));
   });
 }

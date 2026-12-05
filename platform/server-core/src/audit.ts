@@ -114,7 +114,7 @@ export interface AuditRecord {
       jobId: string;
       source: string;
       targetUserId: string;
-      stage: "previewed" | "started" | "completed" | "failed" | "cancelled";
+      stage: "previewed" | "started" | "completed" | "failed" | "cancelled" | "expired";
       willImport?: number;
       willSkip?: number;
       succeeded?: number;

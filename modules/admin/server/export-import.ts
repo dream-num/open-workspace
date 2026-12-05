@@ -3,9 +3,12 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   EXPORT_IMPORT_ID,
+  EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER,
   EXPORT_IMPORT_MAX_ARCHIVE_BYTES,
   EXPORT_IMPORT_MAX_ENTRIES,
+  EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES,
   EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES,
+  EXPORT_IMPORT_PREVIEW_TTL_MS,
   EXPORT_IMPORT_RESOURCE,
   exportImportCapabilities,
   exportImportEvents,
@@ -67,6 +70,17 @@ function requireActiveMemberCaller(context: ExecutionContext): void {
   if (context.actor.kind !== "person" || context.role === "guest") {
     throw new WorkspaceError("forbidden", "Only active non-guest organization members can preview or run export imports.");
   }
+}
+
+/** Hides export-import tools from service accounts and guests in MCP tools/list while refusing HTTP calls with 403. */
+function memberImportAvailability(context: ExecutionContext) {
+  if (context.actor.kind !== "person" || context.role === "guest") {
+    return {
+      state: "not_enabled" as const,
+      reason: "Only active non-guest organization members can preview or run export imports.",
+    };
+  }
+  return { state: "ready" as const };
 }
 
 function publicJob(stored: StoredExportImportJob): ExportImportJob {
@@ -179,7 +193,7 @@ export function exportImportService(options: ExportImportServiceOptions) {
     context: ExecutionContext,
     capability: string,
     job: StoredExportImportJob,
-    stage: "previewed" | "started" | "completed" | "failed" | "cancelled",
+    stage: "previewed" | "started" | "completed" | "failed" | "cancelled" | "expired",
     outcome: "done" | "internal" = "done",
   ) {
     if (!audit) return;
@@ -219,6 +233,30 @@ export function exportImportService(options: ExportImportServiceOptions) {
     await blobs.remove(payloadKey).catch(() => undefined);
   }
 
+  /** Lazily expires an unconfirmed preview past its TTL, deleting its staged payload blob and auditing expiry. */
+  async function settlePreviewExpiry(
+    entry: StoredExportImportJob,
+    context?: ExecutionContext,
+  ): Promise<StoredExportImportJob> {
+    if (entry.status !== "preview" || entry.expiresAt === undefined || entry.expiresAt > clock()) return entry;
+    const now = clock();
+    const updated = await repository?.updateJob(
+      entry.workspace,
+      entry.id,
+      { status: "expired", payloadKey: undefined, completedAt: now },
+      { expectedStatus: "preview" },
+    );
+    if (updated) {
+      await cleanupPayload(entry.payloadKey);
+      if (context) {
+        await recordAudit(context, "admin.import.expire", updated, "expired", "done");
+      }
+      return entry.items ? { ...updated, items: entry.items } : updated;
+    }
+    const latest = await repository?.getJob(entry.workspace, entry.id, Boolean(entry.items));
+    return latest ?? { ...entry, status: "expired", payloadKey: undefined, completedAt: now };
+  }
+
   async function runImportTask(input: { jobId: string }, run: { context: ExecutionContext; signal: AbortSignal }) {
     const ready = requireConfigured();
     const { context, signal } = run;
@@ -248,7 +286,11 @@ export function exportImportService(options: ExportImportServiceOptions) {
         const extracted = readArchiveSafely(archiveBytes, {
           maxArchiveBytes: EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES + 1024 * 1024,
           maxUncompressedBytes: EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES,
+          maxSingleFileBytes: EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES,
           maxEntries: EXPORT_IMPORT_MAX_ENTRIES + 10,
+          // Trusted server-staged ZIP: user-supplied ZIPs were already checked at preview time;
+          // legitimate sparse/repetitive files uploaded via `files: [...]` can deflate >100:1.
+          maxCompressionRatio: Number.POSITIVE_INFINITY,
         });
         payloads = new Map(extracted.map((entry) => [entry.path, entry.data]));
       }
@@ -525,9 +567,28 @@ export function exportImportService(options: ExportImportServiceOptions) {
   const capabilities: Capability[] = [
     {
       definition: exportImportCapabilities.preview,
+      availability: memberImportAvailability,
       async run(rawInput, context): Promise<ExportImportJob> {
         requireActiveMemberCaller(context);
         const ready = requireConfigured();
+        // Settle any expired unconfirmed previews belonging to this caller before enforcing the active preview cap.
+        const existingPreviews = await ready.repository.listJobs(context.workspace, {
+          requestedById: context.actor.id,
+          status: "preview",
+          limit: EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER + 20,
+        });
+        for (const prev of existingPreviews) {
+          if (prev.expiresAt !== undefined && prev.expiresAt <= clock()) {
+            await settlePreviewExpiry(prev, context);
+          }
+        }
+        const activePreviewCount = await ready.repository.countActivePreviews(context.workspace, context.actor.id, clock());
+        if (activePreviewCount >= EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER) {
+          throw new WorkspaceError(
+            "conflict",
+            `You already have ${EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER} active unconfirmed import previews. Start or cancel an existing preview before creating another.`,
+          );
+        }
         const input = rawInput as {
           source?: ExportImportSource;
           archiveName?: string;
@@ -626,11 +687,16 @@ export function exportImportService(options: ExportImportServiceOptions) {
         // Check BP26 STORAGE_QUOTA_PORT strictly BEFORE any write!
         let quotaCheck: ExportImportJob["quotaCheck"];
         if (storageQuota && classified.counts.estimatedDriveBytes > 0) {
+          const isSelf = targetUser.id === context.actor.id;
           const targetContext: ExecutionContext = {
             ...context,
-            actor: targetUser.id === context.actor.id
-              ? context.actor
-              : { id: targetUser.id, name: targetUser.name, kind: "person" },
+            ...(isSelf
+              ? { actor: context.actor }
+              : {
+                role: "member",
+                scopes: context.scopes.filter((scope) => scope !== "admin"),
+                actor: { id: targetUser.id, name: targetUser.name, kind: "person" },
+              }),
           };
           const decision = await storageQuota.checkQuota(targetContext, {
             userId: targetUser.id,
@@ -696,6 +762,7 @@ export function exportImportService(options: ExportImportServiceOptions) {
           }
         }
 
+        const createdAt = clock();
         const storedJob: StoredExportImportJob = {
           id: jobId,
           workspace: context.workspace,
@@ -713,7 +780,8 @@ export function exportImportService(options: ExportImportServiceOptions) {
           counts: classified.counts,
           warnings: classified.warnings.slice(0, 50),
           quotaCheck,
-          createdAt: clock(),
+          createdAt,
+          expiresAt: createdAt + EXPORT_IMPORT_PREVIEW_TTL_MS,
         };
 
         try {
@@ -750,6 +818,7 @@ export function exportImportService(options: ExportImportServiceOptions) {
     },
     {
       definition: exportImportCapabilities.start,
+      availability: memberImportAvailability,
       async run(rawInput, context): Promise<ExportImportJob> {
         requireActiveMemberCaller(context);
         const ready = requireConfigured();
@@ -767,10 +836,14 @@ export function exportImportService(options: ExportImportServiceOptions) {
         if (existing.targetUser.id !== context.actor.id) {
           await resolveTargetUser(context, existing.targetUser.id);
         }
-        if (existing.status !== "preview") {
-          throw new WorkspaceError("conflict", `Import job "${id}" has already been ${existing.status} and cannot be started again.`);
+        const settled = await settlePreviewExpiry(existing, context);
+        if (settled.status === "expired") {
+          throw new WorkspaceError("conflict", "This import preview has expired and its temporary payload was removed. Run a new preview to import.");
         }
-        if (existing.counts.willImport <= 0) {
+        if (settled.status !== "preview") {
+          throw new WorkspaceError("conflict", `Import job "${id}" has already been ${settled.status} and cannot be started again.`);
+        }
+        if (settled.counts.willImport <= 0) {
           throw new WorkspaceError("invalid_input", "This import preview contains no importable items to execute.");
         }
 
@@ -778,7 +851,7 @@ export function exportImportService(options: ExportImportServiceOptions) {
         const queued = await ready.repository.updateJob(
           context.workspace,
           id,
-          { status: "queued" },
+          { status: "queued", expiresAt: undefined },
           { expectedStatus: "preview", expectedRequestedById: context.actor.id },
         );
         if (!queued) {
@@ -814,13 +887,14 @@ export function exportImportService(options: ExportImportServiceOptions) {
           return { ...publicJob(withTask), items: existing.items ?? [] };
         } catch (error) {
           // Roll back status to preview if enqueue fails so the user can retry or cancel cleanly.
-          await ready.repository.updateJob(context.workspace, id, { status: "preview" }, { expectedStatus: "queued" }).catch(() => undefined);
+          await ready.repository.updateJob(context.workspace, id, { status: "preview", expiresAt: settled.expiresAt }, { expectedStatus: "queued" }).catch(() => undefined);
           throw error;
         }
       },
     },
     {
       definition: exportImportCapabilities.get,
+      availability: memberImportAvailability,
       async run(rawInput, context): Promise<ExportImportJob> {
         requireActiveMemberCaller(context);
         const ready = requireConfigured();
@@ -835,11 +909,12 @@ export function exportImportService(options: ExportImportServiceOptions) {
         if (!isOrgAdmin(context) && found.requestedBy.id !== context.actor.id && found.targetUser.id !== context.actor.id) {
           throw new WorkspaceError("not_found", "There is no such export import job.");
         }
-        return publicJob(found);
+        return publicJob(await settlePreviewExpiry(found, context));
       },
     },
     {
       definition: exportImportCapabilities.list,
+      availability: memberImportAvailability,
       async run(rawInput, context): Promise<ExportImportJob[]> {
         requireActiveMemberCaller(context);
         const ready = requireConfigured();
@@ -851,14 +926,17 @@ export function exportImportService(options: ExportImportServiceOptions) {
         const rows = await ready.repository.listJobs(context.workspace, {
           ...(!admin ? { requestedById: context.actor.id } : {}),
           ...(input.targetUserId ? { targetUserId: input.targetUserId } : {}),
-          ...(input.status ? { status: input.status } : {}),
+          ...(input.status && input.status !== "expired" ? { status: input.status } : {}),
           limit: input.limit ?? 50,
         });
-        return rows.map(publicJob);
+        const settled = await Promise.all(rows.map((row) => settlePreviewExpiry(row, context)));
+        const filtered = input.status ? settled.filter((row) => row.status === input.status) : settled;
+        return filtered.map(publicJob);
       },
     },
     {
       definition: exportImportCapabilities.cancel,
+      availability: memberImportAvailability,
       async run(rawInput, context): Promise<ExportImportJob> {
         requireActiveMemberCaller(context);
         const ready = requireConfigured();
@@ -879,7 +957,7 @@ export function exportImportService(options: ExportImportServiceOptions) {
         const updated = await ready.repository.updateJob(
           context.workspace,
           id,
-          { status: "cancelled", completedAt: clock(), payloadKey: undefined },
+          { status: "cancelled", completedAt: clock(), payloadKey: undefined, expiresAt: undefined },
           { expectedStatus: ["preview", "queued", "running"] },
         );
         if (!updated) {

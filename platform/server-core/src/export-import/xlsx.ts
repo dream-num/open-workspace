@@ -103,6 +103,12 @@ function extractTextRuns(fragment: string): string {
   return out;
 }
 
+function assertNoXmlDtd(xml: string): void {
+  if (/<!DOCTYPE\b|<!ENTITY\b/i.test(xml)) {
+    throw new WorkspaceError("invalid_input", "The .xlsx file contains disallowed XML DTD declarations.");
+  }
+}
+
 /** Linear-time parser for `xl/sharedStrings.xml`. */
 function parseSharedStrings(xml: string): string[] {
   const strings: string[] = [];
@@ -111,7 +117,7 @@ function parseSharedStrings(xml: string): string[] {
     const start = xml.indexOf("<si", pos);
     if (start < 0) break;
     const nextChar = xml[start + 3];
-    if (nextChar !== ">" && nextChar !== " " && nextChar !== "/") {
+    if (nextChar !== ">" && nextChar !== " " && nextChar !== "\t" && nextChar !== "\n" && nextChar !== "\r" && nextChar !== "/") {
       pos = start + 3;
       continue;
     }
@@ -134,6 +140,8 @@ function parseSharedStrings(xml: string): string[] {
 function resolveFirstSheetPath(files: Map<string, Buffer>): string | undefined {
   const workbookBuf = files.get("xl/workbook.xml");
   const relsBuf = files.get("xl/_rels/workbook.xml.rels");
+  if (workbookBuf) assertNoXmlDtd(workbookBuf.toString("utf8"));
+  if (relsBuf) assertNoXmlDtd(relsBuf.toString("utf8"));
   if (workbookBuf && relsBuf) {
     const wb = workbookBuf.toString("utf8");
     const rels = relsBuf.toString("utf8");
@@ -210,16 +218,12 @@ export function readXlsxRows(
   let sharedStrings: string[] = [];
   if (sharedBuf) {
     const sharedXml = sharedBuf.toString("utf8");
-    if (/<!DOCTYPE\b|<!ENTITY\b/i.test(sharedXml)) {
-      throw new WorkspaceError("invalid_input", "The .xlsx file contains disallowed XML DTD declarations.");
-    }
+    assertNoXmlDtd(sharedXml);
     sharedStrings = parseSharedStrings(sharedXml);
   }
 
   const sheetXml = files.get(sheetPath)!.toString("utf8");
-  if (/<!DOCTYPE\b|<!ENTITY\b/i.test(sheetXml)) {
-    throw new WorkspaceError("invalid_input", "The .xlsx file contains disallowed XML DTD declarations.");
-  }
+  assertNoXmlDtd(sheetXml);
 
   const rows: string[][] = [];
   let pos = 0;
@@ -227,7 +231,7 @@ export function readXlsxRows(
     const rowStart = sheetXml.indexOf("<row", pos);
     if (rowStart < 0) break;
     const afterTag = sheetXml[rowStart + 4];
-    if (afterTag !== ">" && afterTag !== " " && afterTag !== "\t" && afterTag !== "/") {
+    if (afterTag !== ">" && afterTag !== " " && afterTag !== "\t" && afterTag !== "\n" && afterTag !== "\r" && afterTag !== "/") {
       pos = rowStart + 4;
       continue;
     }
@@ -249,7 +253,7 @@ export function readXlsxRows(
       const cStart = rowBody.indexOf("<c", cPos);
       if (cStart < 0) break;
       const cNext = rowBody[cStart + 2];
-      if (cNext !== ">" && cNext !== " " && cNext !== "\t" && cNext !== "/") {
+      if (cNext !== ">" && cNext !== " " && cNext !== "\t" && cNext !== "\n" && cNext !== "\r" && cNext !== "/") {
         cPos = cStart + 2;
         continue;
       }

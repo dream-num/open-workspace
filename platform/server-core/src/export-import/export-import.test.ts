@@ -176,6 +176,21 @@ test("zip security: rejects zip-slip traversal, absolute paths, Windows drives, 
   const tampered = buildRawZip([{ name: "good.txt", data: Buffer.from("hello"), overrideCrc: 0xdeadbeef }]);
   assert.throws(() => readArchiveSafely(tampered), /CRC-32/i);
 
+  // Zip-slip disguised as OS archive junk MUST still reject (sanitize BEFORE junk filter).
+  const slipJunkFile = buildRawZip([{ name: "../../../.DS_Store", data: Buffer.from("junk") }]);
+  assert.throws(() => readArchiveSafely(slipJunkFile), /path traversal/i);
+  const slipJunkDir = buildRawZip([{ name: "../__MACOSX/", data: Buffer.alloc(0), method: 0 }]);
+  assert.throws(() => readArchiveSafely(slipJunkDir), /path traversal/i);
+
+  // Trusted readback with maxCompressionRatio: Infinity allows highly compressible data while enforcing size caps.
+  const sparseExtracted = readArchiveSafely(bombZip, {
+    maxCompressionRatio: Number.POSITIVE_INFINITY,
+    maxSingleFileBytes: 1024 * 1024,
+    maxUncompressedBytes: 1024 * 1024,
+  });
+  assert.equal(sparseExtracted.length, 1);
+  assert.equal(sparseExtracted[0].data.byteLength, 512 * 1024);
+
   // Valid ZIP with __MACOSX junk ignored cleanly.
   const cleanZip = buildRawZip([
     { name: "__MACOSX/._notes.txt", data: Buffer.from("junk") },
@@ -306,11 +321,30 @@ test("contacts table & xlsx parser: parses Feishu/DingTalk Chinese and English h
   assert.equal(parsed.entries[1].company, "'-Corp");
   assert.deepEqual(parsed.entries[1].labels, ["'=HYPERLINK(\"http://x\")"]);
 
-  // Reject XXE DOCTYPE inside XLSX.
+  // Reject XXE DOCTYPE inside XLSX worksheet, workbook.xml, and workbook.xml.rels.
   const xxeXlsx = createZipArchive([
     { path: "xl/worksheets/sheet1.xml", data: Buffer.from("<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><worksheet/>", "utf8") },
   ]);
   assert.throws(() => readXlsxRows(xxeXlsx), /DTD/i);
+  const xxeWorkbook = createZipArchive([
+    { path: "xl/workbook.xml", data: Buffer.from("<!DOCTYPE wb [<!ENTITY e \"x\">]><workbook/>", "utf8") },
+    { path: "xl/_rels/workbook.xml.rels", data: Buffer.from("<Relationships/>", "utf8") },
+    { path: "xl/worksheets/sheet1.xml", data: Buffer.from("<worksheet><sheetData/></worksheet>", "utf8") },
+  ]);
+  assert.throws(() => readXlsxRows(xxeWorkbook), /DTD/i);
+  const xxeRels = createZipArchive([
+    { path: "xl/workbook.xml", data: Buffer.from("<workbook/>", "utf8") },
+    { path: "xl/_rels/workbook.xml.rels", data: Buffer.from("<!DOCTYPE rels [<!ENTITY e \"x\">]><Relationships/>", "utf8") },
+    { path: "xl/worksheets/sheet1.xml", data: Buffer.from("<worksheet><sheetData/></worksheet>", "utf8") },
+  ]);
+  assert.throws(() => readXlsxRows(xxeRels), /DTD/i);
+
+  // Pretty-printed multiline <si\n> and <row\n> XML tags parse cleanly.
+  const multilineXlsx = createZipArchive([
+    { path: "xl/sharedStrings.xml", data: Buffer.from("<sst><si\n><t>Name</t></si><si\r\n><t>Ada</t></si></sst>", "utf8") },
+    { path: "xl/worksheets/sheet1.xml", data: Buffer.from("<worksheet><sheetData><row\n r=\"1\"><c\n r=\"A1\" t=\"s\"><v>0</v></c></row><row\t r=\"2\"><c\t r=\"A2\" t=\"s\"><v>1</v></c></row></sheetData></worksheet>", "utf8") },
+  ]);
+  assert.deepEqual(readXlsxRows(multilineXlsx), [["Name"], ["Ada"]]);
 
   // CSV parsing check.
   const csvRows = parseCsvRows("Name,Email,Mobile,Department,Title,Organization\nAlice,alice@example.com,+1 555-0199,Product,PM,Acme\n");
@@ -383,4 +417,23 @@ test("classifier: auto-detects Google Takeout, Feishu, DingTalk, skips chat hist
   assert.equal(feishu.items.find((i) => i.sourcePath.endsWith("Budget.xlsx"))?.targetApp, "drive");
   assert.equal(feishu.items.find((i) => i.sourcePath.endsWith("Budget.xlsx"))?.targetKind, "sheet");
   assert.equal(feishu.items.find((i) => i.sourcePath.endsWith("Directory.xlsx"))?.targetApp, "contacts");
+
+  // English chat history filenames in HTML, CSV, and TXT formats are skipped cleanly; oversized vCard (>10 MiB) is skipped.
+  const extraChecks = classifyImportBundle("job-3", [
+    { path: "exports/team_chat_history.html", data: Buffer.from("<html>chat</html>") },
+    { path: "exports/chathistory.csv", data: Buffer.from("a,b\n1,2\n") },
+    { path: "exports/hangouts.txt", data: Buffer.from("hello") },
+    { path: "exports/huge.vcf", data: Buffer.alloc(10 * 1024 * 1024 + 16, 0x41) },
+  ], "export.zip", "files", { time, convertOffice: true, destinationFolderLabel: "Imported Files" });
+  assert.equal(extraChecks.counts.chatSkipped, 3);
+  assert.equal(extraChecks.counts.willImport, 0);
+  assert.equal(extraChecks.counts.willSkip, 4);
+  for (const chatFile of ["team_chat_history.html", "chathistory.csv", "hangouts.txt"]) {
+    const item = extraChecks.items.find((entry) => entry.sourcePath.endsWith(chatFile))!;
+    assert.equal(item.kind, "chat_history");
+    assert.equal(item.reason, CHAT_HISTORY_SKIP_REASON);
+  }
+  const hugeVcf = extraChecks.items.find((entry) => entry.sourcePath.endsWith("huge.vcf"))!;
+  assert.equal(hugeVcf.status, "will_skip");
+  assert.match(hugeVcf.reason ?? "", /vCard file exceeds maximum allowed size/i);
 });

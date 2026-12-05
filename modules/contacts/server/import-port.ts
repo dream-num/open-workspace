@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Contact, ContactChanges } from "@open-workspace/contacts-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { EXPORT_IMPORT_MAX_CONTACTS_PER_FILE } from "@open-workspace/core/export-import";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { EXPORT_IMPORT_MAX_CONTACTS_PER_FILE, EXPORT_IMPORT_MAX_VCARD_BYTES } from "@open-workspace/core/export-import";
 import type { Events } from "@open-workspace/server-core/events";
 import { parseContactsTable } from "@open-workspace/server-core/export-import/contacts-table";
 import type { ContactsImportPort, ContactsImportPortResult } from "@open-workspace/server-core/export-import/ports";
@@ -33,12 +34,17 @@ async function importNormalizedEntries(
   warnings: string[],
 ): Promise<ContactsImportPortResult> {
   const { repository, events, now } = deps;
+  const isSelf = actorContext.actor.id === targetUserId;
   const targetContext: ExecutionContext = {
     ...actorContext,
     workspace,
-    actor: actorContext.actor.id === targetUserId
-      ? actorContext.actor
-      : { id: targetUserId, name: targetUserId, kind: "person" },
+    ...(isSelf
+      ? { actor: actorContext.actor }
+      : {
+        role: "member",
+        scopes: actorContext.scopes.filter((scope) => scope !== "admin"),
+        actor: { id: targetUserId, name: targetUserId, kind: "person" },
+      }),
   };
 
   const validated: { source: string; details: ReturnType<typeof checkedDetails>; labels: readonly string[] }[] = [];
@@ -122,6 +128,9 @@ async function importNormalizedEntries(
 export function createContactsImportPort(deps: ContactsImportPortDeps): ContactsImportPort {
   return {
     async importVCard(workspace, targetUserId, vcard, actorContext) {
+      if (Buffer.byteLength(vcard, "utf8") > EXPORT_IMPORT_MAX_VCARD_BYTES) {
+        throw new WorkspaceError("invalid_input", `vCard file exceeds maximum allowed size (${Math.floor(EXPORT_IMPORT_MAX_VCARD_BYTES / (1024 * 1024))} MiB).`);
+      }
       const parsed = readVCards(vcard, { maxCards: EXPORT_IMPORT_MAX_CONTACTS_PER_FILE });
       const entries = parsed.map((row) => ({
         source: row.source,

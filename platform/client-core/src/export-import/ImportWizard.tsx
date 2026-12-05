@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  EXPORT_IMPORT_MAX_ARCHIVE_BYTES,
+  EXPORT_IMPORT_MAX_ENTRIES,
+  EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES,
+  EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES,
   exportImportCapabilities,
   exportImportSources,
   type ExportImportFileInput,
@@ -48,9 +52,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function statusPillTone(status: ExportImportStatus | ExportImportItemStatus): string {
-  if (status === "completed" || status === "succeeded" || status === "will_import") return "ow-iw-pill ok";
-  if (status === "failed" || status === "completed_with_errors") return "ow-iw-pill err";
-  if (status === "will_skip" || status === "skipped" || status === "cancelled") return "ow-iw-pill warn";
+  if (status === "completed" || status === "succeeded" || status === "will_import") return "ow-iw-pill ow-iw-ok";
+  if (status === "failed" || status === "completed_with_errors") return "ow-iw-pill ow-iw-err";
+  if (status === "will_skip" || status === "skipped" || status === "cancelled" || status === "expired") return "ow-iw-pill ow-iw-warn";
   return "ow-iw-pill";
 }
 
@@ -155,10 +159,28 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
 
       if (selectedFiles.length === 1 && selectedFiles[0].name.toLowerCase().endsWith(".zip")) {
         const archive = selectedFiles[0];
+        if (archive.size > EXPORT_IMPORT_MAX_ARCHIVE_BYTES) {
+          setError(t("workspace.import.archiveTooLarge", { limit: formatStorageBytes(EXPORT_IMPORT_MAX_ARCHIVE_BYTES) }));
+          return;
+        }
         const bytes = new Uint8Array(await archive.arrayBuffer());
         payload.archiveName = archive.name;
         payload.archiveBase64 = bytesToBase64(bytes);
       } else {
+        if (selectedFiles.length > EXPORT_IMPORT_MAX_ENTRIES) {
+          setError(t("workspace.import.tooManyFiles", { limit: String(EXPORT_IMPORT_MAX_ENTRIES) }));
+          return;
+        }
+        if (totalSelectedBytes > EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES) {
+          setError(t("workspace.import.batchTooLarge", { limit: formatStorageBytes(EXPORT_IMPORT_MAX_UNCOMPRESSED_BYTES) }));
+          return;
+        }
+        for (const file of selectedFiles) {
+          if (file.size > EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES) {
+            setError(t("workspace.import.fileTooLarge", { name: file.name, limit: formatStorageBytes(EXPORT_IMPORT_MAX_SINGLE_FILE_BYTES) }));
+            return;
+          }
+        }
         const files: ExportImportFileInput[] = [];
         for (const file of selectedFiles) {
           const bytes = new Uint8Array(await file.arrayBuffer());
@@ -354,7 +376,7 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
     </section>
 
     {error && <p className="ow-iw-alert error" role="alert">{error}</p>}
-    {notice && !error && <p className="ow-iw-alert info" role="status">{notice}</p>}
+    {notice && !error && <p className="ow-iw-alert ow-iw-info" role="status">{notice}</p>}
 
     {activeJob && (
       <section className="ow-iw-card" aria-label={t("workspace.import.previewReportSection")}>
@@ -417,7 +439,7 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
         )}
 
         {activeJob.warnings.length > 0 && (
-          <div className="ow-iw-alert warn" role="status">
+          <div className="ow-iw-alert ow-iw-warn" role="status">
             {activeJob.warnings.join(" • ")}
           </div>
         )}

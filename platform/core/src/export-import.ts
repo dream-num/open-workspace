@@ -34,6 +34,10 @@ export const EXPORT_IMPORT_MAX_ICS_BYTES = 10 * 1024 * 1024; // 10 MiB per .ics 
 export const EXPORT_IMPORT_MAX_ICS_EVENTS = 5_000;
 export const EXPORT_IMPORT_MAX_VCARD_BYTES = 10 * 1024 * 1024;
 export const EXPORT_IMPORT_MAX_CONTACTS_PER_FILE = 2_000;
+/** Default lifetime of an unconfirmed dry-run preview and its staged payload blob (24 hours). */
+export const EXPORT_IMPORT_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000;
+/** Maximum simultaneous active (unexpired, unconfirmed) dry-run previews per user per organization. */
+export const EXPORT_IMPORT_MAX_ACTIVE_PREVIEWS_PER_USER = 5;
 
 export const exportImportSources = ["auto", "google_takeout", "feishu", "dingtalk", "files"] as const;
 export type ExportImportSource = typeof exportImportSources[number];
@@ -49,6 +53,7 @@ export const exportImportStatuses = [
   "completed_with_errors",
   "failed",
   "cancelled",
+  "expired",
 ] as const;
 export type ExportImportStatus = typeof exportImportStatuses[number];
 
@@ -139,6 +144,7 @@ export interface ExportImportJob {
   quotaCheck?: ExportImportQuotaCheck;
   items?: ExportImportItem[];
   createdAt: number;
+  expiresAt?: number;
   startedAt?: number;
   completedAt?: number;
   error?: string;
@@ -288,6 +294,7 @@ const jobSchema: JsonSchema = {
     quotaCheck: quotaCheckSchema,
     items: { type: "array", items: itemSchema },
     createdAt: { type: "number" },
+    expiresAt: { type: "number" },
     startedAt: { type: "number" },
     completedAt: { type: "number" },
     error: { type: "string" },

@@ -120,5 +120,19 @@ export function postgresExportImports(database: PostgresDatabase): ExportImportR
       );
       return (result.rowCount ?? 0) > 0;
     },
+    async expiredPreviews(now, limit) {
+      const { rows } = await database.pool.query<ExportImportJobRow>(
+        "SELECT * FROM archive_import_jobs WHERE status = 'preview' AND expires_at IS NOT NULL AND expires_at <= $1 ORDER BY expires_at ASC, id ASC LIMIT $2",
+        [now, limit],
+      );
+      return rows.map(exportImportJobOf);
+    },
+    async countActivePreviews(workspace, requestedById, now) {
+      const { rows } = await database.pool.query<{ cnt: string | number }>(
+        "SELECT COUNT(*) AS cnt FROM archive_import_jobs WHERE workspace_id = $1 AND requested_by_id = $2 AND status = 'preview' AND (expires_at IS NULL OR expires_at > $3)",
+        [workspace, requestedById, now],
+      );
+      return Number(rows[0]?.cnt ?? 0);
+    },
   };
 }

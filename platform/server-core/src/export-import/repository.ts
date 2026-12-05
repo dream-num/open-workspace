@@ -7,6 +7,7 @@ import {
   type ExportImportStatus,
 } from "@open-workspace/core/export-import";
 import { token } from "../module.ts";
+import type { BlobStorage } from "../storage.ts";
 
 /*
  * Persisted repository contract and in-memory test implementation for BP53 export import jobs (migration 580).
@@ -53,6 +54,10 @@ export interface ExportImportRepository {
   listItems(workspace: string, jobId: string): Promise<ExportImportItem[]>;
   updateItem(workspace: string, jobId: string, itemId: string, patch: ExportImportItemPatch): Promise<void>;
   removeJob(workspace: string, id: string): Promise<boolean>;
+  /** Finds unconfirmed preview jobs across all workspaces whose expiresAt <= now, oldest expiry first. */
+  expiredPreviews(now: number, limit: number): Promise<StoredExportImportJob[]>;
+  /** Counts active (unexpired) preview jobs owned by `requestedById` in `workspace`. */
+  countActivePreviews(workspace: string, requestedById: string, now: number): Promise<number>;
 }
 
 export const EXPORT_IMPORT_REPOSITORY = token<ExportImportRepository>(
@@ -138,7 +143,57 @@ export function memoryExportImports(): ExportImportRepository {
       itemsByJob.delete(k);
       return jobs.delete(k);
     },
+    async expiredPreviews(now, limit) {
+      return [...jobs.values()]
+        .filter((entry) => entry.status === "preview" && entry.expiresAt !== undefined && entry.expiresAt <= now)
+        .sort((left, right) => (left.expiresAt ?? 0) - (right.expiresAt ?? 0) || left.id.localeCompare(right.id))
+        .slice(0, limit)
+        .map(clone);
+    },
+    async countActivePreviews(workspace, requestedById, now) {
+      let count = 0;
+      for (const entry of jobs.values()) {
+        if (
+          entry.workspace === workspace
+          && entry.requestedBy.id === requestedById
+          && entry.status === "preview"
+          && (entry.expiresAt === undefined || entry.expiresAt > now)
+        ) {
+          count++;
+        }
+      }
+      return count;
+    },
   };
+}
+
+/** Transitions expired unconfirmed import previews to `expired` and deletes their staged blobs from BLOB_STORAGE. */
+export async function purgeExpiredImportPreviews(
+  repository: ExportImportRepository,
+  blobs: BlobStorage | undefined,
+  now: number,
+  limit = 100,
+  onExpired?: (entry: StoredExportImportJob) => Promise<void>,
+): Promise<number> {
+  const due = await repository.expiredPreviews(now, limit);
+  let purged = 0;
+  for (const entry of due) {
+    const transitioned = await repository.updateJob(
+      entry.workspace,
+      entry.id,
+      { status: "expired", payloadKey: undefined, completedAt: now },
+      { expectedStatus: "preview" },
+    );
+    if (!transitioned) continue;
+    if (entry.payloadKey && blobs) {
+      await blobs.remove(entry.payloadKey).catch(() => undefined);
+    }
+    if (onExpired) {
+      await onExpired(entry).catch(() => undefined);
+    }
+    purged++;
+  }
+  return purged;
 }
 
 /** Shared repository contract test suite executed against memory, SQLite, and PostgreSQL. */
@@ -174,6 +229,7 @@ export function exportImportRepositoryContract(
       warnings: ["One note"],
       quotaCheck: { allowed: true, estimatedBytes: 42, remainingBytes: 1000 },
       createdAt: 1000,
+      expiresAt: 5000,
     };
     const itemsA: ExportImportItem[] = [
       {
@@ -234,6 +290,12 @@ export function exportImportRepositoryContract(
     assert.deepEqual((await repo.listJobs("org-a")).map((j) => j.id), ["imp-2", "imp-1"]);
     assert.deepEqual((await repo.listJobs("org-a", { requestedById: "u-ada" })).map((j) => j.id), ["imp-1"]);
     assert.deepEqual((await repo.listJobs("org-b")).map((j) => j.id), ["imp-other"]);
+
+    // Active preview count & expiry lookup.
+    assert.equal(await repo.countActivePreviews("org-a", "u-ada", 4999), 1);
+    assert.equal(await repo.countActivePreviews("org-a", "u-ada", 5000), 0);
+    assert.deepEqual(await repo.expiredPreviews(4999, 10), []);
+    assert.deepEqual((await repo.expiredPreviews(5000, 10)).map((j) => j.id).sort(), ["imp-1", "imp-2", "imp-other"]);
 
     // CAS actor guard prevents cross-user preview confirmation.
     const wrongActor = await repo.updateJob(

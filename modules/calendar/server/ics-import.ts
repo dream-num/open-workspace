@@ -223,12 +223,17 @@ export function createCalendarImportPort(deps: IcsImportDeps): CalendarImportPor
       if (calendar.owner !== targetUserId) {
         throw new WorkspaceError("forbidden", "Cannot import events into a calendar not owned by the target member.");
       }
+      const isSelf = actorContext.actor.id === targetUserId;
       const targetContext: ExecutionContext = {
         ...actorContext,
         workspace,
-        actor: actorContext.actor.id === targetUserId
-          ? actorContext.actor
-          : { id: targetUserId, name: calendar.name || targetUserId, kind: "person" },
+        ...(isSelf
+          ? { actor: actorContext.actor }
+          : {
+            role: "member",
+            scopes: actorContext.scopes.filter((scope) => scope !== "admin"),
+            actor: { id: targetUserId, name: calendar.name || targetUserId, kind: "person" },
+          }),
       };
       return importIntoCalendar(deps, calendar, input, targetContext);
     },

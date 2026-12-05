@@ -609,7 +609,8 @@ export function Drive({ route, files }: AppPageProps) {
     <FileMark file={file} size={24}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{shield(file)}
     {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}
   </div>;
-  const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
+  const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
+    aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
     <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
@@ -618,7 +619,7 @@ export function Drive({ route, files }: AppPageProps) {
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
     </div>
-    {home && <div className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
+    {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
   </div>;
   const columns = driveList ? ["drive.column.name", "drive.teamDrives.members"] : home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]

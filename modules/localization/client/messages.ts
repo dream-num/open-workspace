@@ -16,6 +16,7 @@ export default {
   "localization.inherit": "Use inherited value",
   "localization.source.default": "Inherited from the product",
   "localization.source.deployment": "Inherited from the deployment",
+  "localization.source.department": "Inherited from your department",
   "localization.source.group": "Inherited from your groups",
   "localization.source.organization": "Inherited from your organization",
   "localization.source.installation": "Inherited from the installation",

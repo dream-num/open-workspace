@@ -1,6 +1,6 @@
 ---
 name: admin-groups
-description: Administering an organization's groups and, for the deployment's administrators, its organizations - making, renaming and deleting groups, adding and removing people and groups, naming a group's own administrators, listing the deployment's organizations, making a new one with its first owner and customizing the welcome for new members. For an administrator's agent; read it before changing a group or making an organization.
+description: Administering an organization's groups, delegated department admin scopes and, for the deployment's administrators, its organizations - making, renaming and deleting groups, adding and removing people and groups, managing IT policy exceptions on groups, listing the deployment's organizations, making a new one with its first owner and customizing the welcome for new members. For an administrator's agent; read it before changing a group or making an organization.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -20,8 +20,8 @@ Open Workspace {{version}}. Use this when an administrator wants people gathered
 
 ## Check first
 
-- `capability:organization.group.list`: the groups, each with its address, description and how many members it has directly; `capability:organization.group.members` for one group's direct members.
-- `capability:organization.group.admin.list` with a `groupId`: the people who administer that group; `capability:organization.group.admin.groups`: the groups the caller administers.
+- `capability:organization.group.list`: the groups, each with its address, description, member count and whether IT policy exceptions lock its membership; `capability:organization.group.members` for one group's direct members.
+- `capability:organization.adminscope.list`: delegated department administrator scopes in the organization.
 - `capability:organization.member.list`: the members, by id, for whom to add.
 - For organizations: `capability:organization.organization.list`, every organization of the deployment with how many active members each has.
 
@@ -29,7 +29,7 @@ Open Workspace {{version}}. Use this when an administrator wants people gathered
 
 1. **A group**: `capability:organization.group.save` with its `name` and optionally its `email` and `description` makes one; with its `id`, it changes them.
 2. **Its members**: `capability:organization.group.add` with the group's `id`, `kind` `user` or `group` and the `member`'s id; `capability:organization.group.remove` takes one out and answers the members afterwards. Adding a group gives its members whatever was shared with this one, and taking someone out takes it away: say so, and ask first when the group has files or rules shared with it.
-3. **A group's own administrators**: `capability:organization.group.admin.add` with the `groupId` and an active member's `userId`; `capability:organization.group.admin.remove` takes it back. A group administrator sets the group's own rules where the organization left room (skill `admin-agent-rules`), and administers nothing else.
+3. **IT policy exceptions & delegated department admins**: organization administrators set IT policy exceptions on groups via `capability:admin.setting.change` with `groupId`, read precedence via `capability:admin.setting.exception.order.get`, and define precedence via `capability:admin.setting.exception.order.set`. Any group carrying an IT exception has its membership locked to IT administrators until the last exception is removed. For delegated administration, assign a department scope via `capability:organization.adminscope.assign` and revoke via `capability:organization.adminscope.revoke`.
 4. **Deleting a group**: `capability:organization.group.delete`. Its members stay members of the organization; what was shared with the group is no longer theirs through it. Ask first, and say what was shared with it, from `capability:authorization.grant.list` with the group as the subject.
 5. **A new organization**, for the deployment's administrators: `capability:organization.organization.create` with its `name` and, to invite someone as an owner besides the caller, their address in `owner`. A new organization lets in only those it invites until its administrators verify a domain (skill `admin-sign-in`).
 
@@ -42,7 +42,7 @@ Nothing. Who belongs together, and who administers a group, is the organization'
 
 ## Verify
 
-- `capability:organization.group.members`: the members as intended; `capability:organization.group.admin.list`: its administrators.
+- `capability:organization.group.members`: the members as intended; `capability:organization.adminscope.list`: delegated department admin scopes.
 - `capability:organization.organization.list`: the new organization. The invited owner joins when they accept the invitation, which only they can.
 
 ## When it fails
@@ -50,7 +50,7 @@ Nothing. Who belongs together, and who administers a group, is the organization'
 | What you see | What it means, and what to do |
 | --- | --- |
 | Adding a group is refused | It would come to hold itself, through the groups it holds |
-| A group administrator is refused | The person is not an active member of the organization |
+| Group membership change is refused | The group carries IT policy exceptions and its membership is locked to IT administrators |
 | A group's members are refused to someone | The organization shows a group's members only to the people in it and to administrators |
 | Making an organization is refused | The caller is not an administrator of the deployment |
 | `forbidden` | The caller is not an owner or administrator of the organization |

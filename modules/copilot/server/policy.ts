@@ -23,8 +23,8 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 
 type Effect = PolicyExplanation["effect"];
 const scopes = ["organization", "group", "user"] as ServerConfigDefinition["scopes"];
-const act = (key: string, label: string, description: string, fallback: ActDecision): ServerConfigDefinition => ({
-  key, version: 1, type: "enum", options: [...actDecisions], optionLabels: { forbidden: "Forbidden", ask: "Ask first", allowed: "Allowed" }, label, description, default: fallback, scopes, narrows: true, effect: "live",
+const act = (key: string, label: string, description: string, fallback: ActDecision, floor = false): ServerConfigDefinition => ({
+  key, version: 1, type: "enum", options: [...actDecisions], optionLabels: { forbidden: "Forbidden", ask: "Ask first", allowed: "Allowed" }, label, description, default: fallback, scopes, narrows: true, ...(floor ? { floor: true } : {}), effect: "live",
 });
 const roleAct = (key: string, label: string, description: string, freeLabel: string, fallback: DelegationPolicyRuling = "free"): ServerConfigDefinition => ({
   key, version: 1, type: "enum", options: [...delegationRulings], optionLabels: { never: "Never", ask: "Ask first", free: freeLabel }, label, description, default: fallback, scopes, narrows: true, effect: "live",
@@ -52,8 +52,8 @@ export const policySettings: ServerConfigDefinition[] = [
   },
   act(actRuleKeys.none, "Agent reading", "Whether a person's agent may call capabilities that only read: allowed, ask first or forbidden.", "allowed"),
   act(actRuleKeys.write, "Agent changes", "Whether a person's agent may call capabilities that change something in the workspace: allowed, ask first or forbidden.", "allowed"),
-  act(actRuleKeys.external, "Agent actions outside the workspace", "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.", "ask"),
-  act(actRuleKeys.destructive, "Agent actions that cannot be undone", "Whether a person's agent may call capabilities that cannot be undone, such as deleting for good: ask first by default, or forbidden.", "ask"),
+  act(actRuleKeys.external, "Agent actions outside the workspace", "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.", "ask", true),
+  act(actRuleKeys.destructive, "Agent actions that cannot be undone", "Whether a person's agent may call capabilities that cannot be undone, such as deleting for good: ask first by default, or forbidden.", "ask", true),
   act(OUTSIDE_MAIL_RULE, "Agent mail outside the organization", "Whether a person's agent may send mail that leaves the organization: allowed, ask first or forbidden.", "ask"),
   ...agentChannels.map((channel) => act(speakRuleKey(channel), `Agent speaking ${channelNames[channel]}`,
     `Whether a person's agent may speak for its person ${channelNames[channel]}: allowed, ask first or forbidden. What affects others is still proposed under the autonomy For me.`, "allowed")),

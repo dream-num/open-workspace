@@ -99,6 +99,8 @@ export interface AuditRecord {
     undoes?: string;
     /** For a policy-driven deletion recorded through RETENTION_PORT (BP21; RET-004). Never includes content. */
     retention?: { app: string; ruleId?: string; count?: number; reason?: string };
+    /** For a delegated department administrator's act: the admin scope id, role and matched department target (BP51; DEP-020). */
+    adminScope?: { scopeId: string; role: string; departmentId: string; includeDescendants: boolean };
   };
 }
 

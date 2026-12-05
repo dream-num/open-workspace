@@ -638,7 +638,6 @@ export default {
   "workspace.people.membersHidden": "只有此群组中的成员才能看到群组里有谁。",
   "workspace.people.noMembers": "暂无成员",
   "workspace.people.moreMembers": "还有更多成员",
-  "workspace.people.administeredBy": "管理员：{names}",
   "workspace.people.manageInAdmin": "在管理控制台中管理",
   "workspace.recipients.me": "我",
   "workspace.recipients.inside": "人员和对话",

@@ -5,7 +5,7 @@ import type {
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
-  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt,
+  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
 } from "./repository.ts";
 
 /*
@@ -55,6 +55,7 @@ interface Tables {
   standupConfigs: Map<string, StoredStandupConfig>;
   standupRounds: Map<string, StoredStandupRound>;
   standupPrompts: Map<string, StoredStandupPrompt>;
+  invitations: Map<string, StoredChatInvitation>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -80,6 +81,7 @@ export function memoryChat(): ChatRepository {
     polls: new Map(), pollVotes: new Map(), pollReceipts: new Set(), pollAnonVotes: new Map(),
     surveys: new Map(), surveyReceipts: new Set(), surveyResponses: new Map(),
     standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
+    invitations: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -647,11 +649,26 @@ export function memoryChat(): ChatRepository {
       messagesAfter: async (workspace, position, limit, conversation) => copy(messagesOf(workspace)
         .filter((entry) => entry.position > position && (conversation === undefined || entry.conversation === conversation))
         .sort((left, right) => left.position - right.position).slice(0, limit)),
-      async expired(workspace, kinds, before, limit) {
+      async expired(workspace, kinds, before, limit, afterPosition = 0) {
         return copy(messagesOf(workspace).filter((entry) => {
           const conversation = t().conversations.get(key(workspace, entry.conversation));
-          return conversation && kinds.includes(conversation.kind) && (entry.sentAt < before || t().edits.get(key(workspace, entry.id))?.retaining);
+          return conversation && kinds.includes(conversation.kind) && entry.position > afterPosition && (entry.sentAt < before || t().edits.get(key(workspace, entry.id))?.retaining);
         }).sort((left, right) => left.position - right.position).slice(0, limit));
+      },
+      invitationsForUser: async (workspace, user, state) => copy([...t().invitations.values()]
+        .filter((entry) => entry.workspace === workspace && entry.user === user && (state === undefined || entry.state === state))
+        .sort((left, right) => right.createdAt - left.createdAt || (left.id < right.id ? -1 : 1))),
+      invitationsForConversation: async (workspace, conversation, state) => copy([...t().invitations.values()]
+        .filter((entry) => entry.workspace === workspace && entry.conversation === conversation && (state === undefined || entry.state === state))
+        .sort((left, right) => right.createdAt - left.createdAt || (left.id < right.id ? -1 : 1))),
+      invitation: async (workspace, id) => copy(t().invitations.get(key(workspace, id))),
+      async putInvitation(entry) {
+        if (entry.state === "pending") {
+          const clash = [...t().invitations.values()].find((other) => other.workspace === entry.workspace && other.conversation === entry.conversation
+            && other.user === entry.user && other.state === "pending" && other.id !== entry.id);
+          if (clash) throw new Error("UNIQUE constraint failed: chat_invitations_pending");
+        }
+        t().invitations.set(key(entry.workspace, entry.id), copy(entry));
       },
       async stats(workspace) {
         return {

@@ -14,6 +14,7 @@ export default {
   "calendar.addTitle": "添加标题",
   "calendar.allDay": "全天",
   "calendar.allDayRow": "全天活动",
+  "calendar.timeGrid": "日程网格",
   "calendar.applied.earlier": "时钟回拨时开始时间出现两次：这是其中的第一次。",
   "calendar.applied.later": "时钟回拨时开始时间出现两次：这是其中的第二次。",
   "calendar.applied.shiftForward": "开始时间落在时钟跳过的那一小时内：活动在时钟拨快之后开始。",

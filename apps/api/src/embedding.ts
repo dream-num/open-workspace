@@ -136,7 +136,7 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
   app.register(async scope => {
     scope.addHook("onRequest", async (_request, reply) => { reply.header("Cache-Control", "no-store"); });
     scope.setErrorHandler((err: Error, _request, reply) => {
-      if (err instanceof WorkspaceError) return reply.code(statusOf[err.code]).send(err.toBody());
+      if (err instanceof WorkspaceError && err.code !== "internal") return reply.code(statusOf[err.code]).send(err.toBody());
       if (err instanceof CatalogError) return reply.code(409).send(new WorkspaceError("conflict", err.message).toBody());
       return reply.send(err);
     });

@@ -436,6 +436,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   }
   .ch-conversation-head .ch-conversation-title { flex-basis: 12ch; }
   .ch-conversation-head .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
+  .ch-conversation-head .ch-conversation-tools .ch-icon-button { width: 32px; height: 32px; }
 }
 
 /* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */
@@ -698,4 +699,37 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-governance-actions .text-button, .ch-act-rule-row select, .ch-pin-row .text-button, .ch-agent-skill select { min-height: var(--ow-control-height-48); }
   .ch-act-rule-row { flex-direction: column; align-items: stretch; }
   .ch-poll-vote-btn, .ch-async-actions button { min-height: 44px; }
+}
+
+/* BP33: Chat policies, per-conversation history badge, pending invitations, offline banner and summary panel. */
+.ch-history-state { margin-inline-start: 6px; font-size: var(--ow-font-size-12); }
+.ch-history-state.off { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.ch-offline-banner { border-inline-start: 3px solid var(--ow-color-primary); }
+.ch-invitations { margin-block: 8px; padding-inline: 8px; }
+.ch-invitation-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ch-invitation-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-outline-variant); }
+.ch-invitation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--ow-font-size-13); }
+.ch-invitation-meta small { width: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-invitation-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ch-summary-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.ch-summary-points { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 10px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ch-summary-points p { margin: 0 0 4px; }
+.ch-summary-files { border-top: 1px solid var(--ow-color-outline-variant); padding-top: 10px; }
+.ch-summary-files h3 { margin: 0 0 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+.ch-summary-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ch-summary-files li { display: flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.ch-policy-panel { margin-block: 20px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ch-policy-form { display: flex; flex-direction: column; gap: 14px; }
+.ch-policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
+.ch-policy-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.ch-policy-field select, .ch-policy-field input {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: var(--ow-radius-8);
+  border: 1px solid var(--ow-color-outline); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit;
+}
+.ch-policy-check { display: flex; align-items: center; gap: 8px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.ch-policy-note { margin: 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ch-policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 600px) {
+  .ch-policy-grid { grid-template-columns: 1fr; }
+  .ch-policy-actions .ad-button, .ch-invitation-actions .text-button { min-height: var(--ow-control-height-48); }
 }

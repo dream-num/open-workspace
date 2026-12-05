@@ -11,12 +11,60 @@ import type { EventDefinition } from "./event.ts";
 
 /** The resource kind for departments in grants, events and the audit log. */
 export const DEPARTMENT_RESOURCE = "organization.department";
+/** The resource kind for delegated department admin scopes in grants, events and the audit log. */
+export const ADMIN_SCOPE_RESOURCE = "organization.adminscope";
 
-/** Setting keys owned by the organization module for departments. */
+/** Setting keys owned by the organization module for departments and directory visibility. */
 export const departmentSettingKeys = {
   /** Maximum depth of the department tree (Feishu default: 15). */
   depthLimit: "organization.departmentDepthLimit",
+  /** Who sees the department structure in the directory, API, MCP and exports (DEP-021). */
+  directoryVisibility: "organization.directoryVisibility",
+  /** Department ids visible when `organization.directoryVisibility` is `selected_departments`. */
+  directoryVisibleDepartments: "organization.directoryVisibleDepartments",
 } as const;
+
+/** Who may see the department structure in the directory (DEP-021). */
+export const directoryVisibilities = ["everyone", "own_and_descendants", "selected_departments"] as const;
+export type DirectoryVisibility = (typeof directoryVisibilities)[number];
+
+/** Privileges that may be delegated to a department administrator over their department scope (BP51, 7.6). */
+export const delegatableAdminPrivileges = [
+  "people.manage",
+  "departments.manage",
+  "departments.membership",
+  "settings.department",
+  "reports.read",
+  "groups.department",
+  "adminscopes.manage",
+] as const;
+export type DelegatableAdminPrivilege = (typeof delegatableAdminPrivileges)[number];
+
+/** Default role name for a full delegated department administrator. */
+export const DEFAULT_DEPARTMENT_ADMIN_ROLE = "department_admin";
+
+/** One department target inside a delegated administrator's scope (DEP-019). */
+export interface AdminScopeTarget {
+  departmentId: string;
+  includeDescendants: boolean;
+}
+
+/** A delegated department administrator binding stored in `workspace_admin_scopes` (BP51 Step B; DEP-019, DEP-020). */
+export interface AdminScope {
+  id: string;
+  workspaceId: string;
+  principalKind: "user" | "group";
+  principalId: string;
+  principalName?: string;
+  principalEmail?: string;
+  role: string;
+  scopes: AdminScopeTarget[];
+  privileges: DelegatableAdminPrivilege[];
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  version: number;
+}
 
 /** Default maximum department tree depth (Feishu's limit, DEP-005). */
 export const DEFAULT_DEPARTMENT_DEPTH_LIMIT = 15;
@@ -290,6 +338,34 @@ export const departmentPathSchema: JsonSchema = {
   description: "Google-style department path, such as /Sales/East or / for the root.",
 };
 
+export const adminScopeTargetSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["departmentId", "includeDescendants"],
+  properties: {
+    departmentId: { type: "string", minLength: 1, description: "Department id covered by this administrative scope." },
+    includeDescendants: { type: "boolean", description: "Whether descendant departments under this department are included." },
+  },
+};
+
+export const adminScopeSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "workspaceId", "principalKind", "principalId", "role", "scopes", "privileges", "createdAt", "createdBy", "updatedAt", "version"],
+  properties: {
+    id: { type: "string", minLength: 1, description: "Unique admin scope assignment id." },
+    workspaceId: { type: "string", minLength: 1, description: "Organization id." },
+    principalKind: { enum: ["user", "group"], description: "Whether the delegated administrator is a user or a group." },
+    principalId: { type: "string", minLength: 1, description: "User id or group id receiving the delegated scope." },
+    principalName: { type: "string", description: "Display name of the user or group." },
+    principalEmail: { type: "string", description: "Email address of the user or group, when set." },
+    role: { type: "string", minLength: 1, maxLength: 80, description: "Named delegated administrative role, such as department_admin." },
+    scopes: { type: "array", minItems: 1, items: adminScopeTargetSchema, description: "Departments covered by this administrative scope." },
+    privileges: { type: "array", minItems: 1, items: { enum: [...delegatableAdminPrivileges] }, description: "Scoped privileges granted to this administrator." },
+    createdAt: { type: "integer", minimum: 0, description: "Creation timestamp in milliseconds." },
+    createdBy: { type: "string", minLength: 1, description: "User id of the administrator who created this scope." },
+    updatedAt: { type: "integer", minimum: 0, description: "Last update timestamp in milliseconds." },
+    version: { type: "integer", minimum: 1, description: "Optimistic concurrency version." },
+  },
+};
+
 let ajvInstance: Ajv | undefined;
 function lazyValidator<T>(schema: JsonSchema): (value: unknown) => value is T {
   let compiled: ValidateFunction<T> | undefined;
@@ -304,6 +380,7 @@ export const isValidDepartmentMember = lazyValidator<DepartmentMember>(departmen
 export const isValidDepartmentHead = lazyValidator<DepartmentHead>(departmentHeadSchema);
 export const isValidMemberProfileFields = lazyValidator<MemberProfileFields>(memberProfileFieldsSchema);
 export const isValidDepartmentAudience = lazyValidator<DepartmentAudience>(departmentAudienceSchema);
+export const isValidAdminScope = lazyValidator<AdminScope>(adminScopeSchema);
 
 // Capabilities & Events
 
@@ -459,7 +536,7 @@ export const departmentCapabilities = {
   updateMemberProfile: {
     ...base, ...adminChannels, id: "organization.member.profile.update", kind: "command", effect: "write", idempotent: true,
     acts: [{ act: "edit", resource: "organization.member", target: "userId", reaches: ["people"] }],
-    description: "Updates an organization member's profile fields (title, managerId, employeeId, costCenter). Validates that managerId belongs to the same organization and refuses self-management or transitive reporting cycles, emitting organization.member.changed. For organization administrators.",
+    description: "Updates an organization member's profile fields (title, managerId, employeeId, costCenter). Validates that managerId belongs to the same organization and refuses self-management or transitive reporting cycles, emitting organization.member.changed. For organization or scoped department administrators.",
     input: {
       type: "object", additionalProperties: false, required: ["userId"],
       properties: {
@@ -471,6 +548,89 @@ export const departmentCapabilities = {
       },
     },
     output: memberProfileOutputSchema,
+  },
+  exportDirectory: {
+    ...base, ...directoryChannels, id: "organization.directory.export", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "export", resource: "organization.directory" }],
+    description: "Exports the visible organization member directory as OWASP-safe CSV. Enforces directory visibility (organization.directoryVisibility): callers who may not see the department structure receive no department columns.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        departmentId: { type: "string", minLength: 1, description: "Optional visible department id to filter exported members." },
+        includeDescendants: { type: "boolean", description: "When filtering by departmentId, include descendant departments (defaults to true)." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["csv", "columns", "includeDepartments", "rowCount"],
+      properties: {
+        csv: { type: "string", description: "RFC 4180 CSV text with OWASP spreadsheet formula protection." },
+        columns: { type: "array", items: { type: "string" }, description: "Column headers included in the CSV." },
+        includeDepartments: { type: "boolean", description: "Whether department columns were included under the caller's directory visibility." },
+        rowCount: { type: "integer", minimum: 0, description: "Number of member rows exported." },
+      },
+    },
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
+export const adminScopeCapabilities = {
+  list: {
+    ...base, ...directoryChannels, id: "organization.adminscope.list", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "read", resource: ADMIN_SCOPE_RESOURCE }],
+    description: "Lists delegated department administrator scopes in the caller's organization. Organization administrators see all scopes; department administrators see their own active scopes and scopes within departments where they hold adminscopes.manage.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        departmentId: { type: "string", minLength: 1, description: "Optional department id to filter scopes that cover this department." },
+        principalId: { type: "string", minLength: 1, description: "Optional user or group id to filter scopes." },
+        mine: { type: "boolean", description: "When true, returns only the active delegated scopes that apply to the caller." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["scopes"],
+      properties: { scopes: { type: "array", items: adminScopeSchema } },
+    },
+  },
+  assign: {
+    ...base, ...adminChannels, id: "organization.adminscope.assign", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "change_role", resource: ADMIN_SCOPE_RESOURCE, reaches: ["people"] }],
+    description: "Assigns or updates a delegated department administrator scope over one or more department subtrees with explicit delegatable privileges. Department administrators may only assign inside their own scope and never with privileges they lack.",
+    input: {
+      type: "object", additionalProperties: false, required: ["principalKind", "principalId", "scopes"],
+      properties: {
+        id: { type: "string", minLength: 1, description: "Optional existing scope id to update." },
+        principalKind: { enum: ["user", "group"], description: "Whether the delegated administrator is a user or a group." },
+        principalId: { type: "string", minLength: 1, description: "User id or group id receiving the delegated scope." },
+        role: { type: "string", minLength: 1, maxLength: 80, description: "Role name, defaulting to department_admin." },
+        scopes: {
+          type: "array", minItems: 1, description: "Departments covered by this scope.",
+          items: {
+            type: "object", additionalProperties: false, required: ["departmentId"],
+            properties: {
+              departmentId: { type: "string", minLength: 1, description: "Target department id." },
+              includeDescendants: { type: "boolean", description: "Include descendant departments (defaults to true)." },
+            },
+          },
+        },
+        privileges: { type: "array", minItems: 1, items: { enum: [...delegatableAdminPrivileges] }, description: "Scoped privileges to grant; defaults to all delegatable department privileges." },
+        expectedVersion: { type: "integer", minimum: 1, description: "Optional expected version when updating an existing scope." },
+      },
+    },
+    output: adminScopeSchema,
+  },
+  revoke: {
+    ...base, ...adminChannels, id: "organization.adminscope.revoke", kind: "command", effect: "destructive", idempotent: true,
+    acts: [{ act: "revoke", resource: ADMIN_SCOPE_RESOURCE, target: "id" }],
+    description: "Revokes a delegated department administrator scope by id. Takes effect immediately on all subsequent calls (within 5 seconds) and emits organization.adminscope.changed.",
+    input: {
+      type: "object", additionalProperties: false, required: ["id"],
+      properties: {
+        id: { type: "string", minLength: 1, description: "Admin scope id to revoke, as returned by organization.adminscope.list." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["revoked"],
+      properties: { revoked: { type: "string", description: "Id of the revoked admin scope." } },
+    },
   },
 } satisfies Record<string, CapabilityDefinition>;
 
@@ -534,6 +694,36 @@ export const departmentEvents = {
         parentId: { type: ["string", "null"], description: "Parent department id, or null." },
         path: { type: "string", description: "Ancestor id path of the archived department." },
         version: { type: "integer", description: "Version number after archiving." },
+      },
+    },
+  },
+  policyChanged: {
+    type: "organization.department.policy.changed", version: 1, resource: DEPARTMENT_RESOURCE,
+    description: "Moving a person or department changed the effective settings of one or more members.",
+    data: {
+      type: "object", additionalProperties: false, required: ["reason", "affectedUserIds", "affectedSettings"],
+      properties: {
+        reason: { enum: ["member_moved", "department_moved"], description: "Why effective policies changed." },
+        departmentId: { type: ["string", "null"], description: "Department involved in the move, if any." },
+        affectedUserIds: { type: "array", items: { type: "string" }, description: "Members whose effective settings changed." },
+        affectedSettings: { type: "array", items: { type: "string" }, description: "Setting keys whose effective values changed." },
+      },
+    },
+  },
+  adminScopeChanged: {
+    type: "organization.adminscope.changed", version: 1, resource: ADMIN_SCOPE_RESOURCE,
+    description: "A delegated department administrator scope was assigned, updated or revoked.",
+    data: {
+      type: "object", additionalProperties: false, required: ["action", "scopeId", "principalKind", "principalId", "role", "scopes", "privileges", "version"],
+      properties: {
+        action: { enum: ["assigned", "updated", "revoked"], description: "Whether the admin scope was assigned, updated or revoked." },
+        scopeId: { type: "string", description: "Id of the admin scope." },
+        principalKind: { enum: ["user", "group"], description: "Whether the principal is a user or a group." },
+        principalId: { type: "string", description: "User id or group id of the delegated administrator." },
+        role: { type: "string", description: "Named delegated role." },
+        scopes: { type: "array", items: adminScopeTargetSchema, description: "Department targets covered by this scope." },
+        privileges: { type: "array", items: { enum: [...delegatableAdminPrivileges] }, description: "Privileges granted or revoked." },
+        version: { type: "integer", description: "Version of the admin scope record." },
       },
     },
   },

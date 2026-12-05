@@ -129,13 +129,13 @@ async function seeded() {
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
   const organization = sqliteOrganization(database);
   await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
-  await organization.addGroupAdministrator("default", "sales", "u-ada");
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.createDepartment({ id: "dept-core", workspaceId: "default", parentId: "dept-eng", name: "Core", code: "ENG-CORE", sortOrder: 0, path: "/dept-eng/dept-core", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.setDepartmentHeads("default", "dept-eng", ["u-ada"]);
   await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
   await organization.updateMemberProfile("default", "u-ada", { title: "VP Engineering", employeeId: "E-001", costCenter: "CC-ENG" });
+  await organization.putAdminScope({ id: "scope-eng", workspaceId: "default", principalKind: "user", principalId: "u-ada", role: "department_admin", scopes: [{ departmentId: "dept-eng", includeDescendants: true }], privileges: ["departments.manage", "settings.department"], createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1 });
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -179,6 +179,7 @@ async function seeded() {
   await config.put(change);
   await config.record(change);
   await config.putSecret("s", "sealed", 1, now);
+  await config.putExceptionOrder({ workspaceId: "default", key: "copilot.dailyBudget", groupIds: ["sales"], updatedBy: "u-ada", updatedAt: now, version: 1 });
   const platforms = sqliteChatPlatforms(database);
   const speaker = { platform: "slack", workspace: "team", user: "speaker" };
   await platforms.createLink("default", speaker, "u-ada", now);
@@ -255,8 +256,12 @@ async function seeded() {
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
-    workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false,
+    workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
     settings: { membersMayAdd: false, everyone: "managers" }, createdBy: "u-ada", createdAt: now, changedAt: now, lastPosition: 1, lastActivityAt: now, version: 1,
+  });
+  await chat.putInvitation({
+    workspace: "default", id: "inv-move-1", conversation: "studio", user: "u-grace", invitedBy: "u-ada", role: "member",
+    history: { mode: "all" }, state: "pending", createdAt: now,
   });
   await chat.putMember({ workspace: "default", conversation: "studio", user: "u-ada", role: "manager", state: "active", firstPosition: 1,
     history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
@@ -452,9 +457,9 @@ function expectedTables() {
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
-    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
-    { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 },
-    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
+    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 },
+    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
@@ -501,6 +506,7 @@ function expectedTables() {
     { table: "chat_polls", rows: 1 }, { table: "chat_poll_votes", rows: 1 }, { table: "chat_poll_receipts", rows: 1 }, { table: "chat_poll_anon_votes", rows: 1 },
     { table: "chat_surveys", rows: 1 }, { table: "chat_survey_receipts", rows: 1 }, { table: "chat_survey_responses", rows: 1 },
     { table: "chat_standups", rows: 1 }, { table: "chat_standup_rounds", rows: 1 }, { table: "chat_standup_prompts", rows: 1 },
+    { table: "chat_invitations", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
@@ -630,6 +636,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
+  assert.equal((await chatMoved.conversation("default", "studio"))?.historyEnabled, false);
+  assert.deepEqual(await chatMoved.invitationsForUser("default", "u-grace", "pending"), await chatBefore.invitationsForUser("default", "u-grace", "pending"));
   assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
   const movedChatRules = postgresChat(target);
@@ -646,7 +654,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
-  assert.deepEqual(await postgresOrganization(target).administeredGroups("default", "u-ada"), [{ id: "sales", name: "Sales" }]);
+  assert.deepEqual(await postgresOrganization(target).adminScopes("default"), await sqliteOrganization(source).adminScopes("default"));
   assert.deepEqual(await postgresOrganization(target).departments("default"), await sqliteOrganization(source).departments("default"));
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
@@ -696,6 +704,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  assert.deepEqual(await config.exceptionOrder("default", "copilot.dailyBudget"), { workspaceId: "default", key: "copilot.dailyBudget", groupIds: ["sales"], updatedBy: "u-ada", updatedAt: now, version: 1 });
   assert.deepEqual(await config.secret("00000000-0000-4000-8000-000000000004"), { sealed: "sealed-address-fixture", version: 1 }, "a target's address moved with the reference to it");
   assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
   const attendance = postgresRtc(target);

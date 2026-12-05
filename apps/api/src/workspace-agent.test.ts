@@ -264,13 +264,12 @@ copilotScenario("four levels, the strictest winning: the deployment forbids outs
   const sales = await group("Sales");
   const projects = await group("Projects");
   for (const id of [sales, projects]) await ok("organization.group.add", { id, kind: "user", member: "member" }, ada);
-  await ok("organization.group.admin.add", { groupId: sales, userId: "grace" }, ada);
 
-  // The organization asks before deleting; Grace, Sales's administrator, forbids posting; Projects allows it.
+  // The organization asks before deleting; IT sets Sales to forbid posting while Projects allows it.
   await server.setting("copilot.agentDestructiveActions", "ask", 0, { lock: "Deleting is always asked." });
-  await ok("admin.setting.change", { groupId: sales, key: "copilot.agentSpeaksChat", value: "forbidden", expectedVersion: 0 }, grace);
+  await ok("admin.setting.change", { groupId: sales, key: "copilot.agentSpeaksChat", value: "forbidden", expectedVersion: 0 }, ada);
   await ok("admin.setting.change", { groupId: projects, key: "copilot.agentSpeaksChat", value: "allowed", expectedVersion: 0 }, ada);
-  // WAT-25: Grace cannot change another group's rules, nor unlock what the organization locked.
+  // Non-admins cannot change group policy exceptions, nor unlock what the organization locked.
   assert.notEqual((await capability("admin.setting.change", { groupId: projects, key: "copilot.agentSpeaksChat", value: "forbidden", expectedVersion: 1 }, grace)).status, 200);
   assert.notEqual((await capability("admin.setting.change", { groupId: sales, key: "copilot.agentDestructiveActions", value: "allowed", expectedVersion: 0 }, grace)).status, 200);
 

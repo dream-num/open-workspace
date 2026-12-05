@@ -61,10 +61,25 @@ export function configRepositoryContract(name: string, make: () => ConfigReposit
       await inside.put(setting());
       await inside.record({ ...setting(), lock: null });
       await inside.putSecret("s", "sealed", 1, 1);
+      await inside.putExceptionOrder({ workspaceId: "default", key: "files.maxUploadMegabytes", groupIds: ["g1"], updatedBy: "ada", updatedAt: 1, version: 1 });
       throw new Error("changed my mind");
     }), /changed my mind/);
     assert.equal(await store.get("organization", "org", "files.maxUploadMegabytes"), undefined);
     assert.deepEqual(await store.history("organization", "org", "files.maxUploadMegabytes"), []);
     assert.equal(await store.secret("s"), undefined);
+    assert.equal(await store.exceptionOrder("default", "files.maxUploadMegabytes"), undefined);
+  });
+
+  test(`${name}: group exception orders are stored per organization and key`, async () => {
+    const store = await make();
+    assert.equal(await store.exceptionOrder("default", "copilot.dailyBudget"), undefined);
+    await store.putExceptionOrder({ workspaceId: "default", key: "copilot.dailyBudget", groupIds: ["g1", "g2"], updatedBy: "ada", updatedAt: 10, version: 1 });
+    assert.deepEqual(await store.exceptionOrder("default", "copilot.dailyBudget"), {
+      workspaceId: "default", key: "copilot.dailyBudget", groupIds: ["g1", "g2"], updatedBy: "ada", updatedAt: 10, version: 1,
+    });
+    await store.putExceptionOrder({ workspaceId: "default", key: "copilot.dailyBudget", groupIds: ["g2", "g1"], updatedBy: "ada", updatedAt: 20, version: 2 });
+    assert.deepEqual((await store.listExceptionOrders("default")).map((entry) => [entry.key, entry.groupIds, entry.version]), [
+      ["copilot.dailyBudget", ["g2", "g1"], 2],
+    ]);
   });
 }

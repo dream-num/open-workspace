@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { isDescendantPath, rewriteSubtreePath, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
+import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
@@ -21,12 +21,12 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     arrivals: new Map<string, AcceptedDestination>(),
     domains: new Map<string, OrganizationDomain>(),
     trustedDomains: new Map<string, TrustedDomain & { workspace: string }>(),
-    groups: new Map<string, Omit<Group, "memberCount">>(),
-    administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
+    groups: new Map<string, Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
     departments: new Map<string, Omit<Department, "displayPath" | "heads" | "directMemberCount">>(),
     departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
     departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
+    adminScopes: new Map<string, Omit<AdminScope, "principalName" | "principalEmail">>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
   };
@@ -55,9 +55,14 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     }
     return [...found].sort();
   };
-  const activeAdministrator = (assignment: { workspace: string; userId: string }) => {
-    const m = state.members.get(key(assignment.workspace, assignment.userId));
-    return m?.state === "active" && m.role !== "guest";
+  const hydrateAdminScope = (entry: Omit<AdminScope, "principalName" | "principalEmail">): AdminScope => {
+    const principalName = entry.principalKind === "user" ? person(entry.principalId)?.name : state.groups.get(entry.principalId)?.name;
+    const principalEmail = entry.principalKind === "user" ? person(entry.principalId)?.email : state.groups.get(entry.principalId)?.email;
+    return {
+      ...structuredClone(entry),
+      ...(principalName ? { principalName } : {}),
+      ...(principalEmail ? { principalEmail } : {}),
+    };
   };
   const linked = (linkHash: string, at: number) => {
     const entry = [...state.invitations.values()].find((each) => each.id === state.links.get(linkHash) && each.expiresAt > at);
@@ -113,7 +118,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       for (const entry of state.members.values()) {
         if (entry.workspace === workspace && entry.managerId === userId) delete entry.managerId;
       }
-      for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.userId === userId) state.administrators.delete(at);
+      for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "user" && scope.principalId === userId) state.adminScopes.delete(at);
       for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
       for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
     },
@@ -190,27 +195,9 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroup: async (workspace, id) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
-      for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.group === id) state.administrators.delete(at);
+      for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
       for (const [at, entry] of state.groupMembers) if (entry.group === id) state.groupMembers.delete(at);
     },
-    groupAdministrators: async (workspace, group) => [...state.administrators.values()]
-      .filter((a) => a.workspace === workspace && a.group === group)
-      .map(({ userId }) => {
-        const p = person(userId);
-        return { userId, name: p?.name ?? userId, ...(p?.email ? { email: p.email } : {}) };
-      })
-      .sort((a, b) => byName(a, b) || a.userId.localeCompare(b.userId)),
-    administeredGroups: async (workspace, userId) => [...state.administrators.values()]
-      .filter((a) => a.workspace === workspace && a.userId === userId && activeAdministrator(a)).map(({ group }) => ({ id: group, name: state.groups.get(group)!.name }))
-      .sort((a, b) => byName(a, b) || a.id.localeCompare(b.id)),
-    addGroupAdministrator: async (workspace, group, userId) => {
-      const at = key(workspace, group, userId);
-      if (state.groups.get(group)?.workspace !== workspace || !state.members.has(key(workspace, userId))) throw new Error("Unknown group or organization member.");
-      if (state.administrators.has(at)) return false;
-      state.administrators.set(at, { workspace, group, userId });
-      return true;
-    },
-    removeGroupAdministrator: async (workspace, group, userId) => state.administrators.delete(key(workspace, group, userId)),
     groupMembers: async (workspace, id) => [...state.groupMembers.values()].filter((entry) => entry.workspace === workspace && entry.group === id)
       .map((entry): GroupMember => {
         const name = entry.kind === "user" ? person(entry.id)?.name : state.groups.get(entry.id)?.name;
@@ -383,6 +370,24 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if ("costCenter" in profile) { if (profile.costCenter) next.costCenter = profile.costCenter; else delete next.costCenter; }
       state.members.set(key(workspace, userId), next);
       return true;
+    },
+    adminScopes: async (workspace) => [...state.adminScopes.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+      .map(hydrateAdminScope),
+    adminScope: async (workspace, id) => {
+      const found = state.adminScopes.get(id);
+      return found && found.workspaceId === workspace ? hydrateAdminScope(found) : undefined;
+    },
+    putAdminScope: async (entry) => {
+      const existing = state.adminScopes.get(entry.id);
+      if (existing && existing.workspaceId !== entry.workspaceId) return;
+      state.adminScopes.set(entry.id, structuredClone(entry));
+    },
+    removeAdminScope: async (workspace, id) => {
+      const existing = state.adminScopes.get(id);
+      if (!existing || existing.workspaceId !== workspace) return false;
+      return state.adminScopes.delete(id);
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {

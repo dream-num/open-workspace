@@ -36,7 +36,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Admin exc
   const get = (target: object) => http("admin.indexing.get", target);
   const change = (target: object, enabled: boolean, expectedVersion: number) =>
     http("admin.indexing.change", { ...target, enabled, expectedVersion, expectedWorkspace: "default" });
-  assert.deepEqual(await http("admin.indexing.modules", {}), [{ module: "drive", placeTypes: ["drive.file"] }]);
+  const indexedModules = await http("admin.indexing.modules", {}) as { module: string; placeTypes: string[]; display?: { name: string; translations?: Record<string, string> } }[];
+  assert.deepEqual(indexedModules.map(({ module, placeTypes, display }) => ({ module, placeTypes, name: display?.name, zhCN: display?.translations?.["zh-CN"] })), [
+    { module: "drive", placeTypes: ["drive.file"], name: "Drive", zhCN: "云端硬盘" },
+  ]);
   assert.deepEqual(await get(place(child.id)), { enabled: true, effective: true, version: 0 });
   assert.equal((await capability("admin.indexing.get", source, member)).status, 403);
   assert.equal((await capability("admin.indexing.get", place(root.id), outside)).status, 400);

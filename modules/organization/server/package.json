@@ -19,7 +19,15 @@
     "server": [
       {
         "export": "organization",
-        "order": 100
+        "order": 100,
+        "display": {
+          "name": "Organization",
+          "translations": {
+            "zh-CN": {
+              "name": "组织"
+            }
+          }
+        }
       },
       {
         "export": "directoryFixture",

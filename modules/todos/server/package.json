@@ -19,7 +19,15 @@
     "server": [
       {
         "export": "todos",
-        "order": 131
+        "order": 131,
+        "display": {
+          "name": "To-dos",
+          "translations": {
+            "zh-CN": {
+              "name": "待办事项"
+            }
+          }
+        }
       }
     ]
   }

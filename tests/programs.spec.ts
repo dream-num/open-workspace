@@ -56,6 +56,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "organization_group_topic_list", "organization_group_topic_get", "organization_group_topic_create", "organization_group_post_create",
     "organization_group_moderation_decide", "organization_group_topic_manage", "organization_group_recipients", "organization_audience_list",
     "organization_department_list", "organization_department_get", "organization_department_members", "organization_directory_export", "organization_orgchart_get", "organization_adminscope_list",
+    // BP38: licensed seat capacity overview and employee directory administration reads & profile updates.
+    "organization_seats_get", "organization_directory_settings_get", "organization_directory_attribute_list", "organization_directory_profile_update",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
     // Protected places the caller manages (EN2); protecting and approving are people's, not tools.
@@ -73,6 +75,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).
     "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
+    // BP32: PDF text read, AI organize apply, batch move, shared-drive storage and policy.
+    "drive_pdf_read", "drive_ai_organize_apply", "drive_file_move_batch", "drive_drive_storage_get", "drive_policy_shareddrive_get",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
@@ -135,8 +139,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "todos_rules_settings", "todos_rules_configure", "todos_rules_suggest", "todos_rules_accept", "todos_rules_undo",
     // Automatic translation in Chat: whether it serves the caller, and the caller's own choice (A5).
     "translation_status_get", "translation_automatic_set",
-    // Where the organization's data lives and may go (G9); planning a move and registering regions are administration.
-    "region_region_list", "region_assignment_get", "region_residency_check",
+    // Where the organization's data lives and may go (G9, BP38); planning a move and registering regions are administration.
+    "region_region_list", "region_assignment_get", "region_residency_check", "region_compliance_report", "region_department_list",
     "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
@@ -177,7 +181,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
-    "sites_release_list", "sites_release_publish", "sites_release_restore",
+    "sites_release_list", "sites_release_publish", "sites_release_restore", "sites_release_unpublish", "sites_analytics_get",
     // A Site's bound data, as the caller; making and changing a binding is for people, and an agent proposes one (S2). A record tried unsaved (S3).
     "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",

@@ -1,0 +1,45 @@
+# Open Workspace optional coturn configuration template (BP43 / TRN-001).
+# Rendered at container start by services/turn/entrypoint.sh with mode 0600 so
+# WORKSPACE_RTC_TURN_SECRET is never printed to stdout or committed to disk.
+
+listening-port=3478
+tls-listening-port=443
+listening-ip=0.0.0.0
+
+# Time-limited HMAC-SHA1 REST credentials (draft-uberti-behave-turn-rest-00).
+# Must match WORKSPACE_RTC_TURN_SECRET on the workspace server (or Admin › Apps › Calls).
+use-auth-secret
+static-auth-secret=__TURN_SECRET__
+realm=__TURN_REALM__
+stale-nonce=600
+
+# Standard hardening.
+fingerprint
+no-multicast-peers
+no-loopback-peers
+no-cli
+no-tlsv1
+no-tlsv1_1
+total-quota=300
+user-quota=12
+min-port=__TURN_MIN_PORT__
+max-port=__TURN_MAX_PORT__
+
+# Block internal and cloud-metadata addresses from being relayed (SSRF protection).
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::/7
+denied-peer-ip=fe80::/10
+
+# Optional lines appended by entrypoint.sh when configured:
+#   external-ip=...
+#   allowed-peer-ip=...
+#   cert=/etc/coturn/certs/fullchain.pem
+#   pkey=/etc/coturn/certs/privkey.pem
+#   no-tls  (when no TLS certificate is mounted)

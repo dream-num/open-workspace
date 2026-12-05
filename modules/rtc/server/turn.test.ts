@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createSocket } from "node:dgram";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { initializeLanHttps } from "@open-workspace/server-core/tls/lan";
 import { decodeStun, encodeStun, probeIceServer, stunIntegrityHolds, stunKey, xorAddress } from "./probe.ts";
-import { iceServersFor, parseIceUrl, turnCredential } from "./turn.ts";
+import { iceServersFor, iceUrlSafetyProblem, isBlockedRelayIp, parseIceUrl, summarizeIceUrls, turnCredential } from "./turn.ts";
 import { turnStandIn } from "./turn.testing.ts";
 
 /*
@@ -95,4 +99,57 @@ test("the probe says which way through a TURN server is open, and where the othe
   const anyone = await probeIceServer(`turn:127.0.0.1:${open.tcpPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1000 });
   assert.deepEqual([anyone.ok, anyone.step], [false, "credentials"]);
   assert.equal(JSON.stringify([udp, tcp, stun, wrong, blocked]).includes(SECRET), false, "no secret in what a check says");
+});
+
+test("URL safety and SSRF checks reject metadata, link-local, unspecified, and non-STUN/TURN targets (TRN-003)", async () => {
+  for (const blocked of [
+    "turn:169.254.169.254:3478?transport=tcp",
+    "turns:169.254.169.254:443?transport=tcp",
+    "turn:[fe80::1]:3478?transport=tcp",
+    "turn:0.0.0.0:3478?transport=tcp",
+    "turn:[::]:3478?transport=tcp",
+    "turn:metadata.google.internal:3478?transport=tcp",
+    "turn:100.100.100.200:3478?transport=tcp",
+    "http://turn.example.com:443",
+  ]) {
+    assert.ok(iceUrlSafetyProblem(blocked), blocked);
+    const probed = await probeIceServer(blocked, { secret: SECRET, timeoutMs: 500 });
+    assert.deepEqual([probed.ok, probed.step], [false, "address"], blocked);
+    assert.equal(typeof probed.latencyMs, "number");
+  }
+  assert.equal(isBlockedRelayIp("::ffff:169.254.169.254"), true);
+  assert.equal(isBlockedRelayIp("127.0.0.1"), false);
+  assert.equal(iceUrlSafetyProblem("turns:turn.example.com:443?transport=tcp"), undefined);
+  assert.deepEqual(summarizeIceUrls([
+    "stun:stun.example.com:3478",
+    "turn:turn.example.com:3478?transport=udp",
+    "turn:turn.example.com:3478?transport=tcp",
+    "turns:turn.example.com:443?transport=tcp",
+  ]), {
+    total: 4, stunCount: 1, relayCount: 3,
+    hasUdpRelay: true, hasTcpRelay: true, hasTlsRelay: true, hasTls443Relay: true,
+  });
+});
+
+test("the probe verifies authenticated turns: TLS allocations and rejects untrusted certificates (TRN-001, TRN-003)", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ow-turn-tls-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { directory } = await initializeLanHttps(dir, "192.168.10.20", Date.now(), { extraIps: ["127.0.0.1"] });
+  const rootPem = await readFile(join(directory, "root.pem"), "utf8");
+  const serverPem = await readFile(join(directory, "server.pem"), "utf8");
+
+  const turn = await turnStandIn({ secret: SECRET, udp: false, tcp: false, tls: { key: serverPem, cert: serverPem } });
+  t.after(() => turn.close());
+
+  const ok = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, ca: rootPem, timeoutMs: 1500 });
+  assert.deepEqual([ok.ok, ok.transport, ok.relay], [true, "tls", true], ok.detail);
+  assert.match(ok.detail, /relays over TLS with the workspace's credentials/);
+  assert.ok(ok.latencyMs >= 0);
+  assert.deepEqual(turn.released, turn.allocations);
+  assert.equal(JSON.stringify(ok).includes(SECRET), false);
+
+  // Without trusting the test CA, TLS verification must fail cleanly at the connect step.
+  const untrusted = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1500 });
+  assert.deepEqual([untrusted.ok, untrusted.step], [false, "connect"]);
+  assert.match(untrusted.detail, /TLS certificate/);
 });

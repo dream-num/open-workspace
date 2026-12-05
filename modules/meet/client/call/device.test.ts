@@ -216,3 +216,28 @@ test("a call's media session runs on the device: the order media needs, a muted 
   await media.leave();
   assert.deepEqual([asked.at(-1), media.state().phase, voice.readyState, picture.readyState, microphone.readyState], ["session.leave", "ended", "ended", "ended", "live"]);
 });
+
+test("loadMediaDevice forwards iceTransportPolicy: relay and iceServers to both transports (TRN-002)", async () => {
+  const seen: { direction: string; iceTransportPolicy?: RTCIceTransportPolicy; iceServers?: unknown }[] = [];
+  const stubTransport = () => ({ on() {}, close() {}, produce: async () => ({ pause() {}, resume() {}, replaceTrack: async () => {}, close() {} }), consume: async () => ({ track: capture("audio", "r"), close() {} }), updateIceServers: async () => {}, restartIce: async () => {} });
+  const device = (await loadMediaDevice({
+    iceServers: [{ urls: ["turns:turn.example.com:443?transport=tcp"], username: "1900000000:ep-1", credential: "sig" }],
+    iceTransportPolicy: "relay",
+    engine: async () => ({
+      Device: {
+        factory: async () => ({
+          loaded: true,
+          recvRtpCapabilities: router(),
+          canProduce: () => true,
+          load: async () => {},
+          createSendTransport: (opts: { iceTransportPolicy?: RTCIceTransportPolicy; iceServers?: unknown }) => { seen.push({ direction: "send", iceTransportPolicy: opts.iceTransportPolicy, iceServers: opts.iceServers }); return stubTransport(); },
+          createRecvTransport: (opts: { iceTransportPolicy?: RTCIceTransportPolicy; iceServers?: unknown }) => { seen.push({ direction: "recv", iceTransportPolicy: opts.iceTransportPolicy, iceServers: opts.iceServers }); return stubTransport(); },
+        }) as unknown as Awaited<ReturnType<import("mediasoup-client").types.Device["load"]>> & never,
+      },
+    }),
+  }))!;
+  device.sendTransport(description("send"), { connect: async () => {}, produce: async () => "p1", failed() {} });
+  device.recvTransport(description("recv"), { connect: async () => {}, failed() {} });
+  assert.deepEqual(seen.map((entry) => [entry.direction, entry.iceTransportPolicy]), [["send", "relay"], ["recv", "relay"]]);
+  assert.equal((seen[0].iceServers as { urls: string[] }[])[0].urls[0], "turns:turn.example.com:443?transport=tcp");
+});

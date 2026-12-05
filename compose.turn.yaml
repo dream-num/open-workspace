@@ -1,0 +1,34 @@
+# Optional TURN relay service (coturn) for meetings through NATs and 443-only corporate firewalls.
+# Use together with compose.yaml and the turn (and media) profiles:
+#
+#   docker compose -f compose.yaml -f compose.turn.yaml --profile media --profile turn up -d
+#
+# See services/turn/README.md for TLS certificate mounting, firewall ports and peer-IP hardening.
+services:
+  workspace:
+    environment:
+      WORKSPACE_RTC_TURN_URLS: ${WORKSPACE_RTC_TURN_URLS:-}
+      WORKSPACE_RTC_TURN_SECRET: ${WORKSPACE_RTC_TURN_SECRET:-}
+      WORKSPACE_RTC_TURN_CREDENTIAL_SECONDS: ${WORKSPACE_RTC_TURN_CREDENTIAL_SECONDS:-43200}
+
+  turn:
+    image: coturn/coturn:4.6.3
+    profiles: [turn]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/coturn/entrypoint.sh"]
+    environment:
+      WORKSPACE_RTC_TURN_SECRET: ${WORKSPACE_RTC_TURN_SECRET:?Set WORKSPACE_RTC_TURN_SECRET (at least 32 bytes)}
+      WORKSPACE_TURN_REALM: ${WORKSPACE_TURN_REALM:-turn.workspace.local}
+      WORKSPACE_TURN_EXTERNAL_IP: ${WORKSPACE_TURN_EXTERNAL_IP:-}
+      WORKSPACE_TURN_ALLOWED_PEER_IP: ${WORKSPACE_TURN_ALLOWED_PEER_IP:-}
+      WORKSPACE_TURN_MIN_PORT: ${WORKSPACE_TURN_MIN_PORT:-49152}
+      WORKSPACE_TURN_MAX_PORT: ${WORKSPACE_TURN_MAX_PORT:-49252}
+    volumes:
+      - ./services/turn/turnserver.conf.template:/etc/coturn/turnserver.conf.template:ro
+      - ./services/turn/entrypoint.sh:/etc/coturn/entrypoint.sh:ro
+      - ${WORKSPACE_TURN_CERTS_DIR:-./services/turn/certs}:/etc/coturn/certs:ro
+    ports:
+      - "${WORKSPACE_TURN_PORT:-3478}:3478/udp"
+      - "${WORKSPACE_TURN_PORT:-3478}:3478/tcp"
+      - "${WORKSPACE_TURN_TLS_PORT:-443}:443/tcp"
+      - "${WORKSPACE_TURN_MIN_PORT:-49152}-${WORKSPACE_TURN_MAX_PORT:-49252}:${WORKSPACE_TURN_MIN_PORT:-49152}-${WORKSPACE_TURN_MAX_PORT:-49252}/udp"

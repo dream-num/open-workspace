@@ -94,6 +94,8 @@ export interface CallMediaOptions {
   onCallChanged?(): void;
   /** The call's live messages, as the server sends them to this device: captions among them (MA2). */
   onLive?(messages: CallLiveMessage[]): void;
+  /** Called when ICE restart could not recover a transport, letting the caller escalate to relay-only policy (TRN-002). */
+  onIceFallback?(): void;
   /** Opens the signaling channel; a test gives its own. */
   signaling?(options: SignalingOptions): Signaling;
   /** Waits between attempts to reconnect; a test does not wait. */
@@ -435,6 +437,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
       reason = undefined;
       return changed();
     }
+    options.onIceFallback?.();
     void lost();
   }
 

@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
-import { parseIceUrl } from "./turn.ts";
+import { iceUrlSafetyProblem, parseIceUrl } from "./turn.ts";
 
 // All API and media signaling nodes read the same installation profile. Old deployments inherit their host settings.
 export const relayInstallation = { installation: "rtc.relay" };
@@ -64,6 +64,10 @@ export function relayCapabilities(configuration: ConfigurationService): Capabili
       }
       const parsed = (addresses ?? []).map(parseIceUrl);
       if (parsed.some(item => !item) || new Set(addresses).size !== parsed.length) throw new WorkspaceError("invalid_input", "Use distinct STUN or TURN URLs.");
+      for (const address of addresses ?? []) {
+        const problem = iceUrlSafetyProblem(address);
+        if (problem) throw new WorkspaceError("invalid_input", problem);
+      }
       const knownHosts = new Set(current.urls.map(parseIceUrl).filter(item => item?.relay).map(item => item!.host.toLowerCase()));
       if (parsed.some(item => item?.relay && (!current.secretSet || !knownHosts.has(item.host.toLowerCase()))) && !secret) {
         throw new WorkspaceError("invalid_input", "Supply a shared secret when setting a new TURN host.");

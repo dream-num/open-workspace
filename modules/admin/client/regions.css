@@ -28,6 +28,10 @@
 .ad-status.rg-cancelled { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .rg-missing { margin: 4px 0 0; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 .rg-missing code { display: block; }
+.rg-relay-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
+.rg-relay-results { display: flex; flex-direction: column; gap: 8px; margin-block-start: 16px; }
+.rg-relay-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ad-status.rg-ok { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
 
 @media (max-width: 600px) {
   .rg-facts th { width: 120px; }

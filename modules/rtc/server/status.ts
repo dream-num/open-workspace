@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { currentRelays } from "./relay-settings.ts";
-import { CALL_DEFAULTS } from "@open-workspace/core/call";
+import { CALL_DEFAULTS, type IceServer } from "@open-workspace/core/call";
 import { administrationLeftOut } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -11,7 +12,7 @@ import { MediaServiceError, mediaServiceClient } from "./media-client.ts";
 import { providerSchema, rtcProviders, type RtcProviderDescription } from "./providers.ts";
 import { probeIceServer, type IceProbe } from "./probe.ts";
 import type { MediaResidency } from "./residency.ts";
-import { parseIceUrl } from "./turn.ts";
+import { iceServersFor, iceUrlSafetyProblem, parseIceUrl, summarizeIceUrls } from "./turn.ts";
 
 /*
  * What calls can do in this deployment and for the caller's organization, and the deployment's checks (R8; RTC-005,
@@ -143,6 +144,7 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     else if (!settings.turn.length) add("turn", "degraded", "display", "No STUN or TURN server is set (WORKSPACE_RTC_TURN_URLS): a device on a network that blocks UDP cannot reach the media.");
     else if (!relays.length) add("turn", "degraded", "display", "Only STUN servers are set: STUN finds a device's address and relays nothing, so a device on a network that blocks UDP cannot reach the media. Add a TURN server over TCP or TLS.");
     else if (!relays.some((relay) => relay.transport !== "udp")) add("turn", "degraded", "display", `TURN is set only over UDP: a network that lets only TCP or TLS out cannot reach the media. Add turn:…?transport=tcp or turns:…. Devices get credentials that last ${lifetime}.`);
+    else if (relays.some((relay) => relay.transport === "tls" && relay.port === 443)) add("turn", "ok", "display", `Devices get the STUN and TURN servers with a TURN credential of their own that lasts ${lifetime}, made again when they restart their connection; TURN is reachable over TCP or TLS (including TLS on port 443 for strict proxies).`);
     else add("turn", "ok", "display", `Devices get the STUN and TURN servers with a TURN credential of their own that lasts ${lifetime}, made again when they restart their connection; TURN is reachable over TCP or TLS too.`);
 
     // Each address asked as a browser would, so that what is blocked is located, not guessed (RAT-16).
@@ -156,7 +158,103 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     return { provider: chosen, checks, ...(node ? { node: { engine: node.engine, protocol: node.protocol, rooms: node.rooms, consumers: node.consumers, capacity: node.capacity, leases: node.leases === true } } : {}) };
   }
 
-  return { service, check, media };
+  /** Pre-call per-device network check: mints bounded diagnostic ICE credentials without exposing shared secrets (TRN-002). */
+  async function networkCheck(context: ExecutionContext, input: { policy?: "all" | "relay" } = {}) {
+    const settings = await deployment();
+    const mediaState = await media(context);
+    const summary = summarizeIceUrls(settings.turn);
+    const delivered = settings.turn.length > 0 && (settings.turnSecret || summary.relayCount === 0);
+    const credentialTtlSeconds = Math.min(settings.credentialSeconds, 300);
+    // Ephemeral per-check device id: never exposes the user's id or shared secret to TURN logs or browsers.
+    const diagnosticDevice = `check-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const iceServers: IceServer[] = delivered
+      ? iceServersFor(settings.turn, settings.turnKey, diagnosticDevice, Date.now(), credentialTtlSeconds)
+      : [];
+    const relayAvailable = delivered && summary.relayCount > 0;
+    const iceTransportPolicy = input.policy === "relay" && relayAvailable ? "relay" as const : "all" as const;
+    const guidance = mediaState.state !== "ready"
+      ? (mediaState.reason ?? "The media service is not ready for audio and video calls.")
+      : !relayAvailable
+        ? "No TURN relay is configured: direct calls work on open networks, while company firewalls blocking UDP require an administrator to configure TURN."
+        : summary.hasTls443Relay
+          ? "TURN over TLS on port 443 is ready for networks behind strict NATs and 443-only corporate proxies."
+          : summary.hasTcpRelay || summary.hasTlsRelay
+            ? "TURN over TCP or TLS is ready for UDP-blocked networks; add a turns: relay on port 443 for proxies that allow only port 443."
+            : "TURN is configured over UDP only: networks blocking UDP require turn:?transport=tcp or turns: on port 443.";
+    return {
+      media: mediaState,
+      turn: {
+        configured: settings.turn.length > 0,
+        delivered,
+        hasUdpRelay: summary.hasUdpRelay,
+        hasTcpRelay: summary.hasTcpRelay,
+        hasTlsRelay: summary.hasTlsRelay,
+        hasTls443Relay: summary.hasTls443Relay,
+        credentialTtlSeconds,
+      },
+      iceServers,
+      iceTransportPolicy,
+      guidance,
+    };
+  }
+
+  /** Structured per-URL STUN/TURN/TURNS connectivity probe for administrators (TRN-003). */
+  async function testTurn(context: ExecutionContext, input: { urls?: string[] } = {}) {
+    if (!administers(context.role) && !context.scopes.includes("admin")) {
+      throw new WorkspaceError("forbidden", "Only administrators test TURN relays.");
+    }
+    const settings = await deployment();
+    const explicit = input.urls && input.urls.length > 0;
+    const targets = explicit ? input.urls!.map((entry) => entry.trim()).filter(Boolean) : settings.turn;
+    const knownHosts = new Set(settings.turn.map(parseIceUrl).filter((item) => item?.relay).map((item) => item!.host.toLowerCase()));
+    if (explicit) {
+      if (new Set(targets).size !== targets.length) {
+        throw new WorkspaceError("invalid_input", "Use distinct STUN or TURN URLs.");
+      }
+      for (const target of targets) {
+        const problem = iceUrlSafetyProblem(target);
+        if (problem) throw new WorkspaceError("invalid_input", `${target}: ${problem}`);
+      }
+    }
+    const probes = await Promise.all(targets.map(async (target) => {
+      const parsed = parseIceUrl(target);
+      // Never send HMAC credentials derived from the deployment secret to an unconfigured candidate host.
+      const mayUseSecret = !explicit || (parsed?.relay === true && knownHosts.has(parsed.host.toLowerCase()));
+      const result = await probe(target, { secret: mayUseSecret ? settings.turnKey : undefined, timeoutMs: settings.timeoutMs });
+      const scheme = parsed?.scheme ?? "stun";
+      const port = parsed?.port ?? 3478;
+      const tls443 = result.relay && result.transport === "tls" && port === 443;
+      return {
+        url: result.url,
+        scheme,
+        transport: result.transport,
+        port,
+        relay: result.relay,
+        tls443,
+        ok: result.ok,
+        ...(result.step ? { step: result.step } : {}),
+        latencyMs: result.latencyMs,
+        detail: result.detail,
+      };
+    }));
+    const okCount = probes.filter((entry) => entry.ok).length;
+    return {
+      configured: settings.turn.length > 0,
+      secretSet: settings.turnSecret,
+      summary: {
+        total: probes.length,
+        ok: okCount,
+        failed: probes.length - okCount,
+        udpOk: probes.some((entry) => entry.relay && entry.transport === "udp" && entry.ok),
+        tcpOk: probes.some((entry) => entry.relay && entry.transport === "tcp" && entry.ok),
+        tlsOk: probes.some((entry) => entry.relay && entry.transport === "tls" && entry.ok),
+        tls443Ok: probes.some((entry) => entry.tls443 && entry.ok),
+      },
+      results: probes,
+    };
+  }
+
+  return { service, check, media, networkCheck, testTurn };
 }
 
 async function defaultDescribe(url: string, secret: string, timeoutMs: number) {
@@ -220,5 +318,100 @@ export function statusCapabilities(status: ReturnType<typeof rtcStatus>): Capabi
     },
     run: (_input, context) => status.check(context),
   };
-  return [get, check];
+  const iceServerSchema = {
+    type: "object", required: ["urls"],
+    properties: {
+      urls: { type: "array", items: { type: "string" } },
+      username: { type: "string" },
+      credential: { type: "string" },
+    },
+  } as const;
+  const network: Capability<{ policy?: "all" | "relay" }> = {
+    definition: {
+      ...reads, id: "rtc.network.check", version: 1, module: "rtc",
+      acts: [{ act: "read", resource: "workspace.module" }],
+      description: "Prepares a per-device pre-call network check for Meet and Calls: reports whether the media service is ready, whether UDP, TCP, and TLS port-443 TURN relays are configured, and mints bounded short-lived HMAC-SHA1 per-device diagnostic ICE servers without exposing the shared TURN secret or user identity.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          policy: { enum: ["all", "relay"], description: "Optional ICE transport policy preference for the check (use relay to test 443-only corporate firewall traversal)." },
+        },
+      },
+      output: {
+        type: "object", required: ["media", "turn", "iceServers", "iceTransportPolicy", "guidance"],
+        properties: {
+          media: mediaSchema,
+          turn: {
+            type: "object", required: ["configured", "delivered", "hasUdpRelay", "hasTcpRelay", "hasTlsRelay", "hasTls443Relay", "credentialTtlSeconds"],
+            properties: {
+              configured: { type: "boolean" },
+              delivered: { type: "boolean" },
+              hasUdpRelay: { type: "boolean" },
+              hasTcpRelay: { type: "boolean" },
+              hasTlsRelay: { type: "boolean" },
+              hasTls443Relay: { type: "boolean" },
+              credentialTtlSeconds: { type: "integer" },
+            },
+          },
+          iceServers: { type: "array", items: iceServerSchema },
+          iceTransportPolicy: { enum: ["all", "relay"] },
+          guidance: { type: "string" },
+        },
+      },
+    },
+    run: (input, context) => status.networkCheck(context, input),
+  };
+  const turnTest: Capability<{ urls?: string[] }> = {
+    definition: {
+      ...reads, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, openWorld: true,
+      id: "rtc.turn.test", version: 1, module: "rtc",
+      acts: [{ act: "read", resource: "workspace.deployment", reaches: ["outside"] }],
+      description: "Tests configured or supplied STUN, TURN, and TURNS relay URLs for administrators by performing live RFC 8489/8656 Binding or authenticated Allocate probes over UDP, TCP, and TLS (including port 443 readiness and latency), enforcing SSRF and URL safety checks and never exposing the shared TURN secret.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          urls: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 512 }, description: "Optional STUN/TURN URLs to probe; omits to probe the currently configured call relays." },
+        },
+      },
+      output: {
+        type: "object", required: ["configured", "secretSet", "summary", "results"],
+        properties: {
+          configured: { type: "boolean" },
+          secretSet: { type: "boolean" },
+          summary: {
+            type: "object", required: ["total", "ok", "failed", "udpOk", "tcpOk", "tlsOk", "tls443Ok"],
+            properties: {
+              total: { type: "integer" },
+              ok: { type: "integer" },
+              failed: { type: "integer" },
+              udpOk: { type: "boolean" },
+              tcpOk: { type: "boolean" },
+              tlsOk: { type: "boolean" },
+              tls443Ok: { type: "boolean" },
+            },
+          },
+          results: {
+            type: "array",
+            items: {
+              type: "object", required: ["url", "scheme", "transport", "port", "relay", "tls443", "ok", "latencyMs", "detail"],
+              properties: {
+                url: { type: "string" },
+                scheme: { enum: ["stun", "stuns", "turn", "turns"] },
+                transport: { enum: ["udp", "tcp", "tls"] },
+                port: { type: "integer" },
+                relay: { type: "boolean" },
+                tls443: { type: "boolean" },
+                ok: { type: "boolean" },
+                step: { enum: ["address", "connect", "answer", "credentials", "relay"] },
+                latencyMs: { type: "integer" },
+                detail: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    },
+    run: (input, context) => status.testTurn(context, input),
+  };
+  return [get, check, network, turnTest];
 }

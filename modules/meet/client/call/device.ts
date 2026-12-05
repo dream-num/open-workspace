@@ -31,6 +31,8 @@ export interface MediaEngine { Device: { factory(options?: types.DeviceOptions):
 export interface MediaDeviceOptions {
   /** STUN and TURN servers the join answered (RTC-033). */
   iceServers?: IceServer[];
+  /** ICE transport policy (`all` by default, or `relay` behind strict UDP-blocking firewalls / 443-only proxies). */
+  iceTransportPolicy?: RTCIceTransportPolicy;
   /** Loads the engine. A test gives mediasoup-client with its stand-in for a browser. */
   engine?(): Promise<MediaEngine>;
   /** The engine's own options for its device. A test names the handler here. */
@@ -53,7 +55,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     // No handler for this browser, no WebRTC, or the engine's script could not be fetched.
     return undefined;
   }
-  const { iceServers } = options;
+  const { iceServers, iceTransportPolicy } = options;
 
   /** A transport's connection is asked of the server the first time the transport is used; a failed one is reported once. */
   function wire(transport: types.Transport, handlers: TransportHandlers) {
@@ -78,6 +80,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     iceCandidates: description.iceCandidates as types.IceCandidate[],
     dtlsParameters: description.dtlsParameters as types.DtlsParameters,
     ...(iceServers?.length ? { iceServers } : {}),
+    ...(iceTransportPolicy ? { iceTransportPolicy } : {}),
   });
 
   return {

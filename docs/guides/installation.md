@@ -236,6 +236,16 @@ To add recording, keep those settings and add the following to the same private 
 
 Run `docker compose --profile recorder up -d --build`. This also enables the media service. The recorder uses a persistent `recorder-data` volume for in-progress capture. Only the media worker's participant port is published. Recorder RTP stays on loopback between the two services. Use `docker compose --profile recorder ps` to check both services. Configure and enable the speech and meeting-minutes models in Administration to transcribe finished recordings and generate cited minutes.
 
+### TURN relay for company networks
+
+Participants behind symmetric NATs, UDP-blocking corporate firewalls, or proxies that allow only TLS on TCP port 443 need a TURN relay ([optional TURN service](../../services/turn/README.md)). Start the included `coturn` Compose profile alongside the media service:
+
+```sh
+docker compose -f compose.yaml -f compose.turn.yaml --profile media --profile turn up -d
+```
+
+Set a shared secret of at least 32 bytes in `WORKSPACE_RTC_TURN_SECRET` (or save it write-only in **Admin › Apps › Calls › Call relays**), mount a TLS certificate for your TURN hostname, and list your STUN/TURN/TURNS addresses in `WORKSPACE_RTC_TURN_URLS` — including `turns:<host>:443?transport=tcp` for 443-only proxies. Open UDP/TCP port `3478`, TCP port `443` (on the TURN host's IP), and the TURN relay UDP port range in the host firewall. Verify reachability from **Admin › Apps › Calls › Test TURN relays** (`rtc.turn.test`) and from the Meet lobby **Check network** panel (`rtc.network.check`).
+
 ## Health and request ids
 
 Whatever runs the server asks it, without signing in:

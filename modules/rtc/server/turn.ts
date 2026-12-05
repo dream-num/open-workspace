@@ -30,7 +30,62 @@ export interface IceAddress {
   relay: boolean;
 }
 
+export interface IceRelaySummary {
+  total: number;
+  stunCount: number;
+  relayCount: number;
+  hasUdpRelay: boolean;
+  hasTcpRelay: boolean;
+  hasTlsRelay: boolean;
+  hasTls443Relay: boolean;
+}
+
 const URL_PATTERN = /^(stun|stuns|turn|turns):(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$/i;
+const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "metadata.azure.com", "instance-data", "instance-data.ec2.internal"]);
+
+function unwrapMappedIpv4(ip: string): string {
+  const lower = ip.toLowerCase();
+  return lower.startsWith("::ffff:") ? lower.slice(7) : lower;
+}
+
+/** Rejects link-local, cloud-metadata, and unspecified IP addresses to prevent SSRF via TURN probes. */
+export function isBlockedRelayIp(ip: string): boolean {
+  const normalized = unwrapMappedIpv4(ip.trim());
+  if (!normalized) return true;
+  if (normalized === "0.0.0.0" || normalized === "::" || normalized === "0:0:0:0:0:0:0:0") return true;
+  if (/^0\./.test(normalized)) return true;
+  // IPv4 link-local / cloud metadata (169.254.0.0/16) and Alibaba Cloud metadata (100.100.100.200).
+  if (/^169\.254\./.test(normalized) || normalized === "100.100.100.200") return true;
+  // IPv6 link-local (fe80::/10: fe80..febf) and unspecified.
+  if (/^fe[89ab][0-9a-f]:/i.test(normalized)) return true;
+  return false;
+}
+
+/** Rejects non-STUN/TURN URLs and known metadata, link-local, or unspecified host targets. */
+export function iceUrlSafetyProblem(url: string): string | undefined {
+  const parsed = parseIceUrl(url);
+  if (!parsed) return "Use a valid RFC 7064/7065 STUN or TURN URL (stun:, stuns:, turn:, or turns:).";
+  const host = parsed.host.toLowerCase().replace(/\.+$/, "");
+  if (!host || BLOCKED_METADATA_HOSTS.has(host) || isBlockedRelayIp(host)) {
+    return "Relay addresses cannot target link-local, cloud metadata, or unspecified addresses.";
+  }
+  return undefined;
+}
+
+/** Summarizes configured STUN and TURN transports, including whether a TLS/443 firewall relay is present. */
+export function summarizeIceUrls(urls: string[]): IceRelaySummary {
+  const parsed = urls.map(parseIceUrl).filter((address): address is IceAddress => !!address);
+  const relays = parsed.filter((address) => address.relay);
+  return {
+    total: parsed.length,
+    stunCount: parsed.length - relays.length,
+    relayCount: relays.length,
+    hasUdpRelay: relays.some((address) => address.transport === "udp"),
+    hasTcpRelay: relays.some((address) => address.transport === "tcp"),
+    hasTlsRelay: relays.some((address) => address.transport === "tls"),
+    hasTls443Relay: relays.some((address) => address.transport === "tls" && address.port === 443),
+  };
+}
 
 /** An address of `rtc.turnUrls` as RFC 7064 and RFC 7065 write it, or nothing when it is not one. */
 export function parseIceUrl(url: string): IceAddress | undefined {

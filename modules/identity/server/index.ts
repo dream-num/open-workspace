@@ -215,7 +215,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (catalog) {
         running.capabilities = [...running.capabilities ?? [], ...myAgents({
           registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
-          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), configuration: services.find(CONFIGURATION),
+          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), mentionable: () => services.find(MENTIONABLE), configuration: services.find(CONFIGURATION),
           ...(kept.delegations ? { delegations: kept.delegations } : {}),
         }).capabilities];
       }

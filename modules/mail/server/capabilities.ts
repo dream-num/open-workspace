@@ -1,5 +1,6 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import {
+  deliverabilityCheckIds, deliverabilityRecordTypes, deliverabilityStatuses,
   deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
@@ -1261,5 +1262,110 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         },
       },
     }, (input, context) => mail.inboundReceive(context, input as never)),
+
+    // --- BP42: Mail deliverability (live DNS verification, copy-paste DNS records, outside test send) ---
+    administrative({
+      id: "mail.deliverability.records", kind: "query", effect: "none", idempotent: true, audited: true,
+      acts: [{ act: "read", resource: "mail.server" }],
+      description: "For organization administrators: generates copy-paste DNS records (MX, SPF, DKIM with Stalwart's active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) tailored to an organization's mail domain and mail host without making live DNS queries.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          domain: { type: "string", minLength: 3, maxLength: 253, description: "Mail domain to generate DNS records for; defaults to the mail server's primary domain." },
+          mailHost: { type: "string", minLength: 3, maxLength: 253, description: "Optional mail server hostname override (e.g. mail.example.com)." },
+          outboundIp: { type: "string", minLength: 3, maxLength: 64, description: "Optional public outbound IPv4 or IPv6 address for SPF and PTR templates." },
+          dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector name (e.g. default)." },
+        },
+      },
+      output: {
+        type: "object", required: ["domain", "domainVerified", "onMailServer", "records"],
+        properties: {
+          domain: { type: "string" }, mailHost: { type: "string" }, domainVerified: { type: "boolean" }, onMailServer: { type: "boolean" },
+          records: {
+            type: "array",
+            items: {
+              type: "object", required: ["purpose", "required", "host", "type", "value"],
+              properties: {
+                purpose: { type: "string", enum: [...deliverabilityCheckIds] }, required: { type: "boolean" },
+                host: { type: "string" }, type: { type: "string", enum: [...deliverabilityRecordTypes] },
+                priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    }, (input, context) => mail.deliverabilityRecords(context, input as never)),
+    administrative({
+      id: "mail.deliverability.check", kind: "query", effect: "none", idempotent: true, openWorld: true, audited: true,
+      acts: [{ act: "read", resource: "mail.server", reaches: ["outside"] }],
+      description: "For organization administrators: runs live DNS deliverability checks for a company mail domain covering MX, SPF (RFC 7208 single-record & 10-lookup limit), DKIM public-key match, DMARC policy and alignment, PTR/FCrDNS, MTA-STS, TLS-RPT, and optional BIMI, returning pass/warn/fail results, a 0–100 score, spam/refusal warnings, and copy-paste DNS records. Publishes mail.deliverability.checked.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          domain: { type: "string", minLength: 3, maxLength: 253, description: "Mail domain to verify; defaults to the mail server's primary domain." },
+          mailHost: { type: "string", minLength: 3, maxLength: 253, description: "Optional expected mail server hostname (e.g. mail.example.com)." },
+          outboundIp: { type: "string", minLength: 3, maxLength: 64, description: "Optional outbound IPv4 or IPv6 address to check reverse DNS (PTR) and FCrDNS." },
+          dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector to verify; defaults to Stalwart's active selector or 'default'." },
+          checkMtaStsPolicy: { type: "boolean", description: "When true and supported by the resolver, also validates the HTTPS MTA-STS policy file." },
+        },
+      },
+      output: {
+        type: "object", required: ["domain", "checkedAt", "domainVerified", "onMailServer", "status", "score", "warnings", "checks", "records"],
+        properties: {
+          domain: { type: "string" }, checkedAt: { type: "integer" }, mailHost: { type: "string" },
+          domainVerified: { type: "boolean" }, onMailServer: { type: "boolean" },
+          status: { type: "string", enum: [...deliverabilityStatuses] }, score: { type: "integer", minimum: 0, maximum: 100 },
+          warnings: { type: "array", items: { type: "string" } },
+          checks: {
+            type: "array",
+            items: {
+              type: "object", required: ["id", "label", "status", "required", "summary"],
+              properties: {
+                id: { type: "string", enum: [...deliverabilityCheckIds] }, label: { type: "string" },
+                status: { type: "string", enum: [...deliverabilityStatuses] }, required: { type: "boolean" },
+                summary: { type: "string" }, detail: { type: "string" }, remediation: { type: "string" },
+                observed: { type: "array", items: { type: "string" } },
+                expected: { type: "object", properties: { purpose: { type: "string" }, required: { type: "boolean" }, host: { type: "string" }, type: { type: "string" }, priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" } } },
+              },
+            },
+          },
+          records: {
+            type: "array",
+            items: {
+              type: "object", required: ["purpose", "required", "host", "type", "value"],
+              properties: {
+                purpose: { type: "string", enum: [...deliverabilityCheckIds] }, required: { type: "boolean" },
+                host: { type: "string" }, type: { type: "string", enum: [...deliverabilityRecordTypes] },
+                priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    }, (input, context) => mail.deliverabilityCheck(context, input as never)),
+    administrative({
+      id: "mail.deliverability.test", kind: "command", effect: "external", idempotent: false, openWorld: true, audited: true, requires: { scopes: ["write"] },
+      acts: [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }],
+      description: "For organization administrators: sends a diagnostic test email to a chosen external or internal recipient via the organization's Stalwart server or enabled outgoing SMTP gateway, returning submission diagnostics and DNS preflight warnings. Publishes mail.deliverability.tested.",
+      input: {
+        type: "object", additionalProperties: false, required: ["to"],
+        properties: {
+          to: { ...address, description: "Recipient email address to deliver the diagnostic test message to." },
+          from: { ...address, description: "Optional sender email address; defaults to no-reply@<domain>." },
+          domain: { type: "string", minLength: 3, maxLength: 253, description: "Optional sending domain when 'from' is omitted." },
+          subject: { type: "string", maxLength: 200, description: "Optional custom subject for the diagnostic test message." },
+        },
+      },
+      output: {
+        type: "object", required: ["ok", "from", "to", "domain", "route", "messageId", "detail", "preflightWarnings"],
+        properties: {
+          ok: { type: "boolean" }, from: { type: "string" }, to: { type: "string" }, domain: { type: "string" },
+          route: { type: "string", enum: ["stalwart", "gateway"] }, messageId: { type: "string" },
+          submission: { type: "string" }, envId: { type: "string" }, detail: { type: "string" },
+          preflightStatus: { type: "string", enum: [...deliverabilityStatuses] },
+          preflightWarnings: { type: "array", items: { type: "string" } },
+        },
+      },
+    }, (input, context) => mail.deliverabilityTestSend(context, input as never)),
   ];
 }

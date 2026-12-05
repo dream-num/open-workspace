@@ -6,6 +6,7 @@ import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } fr
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
+import { DeliverabilityAdmin } from "./AdminDeliverability";
 import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityPolicyAdmin } from "./AdminMailPolicies";
 import { MailImports } from "./MailImports";
 import { deliveryDetail } from "./delivery";
@@ -404,6 +405,9 @@ export default function AdminMail() {
           </Row>
         </>}
       </>}
+      <Row id="deliverability" title={t("mail.admin.deliverability.title")} hint={t("mail.admin.deliverability.hint")}>
+        <DeliverabilityAdmin overview={overview}/>
+      </Row>
     </div>}
     {overview?.connected && <Row id="connected" title={t("mail.admin.connected.title")} hint={t("mail.admin.connected.hint")}>
       <Connected connected={overview.connected} onChange={load}/>

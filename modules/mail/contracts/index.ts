@@ -1,6 +1,8 @@
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { mailDeliverabilityEvents } from "./deliverability.ts";
 import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
+export * from "./deliverability.ts";
 export * from "./policies.ts";
 
 /*
@@ -835,4 +837,4 @@ export const mailEvents: EventDefinition[] = [{
   type: "mail.shared.removed", version: 1, resource: "mail.mailbox",
   description: "An administrator removed a shared mailbox from the workspace: nobody opens it here any longer. Its mail stays on the mail server.",
   data: { type: "object", required: ["address"], properties: { address: string("The shared mailbox's address.") } },
-}, ...mailCoreEvents];
+}, ...mailCoreEvents, ...mailDeliverabilityEvents];

@@ -1,5 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
+  DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
   DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
@@ -115,6 +116,13 @@ export const mailApi = {
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
+  // BP42: live DNS deliverability verification, copy-paste DNS records, and outside diagnostic test send.
+  deliverabilityRecords: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string } = {}) =>
+    callCapability<DeliverabilityRecordsAnswer>("mail.deliverability.records", input),
+  deliverabilityCheck: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string; checkMtaStsPolicy?: boolean } = {}) =>
+    callCapability<DeliverabilityReport>("mail.deliverability.check", input),
+  deliverabilityTestSend: (input: { to: string; from?: string; domain?: string; subject?: string }) =>
+    callCapability<DeliverabilityTestSendOutcome>("mail.deliverability.test", input),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

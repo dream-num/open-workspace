@@ -1,0 +1,129 @@
+name: Desktop browser compatibility
+
+# Qualifies the four supported desktop browsers (BP39; BRW-001 to BRW-002; BRW-AT-01) and feeds G10 release
+# acceptance: Google Chrome, Microsoft Edge and Mozilla Firefox on Linux, and Safari / WebKit on macOS.
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: "Spec files for Playwright, separated by spaces (default: tests/browser-compat.spec.ts)"
+        required: false
+        default: "tests/browser-compat.spec.ts"
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
+    paths:
+      - ".github/workflows/browser-compat.yml"
+      - "playwright.config.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "tests/browser-compat.spec.ts"
+      - "apps/web/**"
+      - "platform/client-core/**"
+      - "interfaces/**"
+      - "modules/*/client/**"
+      - "!**/*.md"
+
+concurrency:
+  group: browser-compat-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-compat-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chrome, os: ubuntu-latest, label: "Chrome (Linux)" }
+          - { browser: msedge, os: ubuntu-latest, label: "Microsoft Edge (Linux)" }
+          - { browser: firefox, os: ubuntu-latest, label: "Firefox (Linux)" }
+          - { browser: webkit, os: macos-latest, label: "Safari / WebKit (macOS)" }
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-compat-dist
+          path: dist
+      - name: Install CJK font for Linux rendering
+        if: runner.os == 'Linux'
+        run: |
+          if ! dpkg -s fonts-wqy-zenhei 2>/dev/null | grep -qx 'Status: install ok installed'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+          fi
+      - name: Read Playwright version for browser cache key
+        id: pw
+        if: matrix.browser == 'firefox' || matrix.browser == 'webkit'
+        run: |
+          version=$(node -p 'require("./package.json").devDependencies["@playwright/test"]')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser binaries
+        if: matrix.browser == 'firefox' || matrix.browser == 'webkit'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ matrix.browser }}-${{ steps.pw.outputs.version }}
+      - name: Ensure browser engine is installed
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          case "$BROWSER" in
+            chrome)
+              command -v google-chrome >/dev/null || pnpm exec playwright install --with-deps chrome
+              ;;
+            msedge)
+              command -v microsoft-edge >/dev/null || pnpm exec playwright install --with-deps msedge
+              ;;
+            firefox)
+              pnpm exec playwright install --with-deps firefox
+              ;;
+            webkit)
+              pnpm exec playwright install webkit
+              ;;
+          esac
+      - name: Run desktop browser compatibility suite (${{ matrix.browser }})
+        env:
+          SPECS: ${{ inputs.specs || 'tests/browser-compat.spec.ts' }}
+        run: |
+          # shellcheck disable=SC2086
+          pnpm test:e2e --project="${{ matrix.browser }}" $SPECS
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-compat-report-${{ matrix.browser }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

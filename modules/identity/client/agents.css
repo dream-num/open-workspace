@@ -53,9 +53,9 @@
 .ma-dialog { display: grid; gap: .75rem; }
 .ma-fieldset { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; }
 .ma-fieldset legend { padding: 0; margin-bottom: .25rem; font-weight: var(--ow-font-weight-medium); }
-.ma-check { display: inline-flex; gap: .625rem; align-items: center; min-height: 2.5rem; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
-.ma-field { display: grid; gap: .25rem; font-size: var(--ow-font-size-14); }
-.ma-field input { height: var(--ow-control-height-40); padding: 0 .75rem; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }
+.ma-dialog .ma-check { display: inline-flex; gap: .625rem; align-items: center; min-height: 2.5rem; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ma-dialog .ma-field { display: grid; gap: .25rem; font-size: var(--ow-font-size-14); }
+.ma-dialog .ma-field input { height: var(--ow-control-height-40); padding: 0 .75rem; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }
 
 /* On a phone the cards reach the edges' padding, the tabs share the width, and every row stacks. */
 @media (max-width: 600px) {

@@ -1,7 +1,7 @@
 /* Security › Alert center (BP16): uses --ow-color-* tokens from interfaces/google/tokens.css. */
 .al-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; max-width: 1040px; margin-bottom: 16px; }
 .al-toolbar-end { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 8px; }
-.al-scroll { width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
+.al-scroll { position: relative; width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
 .al-scroll .ad-table { margin-top: 8px; }
 
 .al-severity { display: inline-block; padding: 2px 10px; border-radius: var(--ow-radius-12); font: 500 12px/16px var(--ow-font-family-display); }
@@ -21,4 +21,4 @@
 .al-form textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
 .al-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 
-:root[data-form-factor="mobile"] .al-toolbar-end { margin-left: 0; }
+:root[data-form-factor="mobile"] .al-toolbar-end { margin-inline-start: 0; }

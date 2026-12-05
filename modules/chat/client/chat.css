@@ -24,7 +24,8 @@
 .ch-search-box { display: flex; align-items: center; height: var(--ow-control-height-48); border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); }
 .ch-search-box:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-search); }
 .ch-search-box button { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); margin: 0 8px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
-.ch-search-box input { flex: 1; min-width: 0; height: var(--ow-control-height-46); border: 0; outline: 0; background: transparent; font: var(--ow-font-size-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.ch-search-box input { flex: 1; min-width: 0; height: var(--ow-control-height-46); border: 0; outline: 0; box-shadow: none; background: transparent; font: var(--ow-font-size-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.ch-search-box input:focus { border: 0; box-shadow: none; }
 .ch-search-box input::-webkit-search-cancel-button { display: none; }
 
 /* Menus opened from buttons */
@@ -378,7 +379,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-history { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .ch-history input[type="number"] { width: 72px; margin: 0 6px; }
 .ch-people-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); }
-.ch-people-chosen input { flex: 1; min-width: 160px; height: var(--ow-control-height-32); border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.ch-people-chosen:focus-within { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 1px var(--ow-color-primary); }
+.ch-people-chosen input { flex: 1; min-width: 160px; height: var(--ow-control-height-32); border: 0; outline: 0; box-shadow: none; background: transparent; font: inherit; color: inherit; }
+.ch-people-chosen input:focus { border: 0; box-shadow: none; }
 .ch-people-found, .ch-drive, .ch-members { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .ch-people-found li, .ch-drive li { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--ow-radius-8); cursor: pointer; }
 .ch-people-found li:hover, .ch-drive li:hover, .ch-drive li[aria-selected="true"] { background: var(--ow-color-secondary-container); }

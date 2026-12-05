@@ -203,7 +203,7 @@ export default function Authentication() {
         </>}
       </div>
     </section>
-    <section className="ad-section" aria-labelledby={`${id}-help`}>
+    <section className="ad-section id-auth-card" aria-labelledby={`${id}-help`}>
       <h2 id={`${id}-help`}>{t("identity.auth.help")}</h2>
       <p className="ad-lead">{t("identity.auth.helpLead")}</p>
       <div className="id-form">

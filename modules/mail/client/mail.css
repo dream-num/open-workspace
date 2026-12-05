@@ -39,8 +39,8 @@
 .ml-options { position: absolute; top: 52px; inset-inline: 0; z-index: 30; display: grid; gap: 4px; padding: 16px 24px; border-radius: 0 0 8px 8px; background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-menu); }
 .ml-option { display: grid; grid-template-columns: 120px 1fr; align-items: center; min-height: 40px; color: var(--ow-color-on-surface-variant); }
-.ml-option input:not([type="checkbox"]):not([type="radio"]), .ml-option select { height: 34px; border: 0; border-bottom: 1px solid var(--ow-color-divider); border-radius: 0; background-color: transparent; color: var(--ow-color-on-surface); font: inherit; }
-.ml-option input:not([type="checkbox"]):not([type="radio"]):focus, .ml-option select:focus { border-bottom-color: var(--ow-color-primary); box-shadow: 0 1px 0 0 var(--ow-color-primary); }
+.ml-option input:where(:not([type="checkbox"], [type="radio"])), .ml-option select { height: 34px; border: 0; border-bottom: 1px solid var(--ow-color-divider); border-radius: 0; background-color: transparent; color: var(--ow-color-on-surface); font: inherit; }
+.ml-option input:where(:not([type="checkbox"], [type="radio"])):focus, .ml-option select:focus { border-bottom-color: var(--ow-color-primary); box-shadow: 0 1px 0 0 var(--ow-color-primary); }
 .ml-option input:disabled { color: var(--ow-color-on-surface-disabled); }
 .ml-option-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .ml-check { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ow-color-on-surface-variant); }

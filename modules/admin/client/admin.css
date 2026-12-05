@@ -63,6 +63,10 @@
 .ad-button:disabled { opacity: .45; cursor: default; }
 .ad-edit { display: flex; flex-direction: column; gap: 8px; }
 .ad-input { box-sizing: border-box; height: var(--ow-control-height-40); max-width: 360px; padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+select.ad-input { padding-inline-end: 36px; }
+@supports (appearance: base-select) {
+  select.ad-input { padding-inline-end: 10px; }
+}
 .ad-repeat { display: flex; flex-wrap: wrap; gap: 8px; }
 .ad-repeat input { width: 96px; }
 .ad-input:focus { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 1px var(--ow-color-primary); outline: none; }

@@ -30,6 +30,7 @@
     "./context": "./src/context.ts",
     "./data-export": "./src/data-export.ts",
     "./developer": "./src/developer.ts",
+    "./document-management": "./src/document-management.ts",
     "./embedding": "./src/embedding.ts",
     "./errors": "./src/errors.ts",
     "./event": "./src/event.ts",

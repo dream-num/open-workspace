@@ -5,6 +5,7 @@
  * as it is and answer with the entry to store, or throw a `CatalogError` that says what is wrong.
  */
 import type { FileCapabilities, Role } from "./access.ts";
+import type { FileLabelSummary } from "./document-management.ts";
 import type { EventDefinition } from "./event.ts";
 import type { ResourceRef } from "./resource.ts";
 
@@ -92,6 +93,8 @@ export interface WorkspaceFile {
    * name without a preview or a cover.
    */
   protected?: boolean;
+  /** Organization classification labels attached to this file (BP30, DOCM-002). */
+  labels?: FileLabelSummary[];
 }
 
 /** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */
@@ -273,6 +276,23 @@ export const fileEntrySchema = {
     role: { enum: ["viewer", "commenter", "editor", "manager"], description: "The caller's role on it." },
     capabilities: { type: "object", description: "What the caller may do with it, as canEdit, canShare and the like." },
     shared: { type: "boolean", description: "Shared with the caller on its own, rather than through a folder they see." },
+    labels: {
+      type: "array",
+      description: "Organization classification labels attached to this file.",
+      items: {
+        type: "object",
+        required: ["labelId", "labelName", "state", "values", "updatedAt", "updatedBy"],
+        properties: {
+          labelId: { type: "string" },
+          labelName: { type: "string" },
+          color: { type: "string" },
+          state: { enum: ["active", "archived"] },
+          values: { type: "object" },
+          updatedAt: { type: "number" },
+          updatedBy: { type: "string" },
+        },
+      },
+    },
   },
   required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
 } as const;

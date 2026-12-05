@@ -53,3 +53,123 @@
 .ml-personal-import .ad-button { justify-self: start; min-height: var(--ow-control-height-36); padding-inline: 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); color: var(--ow-color-primary); cursor: pointer; }
 .ml-personal-import .ad-button:hover:not(:disabled) { background: var(--ow-color-primary-hover); }
 .ml-personal-import h3 { overflow-wrap: anywhere; }
+
+/* BP23: Bulk migration wizard & personal mail import jobs (GM3 tokens, logical CSS properties only). */
+.mail-wizard { display: grid; gap: 16px; min-width: 0; }
+.mail-wizard-form { display: grid; gap: 14px; min-width: 0; }
+.mail-wizard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.mail-wizard-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mail-wizard-section-head h4 { margin: 0; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.mail-wizard-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 4px;
+  padding-inline: 10px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12);
+}
+.mail-wizard-csv {
+  padding-block: 8px;
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+}
+.mail-wizard-csv summary { cursor: pointer; font-weight: 500; padding-block: 4px; }
+.mail-wizard-csv-body { display: grid; gap: 10px; padding-block-start: 10px; }
+.mail-wizard-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding-block: 8px;
+  padding-inline: 10px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: inherit;
+  resize: vertical;
+}
+.mail-wizard-rows { display: grid; gap: 10px; min-width: 0; }
+.mail-wizard-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  min-width: 0;
+}
+.mail-wizard-remove { justify-self: start; min-height: var(--ow-control-height-36); }
+.mail-wizard-notice {
+  margin: 0;
+  padding-block: 8px;
+  padding-inline: 12px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface);
+}
+.mail-wizard-disabled-banner {
+  margin: 0;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface-variant);
+}
+.mail-wizard-jobs { display: grid; gap: 12px; min-width: 0; }
+.mail-wizard-job {
+  display: grid;
+  gap: 10px;
+  padding-block: 12px;
+  padding-inline: 14px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  min-width: 0;
+}
+.mail-wizard-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mail-wizard-job-head h4 { margin: 0; overflow-wrap: anywhere; }
+.mail-wizard-table-wrap { width: 100%; overflow-x: auto; min-width: 0; }
+.mail-wizard-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.mail-wizard-chip {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 2px;
+  padding-inline: 8px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-12);
+}
+.mail-wizard-errors {
+  margin: 0;
+  padding-inline-start: 18px;
+  color: var(--ow-color-error);
+  font-size: var(--ow-font-size-13);
+}
+.mail-personal-jobs { display: grid; gap: 12px; min-width: 0; }
+

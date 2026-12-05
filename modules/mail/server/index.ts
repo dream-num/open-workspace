@@ -27,6 +27,7 @@ import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts
 import { welcomeNewMailboxes } from "./welcome.ts";
 import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { mailImports } from "./imports.ts";
+import { createMailImportJobs } from "./import-jobs.ts";
 import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
@@ -115,6 +116,10 @@ export const mail = {
     }
     const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin), tasks, events, services.find(NOTIFICATIONS),
       memberships, settings.personalImports, accounts.importOAuth);
+    const importJobs = createMailImportJobs({
+      repository, settings, stalwartClientOf: (workspace) => provider.client(workspace),
+      secrets: services.find(SECRETS), events, memberships,
+    });
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
     for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
       context.app.post<{ Body: PrivateImportLogin }>(path, {
@@ -145,7 +150,7 @@ export const mail = {
         return reply.code(503).send({ code: "unavailable", message: "The mail service could not start authorization." });
       }
     });
-    const capabilities = mailCapabilities(service, accounts, imports);
+    const capabilities = mailCapabilities(service, accounts, imports, importJobs);
     services.find(REQUESTS)?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;
       // Attachment names and versions are already in the confirmed facts. Never copy their bytes into a preview.

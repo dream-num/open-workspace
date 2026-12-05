@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -115,6 +115,27 @@ export const mailApi = {
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
+  // BP23: organization bulk mail migration wizard and member self-service personal import jobs.
+  importJobs: async () => (await callCapability<{ jobs: MailImportJobView[] }>("mail.import.job.list")).jobs,
+  importJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.job.get", { jobId }),
+  createImportJob: (input: {
+    name?: string; provider?: MailImportProviderPreset; host?: string; port?: number; security?: MailSecurity;
+    folderMap?: Record<string, string>; csv?: string;
+    items?: { sourceAddress: string; targetAddress: string; sourceUser?: string; password?: string; token?: string }[];
+    runNow?: boolean;
+  }) => callCapability<MailImportJobView>("mail.import.job.create", input),
+  cancelImportJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.job.cancel", { jobId }),
+  retryImportJob: (jobId: string, credentials?: Record<string, { password?: string; token?: string }>) =>
+    callCapability<MailImportJobView>("mail.import.job.retry", { jobId, ...(credentials ? { credentials } : {}) }),
+  personalImportJobs: () => callCapability<MailImportPersonalListResult>("mail.import.personal.job.list"),
+  startPersonalImportJob: (input: {
+    sourceKind: "imap" | "mbox" | "eml"; targetAddress: string; name?: string;
+    provider?: MailImportProviderPreset; host?: string; port?: number; security?: MailSecurity;
+    sourceAddress?: string; sourceUser?: string; password?: string; token?: string;
+    folderMap?: Record<string, string>; targetFolder?: string; content?: string;
+    messages?: { filename?: string; folder?: string; content: string }[]; runNow?: boolean;
+  }) => callCapability<MailImportJobView>("mail.import.personal.job.start", input),
+  cancelPersonalImportJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.personal.job.cancel", { jobId }),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

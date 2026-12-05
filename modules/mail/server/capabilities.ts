@@ -1,12 +1,14 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import {
-  deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+  deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailImportItemStates, mailImportJobStates, mailImportProviderPresets, mailImportScopes, mailImportSourceKinds, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+  MAIL_IMPORT_MAX_MAILBOXES,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
 import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
+import type { MailImportJobsService } from "./import-jobs.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -251,7 +253,7 @@ const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => asy
   return confirmedSend(from, message, senderGrant);
 };
 
-export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports): Capability[] {
+export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports, importJobs?: MailImportJobsService): Capability[] {
   const administrative = (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
@@ -1252,14 +1254,245 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           },
         },
       },
-      output: {
-        type: "object", required: ["accepted", "mailbox", "spamScore", "matchedRules"],
+        output: {
+          type: "object", required: ["accepted", "mailbox", "spamScore", "matchedRules"],
+          properties: {
+            accepted: { type: "boolean" }, mailbox: { type: "string" }, resolvedFromAlias: { type: "string" },
+            folder: { type: "string", enum: ["inbox", "spam", "trash"] }, id: { type: "string" }, messageId: { type: "string" },
+            spamScore: { type: "number" }, matchedRules: { type: "array", items: { type: "string" } }, reason: { type: "string" },
+          },
+        },
+      }, (input, context) => mail.inboundReceive(context, input as never)),
+      ...bp23ImportCapabilities(importJobs, administrative),
+    ];
+  }
+
+function bp23ImportCapabilities(
+  importJobs: MailImportJobsService | undefined,
+  administrative: (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown) => Capability<Input>,
+): Capability[] {
+  if (!importJobs) return [];
+
+  const folderProgressSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["sourceFolder", "targetFolder", "total", "copied", "skipped", "failed"],
+    properties: {
+      sourceFolder: { type: "string" }, targetFolder: { type: "string" },
+      total: { type: "integer" }, copied: { type: "integer" }, skipped: { type: "integer" }, failed: { type: "integer" },
+    },
+  };
+  const itemErrorSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["code", "message"],
+    properties: {
+      folder: { type: "string" }, uid: { type: "integer" }, messageId: { type: "string" },
+      code: { type: "string" }, message: { type: "string" },
+    },
+  };
+  const itemViewSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["id", "jobId", "sourceAddress", "sourceUser", "targetAddress", "targetUser", "state", "hasCredentials", "folders", "messagesCopied", "messagesSkipped", "messagesFailed", "errors", "attempts", "createdAt", "updatedAt"],
+    properties: {
+      id: { type: "string" }, jobId: { type: "string" }, sourceAddress: { type: "string" }, sourceUser: { type: "string" },
+      targetAddress: { type: "string" }, targetUser: { type: "string" }, state: { type: "string", enum: [...mailImportItemStates] },
+      hasCredentials: { type: "boolean" }, folders: { type: "array", items: folderProgressSchema },
+      messagesCopied: { type: "integer" }, messagesSkipped: { type: "integer" }, messagesFailed: { type: "integer" },
+      errors: { type: "array", items: itemErrorSchema }, lastError: { type: "string" },
+      attempts: { type: "integer" }, createdAt: { type: "integer" }, updatedAt: { type: "integer" },
+    },
+  };
+  const jobViewSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["id", "scope", "sourceKind", "name", "ownerId", "createdBy", "folderMap", "state", "totalItems", "completedItems", "failedItems", "messagesCopied", "messagesSkipped", "messagesFailed", "createdAt", "updatedAt"],
+    properties: {
+      id: { type: "string" }, scope: { type: "string", enum: [...mailImportScopes] },
+      sourceKind: { type: "string", enum: [...mailImportSourceKinds] },
+      provider: { type: "string", enum: [...mailImportProviderPresets] },
+      name: { type: "string" }, ownerId: { type: "string" }, createdBy: { type: "string" },
+      sourceHost: { type: "string" }, sourcePort: { type: "integer" }, sourceSecurity: { type: "string", enum: [...mailSecurities] },
+      folderMap: { type: "object", additionalProperties: { type: "string" } },
+      state: { type: "string", enum: [...mailImportJobStates] },
+      totalItems: { type: "integer" }, completedItems: { type: "integer" }, failedItems: { type: "integer" },
+      messagesCopied: { type: "integer" }, messagesSkipped: { type: "integer" }, messagesFailed: { type: "integer" },
+      error: { type: "string" }, createdAt: { type: "integer" }, updatedAt: { type: "integer" }, completedAt: { type: "integer" },
+      items: { type: "array", items: itemViewSchema },
+    },
+  };
+
+  return [
+    // Admin organization bulk migration capabilities (<100-person wizard, MIG-001)
+    administrative({
+      id: "mail.import.job.create", kind: "command", effect: "external", openWorld: true, idempotent: false,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "mail.import", reaches: ["outside"] }],
+      description: "For organization administrators: creates and optionally runs a bulk IMAP mail migration job for up to 100 mailboxes (via structured mappings or CSV), preserving folders/labels, flags, and attachments with SSRF protection, sealed credentials, and idempotent resumption.",
+      input: {
+        type: "object", additionalProperties: false,
         properties: {
-          accepted: { type: "boolean" }, mailbox: { type: "string" }, resolvedFromAlias: { type: "string" },
-          folder: { type: "string", enum: ["inbox", "spam", "trash"] }, id: { type: "string" }, messageId: { type: "string" },
-          spamScore: { type: "number" }, matchedRules: { type: "array", items: { type: "string" } }, reason: { type: "string" },
+          name: { type: "string", maxLength: 120, description: "Optional display name for this bulk migration job." },
+          provider: { type: "string", enum: [...mailImportProviderPresets], description: "Source preset: gmail, microsoft, or custom imap." },
+          host: { type: "string", minLength: 1, maxLength: 253, description: "Source IMAP host name (optional when using gmail or microsoft preset)." },
+          port: { type: "integer", minimum: 1, maximum: 65535, description: "Source IMAP port (defaults to 993 for TLS, 143 for STARTTLS)." },
+          security: { type: "string", enum: [...mailSecurities], description: "IMAP transport security: tls, starttls, or none (test mode loopback only)." },
+          folderMap: { type: "object", additionalProperties: { type: "string" }, description: "Optional mapping from source folder names to target folder/label names." },
+          csv: { type: "string", maxLength: 200_000, description: "Optional CSV mapping rows of sourceAddress,targetAddress[,sourceUser[,password]]." },
+          items: {
+            type: "array", maxItems: MAIL_IMPORT_MAX_MAILBOXES, description: "Structured mailbox mapping items (up to 100 mailboxes).",
+            items: {
+              type: "object", additionalProperties: false, required: ["sourceAddress", "targetAddress"],
+              properties: {
+                sourceAddress: { type: "string", minLength: 3, maxLength: 320, description: "Source mailbox email address." },
+                targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "Destination Stalwart mailbox address." },
+                sourceUser: { type: "string", maxLength: 320, description: "Optional IMAP login user name; defaults to sourceAddress." },
+                password: { type: "string", maxLength: 2048, description: "Optional IMAP password; immediately sealed and never returned or logged." },
+                token: { type: "string", maxLength: 8192, description: "Optional IMAP OAuth access token; immediately sealed and never returned or logged." },
+              },
+            },
+          },
+          runNow: { type: "boolean", description: "When true (default), executes the migration sync immediately; when false, creates the job queued." },
         },
       },
-    }, (input, context) => mail.inboundReceive(context, input as never)),
+      output: jobViewSchema,
+    }, (input, context) => importJobs.createOrgJob(context, input as never)),
+    administrative({
+      id: "mail.import.job.list", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.import" }],
+      description: "For organization administrators: lists all bulk mail migration jobs for this organization with per-mailbox progress, folder counts, and safe error summaries (never credentials or message content).",
+      input: empty,
+      output: { type: "object", required: ["jobs"], properties: { jobs: { type: "array", items: jobViewSchema } } },
+    }, async (_input, context) => ({ jobs: await importJobs.listOrgJobs(context) })),
+    administrative({
+      id: "mail.import.job.get", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.import", target: "jobId" }],
+      description: "For organization administrators: returns detailed progress, folder counts, and per-message error reports for one bulk mail migration job without exposing credentials or message bodies.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID." } },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.getOrgJob(context, String(input.jobId))),
+    administrative({
+      id: "mail.import.job.cancel", kind: "command", effect: "destructive", openWorld: false, idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "disconnect", resource: "mail.import", target: "jobId" }],
+      description: "For organization administrators: cancels a bulk mail migration job and immediately erases all sealed source credentials while keeping messages already imported into target mailboxes.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID to cancel." } },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.cancelOrgJob(context, String(input.jobId))),
+    administrative({
+      id: "mail.import.job.retry", kind: "command", effect: "external", openWorld: true, idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "mail.import", target: "jobId", reaches: ["outside"] }],
+      description: "For organization administrators: resumes a queued/paused migration job or retries failed items idempotently without duplicating messages already copied into target mailboxes.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: {
+          jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID to resume or retry." },
+          credentials: {
+            type: "object", description: "Optional replacement credentials keyed by item ID or sourceAddress.",
+            additionalProperties: {
+              type: "object", additionalProperties: false,
+              properties: {
+                password: { type: "string", maxLength: 2048, description: "Replacement IMAP password; sealed immediately." },
+                token: { type: "string", maxLength: 8192, description: "Replacement OAuth token; sealed immediately." },
+              },
+            },
+          },
+        },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.retryOrgJob(context, input as never)),
+
+    // Member self-service personal mail import capabilities (MIG-002, governed by mail.import.personal)
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.list", kind: "query", effect: "none", idempotent: true,
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Shows whether personal mail import is enabled by organization policy (with the reason when disabled) and lists the signed-in member's own personal IMAP, MBOX, and EML import jobs.",
+        input: empty,
+        output: {
+          type: "object", required: ["enabled", "jobs"],
+          properties: {
+            enabled: { type: "boolean", description: "Whether the organization allows member self-service mail import." },
+            disabledReason: { type: "string", description: "Why personal mail import is unavailable when enabled is false." },
+            jobs: { type: "array", items: jobViewSchema },
+          },
+        },
+      },
+      run: (_input, context) => importJobs.listPersonalJobs(context),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.get", kind: "query", effect: "none", idempotent: true,
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Reads detailed folder progress and safe error summaries for one personal mail import job owned by the signed-in member. Never exposes another member's jobs or credentials.",
+        input: {
+          type: "object", additionalProperties: false, required: ["jobId"],
+          properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The personal import job ID." } },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.getPersonalJob(context, String(input.jobId)),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.start", kind: "command", effect: "external", openWorld: true, idempotent: false,
+        requires: { scopes: ["write"] },
+        acts: [{ act: "create", resource: "mail.mailbox", target: "targetAddress", reaches: ["outside"] }],
+        description: "Starts a personal mail import (from an IMAP mailbox, an MBOX archive, or EML messages) into the signed-in member's own assigned workspace mailbox when organization policy mail.import.personal allows it.",
+        input: {
+          type: "object", additionalProperties: false, required: ["sourceKind", "targetAddress"],
+          properties: {
+            sourceKind: { type: "string", enum: [...mailImportSourceKinds], description: "Source type: imap, mbox, or eml." },
+            targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "The member's own assigned Stalwart mailbox address." },
+            name: { type: "string", maxLength: 120, description: "Optional display label for this personal import." },
+            provider: { type: "string", enum: [...mailImportProviderPresets], description: "Optional IMAP preset: gmail, microsoft, or imap." },
+            host: { type: "string", minLength: 1, maxLength: 253, description: "Source IMAP host (for sourceKind imap)." },
+            port: { type: "integer", minimum: 1, maximum: 65535, description: "Source IMAP port." },
+            security: { type: "string", enum: [...mailSecurities], description: "IMAP transport security: tls, starttls, or none (test mode loopback only)." },
+            sourceAddress: { type: "string", minLength: 3, maxLength: 320, description: "Source email address (for sourceKind imap)." },
+            sourceUser: { type: "string", maxLength: 320, description: "Optional IMAP login name; defaults to sourceAddress." },
+            password: { type: "string", maxLength: 2048, description: "IMAP password; sealed immediately and never returned or logged." },
+            token: { type: "string", maxLength: 8192, description: "IMAP OAuth token; sealed immediately and never returned or logged." },
+            folderMap: { type: "object", additionalProperties: { type: "string" }, description: "Optional folder name overrides." },
+            targetFolder: { type: "string", maxLength: 120, description: "Target folder/label for MBOX or EML uploads (defaults to INBOX)." },
+            content: { type: "string", maxLength: 26_214_400, description: "Raw MBOX archive or single EML message text (up to 25 MB)." },
+            messages: {
+              type: "array", maxItems: 500, description: "Optional list of individual EML messages for batch EML import.",
+              items: {
+                type: "object", additionalProperties: false, required: ["content"],
+                properties: {
+                  filename: { type: "string", maxLength: 255, description: "Optional original filename." },
+                  folder: { type: "string", maxLength: 120, description: "Optional target folder/label for this message." },
+                  content: { type: "string", maxLength: 26_214_400, description: "Raw RFC 5322 EML content." },
+                },
+              },
+            },
+            runNow: { type: "boolean", description: "When true (default), executes immediately." },
+          },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.startPersonalJob(context, input as never),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.cancel", kind: "command", effect: "destructive", openWorld: false, idempotent: true,
+        requires: { scopes: ["write"] },
+        acts: [{ act: "disconnect", resource: "mail.mailbox" }],
+        description: "Cancels one of the signed-in member's own personal mail import jobs and erases its sealed credentials while keeping already-imported messages.",
+        input: {
+          type: "object", additionalProperties: false, required: ["jobId"],
+          properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The personal import job ID to cancel." } },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.cancelPersonalJob(context, String(input.jobId)),
+    },
   ];
 }

@@ -8,6 +8,7 @@ import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
 import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityPolicyAdmin } from "./AdminMailPolicies";
 import { MailImports } from "./MailImports";
+import { MailImportWizard } from "./MailImportWizard";
 import { deliveryDetail } from "./delivery";
 
 /*
@@ -395,6 +396,9 @@ export default function AdminMail() {
           </Row>
           <Row id="gateway" title={t("mail.admin.gateway.title")} hint={t("mail.admin.gateway.hint")}>
             <GatewayAdmin/>
+          </Row>
+          <Row id="bulk-import" title={t("mail.import.wizard.title")} hint={t("mail.import.wizard.hint")}>
+            <MailImportWizard overview={overview}/>
           </Row>
           <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
             <MailImports overview={overview} members={members}/>

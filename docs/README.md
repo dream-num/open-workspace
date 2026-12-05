@@ -103,6 +103,8 @@ Decisions so far:
 | [0070](decisions/0070-outside-agents-and-tools-in-places.md) | Outside agents (over A2A) and outside tools (over MCP) are connectors in one registry, admitted by the organization and granted by each person; a mention is one task with a credential of its own; each outside chat platform is a connector behind one interface, the workspace's Chat first and Slack next |
 | [0071](decisions/0071-chat-bridges.md) | Forwarding, conversation rules and sync to Slack, Teams, Google Chat, Discord and Feishu share one set of targets and one recipient picker; Me is a conversation with oneself; encrypted conversations stay inside; outside authors have no accounts; connections a platform needs open are kept by the workers |
 | [0072](decisions/0072-the-agent-hosts-and-manages.md) | The host's own Workspace Agent hosts a meeting as a participant the server holds, under an appointment bound to that meeting; it hears the room once the host turns that on and everyone is shown it; in Chat a space's agent acts on its own only in managed mode; in public it uses only what everyone present may read |
+| [0073](decisions/0073-business-plus-scope.md) | Phase 1 Business Plus scope: internal Stalwart mail and media services first, external integrations accepted by the owner, workspace CRM and GitHub connectors, no SAML identity provider, platform retention port before policy deletion, and 57 excluded rows |
+| [0074](decisions/0074-departments.md) | Departments as a tree inside one organization with primary and secondary membership, automatic department groups, scoped department administrators, strict separation of business and IT roles, removal of W16 group administrators, and ordered IT exceptions on groups (amends 0042) |
 
 ## Rules
 

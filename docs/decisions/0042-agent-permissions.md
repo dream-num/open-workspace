@@ -1,6 +1,6 @@
 # 0042 What an agent may do is set at four levels, each above the next, and the strictest rule wins
 
-Date: 2026-11-22. Status: accepted, by the owner's request and answers of that day; the names in code are proposed.
+Date: 2026-11-22. Status: accepted, by the owner's request and answers of that day; amended on 2026-12-05 by [decision 0074](0074-departments.md) (department layer added, W16 group administrator role removed, group layer holds ordered IT exceptions, safety-floor settings retain the tighten-only guarantee).
 
 ## Context
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -26,6 +27,7 @@ function parseCsvIds(raw: string): string[] | undefined {
 export default function Retention() {
   const t = useT();
   const locale = useLocale();
+  const workspace = useSession()?.principal?.workspace?.id;
   const rulesHeadingId = useId();
   const holdsHeadingId = useId();
   const checkHeadingId = useId();
@@ -84,6 +86,7 @@ export default function Retention() {
         action: rule.action,
         enabled: !rule.enabled,
         ...(rule.scope ? { scope: rule.scope } : {}),
+        ...(workspace ? { expectedWorkspace: workspace } : {}),
       });
       setNotice(t("admin.retention.ruleSavedNotice"));
       await load();
@@ -99,7 +102,10 @@ export default function Retention() {
     setFailure("");
     setNotice("");
     try {
-      await capability<{ deleted: string }>(retentionCapabilities.ruleDelete.id, { id });
+      await capability<{ deleted: string }>(retentionCapabilities.ruleDelete.id, {
+        id,
+        ...(workspace ? { expectedWorkspace: workspace } : {}),
+      });
       setDeletingRule(undefined);
       setNotice(t("admin.retention.ruleDeletedNotice"));
       await load();
@@ -311,6 +317,7 @@ export default function Retention() {
 
     {editingRule && <RuleDialog
       initial={editingRule === "new" ? undefined : editingRule}
+      workspace={workspace}
       onClose={() => setEditingRule(undefined)}
       onSaved={() => {
         setEditingRule(undefined);
@@ -329,6 +336,7 @@ export default function Retention() {
     </Dialog>}
 
     {creatingHold && <HoldDialog
+      workspace={workspace}
       onClose={() => setCreatingHold(false)}
       onCreated={() => {
         setCreatingHold(false);
@@ -339,6 +347,7 @@ export default function Retention() {
 
     {releasingHold && <ReleaseHoldDialog
       hold={releasingHold}
+      workspace={workspace}
       onClose={() => setReleasingHold(undefined)}
       onReleased={() => {
         setReleasingHold(undefined);
@@ -349,7 +358,7 @@ export default function Retention() {
   </>;
 }
 
-function RuleDialog({ initial, onClose, onSaved }: { initial?: RetentionRule; onClose(): void; onSaved(): void }) {
+function RuleDialog({ initial, workspace, onClose, onSaved }: { initial?: RetentionRule; workspace?: string; onClose(): void; onSaved(): void }) {
   const t = useT();
   const [name, setName] = useState(initial?.name ?? "");
   const [app, setApp] = useState<RetentionApp>(initial?.app ?? "chat");
@@ -372,6 +381,7 @@ function RuleDialog({ initial, onClose, onSaved }: { initial?: RetentionRule; on
         action,
         enabled,
         ...(scope.trim() ? { scope: scope.trim() } : {}),
+        ...(workspace ? { expectedWorkspace: workspace } : {}),
       });
       onSaved();
     } catch (error) {
@@ -430,7 +440,7 @@ function RuleDialog({ initial, onClose, onSaved }: { initial?: RetentionRule; on
   </Dialog>;
 }
 
-function HoldDialog({ onClose, onCreated }: { onClose(): void; onCreated(): void }) {
+function HoldDialog({ workspace, onClose, onCreated }: { workspace?: string; onClose(): void; onCreated(): void }) {
   const t = useT();
   const [name, setName] = useState("");
   const [app, setApp] = useState<RetentionApp>("chat");
@@ -452,6 +462,7 @@ function HoldDialog({ onClose, onCreated }: { onClose(): void; onCreated(): void
         reason: reason.trim(),
         ...(users ? { targetUsers: users } : {}),
         ...(resources ? { targetResources: resources } : {}),
+        ...(workspace ? { expectedWorkspace: workspace } : {}),
       });
       onCreated();
     } catch (error) {
@@ -496,7 +507,7 @@ function HoldDialog({ onClose, onCreated }: { onClose(): void; onCreated(): void
   </Dialog>;
 }
 
-function ReleaseHoldDialog({ hold, onClose, onReleased }: { hold: LegalHold; onClose(): void; onReleased(): void }) {
+function ReleaseHoldDialog({ hold, workspace, onClose, onReleased }: { hold: LegalHold; workspace?: string; onClose(): void; onReleased(): void }) {
   const t = useT();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -509,6 +520,7 @@ function ReleaseHoldDialog({ hold, onClose, onReleased }: { hold: LegalHold; onC
       await capability<LegalHold>(retentionCapabilities.holdRelease.id, {
         id: hold.id,
         ...(reason.trim() ? { reason: reason.trim() } : {}),
+        ...(workspace ? { expectedWorkspace: workspace } : {}),
       });
       onReleased();
     } catch (error) {

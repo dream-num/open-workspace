@@ -101,11 +101,29 @@ export function createRetentionService(options: RetentionServiceOptions): Retent
         throw new WorkspaceError("invalid_input", "A resource id is required to check retention policy.");
       }
       const asOf = input.asOf ?? now();
+      if (typeof asOf !== "number" || !Number.isFinite(asOf) || asOf < 0) {
+        throw new WorkspaceError("invalid_input", "Evaluation timestamp asOf must be a finite non-negative number.");
+      }
+      if (input.createdAt !== undefined && (typeof input.createdAt !== "number" || !Number.isFinite(input.createdAt) || input.createdAt < 0)) {
+        throw new WorkspaceError("invalid_input", "Resource timestamp createdAt must be a finite non-negative number.");
+      }
+      const containerId = normalizeRetentionScope(input.containerId);
+      const scope = normalizeRetentionScope(input.scope);
+      const userIds = normalizeTargetList(input.userIds);
+      const normalizedInput: RetentionCheckInput = {
+        app: input.app,
+        resourceId,
+        ...(containerId !== undefined ? { containerId } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        ...(userIds !== undefined ? { userIds } : {}),
+        ...(input.createdAt !== undefined ? { createdAt: input.createdAt } : {}),
+        asOf,
+      };
 
       // 1. Active legal holds are checked first and ALWAYS override every retention rule (RET-003).
       const activeHolds = await repository.listHolds(ctx.workspace, { state: "active" });
       const matchingHolds = activeHolds
-        .filter((hold) => holdMatches(hold, input))
+        .filter((hold) => holdMatches(hold, normalizedInput))
         .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
       if (matchingHolds.length > 0) {
         const hold = matchingHolds[0];
@@ -119,8 +137,8 @@ export function createRetentionService(options: RetentionServiceOptions): Retent
 
       // 2. Active retention rules are checked next.
       const enabledRules = await repository.listRules(ctx.workspace, { enabled: true });
-      const matchingRules = enabledRules.filter((rule) => ruleMatches(rule, input));
-      const ageMs = input.createdAt !== undefined ? Math.max(0, asOf - input.createdAt) : undefined;
+      const matchingRules = enabledRules.filter((rule) => ruleMatches(rule, normalizedInput));
+      const ageMs = normalizedInput.createdAt !== undefined ? Math.max(0, asOf - normalizedInput.createdAt) : undefined;
 
       // 2a. `keep` rules always protect items against policy deletion until their minimum retention period elapses.
       const keepRules = matchingRules
@@ -160,13 +178,21 @@ export function createRetentionService(options: RetentionServiceOptions): Retent
       // 2b. `expire` rules: app-specific rules take precedence over `all`, and scoped rules over unscoped.
       const expireRules = matchingRules.filter((rule) => rule.action === "expire");
       if (expireRules.length > 0) {
-        const appSpecific = expireRules.filter((rule) => rule.app === input.app);
+        const appSpecific = expireRules.filter((rule) => rule.app === normalizedInput.app);
         const byApp = appSpecific.length > 0 ? appSpecific : expireRules;
         const scoped = byApp.filter((rule) => Boolean(rule.scope));
         const candidates = (scoped.length > 0 ? scoped : byApp)
           .sort((left, right) => right.retentionDays - left.retentionDays || left.id.localeCompare(right.id));
         const governing = candidates[0];
-        if (ageMs !== undefined && ageMs < governing.retentionDays * DAY_MS) {
+        if (ageMs === undefined) {
+          return {
+            allowed: false,
+            blockedBy: "rule",
+            ruleId: governing.id,
+            reason: `Blocked by retention rule "${governing.name}": cannot verify resource age against ${governing.retentionDays}-day expiry period.`,
+          };
+        }
+        if (ageMs < governing.retentionDays * DAY_MS) {
           return {
             allowed: false,
             blockedBy: "rule",

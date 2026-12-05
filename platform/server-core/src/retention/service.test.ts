@@ -191,3 +191,67 @@ test("validation refuses invalid expire retentionDays, blank hold reason, or unk
   await assert.rejects(() => service.deleteRule(ctx, "missing"), /no retention rule/);
   await assert.rejects(() => service.releaseHold(ctx, "missing"), /no legal hold/);
 });
+
+test("RET-003: whitespace-padded check inputs cannot bypass targeted legal holds or scoped rules", async () => {
+  const { service } = harness(100 * DAY_MS);
+  const ctx = ctxFor("org-a");
+
+  // Scoped keep rule on space-1.
+  const scopedRule = await service.saveRule(ctx, {
+    app: "chat", name: "Space 1 keep", retentionDays: 0, action: "keep", scope: "space-1",
+  });
+  const paddedScope = await service.canDeleteByPolicy(ctx, {
+    app: "chat", resourceId: "  msg-9  ", containerId: "  space-1  ", scope: "  space-1  ", createdAt: 10 * DAY_MS,
+  });
+  assert.equal(paddedScope.allowed, false);
+  assert.equal(paddedScope.blockedBy, "rule");
+  assert.equal(paddedScope.ruleId, scopedRule.id);
+
+  // Targeted legal hold on resource msg-target and user u-grace.
+  const resHold = await service.createHold(ctx, {
+    name: "Resource Hold", app: "chat", targetResources: ["msg-target"], reason: "Targeted resource preservation",
+  });
+  const paddedResource = await service.canDeleteByPolicy(ctx, {
+    app: "chat", resourceId: "  msg-target  ", createdAt: 10 * DAY_MS,
+  });
+  assert.equal(paddedResource.allowed, false);
+  assert.equal(paddedResource.blockedBy, "hold");
+  assert.equal(paddedResource.holdId, resHold.id);
+
+  const userHold = await service.createHold(ctx, {
+    name: "User Hold", app: "chat", targetUsers: ["u-grace"], reason: "Targeted user preservation",
+  });
+  const paddedUser = await service.canDeleteByPolicy(ctx, {
+    app: "chat", resourceId: "msg-other", userIds: ["  u-grace  "], createdAt: 10 * DAY_MS,
+  });
+  assert.equal(paddedUser.allowed, false);
+  assert.equal(paddedUser.blockedBy, "hold");
+  assert.equal(paddedUser.holdId, userHold.id);
+});
+
+test("RET-003: active expire rule fails closed without createdAt and rejects non-finite or negative timestamps", async () => {
+  const { service } = harness(100 * DAY_MS);
+  const ctx = ctxFor("org-a");
+
+  const expireRule = await service.saveRule(ctx, {
+    app: "chat", name: "Chat 30d expire", retentionDays: 30, action: "expire",
+  });
+
+  // Missing createdAt must fail closed against an active expire rule.
+  const missingCreatedAt = await service.canDeleteByPolicy(ctx, {
+    app: "chat", resourceId: "msg-unknown-age",
+  });
+  assert.equal(missingCreatedAt.allowed, false);
+  assert.equal(missingCreatedAt.blockedBy, "rule");
+  assert.equal(missingCreatedAt.ruleId, expireRule.id);
+
+  // Non-finite or negative createdAt / asOf are refused with invalid_input.
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1]) {
+    await assert.rejects(() => service.canDeleteByPolicy(ctx, {
+      app: "chat", resourceId: "msg-1", createdAt: bad,
+    }), /createdAt must be a finite non-negative number/);
+    await assert.rejects(() => service.canDeleteByPolicy(ctx, {
+      app: "chat", resourceId: "msg-1", createdAt: 10 * DAY_MS, asOf: bad,
+    }), /asOf must be a finite non-negative number/);
+  }
+});

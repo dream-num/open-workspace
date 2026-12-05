@@ -7,17 +7,26 @@ import type { SqliteDatabase } from "./database.ts";
 
 export function sqliteRetention(database: SqliteDatabase): RetentionRepository {
   const rulePlaceholders = Array(retentionRuleColumns.split(",").length).fill("?").join(", ");
-  const insertRule = database.prepare(
-    `INSERT INTO workspace_retention_rules (${retentionRuleColumns}) VALUES (${rulePlaceholders}) ON CONFLICT(workspace_id, id) DO NOTHING`,
-  );
-  const updateRule = database.prepare(`
-    UPDATE workspace_retention_rules
-    SET app = ?, name = ?, retention_days = ?, action = ?, enabled = ?, scope = ?, updated_by = ?, updated_at = ?
-    WHERE workspace_id = ? AND id = ?
+  const upsertRule = database.prepare(`
+    INSERT INTO workspace_retention_rules (${retentionRuleColumns}) VALUES (${rulePlaceholders})
+    ON CONFLICT(workspace_id, id) DO UPDATE SET
+      app = excluded.app,
+      name = excluded.name,
+      retention_days = excluded.retention_days,
+      action = excluded.action,
+      enabled = excluded.enabled,
+      scope = excluded.scope,
+      updated_by = excluded.updated_by,
+      updated_at = excluded.updated_at
     RETURNING *
   `);
   const selectRule = database.prepare("SELECT * FROM workspace_retention_rules WHERE workspace_id = ? AND id = ?");
   const deleteRule = database.prepare("DELETE FROM workspace_retention_rules WHERE workspace_id = ? AND id = ? RETURNING *");
+  const saveRuleTx = database.transaction((rule: Parameters<typeof retentionRuleValues>[0]) => {
+    const existed = Boolean(selectRule.get(rule.workspace, rule.id));
+    const row = upsertRule.get(...retentionRuleValues(rule)) as RetentionRuleRow;
+    return { rule: retentionRuleOf(row), created: !existed };
+  });
 
   const holdPlaceholders = Array(legalHoldColumns.split(",").length).fill("?").join(", ");
   const insertHold = database.prepare(
@@ -49,16 +58,7 @@ export function sqliteRetention(database: SqliteDatabase): RetentionRepository {
     },
 
     async saveRule(rule) {
-      const inserted = insertRule.run(...retentionRuleValues(rule));
-      if (inserted.changes > 0) {
-        const row = selectRule.get(rule.workspace, rule.id) as RetentionRuleRow;
-        return { rule: retentionRuleOf(row), created: true };
-      }
-      const updated = updateRule.get(
-        rule.app, rule.name, rule.retentionDays, rule.action, rule.enabled ? 1 : 0, rule.scope ?? null,
-        rule.updatedBy, rule.updatedAt, rule.workspace, rule.id,
-      ) as RetentionRuleRow;
-      return { rule: retentionRuleOf(updated), created: false };
+      return saveRuleTx(rule);
     },
 
     async deleteRule(workspace, id) {

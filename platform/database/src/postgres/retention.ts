@@ -6,9 +6,18 @@ import {
 import type { PostgresDatabase } from "./database.ts";
 
 const ruleColumnCount = retentionRuleColumns.split(",").length;
-const insertRuleSql = `INSERT INTO workspace_retention_rules (${retentionRuleColumns}) VALUES (${
+const upsertRuleSql = `INSERT INTO workspace_retention_rules (${retentionRuleColumns}) VALUES (${
   Array.from({ length: ruleColumnCount }, (_, index) => `$${index + 1}`).join(", ")
-}) ON CONFLICT (workspace_id, id) DO NOTHING RETURNING *`;
+}) ON CONFLICT (workspace_id, id) DO UPDATE SET
+  app = EXCLUDED.app,
+  name = EXCLUDED.name,
+  retention_days = EXCLUDED.retention_days,
+  action = EXCLUDED.action,
+  enabled = EXCLUDED.enabled,
+  scope = EXCLUDED.scope,
+  updated_by = EXCLUDED.updated_by,
+  updated_at = EXCLUDED.updated_at
+RETURNING *, (xmax = 0) AS created`;
 
 const holdColumnCount = legalHoldColumns.split(",").length;
 const insertHoldSql = `INSERT INTO workspace_legal_holds (${legalHoldColumns}) VALUES (${
@@ -38,21 +47,11 @@ export function postgresRetention(database: PostgresDatabase): RetentionReposito
     },
 
     async saveRule(rule) {
-      const inserted = await database.pool.query<RetentionRuleRow>(insertRuleSql, retentionRuleValues(rule));
-      if (inserted.rows[0]) {
-        return { rule: retentionRuleOf(inserted.rows[0]), created: true };
-      }
-      const updated = await database.pool.query<RetentionRuleRow>(
-        `UPDATE workspace_retention_rules
-         SET app = $1, name = $2, retention_days = $3, action = $4, enabled = $5, scope = $6, updated_by = $7, updated_at = $8
-         WHERE workspace_id = $9 AND id = $10
-         RETURNING *`,
-        [
-          rule.app, rule.name, rule.retentionDays, rule.action, rule.enabled ? 1 : 0, rule.scope ?? null,
-          rule.updatedBy, rule.updatedAt, rule.workspace, rule.id,
-        ],
+      const { rows } = await database.pool.query<RetentionRuleRow & { created: boolean }>(
+        upsertRuleSql,
+        retentionRuleValues(rule),
       );
-      return { rule: retentionRuleOf(updated.rows[0]), created: false };
+      return { rule: retentionRuleOf(rows[0]), created: Boolean(rows[0].created) };
     },
 
     async deleteRule(workspace, id) {

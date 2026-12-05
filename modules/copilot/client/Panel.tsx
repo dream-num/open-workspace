@@ -6,21 +6,41 @@ import { AgentSettings } from "./Agent";
 import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { BackgroundWork } from "./BackgroundWork";
+import { BriefingPanel } from "./BriefingPanel";
+import { ConnectorsPanel } from "./ConnectorsPanel";
 import { Conversation } from "./Conversation";
+import { DeckCreator } from "./DeckCreator";
+import { GemsPanel } from "./GemsPanel";
 import { History } from "./History";
+import { ImageStudio } from "./ImageStudio";
 import { Profile } from "./Profile";
+import { ResearchPanel } from "./ResearchPanel";
 import { startOver } from "./store";
 import "./copilot.css";
 
+type PanelView = "conversation" | "history" | "profile" | "agent" | "gems" | "research" | "briefing" | "images" | "decks" | "connectors";
+
 /*
  * Copilot's side panel beside every app, as Gemini's in Google Workspace: its header with a new conversation, the
- * history and the person's agent.md, and the conversation below (docs/ui/copilot.md).
+ * history and the person's agent.md, quick-launch tools (Gems, Research, Briefing, Images, Decks, Connectors),
+ * and the conversation below (docs/ui/copilot.md).
  */
 export default function Panel({ close }: SidePanelProps) {
   const t = useT();
   const { agent } = useAgent();
-  const [view, setView] = useState<"conversation" | "history" | "profile" | "agent">("conversation");
-  const titles = { conversation: "copilot.panelTitle", history: "copilot.conversations", profile: "copilot.profile.title", agent: "copilot.agent.title" } as const;
+  const [view, setView] = useState<PanelView>("conversation");
+  const titles: Record<PanelView, string> = {
+    conversation: "copilot.panelTitle",
+    history: "copilot.conversations",
+    profile: "copilot.profile.title",
+    agent: "copilot.agent.title",
+    gems: "copilot.bp29.mode.gems",
+    research: "copilot.bp29.mode.research",
+    briefing: "copilot.bp29.mode.briefing",
+    images: "copilot.bp29.mode.images",
+    decks: "copilot.bp29.mode.decks",
+    connectors: "copilot.bp29.mode.connectors",
+  };
   return <div className="cp-panel">
     <header className="cp-header">
       {view === "conversation"
@@ -34,9 +54,26 @@ export default function Panel({ close }: SidePanelProps) {
       </>}
       <button type="button" className="cp-icon" aria-label={t("copilot.close")} title={t("copilot.close")} onClick={close}><X size={20}/></button>
     </header>
-    {view === "conversation" && <><BackgroundWork/><Conversation onAgent={() => setView("agent")}/></>}
+    {view === "conversation" && <>
+      <div className="cp-bp-quickbar" aria-label={t("copilot.bp29.modes.label")}>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("gems")}>{t("copilot.bp29.mode.gems")}</button>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("research")}>{t("copilot.bp29.mode.research")}</button>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("briefing")}>{t("copilot.bp29.mode.briefing")}</button>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("images")}>{t("copilot.bp29.mode.images")}</button>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("decks")}>{t("copilot.bp29.mode.decks")}</button>
+        <button type="button" className="cp-bp-quick" onClick={() => setView("connectors")}>{t("copilot.bp29.mode.connectors")}</button>
+      </div>
+      <BackgroundWork/>
+      <Conversation onAgent={() => setView("agent")}/>
+    </>}
     {view === "history" && <div className="cp-pane"><History onOpen={() => setView("conversation")}/></div>}
     {view === "profile" && <div className="cp-pane"><Profile/></div>}
     {view === "agent" && <div className="cp-pane"><AgentSettings/></div>}
+    {view === "gems" && <div className="cp-pane"><GemsPanel/></div>}
+    {view === "research" && <div className="cp-pane"><ResearchPanel/></div>}
+    {view === "briefing" && <div className="cp-pane"><BriefingPanel/></div>}
+    {view === "images" && <div className="cp-pane"><ImageStudio/></div>}
+    {view === "decks" && <div className="cp-pane"><DeckCreator/></div>}
+    {view === "connectors" && <div className="cp-pane"><ConnectorsPanel/></div>}
   </div>;
 }

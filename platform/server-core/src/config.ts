@@ -145,6 +145,11 @@ export interface Config {
    */
   journal?: JournalSettings;
   /**
+   * Optional Stalwart mail archive or backup directory included in online backups and restored alongside the workspace
+   * data (BP44; BKP-001, BKP-002), from WORKSPACE_MAIL_BACKUP_DIR.
+   */
+  mailBackupDir?: string;
+  /**
    * The server's log (N7): `text` lines for a person, the default, or `json`, one object a line for a collector, from
    * WORKSPACE_LOG; and the least level written, from WORKSPACE_LOG_LEVEL: `info` by default.
    */
@@ -407,6 +412,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     gatewayTls: gatewayTlsOf(env.WORKSPACE_GATEWAY_TLS_CERT, env.WORKSPACE_GATEWAY_TLS_KEY),
     trustedProxies: trustedProxiesOf(env.WORKSPACE_TRUSTED_PROXIES, deploymentFile),
     journal: journalOf(env.WORKSPACE_JOURNAL),
+    ...(env.WORKSPACE_MAIL_BACKUP_DIR?.trim() ? { mailBackupDir: resolve(env.WORKSPACE_MAIL_BACKUP_DIR.trim()) } : {}),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),
     serverLicense: serverLicense(env),

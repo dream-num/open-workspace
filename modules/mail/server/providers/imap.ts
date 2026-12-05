@@ -41,6 +41,7 @@ const USUAL = {
   sent: /^(?:.*[/.])?(sent|sent items|sent mail|sent messages)$/i,
   drafts: /^(?:.*[/.])?drafts?$/i,
   trash: /^(?:.*[/.])?(trash|deleted items|deleted messages|bin)$/i,
+  spam: /^(?:.*[/.])?(spam|junk|junk mail|junk e-mail)$/i,
 };
 /** How much of a message a list reads, for its headers and the start of its text. */
 const START = 8192;
@@ -62,9 +63,9 @@ const attached = (value: ImapValue | undefined): boolean => Array.isArray(value)
 /** The folders a role is found in. */
 function rolesOf(list: ImapFolder[]) {
   const folders = list.filter(folder => !folder.flags.includes("\\noselect"));
-  const find = (role: keyof typeof USUAL | "all") => folders.find((folder) => folder.flags.includes(`\\${role}`))?.name
+  const find = (role: keyof typeof USUAL | "all") => folders.find((folder) => folder.flags.includes(role === "spam" ? "\\junk" : `\\${role}`))?.name
     ?? (role === "all" ? undefined : folders.find((folder) => USUAL[role].test(folder.name))?.name);
-  return { inbox: folders.find((folder) => folder.name.toUpperCase() === "INBOX")?.name ?? "INBOX", sent: find("sent"), drafts: find("drafts"), trash: find("trash"), archive: find("archive"), all: find("all") };
+  return { inbox: folders.find((folder) => folder.name.toUpperCase() === "INBOX")?.name ?? "INBOX", sent: find("sent"), drafts: find("drafts"), spam: find("spam"), trash: find("trash"), archive: find("archive"), all: find("all") };
 }
 
 export function imapProvider(credentials: MailCredentials) {

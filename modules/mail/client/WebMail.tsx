@@ -12,14 +12,14 @@ import { MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
-  Search, Send, ShieldCheck, SlidersHorizontal, Star, Tag, Trash2, X,
+  ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  Search, Send, ShieldCheck, SlidersHorizontal, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer, type ComposerHandle } from "./Composer";
-import { Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
+import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
@@ -29,6 +29,9 @@ import "./mail.css";
 const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
 const VacationDialog = lazy(() => import("./VacationDialog.tsx"));
 const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
+const BlockedSendersDialog = lazy(() => import("./BlockedSendersDialog.tsx"));
+const ClientAccessDialog = lazy(() => import("./ClientAccessDialog.tsx"));
+const AliasesDialog = lazy(() => import("./AliasesDialog.tsx"));
 
 /*
  * Web Mail (E2; MAIL-020 to MAIL-023, MAIL-027), after Gmail as measured on 2026-11-20 and 2026-11-23
@@ -46,8 +49,8 @@ const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
 
 type View = MailFolder | "search" | "label";
 interface Place { mailbox?: string; view: View; query: string; label?: string; message?: string }
-const views: View[] = ["inbox", "sent", "drafts", "all", "trash", "search", "label"];
-const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all", "trash"];
+const views: View[] = ["inbox", "sent", "drafts", "all", "spam", "trash", "search", "label"];
+const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all", "spam", "trash"];
 /** The changes to a mailbox the open page reads again for: any of Mail's events about it (new mail, moves, labels, marks, sends, drafts). */
 const LIVE_TYPES = ["mail.*"];
 /** How often the page asks again to keep its mailbox watched: before the server's five minutes run out. */
@@ -285,11 +288,12 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
-function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
+function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
   onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
+  onBlockSender: (sender: string) => void;
 }) {
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
@@ -306,13 +310,15 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
       {(() => {
         const why = (ability: string) => mailbox.abilities?.find((entry) => entry.ability === ability && !entry.available)?.reason;
         const inTrash = thread.messages.every((message) => message.folders.includes("trash"));
+        const inSpam = thread.messages.every((message) => message.folders.includes("spam"));
         const inInbox = thread.messages.some((message) => message.folders.includes("inbox"));
         const labelsWhy = why("labels");
         const carried = new Set((labels ?? []).filter((label) => thread.messages.every((message) => message.labels?.includes(label.id))).map((label) => label.id));
         return <>
-          {!inTrash && inInbox && <button type="button" className="ml-round" disabled={Boolean(why("archive"))} onClick={() => onMove("archive")} aria-label={t("mail.web.archive")} title={why("archive") ?? t("mail.web.archive")}><Archive size={20}/></button>}
+          {!inTrash && !inSpam && inInbox && <button type="button" className="ml-round" disabled={Boolean(why("archive"))} onClick={() => onMove("archive")} aria-label={t("mail.web.archive")} title={why("archive") ?? t("mail.web.archive")}><Archive size={20}/></button>}
+          {!inSpam && !inTrash && <button type="button" className="ml-round" onClick={() => onMove("spam")} aria-label={t("mail.web.reportSpam")} title={t("mail.web.reportSpam")}><TriangleAlert size={20}/></button>}
           {!inTrash && <button type="button" className="ml-round" disabled={Boolean(why("trash"))} onClick={() => onMove("trash")} aria-label={t("mail.web.delete")} title={why("trash") ?? t("mail.web.delete")}><Trash2 size={20}/></button>}
-          {(inTrash || !inInbox) && <button type="button" className="ml-round" disabled={Boolean(why("trash") && why("archive"))} onClick={() => onMove("inbox")} aria-label={t("mail.web.moveToInbox")} title={t("mail.web.moveToInbox")}><MoveToInbox size={20}/></button>}
+          {(inTrash || inSpam || !inInbox) && <button type="button" className="ml-round" disabled={Boolean(why("trash") && why("archive"))} onClick={() => onMove("inbox")} aria-label={t("mail.web.moveToInbox")} title={t("mail.web.moveToInbox")}><MoveToInbox size={20}/></button>}
           {labelsWhy ? <button type="button" className="ml-round" disabled aria-label={t("mail.label.labels")} title={labelsWhy}><Tag size={20}/></button>
             : <LabelsMenu labels={labels ?? []} carried={carried} onToggle={onLabel} onCreate={onCreateLabel}/>}
         </>;
@@ -331,12 +337,14 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
         <MessageTimes message={message} locale={locale}/>
         <div className="ml-message-actions">
           <MessageStar message={message} change={changeStar}/>
+          {message.from.toLowerCase() !== mailbox.address.toLowerCase() && <button type="button" className="ml-round small" onClick={() => onBlockSender(message.from)} aria-label={t("mail.blocked.blockSender", { sender: message.from })} title={t("mail.blocked.blockSender", { sender: message.from })}><UserMinus size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownloadMessage(message)} aria-label={t("mail.read.downloadMessage")} title={t("mail.read.downloadMessage")}><Download size={18}/></button>
           <button type="button" className="ml-round small" onClick={() => setOriginal(message.id)} aria-label={t("mail.read.showOriginal")} title={t("mail.read.showOriginal")}><FileCode size={18}/></button>
           {canSend && <button type="button" className="ml-round small" onClick={() => onForwardAttached(message)} aria-label={t("mail.read.forwardAttached")} title={t("mail.read.forwardAttached")}><Paperclip size={18}/></button>}
         </div>
       </header>
       {message.protection && <p className="ml-protection"><ShieldCheck size={14} aria-hidden="true"/>{t(`mail.read.protection.${message.protection}`)}</p>}
+      {message.calendarInvite && <CalendarInviteCard mailbox={mailbox.address} invite={message.calendarInvite}/>}
       <MessageBody mailbox={mailbox.address} message={message}/>
       {message.cards?.length ? <div className="ml-cards" role="group" aria-label={t("mail.card.files")}>{message.cards.map((card) => <FileCard key={card.file} card={card}/>)}</div> : null}
       {message.folders.includes("sent") && <Delivery mailbox={mailbox.address} message={message.id}/>}
@@ -383,7 +391,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [folderVersion, setFolderVersion] = useState(0);
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
-  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature"; mailbox: string }>();
+  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature" | "blocked" | "access" | "aliases"; mailbox: string }>();
   const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
@@ -577,6 +585,15 @@ export default function WebMail({ app, route }: AppPageProps) {
     void mailApi.mark(address, [thread.messages[thread.messages.length - 1].id], false).then(() => go({ ...place, mailbox: address, message: undefined }), (failure) => setNotice(errorText(failure)));
   };
 
+  const blockSender = (sender: string) => {
+    if (!address) return;
+    void mailApi.blockSender(sender, "spam", address).then(() => {
+      setNotice(t("mail.blocked.added", { sender }));
+      setFolderVersion(version => version + 1);
+      go({ ...place, mailbox: address, message: undefined });
+    }, failure => setNotice(errorText(failure)));
+  };
+
   // E2: Archive, Delete and Move to Inbox for the conversation open, and its labels.
   const move = (to: MailMove) => {
     if (!address || !thread) return;
@@ -636,10 +653,17 @@ export default function WebMail({ app, route }: AppPageProps) {
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>
     <div className="ph-bar-end">
-      {current?.personalSettings && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
-        <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
-        <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
-        <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
+      {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+        {current.personalSettings && <>
+          <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
+          <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
+          <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
+        </>}
+        <button type="button" onClick={() => setSettingsDialog({ type: "blocked", mailbox: current.address })}><UserMinus size={18}/>{t("mail.blocked.title")}</button>
+        {current.provider === "stalwart" && <>
+          <button type="button" onClick={() => setSettingsDialog({ type: "access", mailbox: current.address })}><Globe size={18}/>{t("mail.access.title")}</button>
+          <button type="button" onClick={() => setSettingsDialog({ type: "aliases", mailbox: current.address })}><AtSign size={18}/>{t("mail.aliases.title")}</button>
+        </>}
       </Popover>}
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
@@ -655,6 +679,9 @@ export default function WebMail({ app, route }: AppPageProps) {
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
       : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
+      : settingsDialog.type === "blocked" ? <BlockedSendersDialog key={current.address} mailbox={current.address} onClose={closeSettings} onChanged={() => setFolderVersion(version => version + 1)}/>
+      : settingsDialog.type === "access" ? <ClientAccessDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
+      : settingsDialog.type === "aliases" ? <AliasesDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
       : <PersonalImportDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>}</Suspense>
     : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
@@ -678,13 +705,13 @@ export default function WebMail({ app, route }: AppPageProps) {
         <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
         {NAVIGATION.map((folder) => {
           const chosen = place.view === folder;
-          const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : folder === "trash" ? Trash2 : Mail;
-          // As Gmail: the inbox shows its unread mail, the drafts how many there are, the others nothing.
+          const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : folder === "spam" ? TriangleAlert : folder === "trash" ? Trash2 : Mail;
+          // As Gmail: the inbox shows its unread mail, the drafts how many there are, spam its count when non-empty.
           const numbers = count(folder);
-          const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : undefined;
+          const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : folder === "spam" ? numbers?.total : undefined;
           return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
             <Icon size={20} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
-            {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
+            {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : folder === "spam" ? "mail.web.spamCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
           </a>;
         })}
         {current && (() => {
@@ -722,7 +749,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} changeStar={changeStar} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
+        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} changeStar={changeStar} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread} onBlockSender={blockSender}
           labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">
@@ -730,6 +757,7 @@ export default function WebMail({ app, route }: AppPageProps) {
             {place.view === "search" && <span className="ml-search-says">{t("mail.web.results", { query: place.query })}</span>}
             {place.view === "label" && <span className="ml-search-says">{counted?.labels.find((label) => label.id === place.label)?.name ?? ""}</span>}
             {place.view === "trash" && <span className="ml-search-says">{t("mail.web.trashNote")}</span>}
+            {place.view === "spam" && <span className="ml-search-says">{t("mail.web.spamNote")}</span>}
             <span className="ml-toolbar-gap"/>
             {range && <span className="ml-range">{range}</span>}
             <button type="button" className="ml-round" aria-label={t("mail.web.newer")} title={t("mail.web.newer")} disabled={position === 0} onClick={() => setPosition(Math.max(0, position - PAGE_SIZE))}><ChevronLeft size={20}/></button>
@@ -746,6 +774,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       </main>
     </div>
     {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
+      outboundLimit={status?.limits?.outboundAttachmentBytes} legalSignature={status?.legalSignature}
       onChange={next => setDraft(current => current?.send === next.send ? next : current)}
       onClose={(keep, finished) => {
         if (keep) drafts.put(finished);
@@ -759,6 +788,13 @@ export default function WebMail({ app, route }: AppPageProps) {
         setNotice(refused.length ? t("mail.web.sentExcept", { addresses: refused.join(", ") }) : t("mail.web.sent"));
         if (place.message) setThreadVersion((version) => version + 1);
         else loadList();
+        loadFolders();
+      }}
+      onBulkSent={(outcome) => {
+        if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
+        setDraft(current => current?.send === draft.send ? undefined : current);
+        setNotice(t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed }));
+        loadList();
         loadFolders();
       }}
       recipients={addressList}/>}

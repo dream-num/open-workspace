@@ -66,6 +66,8 @@ export interface UploadOptions {
   largest(caller: Caller): Promise<number>;
   /** Removes committed bytes no row names. */
   release(keys: string[]): Promise<void>;
+  /** Enforces organization/group file creation controls before starting a new upload. */
+  checkCreation?: (caller: Caller, kind: string) => Promise<void>;
   now?: () => number;
 }
 
@@ -132,6 +134,7 @@ export function uploadsOf(options: UploadOptions) {
       if (!name) throw invalid("A new file needs a name.");
       const kind = input.kind ?? "upload";
       if (!KIND.test(kind) || kind === "folder" || kind === "project") throw invalid("A file sent in parts is an upload, or an editor's file that converts it.");
+      await options.checkCreation?.(caller, kind);
       const parentId = input.folder ?? null;
       if (parentId) await access.check(caller, parentId, "create_child");
       fileId = randomUUID();
@@ -196,6 +199,7 @@ export function uploadsOf(options: UploadOptions) {
       throw error;
     }
     try {
+      if (entry) await options.checkCreation?.(caller, entry.kind);
       if (entry?.parentId) await access.check(caller, entry.parentId, "create_child");
       if (!entry) await access.check(caller, fileId, "edit");
       await repository.atomically(async (store) => {

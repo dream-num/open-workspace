@@ -1,0 +1,114 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import type { ResearchReportView } from "@open-workspace/core/workspace-connectors";
+import { capability, useOffered } from "./availability";
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export function ResearchPanel() {
+  const t = useT();
+  const offered = useOffered(capability("copilot.research.create"));
+  const [reports, setReports] = useState<ResearchReportView[]>([]);
+  const [active, setActive] = useState<ResearchReportView>();
+  const [query, setQuery] = useState("");
+  const [includeConnectors, setIncludeConnectors] = useState(true);
+  const [exportToDoc, setExportToDoc] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const load = useCallback(async () => {
+    try {
+      const res = await callCapability<{ reports: ResearchReportView[] }>(capability("copilot.research.list"), { limit: 20 });
+      setReports(res.reports);
+      setActive((prev) => prev ?? res.reports[0]);
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function runResearch() {
+    if (!query.trim()) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const res = await callCapability<{ report: ResearchReportView }>(capability("copilot.research.create"), {
+        query: query.trim(),
+        includeConnectors,
+        exportToDoc,
+      });
+      setActive(res.report);
+      setQuery("");
+      await load();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+    setBusy(false);
+  }
+
+  return <section className="cp-bp-panel" aria-label={t("copilot.bp29.research.title")}>
+    <header className="cp-bp-head">
+      <div>
+        <h2>{t("copilot.bp29.research.title")}</h2>
+        <p className="cp-note">{t("copilot.bp29.research.subtitle")}</p>
+      </div>
+    </header>
+
+    {typeof offered === "string" && <p className="cp-unavailable" role="status">{offered || t("copilot.bp29.common.modelUnavailable")}</p>}
+    {error && <p role="alert" className="cp-plan-error">{error}</p>}
+
+    <div className="cp-bp-card">
+      <label className="cp-plan-field">
+        <span>{t("copilot.bp29.research.query")}</span>
+        <textarea rows={3} value={query} disabled={busy || offered !== true} placeholder={t("copilot.bp29.research.queryPlaceholder")} onChange={(e) => setQuery(e.target.value)}/>
+      </label>
+      <label className="cp-plan-check">
+        <input type="checkbox" checked={includeConnectors} disabled={busy} onChange={(e) => setIncludeConnectors(e.target.checked)}/>
+        <span>{t("copilot.bp29.research.includeConnectors")}</span>
+      </label>
+      <label className="cp-plan-check">
+        <input type="checkbox" checked={exportToDoc} disabled={busy} onChange={(e) => setExportToDoc(e.target.checked)}/>
+        <span>{t("copilot.bp29.research.exportToDoc")}</span>
+      </label>
+      <div className="cp-plan-actions">
+        <button type="button" className="cp-chip cp-plan-approve" disabled={busy || offered !== true || !query.trim()} onClick={() => void runResearch()}>
+          {t(busy ? "copilot.bp29.research.running" : "copilot.bp29.research.run")}
+        </button>
+      </div>
+    </div>
+
+    {active && <article className="cp-bp-card" aria-label={active.title}>
+      <div className="cp-bp-card-head">
+        <h3>{active.title}</h3>
+        {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`}>{t("copilot.bp29.research.openDoc")}</a>}
+      </div>
+      <p>{active.summary}</p>
+      {active.sections.map((sec, idx) => <div key={idx} className="cp-bp-section">
+        <h4>{sec.heading}</h4>
+        <p>{sec.body}</p>
+      </div>)}
+      {active.citations.length > 0 && <div className="cp-bp-section">
+        <h4>{t("copilot.bp29.research.citations")}</h4>
+        <ul className="cp-bp-citations">
+          {active.citations.map((cite) => <li key={cite.id}>
+            <strong>[{cite.id}] {cite.title}</strong> ({cite.source}): {cite.excerpt}
+          </li>)}
+        </ul>
+      </div>}
+    </article>}
+
+    {reports.length > 1 && <div className="cp-bp-card">
+      <h4>{t("copilot.bp29.research.history")}</h4>
+      <ul className="cp-bp-list">
+        {reports.map((rep) => <li key={rep.id} className={rep.id === active?.id ? "cp-bp-item active" : "cp-bp-item"}>
+          <button type="button" className="cp-bp-select" onClick={() => setActive(rep)}>
+            <strong>{rep.title}</strong>
+            <small>{rep.query}</small>
+          </button>
+        </li>)}
+      </ul>
+    </div>}
+  </section>;
+}

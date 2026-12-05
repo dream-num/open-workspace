@@ -10,6 +10,8 @@ export interface OutboxRepository {
   add(event: EventEnvelope, at: number): Promise<void>;
   /** Events not handed on yet, in the order they were published. */
   undispatched(limit: number): Promise<EventEnvelope[]>;
+  /** Count of undispatched events and the creation timestamp (ms) of the oldest one, for monitoring lag. */
+  stats(): Promise<{ undispatched: number; oldestUndispatchedAt?: number }>;
   /** Marks events as handed on. */
   dispatched(ids: string[], at: number): Promise<void>;
   get(id: string): Promise<EventEnvelope | undefined>;
@@ -45,6 +47,16 @@ export function memoryOutbox(): OutboxRepository {
   const store: OutboxRepository = {
     async add(event, at) { rows.push({ position: String(++sequence), event: structuredClone(event), at }); },
     async undispatched(limit) { return rows.filter((row) => row.dispatchedAt === undefined).slice(0, limit).map((row) => structuredClone(row.event)); },
+    async stats() {
+      let count = 0;
+      let oldest: number | undefined;
+      for (const row of rows) {
+        if (row.dispatchedAt !== undefined) continue;
+        count += 1;
+        if (oldest === undefined || row.at < oldest) oldest = row.at;
+      }
+      return { undispatched: count, ...(oldest !== undefined ? { oldestUndispatchedAt: oldest } : {}) };
+    },
     async dispatched(ids, at) { for (const row of rows) if (ids.includes(row.event.id)) row.dispatchedAt = at; },
     async get(id) { const row = rows.find((entry) => entry.event.id === id); return row && structuredClone(row.event); },
     async position(workspace, id) { return rows.find(row => row.event.workspace === workspace && row.event.id === id)?.position; },

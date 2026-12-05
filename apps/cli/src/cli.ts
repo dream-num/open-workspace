@@ -164,11 +164,11 @@ export const usage = `Open Workspace from a terminal.
   logout                          Take this terminal's access back.
   status | whoami [--json]        Where this terminal is signed in, as whom, with what, and until when you
                                   trust it, if you chose to when you confirmed its sign-in.
-  backup [--to <directory>] [--key-file <file>]
+  backup [--to <directory>] [--key-file <file>] [--mail-dir <directory>]
                                   On the server's machine, with its settings: one consistent backup set while it runs.
   backup verify <directory> [--key-file <file>]
                                   Check a set's parts against their hashes, and with the key that each opens.
-  restore <directory> [--key-file <file>] [--journal <file>] [--secret-key-file <file>] [--apart [--address <url>]]
+  restore <directory> [--key-file <file>] [--journal <file>] [--secret-key-file <file>] [--mail-dir <directory>] [--apart [--address <url>]]
                                   Into an empty data directory or database: held, with every session ended and the
                                   journal's later revocations applied again, until an administrator releases it.
   install [--data <dir>] [--port <port>] [--ip <private-ipv4> | --domain <fqdn>] [--platform linux|darwin|win32] [--dry-run] [--json]
@@ -178,8 +178,8 @@ export const usage = `Open Workspace from a terminal.
                                   Initialize the local HTTPS certificate authority for a bare private IP.
   https export --out <file> | https trust --os macos|windows|linux [--out <file>] | https enroll --out <file.svg>
                                   Export public root certificates, one-click OS trust scripts or phone QR codes.
-  upgrade [--check] [--data <dir>] [--json]
-                                  Run pre-upgrade checks on the data directory, database, TLS bundle and license.
+  upgrade [--check | --rollback | status] [--data <dir>] [--backup-dir <dir>] [--key-file <file>] [--mail-dir <dir>] [--health-url <url>] [--dry-run] [--json]
+                                  Run pre-upgrade checks, take a verified backup checkpoint before upgrading with automatic rollback on failure, or roll back to the pre-upgrade checkpoint.
   license set [--data <dir>] [--file <file>]
                                   Store the deployment Univer license pair securely (mode 0600) without printing secrets.
   firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]

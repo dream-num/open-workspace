@@ -1,5 +1,8 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredNotice, StoredPlaceMemory, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
+import type {
+  CopilotRepository, StoredActivity, StoredAgent, StoredConnector, StoredDailyBriefing, StoredFailure, StoredGem,
+  StoredInboxItem, StoredNote, StoredNotice, StoredPlaceMemory, StoredResearchReport, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork,
+} from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
@@ -9,6 +12,10 @@ export function memoryCopilot(): CopilotRepository {
     work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(),
     activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
     skills: new Map<string, StoredSkill>(), skillStates: new Map<string, StoredSkillState>(),
+    connectors: new Map<string, StoredConnector>(),
+    gems: new Map<string, StoredGem>(),
+    researchReports: new Map<string, StoredResearchReport>(),
+    dailyBriefings: new Map<string, StoredDailyBriefing>(),
   };
   const mine = <T extends { workspace: string; person: string }>(entry: T, workspace: string, person: string) => entry.workspace === workspace && entry.person === person;
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
@@ -211,6 +218,47 @@ export function memoryCopilot(): CopilotRepository {
       return [...state.skillStates.values()].filter((entry) => mine(entry, workspace, person)).sort((left, right) => left.skill.localeCompare(right.skill)).map(copy);
     },
     async putSkillState(entry) { state.skillStates.set(`${key(entry.workspace, entry.person)}\n${entry.skill}`, copy(entry)); },
+    async connector(workspace, id) { const found = state.connectors.get(key(workspace, id)); return found && copy(found); },
+    async connectors(workspace, filter) {
+      return [...state.connectors.values()]
+        .filter((entry) => entry.workspace === workspace && (!filter?.kind || entry.kind === filter.kind))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
+        .map(copy);
+    },
+    async putConnector(entry) { state.connectors.set(key(entry.workspace, entry.id), copy(entry)); },
+    async removeConnector(workspace, id) { return state.connectors.delete(key(workspace, id)); },
+    async gem(workspace, id) { const found = state.gems.get(key(workspace, id)); return found && copy(found); },
+    async gems(workspace, scope) {
+      return [...state.gems.values()]
+        .filter((entry) => entry.workspace === workspace && (!scope || entry.scope === scope))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
+        .map(copy);
+    },
+    async putGem(entry) { state.gems.set(key(entry.workspace, entry.id), copy(entry)); },
+    async removeGem(workspace, id) { return state.gems.delete(key(workspace, id)); },
+    async researchReport(workspace, id) { const found = state.researchReports.get(key(workspace, id)); return found && copy(found); },
+    async researchReports(workspace, userId, limit) {
+      return [...state.researchReports.values()]
+        .filter((entry) => entry.workspace === workspace && entry.userId === userId)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putResearchReport(entry) { state.researchReports.set(key(entry.workspace, entry.id), copy(entry)); },
+    async dailyBriefing(workspace, userId, day) {
+      return [...state.dailyBriefings.values()]
+        .filter((entry) => entry.workspace === workspace && entry.userId === userId && entry.day === day)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+        .map(copy)[0];
+    },
+    async dailyBriefings(workspace, userId, limit) {
+      return [...state.dailyBriefings.values()]
+        .filter((entry) => entry.workspace === workspace && entry.userId === userId)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+        .slice(0, limit)
+        .map(copy);
+    },
+    async putDailyBriefing(entry) { state.dailyBriefings.set(key(entry.workspace, entry.id), copy(entry)); },
     async atomically(change) {
       const previous = queue;
       let release!: () => void;

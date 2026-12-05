@@ -1,10 +1,10 @@
 # Operating a workspace: backing up, restoring, watching, upgrading, and why someone can or cannot
 
-For the IT team that runs a workspace server for its company, on one machine or as a cluster of several (ENT-040 to ENT-045, NFR-04, NFR-06, NFR-08, [decision 0045](../decisions/0045-restore-keeps-revocations.md), [cluster design](../design/cluster.md)). Each section is a list of steps to follow on the server's machines, with what you should see after each. Installing is in [installation.md](installation.md), signing in with the company's provider in [accounts.md](accounts.md). Sections 1 to 5 hold for any deployment; sections 6 to 10 are what Prometheus, a log collector and a cluster add.
+For the IT team that runs a workspace server for its company, on one machine or as a cluster of several (ENT-040 to ENT-045, NFR-04, NFR-06, NFR-08, [decision 0045](../decisions/0045-restore-keeps-revocations.md), [cluster design](../design/cluster.md)). Each section is a list of steps to follow on the server's machines, with what you should see after each. For the complete single-machine administrator handbook (including `/healthz`, `/readyz`, `admin.monitoring.health.get`, Prometheus alert rules, Grafana dashboard import and troubleshooting runbook), start with [administrator.md](administrator.md). Installing is in [installation.md](installation.md), signing in with the company's provider in [accounts.md](accounts.md). Sections 1 to 5 hold for any deployment; sections 6 to 10 are what Prometheus, a log collector and a cluster add.
 
-`open-workspace` is the installed command ([apps/server](../../apps/server/README.md)); in a copy of the repository the same commands are `pnpm cli <command>`. The backup and restore commands read the deployment's settings from the environment, as the server does: run them as the service's account, with the same `WORKSPACE_DATA`, `WORKSPACE_DATABASE`, `WORKSPACE_DATABASE_URL`, `WORKSPACE_STORAGE`, `WORKSPACE_S3_*`, `WORKSPACE_SECRET_KEY` and `WORKSPACE_JOURNAL` (for example with `set -a; . /etc/workspace/production.env; set +a`).
+`open-workspace` is the installed command ([apps/server](../../apps/server/README.md)); in a copy of the repository the same commands are `pnpm cli <command>`. The backup and restore commands read the deployment's settings from the environment, as the server does: run them as the service's account, with the same `WORKSPACE_DATA`, `WORKSPACE_DATABASE`, `WORKSPACE_DATABASE_URL`, `WORKSPACE_STORAGE`, `WORKSPACE_S3_*`, `WORKSPACE_SECRET_KEY`, `WORKSPACE_JOURNAL` and (when backing up an external mail archive) `WORKSPACE_MAIL_BACKUP_DIR` (for example with `set -a; . /etc/workspace/production.env; set +a`).
 
-Every step here was written for SQLite and PostgreSQL alike; where the two differ, it says so. The tests that follow these steps are `apps/cli/src/operations.test.ts` (the commands, on SQLite), `platform/database/src/operations.test.ts` and `apps/api/src/operations.test.ts` (backup, restore and the hold, on both databases), `tests/operations.spec.ts` (the Admin pages), `tests/enterprise-release.spec.ts` (EAT-01: installing with the company's sign-in, people working, a lost browser revoked, a leaver handed over, the backup restored apart, in one run), `apps/api/src/observability.test.ts` (metrics and logs, on both databases), `apps/api/src/upgrade.test.ts` (upgrading a cluster one machine at a time, CL-05, and adding machines under load, CL-09) and `apps/api/src/drill.test.ts` (a cluster's backup of PostgreSQL and the object store together, restored apart).
+Every step here was written for SQLite and PostgreSQL alike; where the two differ, it says so. The tests that follow these steps are `apps/cli/src/operations.test.ts` (the commands, on SQLite), `apps/cli/src/upgrade.test.ts` (checkpointed upgrades, automatic rollback and `--rollback`, on both databases), `platform/database/src/operations.test.ts` and `apps/api/src/operations.test.ts` (backup, restore and the hold, on both databases), `apps/api/src/backup-restore-drill.test.ts` (the automated CI backup-wipe-restore-compare and upgrade-rollback drill, on both databases), `tests/operations.spec.ts` (the Admin pages), `tests/enterprise-release.spec.ts` (EAT-01: installing with the company's sign-in, people working, a lost browser revoked, a leaver handed over, the backup restored apart, in one run), `apps/api/src/observability.test.ts` (metrics and logs, on both databases), `apps/api/src/upgrade.test.ts` (upgrading a cluster one machine at a time, CL-05, and adding machines under load, CL-09) and `apps/api/src/drill.test.ts` (a cluster's backup of PostgreSQL and the object store together, restored apart).
 
 ## 1. Keep a journal of revocations outside the machine
 
@@ -35,12 +35,13 @@ A deployment without a journal can still be restored; it is told that revocation
 2. Run, while the server runs:
 
    ```sh
-   open-workspace backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key
+   open-workspace backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
    ```
 
-   It prints the set's id, the time it was taken, how many parts it holds, whether it is encrypted and the journal's last entry, then notes about what it left out. The set is one directory:
+   It prints the set's id, the time it was taken, how many parts it holds, whether it is encrypted, whether an external mail archive was included and the journal's last entry, then notes about what it left out. The set is one directory:
    - `database/`: SQLite's `workspace.sqlite` and `collaboration.sqlite`, copied with `VACUUM INTO`, which gives a consistent copy while the server writes; or PostgreSQL's `workspace.dump`, made by `pg_dump` from one snapshot. For PostgreSQL install its client tools (`pg_dump`, `pg_restore`) of the server's version or newer;
-   - `data/`: the originals of files and everything else in the data directory (brand images, extensions, the license file), copied after the database so that every original the copy names is there. With `WORKSPACE_STORAGE=s3`, `objects/` holds the bucket's originals and the collaboration files instead;
+   - `data/`: the originals of files and everything else in the data directory (brand images, extensions, the license file), copied after the database so that every original the copy names is there. With `WORKSPACE_STORAGE=s3`, `objects/` holds the bucket's originals, exports and collaboration files instead;
+   - `mail-archive/` (when `--mail-dir` or `WORKSPACE_MAIL_BACKUP_DIR` is set outside `WORKSPACE_DATA`): external Stalwart mail archive files, raw messages, attachments and online `VACUUM INTO` snapshots of any SQLite store in that directory, each hashed with SHA-256 and encrypted when `--key-file` is supplied;
    - `configuration/`: the deployment file and the `WORKSPACE_` variables, without those that hold a secret (passwords, client secrets, access keys, the database's address): keep those in your own store of secrets;
    - `secret.key.sealed`: the deployment's secret key, only in an encrypted set;
    - `manifest.json`, written last: each part's size and SHA-256. A directory without it is a backup that did not finish.
@@ -76,11 +77,12 @@ Restore into an empty data directory and, for PostgreSQL, an empty database, so 
 3. Restore:
 
    ```sh
-   open-workspace restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key
+   open-workspace restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
    ```
 
    - The journal is read from `WORKSPACE_JOURNAL` when it is a directory or a bucket. When it is syslog, export the collector's messages of `open-workspace` to a file and add `--journal /tmp/journal.log`.
    - An unencrypted set needs the secret key: `WORKSPACE_SECRET_KEY`, or `--secret-key-file <file>`.
+   - When the backup set holds `mail-archive/` parts, supply an empty `--mail-dir` (or set `WORKSPACE_MAIL_BACKUP_DIR`); otherwise they are extracted into `<WORKSPACE_DATA>/restored/mail-archive` for inspection.
 
    It prints its report: the backup it came from, the journal's entries newer than the backup that it applied again (each with what it did), those it passed over and why (what the backup does not hold, or what the restore takes away from everyone anyway), problems found in the journal, and how many sessions, sign-ins under way, apps' codes and tokens, embedded editors' sessions, browsers' approvals for protected files and credentials bound to browsers' keys it invalidated. It refuses a directory or database that is not empty, a key that does not open the set, and a set of the other database (restore it into its own kind, then use `pnpm db:move`).
 4. The managed Mail package supports Linux x86-64 and macOS arm64. Reuse its archived executable only on the same OS and architecture. The encrypted set authenticates the bytes captured on the source host. The upstream release checksum is verified when the launcher originally installs the package. The restored launcher opens its store under the new `WORKSPACE_DATA`. When rehearsing on the same host, stop the original before starting the copy because they use the same saved loopback port. Start the server. It says in its log that it is held. While it is held:
@@ -115,6 +117,15 @@ pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbn
 ```
 
 Point the drill's Stalwart bootstrap at the restored provider database and its restored blob store. Isolate the drill from production endpoints and outbound SMTP before starting either service. Set the restored workspace's Mail connection to the drill's Stalwart. Verify an existing recipient can sign in, an old message opens with its original attachment bytes, and a read-only shared mailbox member can read but cannot send. Check the original delivery receipt for each recipient as well. The [native recovery test](../../tests/support/mail-recovery-native.ts) compares the original message ID and its delivery and bounce results with both source databases rejecting connections. The [official container rehearsal](../../.github/workflows/mail-container-rehearsal.yml) also checks that separate PostgreSQL service logins cannot connect to each other's database and that replacing Stalwart preserves a private Inbox. It runs manually on an isolated Linux x64 host with the official Stalwart 1.2.0 and PostgreSQL 16 images.
+
+**Automated backup-wipe-restore-compare drill (BP44).** To run the self-contained drill locally on both SQLite and PostgreSQL (exercising online encrypted backup, `backup verify`, complete wipe of DB/blobs/mail archive, restore with revocation replay, byte-for-byte comparison across users, Drive blobs, mail records/attachments and organization settings, plus `upgrade` automatic rollback):
+
+```sh
+WORKSPACE_TEST_DATABASE_URL="postgres://workspace:workspace@127.0.0.1:5432/postgres" \
+  node --experimental-strip-types --test apps/api/src/backup-restore-drill.test.ts
+```
+
+CI runs this drill automatically in the `Verify` workflow on every code change without external cloud secrets.
 
 ## 5. Why someone can or cannot open a file
 
@@ -221,7 +232,42 @@ A request's line, and the line of a capability it called:
 
 What a line never holds: a request's query or body, its headers or cookies, the caller's network address, a person's name or address, a file's name or content, a message, a token or a password. Ids stand for people and things; a password in an address or a bearer token that an error message would repeat is masked as `***`. With `WORKSPACE_LOG=json`, what a module writes to the console becomes a line of the log too.
 
-## 8. Upgrading a cluster one machine at a time
+## 8. Upgrading safely with rollback
+
+### Single-machine checkpointed upgrade and rollback (BP44)
+
+Before applying an upgrade on a single-machine installation, `open-workspace upgrade` captures and verifies a pre-upgrade backup checkpoint outside `WORKSPACE_DATA`, persists an atomic upgrade state manifest (`upgrade-state.json`, containing versions, backup path, timestamps and status with zero secrets), runs migrations and optional post-upgrade health checks, and automatically rolls back to the verified checkpoint if any step fails.
+
+1. Check readiness or plan a dry run:
+
+   ```sh
+   open-workspace upgrade --check --data /srv/workspace
+   open-workspace upgrade --dry-run --data /srv/workspace --backup-dir /mnt/backups/upgrades
+   ```
+
+2. Run a checkpointed upgrade (encrypted with `--key-file`, and optional `--mail-dir` and `--health-url`):
+
+   ```sh
+   open-workspace upgrade --data /srv/workspace \
+     --backup-dir /mnt/backups/upgrades \
+     --key-file /etc/workspace/backup.key \
+     --health-url https://workspace.example.com/workspace-api/health/ready
+   ```
+
+   If the upgrade command, database migration, or post-upgrade health check fails, `open-workspace upgrade` automatically verifies the pre-upgrade checkpoint, restores the database, files, and mail archive, verifies every restored file's SHA-256 and database health, updates `upgrade-state.json` to `rolled_back`, and exits non-zero.
+
+3. Inspect upgrade status or trigger a manual rollback at any time:
+
+   ```sh
+   open-workspace upgrade status --data /srv/workspace --backup-dir /mnt/backups/upgrades
+   open-workspace upgrade --rollback --data /srv/workspace \
+     --backup-dir /mnt/backups/upgrades \
+     --key-file /etc/workspace/backup.key
+   ```
+
+   A rollback refuses a tampered or unreadable checkpoint before touching live files, preserves revocation journal replay, and starts the restored workspace held until an administrator releases the hold with `open-workspace workspace restore release --id <restore-id>`.
+
+### Upgrading a cluster one machine at a time
 
 The machines of a cluster are upgraded one after the other while people work and tasks run. For a while two releases run side by side, which the database's steps allow ([installation](installation.md#postgresql-with-a-standby)); never three.
 

@@ -21,6 +21,8 @@ export interface UploadBytes {
   largest(caller: Caller): Promise<number>;
   /** Refuses an agent's content for a document whose agent changes need review (AGP-053). */
   heldForReview?(caller: Caller, id: string): Promise<void>;
+  /** Enforces organization/group document creation policy outside any write transaction (DOCM-001). */
+  checkCreation?(caller: Caller, kind: string): Promise<void>;
 }
 
 /**
@@ -68,6 +70,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
     create: async (caller, file, content, initialize, derived) => {
+      if (file.kind !== "project") await uploads.checkCreation?.(caller, file.kind);
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
@@ -96,6 +99,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
     upload: async (caller, source, file, bytes, publication) => {
       const id = randomUUID();
+      await uploads.checkCreation?.(caller, "upload");
       await access.check(caller, source, "export");
       await access.guard(caller, source, "export");
       if (file.parentId) await access.check(caller, file.parentId, "create_child");

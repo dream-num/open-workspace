@@ -1,5 +1,7 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
-import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
+import {
+  deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+} from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
@@ -41,6 +43,12 @@ const statusProperties: Record<string, JsonSchema> = {
     items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." },
       oauth: { type: "boolean", description: "For imap: true where the organization set an OAuth application for its IMAP servers, so that mail.account.imap.connect signs in there instead of a password." } } },
   },
+  adFree: { type: "boolean", description: "Whether the organization's mailbox is strictly advertising-free." },
+  limits: {
+    type: "object", description: "Effective outbound and inbound attachment size limits in bytes.",
+    properties: { outboundAttachmentBytes: { type: "integer" }, inboundAttachmentBytes: { type: "integer" } },
+  },
+  legalSignature: { type: "string", description: "Active mandatory organization legal signature appended to outgoing mail." },
 };
 const mailbox: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "rights"],
@@ -167,6 +175,10 @@ const messageSchema: JsonSchema = {
     cards: { type: "array", items: cardSchema, description: "The workspace's files the message links to, as the caller may see them now." },
     language: { type: "array", items: { type: "string" }, description: "The languages its body declares (Content-Language), as written; absent where it declares none or the provider does not say." },
     protection: { type: "string", enum: [...mailProtections], description: "What protects the message: ordinary mail is encrypted between servers only where both support it, and is not end-to-end encrypted (MAIL-064)." },
+    calendarInvite: {
+      type: "object", description: "Parsed iCalendar invitation carried by the message, when present.",
+      properties: { uid: { type: "string" }, method: { type: "string" }, summary: { type: "string" }, start: { type: "string" }, end: { type: "string" }, location: { type: "string" }, organizer: { type: "string" }, raw: { type: "string" } },
+    },
   },
 };
 const outcomeSchema: JsonSchema = {
@@ -825,6 +837,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           } },
           serviceSenders: { type: "array", items: { type: "object", required: ["serviceAccount", "name", "address"], properties: { serviceAccount: { type: "string" }, name: { type: "string" }, address: { type: "string" } } } },
           bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, retained: { type: "boolean" } } } },
+          verifiedDomains: { type: "array", description: "Verification status of each domain held by the mail server.", items: { type: "object", required: ["domain", "verified", "onMailServer"], properties: { domain: { type: "string" }, verified: { type: "boolean" }, onMailServer: { type: "boolean" } } } },
         },
       },
     }, (_input, context) => mail.overview(context)),
@@ -894,5 +907,359 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       if (Boolean(input.user) === Boolean(input.serviceAccount)) throw new WorkspaceError("invalid_input", "Choose exactly one person or service account.");
       return input.serviceAccount ? mail.bindSender(context, input as never) : mail.bind(context, input as never);
     }),
+
+    // --- BP22: Mail core on Stalwart (aliases, POP/IMAP policy, spam/virus, org rules, gateway, legal sig, sender block, bulk send, domain provisioning) ---
+    {
+      definition: {
+        ...base, id: "mail.alias.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Lists email alias addresses configured for a mailbox the caller may read, or all aliases in the organization for administrators. Returns each alias address with its target mailbox.",
+        input: { type: "object", additionalProperties: false, properties: { mailbox: { ...address, description: "Optional primary mailbox address to filter aliases for." } } },
+        output: {
+          type: "object", required: ["aliases"],
+          properties: { aliases: { type: "array", items: { type: "object", required: ["alias", "mailbox", "createdBy", "createdAt"], properties: { alias: { type: "string" }, mailbox: { type: "string" }, createdBy: { type: "string" }, createdAt: { type: "integer" } } } } },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.aliasList(context, input as never),
+    },
+    administrative({
+      id: "mail.alias.add", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
+      description: "For organization administrators: adds an alias email address pointing to an existing primary Stalwart mailbox on a held domain, updates Stalwart delivery routing, and publishes mail.alias.added.",
+      input: {
+        type: "object", additionalProperties: false, required: ["alias", "mailbox"],
+        properties: { alias: { ...address, description: "The alias email address to create." }, mailbox: { ...address, description: "The primary Stalwart mailbox address that receives mail sent to the alias." } },
+      },
+      output: { type: "object", required: ["alias"], properties: { alias: { type: "object", required: ["alias", "mailbox", "createdBy", "createdAt"], properties: { alias: { type: "string" }, mailbox: { type: "string" }, createdBy: { type: "string" }, createdAt: { type: "integer" } } } } },
+    }, (input, context) => mail.aliasAdd(context, input as never)),
+    administrative({
+      id: "mail.alias.remove", kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "delete", resource: "mail.mailbox", reaches: ["outside"] }],
+      description: "For organization administrators: removes an email alias address from its primary Stalwart mailbox, updates Stalwart routing, and publishes mail.alias.removed.",
+      input: { type: "object", additionalProperties: false, required: ["alias"], properties: { alias: { ...address, description: "The alias email address to remove." } } },
+      output: { type: "object", required: ["alias", "mailbox", "removed"], properties: { alias: { type: "string" }, mailbox: { type: "string" }, removed: { type: "boolean" } } },
+    }, (input, context) => mail.aliasRemove(context, input as never)),
+    {
+      definition: {
+        ...base, id: "mail.access.policy.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.server" }],
+        description: "Reads the organization's external POP and IMAP client access policy along with host, port, TLS, and app-password connection guidance for the caller's mailbox. With enforce true and protocol imap or pop, refuses when disabled.",
+        input: {
+          type: "object", additionalProperties: false,
+          properties: {
+            mailbox: { ...address, description: "Optional mailbox address to populate connection username for." },
+            protocol: { type: "string", enum: ["imap", "pop"], description: "Optional protocol to check access for." },
+            enforce: { type: "boolean", description: "When true with protocol, throws forbidden if the administrator disabled that protocol." },
+          },
+        },
+        output: {
+          type: "object", required: ["imapEnabled", "popEnabled", "imap", "pop", "smtp"],
+          properties: {
+            imapEnabled: { type: "boolean" }, popEnabled: { type: "boolean" },
+            imap: { type: "object", required: ["enabled", "port", "security", "guidance"], properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, username: { type: "string" }, guidance: { type: "string" }, reason: { type: "string" } } },
+            pop: { type: "object", required: ["enabled", "port", "security", "guidance"], properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, username: { type: "string" }, guidance: { type: "string" }, reason: { type: "string" } } },
+            smtp: { type: "object", required: ["port", "security"], properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
+          },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.accessPolicyGet(context, input as never),
+    },
+    administrative({
+      id: "mail.access.policy.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "For organization administrators: enables or disables external IMAP and POP client access for the organization's mailboxes (mail.imapEnabled and mail.popEnabled) and publishes mail.access.policy.changed.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          imapEnabled: { type: "boolean", description: "Whether external IMAP clients are allowed." },
+          popEnabled: { type: "boolean", description: "Whether external POP3 clients are allowed." },
+        },
+      },
+      output: {
+        type: "object", required: ["imapEnabled", "popEnabled", "imap", "pop", "smtp"],
+        properties: {
+          imapEnabled: { type: "boolean" }, popEnabled: { type: "boolean" },
+          imap: { type: "object", properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, guidance: { type: "string" } } },
+          pop: { type: "object", properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, guidance: { type: "string" } } },
+          smtp: { type: "object", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
+        },
+      },
+    }, (input, context) => mail.accessPolicySet(context, input as never)),
+    {
+      definition: {
+        ...base, id: "mail.security.policy.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.server" }],
+        description: "Reads the organization's mail security policy: spam filtering threshold and action, malware and executable attachment blocking, outbound (25 MB default) and inbound (50 MB default) attachment limits, and mandatory legal signature.",
+        input: empty,
+        output: {
+          type: "object", required: ["spamFilterEnabled", "spamThreshold", "spamAction", "virusScanEnabled", "blockExecutableAttachments", "maxOutboundAttachmentBytes", "maxInboundAttachmentBytes", "legalSignature"],
+          properties: {
+            spamFilterEnabled: { type: "boolean" }, spamThreshold: { type: "integer" }, spamAction: { type: "string", enum: [...mailSpamActions] },
+            virusScanEnabled: { type: "boolean" }, blockExecutableAttachments: { type: "boolean" },
+            maxOutboundAttachmentBytes: { type: "integer" }, maxInboundAttachmentBytes: { type: "integer" }, legalSignature: { type: "string" },
+          },
+        },
+      },
+      run: (_input: Input, context: ExecutionContext) => mail.securityPolicyGet(context),
+    },
+    administrative({
+      id: "mail.security.policy.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "For organization administrators: updates mail spam filtering, malware/executable attachment blocking, outbound/inbound attachment byte limits, and mandatory outgoing legal signature, publishing mail.security.policy.changed.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          spamFilterEnabled: { type: "boolean", description: "Enable or disable spam filtering." },
+          spamThreshold: { type: "integer", minimum: 1, maximum: 20, description: "Spam score threshold (1-20)." },
+          spamAction: { type: "string", enum: [...mailSpamActions], description: "Action for spam: spam, quarantine, or reject." },
+          virusScanEnabled: { type: "boolean", description: "Enable or disable malware/EICAR blocking." },
+          blockExecutableAttachments: { type: "boolean", description: "Block executable attachment extensions." },
+          maxOutboundAttachmentBytes: { type: "integer", minimum: 1024 * 1024, maximum: 50 * 1024 * 1024, description: "Maximum outbound attachment bytes (default 25 MB)." },
+          maxInboundAttachmentBytes: { type: "integer", minimum: 1024 * 1024, maximum: 100 * 1024 * 1024, description: "Maximum inbound attachment bytes (default 50 MB)." },
+          legalSignature: { type: "string", maxLength: 4000, description: "Mandatory legal footer appended automatically to every outgoing email; empty string clears it." },
+        },
+      },
+      output: {
+        type: "object", required: ["spamFilterEnabled", "spamThreshold", "spamAction", "virusScanEnabled", "blockExecutableAttachments", "maxOutboundAttachmentBytes", "maxInboundAttachmentBytes", "legalSignature"],
+        properties: {
+          spamFilterEnabled: { type: "boolean" }, spamThreshold: { type: "integer" }, spamAction: { type: "string", enum: [...mailSpamActions] },
+          virusScanEnabled: { type: "boolean" }, blockExecutableAttachments: { type: "boolean" },
+          maxOutboundAttachmentBytes: { type: "integer" }, maxInboundAttachmentBytes: { type: "integer" }, legalSignature: { type: "string" },
+        },
+      },
+    }, (input, context) => mail.securityPolicySet(context, input as never)),
+    administrative({
+      id: "mail.org.rule.list", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.server" }],
+      description: "For organization administrators: lists all organization-wide mail filtering rules ordered by priority, including each rule's direction, matching conditions, and action.",
+      input: empty,
+      output: {
+        type: "object", required: ["rules"],
+        properties: { rules: { type: "array", items: { type: "object", required: ["id", "name", "direction", "enabled", "priority", "conditions", "action", "createdBy", "createdAt", "updatedAt"], properties: {
+          id: { type: "string" }, name: { type: "string" }, direction: { type: "string", enum: [...mailRuleDirections] }, enabled: { type: "boolean" }, priority: { type: "integer" },
+          conditions: { type: "object", properties: { sender: { type: "string" }, senderDomain: { type: "string" }, recipient: { type: "string" }, subjectContains: { type: "string" }, headerName: { type: "string" }, headerContains: { type: "string" }, hasAttachment: { type: "boolean" }, attachmentNameContains: { type: "string" } } },
+          action: { type: "object", required: ["type"], properties: { type: { type: "string", enum: [...mailRuleActionTypes] }, reason: { type: "string" }, routeTo: { type: "string" }, tag: { type: "string" } } },
+          createdBy: { type: "string" }, createdAt: { type: "integer" }, updatedAt: { type: "integer" },
+        } } } },
+      },
+    }, (_input, context) => mail.orgRuleList(context)),
+    administrative({
+      id: "mail.org.rule.create", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "For organization administrators: creates an organization-wide mail filtering rule evaluated before delivery or send (matching sender, domain, recipient, subject, header, or attachment; action reject, quarantine, route, or tag) and publishes mail.org.rule.changed.",
+      input: {
+        type: "object", additionalProperties: false, required: ["name", "direction", "conditions", "action"],
+        properties: {
+          name: { type: "string", minLength: 1, maxLength: 200, description: "Rule name." },
+          direction: { type: "string", enum: [...mailRuleDirections], description: "Whether the rule applies to inbound, outbound, or both." },
+          enabled: { type: "boolean", description: "Whether the rule is active immediately (default true)." },
+          priority: { type: "integer", minimum: 1, maximum: 10000, description: "Evaluation order; lower numbers run first (default 100)." },
+          conditions: { type: "object", additionalProperties: false, description: "All given conditions must match.", properties: {
+            sender: { type: "string", maxLength: 320 }, senderDomain: { type: "string", maxLength: 253 }, recipient: { type: "string", maxLength: 320 },
+            subjectContains: { type: "string", maxLength: 200 }, headerName: { type: "string", maxLength: 100 }, headerContains: { type: "string", maxLength: 200 },
+            hasAttachment: { type: "boolean" }, attachmentNameContains: { type: "string", maxLength: 200 },
+          } },
+          action: { type: "object", additionalProperties: false, required: ["type"], description: "Action taken when the rule matches.", properties: {
+            type: { type: "string", enum: [...mailRuleActionTypes] }, reason: { type: "string", maxLength: 300 }, routeTo: { type: "string", maxLength: 320 }, tag: { type: "string", maxLength: 64 },
+          } },
+        },
+      },
+      output: { type: "object", required: ["rule"], properties: { rule: { type: "object", required: ["id", "name", "direction", "enabled", "priority", "conditions", "action"], properties: { id: { type: "string" }, name: { type: "string" }, direction: { type: "string" }, enabled: { type: "boolean" }, priority: { type: "integer" }, conditions: { type: "object" }, action: { type: "object" } } } } },
+    }, (input, context) => mail.orgRuleCreate(context, input as never)),
+    administrative({
+      id: "mail.org.rule.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "For organization administrators: updates an existing organization mail filtering rule by ID (name, direction, enabled state, priority, conditions, or action) and publishes mail.org.rule.changed.",
+      input: {
+        type: "object", additionalProperties: false, required: ["id"],
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: 128, description: "The filtering rule ID." },
+          name: { type: "string", minLength: 1, maxLength: 200, description: "Updated rule name." },
+          direction: { type: "string", enum: [...mailRuleDirections], description: "Updated rule direction." },
+          enabled: { type: "boolean", description: "Enable or disable the rule." },
+          priority: { type: "integer", minimum: 1, maximum: 10000, description: "Updated priority." },
+          conditions: { type: "object", additionalProperties: false, description: "Updated matching conditions.", properties: {
+            sender: { type: "string", maxLength: 320 }, senderDomain: { type: "string", maxLength: 253 }, recipient: { type: "string", maxLength: 320 },
+            subjectContains: { type: "string", maxLength: 200 }, headerName: { type: "string", maxLength: 100 }, headerContains: { type: "string", maxLength: 200 },
+            hasAttachment: { type: "boolean" }, attachmentNameContains: { type: "string", maxLength: 200 },
+          } },
+          action: { type: "object", additionalProperties: false, required: ["type"], description: "Updated rule action.", properties: {
+            type: { type: "string", enum: [...mailRuleActionTypes] }, reason: { type: "string", maxLength: 300 }, routeTo: { type: "string", maxLength: 320 }, tag: { type: "string", maxLength: 64 },
+          } },
+        },
+      },
+      output: { type: "object", required: ["rule"], properties: { rule: { type: "object", required: ["id", "name", "direction", "enabled", "priority", "conditions", "action"], properties: { id: { type: "string" }, name: { type: "string" }, direction: { type: "string" }, enabled: { type: "boolean" }, priority: { type: "integer" }, conditions: { type: "object" }, action: { type: "object" } } } } },
+    }, (input, context) => mail.orgRuleUpdate(context, input as never)),
+    administrative({
+      id: "mail.org.rule.delete", kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "delete", resource: "mail.server" }],
+      description: "For organization administrators: deletes an organization mail filtering rule by ID and publishes mail.org.rule.changed.",
+      input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", minLength: 1, maxLength: 128, description: "The filtering rule ID to delete." } } },
+      output: { type: "object", required: ["id", "deleted"], properties: { id: { type: "string" }, deleted: { type: "boolean" } } },
+    }, (input, context) => mail.orgRuleDelete(context, input as never)),
+    administrative({
+      id: "mail.gateway.get", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.server" }],
+      description: "For organization administrators: reads the organization-wide outgoing SMTP mail gateway configuration (host, port, security, user, whether a secret is set, and readiness). Never returns the password.",
+      input: empty,
+      output: {
+        type: "object", required: ["enabled", "port", "security", "hasSecret", "ready"],
+        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string", enum: [...mailSecurities] }, user: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
+      },
+    }, (_input, context) => mail.gatewayGet(context)),
+    administrative({
+      id: "mail.gateway.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "For organization administrators: configures the organization-wide outgoing SMTP mail gateway (enabled, host, port, security, user, optional secret) and publishes mail.gateway.changed.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          enabled: { type: "boolean", description: "Enable or disable routing outgoing external mail through the gateway." },
+          host: { type: "string", maxLength: 253, description: "Gateway SMTP host name." },
+          port: { type: "integer", minimum: 1, maximum: 65535, description: "Gateway SMTP port (587 STARTTLS, 465 TLS)." },
+          security: { type: "string", enum: [...mailSecurities], description: "Transport security: starttls, tls, or none for loopback only." },
+          user: { type: "string", maxLength: 320, description: "Optional SMTP username." },
+          secret: { type: "string", maxLength: 500, description: "Optional SMTP password, kept sealed on the server." },
+        },
+      },
+      output: {
+        type: "object", required: ["enabled", "port", "security", "hasSecret", "ready"],
+        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, user: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
+      },
+    }, (input, context) => mail.gatewaySet(context, input as never)),
+    administrative({
+      id: "mail.gateway.test", kind: "command", effect: "external", idempotent: false, openWorld: true, requires: { scopes: ["write"] },
+      acts: [{ act: "test_connection", resource: "mail.server", reaches: ["outside"] }],
+      description: "For organization administrators: tests connectivity and optional SMTP authentication against the configured organization-wide outgoing mail gateway and reports the outcome.",
+      input: empty,
+      output: { type: "object", required: ["ok", "port", "security", "detail"], properties: { ok: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, detail: { type: "string" } } },
+    }, (_input, context) => mail.gatewayTest(context)),
+    {
+      definition: {
+        ...base, id: "mail.sender.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Lists the email addresses and @domains personally blocked by the signed-in caller, along with the target folder (spam or trash) used for incoming messages from each blocked sender.",
+        input: empty,
+        output: {
+          type: "object", required: ["senders"],
+          properties: { senders: { type: "array", items: { type: "object", required: ["sender", "action", "createdAt"], properties: { sender: { type: "string" }, action: { type: "string", enum: [...mailBlockedActions] }, createdAt: { type: "integer" } } } } },
+        },
+      },
+      run: (_input: Input, context: ExecutionContext) => mail.senderList(context),
+    },
+    {
+      definition: {
+        ...base, id: "mail.sender.block", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: "mail.mailbox" }],
+        description: "Adds a sender email address or @domain to the caller's personal blocked senders list so incoming messages from them are automatically routed to Spam or Trash. Optionally moves existing matching inbox messages.",
+        input: {
+          type: "object", additionalProperties: false, required: ["sender"],
+          properties: {
+            sender: { type: "string", minLength: 3, maxLength: 320, description: "Sender email address or @domain to block." },
+            action: { type: "string", enum: [...mailBlockedActions], description: "Folder for blocked messages: spam (default) or trash." },
+            mailbox: { ...address, description: "Optional mailbox address to immediately sweep existing inbox messages from this sender." },
+          },
+        },
+        output: {
+          type: "object", required: ["blocked", "moved"],
+          properties: { blocked: { type: "object", required: ["sender", "action", "createdAt"], properties: { sender: { type: "string" }, action: { type: "string" }, createdAt: { type: "integer" } } }, moved: { type: "integer" } },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.senderBlock(context, input as never),
+    },
+    {
+      definition: {
+        ...base, id: "mail.sender.unblock", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: "mail.mailbox" }],
+        description: "Removes a sender email address or @domain from the caller's personal blocked senders list so future messages from that sender arrive normally in the inbox.",
+        input: { type: "object", additionalProperties: false, required: ["sender"], properties: { sender: { type: "string", minLength: 3, maxLength: 320, description: "Blocked sender address or @domain to unblock." } } },
+        output: { type: "object", required: ["sender", "unblocked"], properties: { sender: { type: "string" }, unblocked: { type: "boolean" } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.senderUnblock(context, input as never),
+    },
+    {
+      definition: {
+        ...base, id: "mail.bulk.send", kind: "command", effect: "external", idempotent: false, openWorld: true, requires: { scopes: ["write"] },
+        acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }],
+        description: "Sends a personalized bulk email (mail merge) from a mailbox the caller may send as. Renders {{field}} placeholders per recipient and delivers individual messages without exposing other recipients, enforcing all security policies and legal signatures.",
+        input: {
+          type: "object", additionalProperties: false, required: ["mailbox", "subject", "text", "recipients"],
+          properties: {
+            mailbox: mailboxField,
+            send: { type: "string", minLength: 1, maxLength: 100, description: "Optional batch ID prefix for idempotency." },
+            subject: { type: "string", maxLength: 998, description: "Subject template supporting {{field}} placeholders." },
+            text: { type: "string", maxLength: 200_000, description: "Plain-text body template supporting {{field}} placeholders." },
+            recipients: {
+              type: "array", minItems: 1, maxItems: 100, description: "Recipients and their per-recipient template fields.",
+              items: {
+                type: "object", additionalProperties: false, required: ["address"],
+                properties: { address, fields: { type: "object", additionalProperties: { type: "string" }, description: "Key-value template fields such as name or company." } },
+              },
+            },
+            attachments: {
+              type: "array", maxItems: 20, description: "Optional files attached to each personalized message.",
+              items: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", maxLength: 255 }, type: { type: "string", maxLength: 200 }, content: { type: "string" } } },
+            },
+          },
+        },
+        output: {
+          type: "object", required: ["batchId", "mailbox", "total", "sent", "failed", "results"],
+          properties: {
+            batchId: { type: "string" }, mailbox: { type: "string" }, total: { type: "integer" }, sent: { type: "integer" }, failed: { type: "integer" },
+            results: { type: "array", items: { type: "object", required: ["address", "subject", "status"], properties: { address: { type: "string" }, subject: { type: "string" }, status: { type: "string", enum: ["sent", "failed"] }, sendId: { type: "string" }, messageId: { type: "string" }, error: { type: "string" } } } },
+          },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.bulkSend(context, input as never),
+    },
+    administrative({
+      id: "mail.admin.mailbox.create", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "mail.mailbox", reaches: ["people", "outside"] }],
+      description: "For organization administrators: provisions a domain-bound personal Stalwart mailbox (optionally requiring the domain to be verified in the organization) and binds it to an organization member.",
+      input: {
+        type: "object", additionalProperties: false, required: ["user", "address"],
+        properties: {
+          user: { type: "string", minLength: 1, maxLength: 128, description: "The organization member's user ID." },
+          address: { ...address, description: "The full company email address to provision on Stalwart." },
+          name: { type: "string", maxLength: 200, description: "Optional display name for the Stalwart account." },
+          requireVerifiedDomain: { type: "boolean", description: "When true, refuses provisioning unless the domain is verified in this organization." },
+        },
+      },
+      output: {
+        type: "object", required: ["user", "address", "domain", "verifiedDomain", "bound"],
+        properties: { user: { type: "string" }, address: { type: "string" }, domain: { type: "string" }, verifiedDomain: { type: "boolean" }, bound: { type: "boolean" } },
+      },
+    }, (input, context) => mail.mailboxCreate(context, input as never)),
+    administrative({
+      id: "mail.inbound.receive", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "mail.message", reaches: ["outside"] }],
+      description: "For organization administrators and mail delivery hooks: evaluates an incoming message against the 50 MB inbound attachment limit, malware/EICAR scanner, spam scorer, organization inbound filtering rules, mailbox aliases, and personal sender blocking, then delivers to the target Stalwart folder.",
+      input: {
+        type: "object", additionalProperties: false, required: ["from", "to", "subject", "text"],
+        properties: {
+          from: { ...address, description: "Sender email address." },
+          to: { ...address, description: "Recipient email address (primary mailbox or alias)." },
+          subject: { type: "string", maxLength: 998, description: "Message subject." },
+          text: { type: "string", maxLength: 200_000, description: "Plain-text message body." },
+          html: { type: "string", maxLength: 500_000, description: "Optional HTML message body." },
+          headers: { type: "object", additionalProperties: { type: "string" }, description: "Optional incoming mail headers for rule and spam evaluation." },
+          attachments: {
+            type: "array", maxItems: 50, description: "Optional incoming attachments.",
+            items: {
+              type: "object", additionalProperties: false, required: ["name"],
+              properties: { name: { type: "string", maxLength: 255 }, type: { type: "string", maxLength: 200 }, content: { type: "string" }, size: { type: "integer", minimum: 0 } },
+            },
+          },
+        },
+      },
+      output: {
+        type: "object", required: ["accepted", "mailbox", "spamScore", "matchedRules"],
+        properties: {
+          accepted: { type: "boolean" }, mailbox: { type: "string" }, resolvedFromAlias: { type: "string" },
+          folder: { type: "string", enum: ["inbox", "spam", "trash"] }, id: { type: "string" }, messageId: { type: "string" },
+          spamScore: { type: "number" }, matchedRules: { type: "array", items: { type: "string" } }, reason: { type: "string" },
+        },
+      },
+    }, (input, context) => mail.inboundReceive(context, input as never)),
   ];
 }

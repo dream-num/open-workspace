@@ -12,10 +12,12 @@ import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY, residencyActions, type ResidencyAction } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
+import { createComplianceReporter, resolveDepartmentRegionViews, type ComplianceReport, type DepartmentRegionView } from "./compliance.ts";
 import { assignmentChanged, createMoves, migrationChanged, oldCopiesKey, type Moves } from "./moves.ts";
 import { createOperations } from "./operations.ts";
 import { createResidency, HOST_ENTRY, policyKeys, REGION_ID, RESIDENCY_CHECK, type Residency } from "./policy.ts";
@@ -191,9 +193,109 @@ export const regionOperations = {
         action: { type: "string", enum: [...residencyActions], description: "store: keep it there. process: compute on it there. send: hand it to an outside destination." },
         region: { ...regionIdSchema, description: "The region asked about. Left out for store and process: this deployment itself." },
         destination: { type: "string", maxLength: 255, description: "For send: the host the data would go to, such as api.example.com." },
+        departmentId: { type: "string", minLength: 1, maxLength: 120, description: "Optional department/OU id to evaluate department-level data region inheritance." },
       },
     },
     output: decisionSchema,
+  },
+  complianceReport: {
+    ...query, id: "region.compliance.report", acts: [{ act: "read", resource: "region.assignment" }],
+    description: "Produces an organization-wide at-rest data region compliance summary across all Phase 1 services (Drive, Office, Mail, Calendar, Chat, Meet, Groups, Audit, Copilot and Sites) and department/OU data region assignments.",
+    input: nothing,
+    output: {
+      type: "object", required: ["workspace", "generatedAt", "organizationRegion", "policy", "summary", "services", "departments"],
+      properties: {
+        workspace: { type: "string" },
+        generatedAt: instantSchema,
+        organizationRegion: {
+          type: "object", required: ["id", "name", "home"],
+          properties: { id: regionIdSchema, name: { type: "string" }, place: { type: "string" }, home: { type: "boolean" } },
+        },
+        policy: { type: "object", required: ["store", "process", "send"], properties: { store: lineSchema, process: lineSchema, send: lineSchema } },
+        summary: {
+          type: "object", required: ["totalServices", "coveredServices", "compliantServices", "nonCompliantServices", "departmentOverrides", "status"],
+          properties: {
+            totalServices: { type: "integer" }, coveredServices: { type: "integer" }, compliantServices: { type: "integer" },
+            nonCompliantServices: { type: "integer" }, departmentOverrides: { type: "integer" },
+            status: { enum: ["compliant", "attention_needed", "non_compliant"] },
+          },
+        },
+        services: {
+          type: "array",
+          items: {
+            type: "object", required: ["service", "label", "covered", "status", "providers"],
+            properties: {
+              service: { type: "string" }, label: { type: "string" }, covered: { type: "boolean" },
+              status: { enum: ["compliant", "non_compliant", "not_installed"] },
+              providers: { type: "array", items: { type: "object" } },
+            },
+          },
+        },
+        departments: {
+          type: "array",
+          items: {
+            type: "object", required: ["departmentId", "name", "displayPath", "parentId", "assignedRegionId", "effectiveRegionId", "inherited", "compliant"],
+            properties: {
+              departmentId: { type: "string" }, name: { type: "string" }, displayPath: { type: "string" }, parentId: { type: ["string", "null"] },
+              assignedRegionId: { type: ["string", "null"] }, effectiveRegionId: { type: "string" }, inherited: { type: "boolean" },
+              compliant: { type: "boolean" }, assignedAt: instantSchema, note: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+  listDepartmentRegions: {
+    ...query, id: "region.department.list", acts: [{ act: "read", resource: "region.assignment" }],
+    description: "Lists every active department/OU in the organization with its direct or inherited at-rest data region assignment and policy compliance state.",
+    input: nothing,
+    output: {
+      type: "object", required: ["organizationRegion", "departments"],
+      properties: {
+        organizationRegion: regionIdSchema,
+        departments: {
+          type: "array",
+          items: {
+            type: "object", required: ["departmentId", "name", "displayPath", "parentId", "assignedRegionId", "effectiveRegionId", "inherited", "compliant"],
+            properties: {
+              departmentId: { type: "string" }, name: { type: "string" }, displayPath: { type: "string" }, parentId: { type: ["string", "null"] },
+              assignedRegionId: { type: ["string", "null"] }, effectiveRegionId: { type: "string" }, inherited: { type: "boolean" },
+              compliant: { type: "boolean" }, assignedAt: instantSchema, note: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+  setDepartmentRegion: {
+    ...administration, id: "region.department.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "set_policy", resource: "region.assignment" }],
+    description: "Assigns a registered at-rest data region override to a specific department/OU inside the organization, inherited by its sub-departments unless overridden. Verified against storage capabilities and residency policy. For organization administrators.",
+    input: {
+      type: "object", additionalProperties: false, required: ["departmentId", "region"],
+      properties: {
+        departmentId: { type: "string", minLength: 1, maxLength: 120, description: "Active department id inside the caller's organization." },
+        region: regionIdSchema,
+        note: { type: "string", maxLength: 500, description: "Optional justification note for audit and compliance review." },
+      },
+    },
+    output: {
+      type: "object", required: ["departmentId", "region", "assignedAt"],
+      properties: { departmentId: { type: "string" }, region: regionIdSchema, assignedAt: instantSchema, note: { type: "string" } },
+    },
+  },
+  clearDepartmentRegion: {
+    ...administration, id: "region.department.clear", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "set_policy", resource: "region.assignment" }],
+    description: "Clears a department/OU's direct data region override so it inherits the region from its parent department or organization. For organization administrators.",
+    input: {
+      type: "object", additionalProperties: false, required: ["departmentId"],
+      properties: { departmentId: { type: "string", minLength: 1, maxLength: 120, description: "Department id whose override is cleared." } },
+    },
+    output: {
+      type: "object", required: ["departmentId", "cleared"],
+      properties: { departmentId: { type: "string" }, cleared: { type: "boolean" } },
+    },
   },
   registerRegion: {
     ...administration, id: "region.region.register", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
@@ -327,7 +429,18 @@ export const regionRemoved = {
   description: "A deployment administrator removed a region no organization belonged to from the deployment's list.",
   data: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
 } satisfies EventDefinition;
-export const regionEvents = [policyChanged, regionRegistered, regionRemoved, assignmentChanged, migrationChanged];
+export const departmentRegionChanged = {
+  type: "region.department.changed", version: 1, resource: "region.assignment",
+  description: "An administrator assigned or cleared a department/OU data region override inside the organization.",
+  data: {
+    type: "object", additionalProperties: false, required: ["departmentId", "region"],
+    properties: {
+      departmentId: { type: "string", description: "The department id whose region override changed." },
+      region: { type: ["string", "null"], description: "The assigned region id, or null when cleared to inherit." },
+    },
+  },
+} satisfies EventDefinition;
+export const regionEvents = [policyChanged, regionRegistered, regionRemoved, assignmentChanged, migrationChanged, departmentRegionChanged];
 
 /** A move as it is shown: its times as instants, and whether anything blocks it. */
 export function shownMigration(move: MigrationRecord): MigrationView {
@@ -343,9 +456,12 @@ export function shownMigration(move: MigrationRecord): MigrationView {
 
 export function regionCapabilities(options: {
   repository: RegionRepository; events: Events; residency: Residency; moves: Moves; home: string;
-  operations(workspace: string): Promise<unknown>; now?(): number;
+  operations(workspace: string): Promise<unknown>;
+  compliance?(workspace: string): Promise<ComplianceReport>;
+  memberships?: () => Memberships | undefined;
+  now?(): number;
 }): Capability[] {
-  const { repository, events, residency, moves, home } = options;
+  const { repository, events, residency, moves, home, memberships } = options;
   const now = options.now ?? Date.now;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const deployment = (context: ExecutionContext, what: string) => {
@@ -384,8 +500,76 @@ export function regionCapabilities(options: {
         ...(moving && !migrationEnded(moving.state) ? { migration: { id: moving.id, state: moving.state, target: moving.target } } : {}),
       };
     }),
-    capability<{ action: ResidencyAction; region?: string; destination?: string }>(ops.checkResidency, (input, context) =>
-      residency.decide(context, input.action, { service: "caller", ...(input.region ? { region: input.region } : {}), ...(input.destination ? { destination: input.destination } : {}) })),
+    capability<{ action: ResidencyAction; region?: string; destination?: string; departmentId?: string }>(ops.checkResidency, (input, context) =>
+      residency.decide(context, input.action, {
+        service: "caller",
+        ...(input.region ? { region: input.region } : {}),
+        ...(input.destination ? { destination: input.destination } : {}),
+        ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+      })),
+    capability<Record<string, never>>(ops.complianceReport, async (_input, context) => {
+      organization(context, "read organization data region compliance reports");
+      const report = options.compliance ?? createComplianceReporter({ repository, residency, home, memberships, now });
+      return report(context.workspace);
+    }),
+    capability<Record<string, never>>(ops.listDepartmentRegions, async (_input, context) => {
+      organization(context, "list department data region assignments");
+      const [organizationRegion, policy, deptAssignments, deptList] = await Promise.all([
+        residency.regionOf(context.workspace),
+        residency.policyOf(context.workspace),
+        repository.departmentAssignments(context.workspace),
+        memberships?.()?.listDepartments?.(context.workspace).catch(() => []) ?? Promise.resolve([]),
+      ]);
+      const departments: DepartmentRegionView[] = resolveDepartmentRegionViews(
+        deptList,
+        deptAssignments,
+        organizationRegion,
+        (regionId) => !policy.store.limited || regionId === organizationRegion || policy.store.permitted.includes(regionId),
+      );
+      return { organizationRegion, departments };
+    }),
+    capability<{ departmentId: string; region: string; note?: string }>(ops.setDepartmentRegion, async (input, context) => {
+      organization(context, "assign data regions to departments");
+      const departmentId = input.departmentId.trim();
+      const targetRegion = input.region.trim().toLowerCase();
+      if (!REGION_ID.test(targetRegion)) throw new WorkspaceError("invalid_input", "A region's id is lower-case letters, digits and hyphens, such as eu-central.");
+      const exists = await memberships?.()?.departmentExists?.(context.workspace, departmentId);
+      if (!exists) throw new WorkspaceError("not_found", "That department does not exist in this organization.");
+      const regionRecord = await described(targetRegion);
+      if (!regionRecord) throw new WorkspaceError("not_found", `Region ${targetRegion} is not registered.`);
+      if (!regionRecord.storage.includes("database") || !regionRecord.storage.includes("objects")) {
+        throw new WorkspaceError("conflict", `Region ${targetRegion} must support both database and objects storage to hold department data.`);
+      }
+      const policy = await residency.policyOf(context.workspace);
+      const orgRegion = await residency.regionOf(context.workspace);
+      if (policy.store.limited && targetRegion !== orgRegion && !policy.store.permitted.includes(targetRegion)) {
+        throw new WorkspaceError("forbidden", `Region ${targetRegion} is not allowed by the organization's storage residency policy.`);
+      }
+      const at = now();
+      const note = input.note?.trim() || undefined;
+      await repository.atomically(async (store) => {
+        await store.putDepartmentAssignment({
+          workspace: context.workspace,
+          departmentId,
+          region: targetRegion,
+          assignedAt: at,
+          assignedBy: { id: context.actor.id, name: context.actor.name },
+          ...(note ? { note } : {}),
+        });
+        await events.publish(context, departmentRegionChanged.type, { departmentId, region: targetRegion }, { subject: departmentId });
+      });
+      return { departmentId, region: targetRegion, assignedAt: instant(at), ...(note ? { note } : {}) };
+    }),
+    capability<{ departmentId: string }>(ops.clearDepartmentRegion, async (input, context) => {
+      organization(context, "clear department data region assignments");
+      const departmentId = input.departmentId.trim();
+      const cleared = await repository.atomically(async (store) => {
+        const removed = await store.removeDepartmentAssignment(context.workspace, departmentId);
+        if (removed) await events.publish(context, departmentRegionChanged.type, { departmentId, region: null }, { subject: departmentId });
+        return removed;
+      });
+      return { departmentId, cleared };
+    }),
     capability<{ id: string; name: string; place?: string; storage?: string[]; processing?: string[]; expectedVersion: number }>(ops.registerRegion, async (input, context) => {
       deployment(context, "register the deployment's regions");
       const id = input.id.trim().toLowerCase();
@@ -470,7 +654,7 @@ export function tellPolicyChanges(configuration: ConfigurationService, events: E
 export const region: ServerModule = {
   manifest: {
     id: "region", version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME, SERVER_SKILLS], provides: [REGION_POLICY],
+    requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME, SERVER_SKILLS, { ...MEMBERSHIPS, lookup: "on-use" }], provides: [REGION_POLICY],
     configuration: translateSettings(regionSettings, { "zh-CN": settingsZhCN }), events: regionEvents,
   },
   async start(_context, services) {
@@ -483,13 +667,15 @@ export const region: ServerModule = {
     const transport = services.find(REGION_TRANSPORT);
     const time = services.find(TIME);
     const home = await configuration.value<string>("region.id") ?? HOME_REGION;
+    const memberships = () => services.find(MEMBERSHIPS);
     let moves: Moves | undefined;
-    const residency = createResidency({ repository, configuration, audit, home, settle: (migration) => moves?.settle(migration) ?? Promise.resolve(migration) });
+    const residency = createResidency({ repository, configuration, audit, home, memberships, settle: (migration) => moves?.settle(migration) ?? Promise.resolve(migration) });
     const described = async (id: string): Promise<RegionRecord | undefined> => await repository.region(id) ?? (id === home ? implicitRegion(home) : undefined);
     moves = createMoves({ repository, configuration, tasks: services.get(TASKS), events, audit, residency, transport, home, describe: described });
     services.provide(REGION_POLICY, residency);
     tellPolicyChanges(configuration, events);
     const operations = createOperations({ repository, configuration, residency, home, moves: Boolean(transport), ...(time ? { zones: () => time.runtime() } : {}) });
-    return { capabilities: regionCapabilities({ repository, events, residency, moves, home, operations }) };
+    const compliance = createComplianceReporter({ repository, residency, home, memberships });
+    return { capabilities: regionCapabilities({ repository, events, residency, moves, home, operations, compliance, memberships }) };
   },
 };

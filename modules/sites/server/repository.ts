@@ -1,4 +1,4 @@
-import type { DataBinding, HomeTheme, SiteFile, SiteLanguages, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+import type { DataBinding, HomeTheme, SiteAnnouncementBanner, SiteFile, SiteLanguages, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
 
 /**
  * A version's theme, navigation and logo: `null` theme is the default one. And its bindings to sheets (S2), absent for
@@ -23,6 +23,18 @@ export interface StoredProject {
   version: number;
   address: string | null;
   editorsPublish: boolean;
+  /** Whether the published release is viewable anonymously without signing in (BP38). */
+  publicAccess?: boolean;
+  /** Optional custom hostname mapped to this published site (BP38). */
+  customDomain?: string | null;
+  /** Whether public search engines are allowed to index this public site (BP38). */
+  searchIndexing?: boolean;
+  /** Optional external analytics measurement id (BP38). */
+  analyticsId?: string | null;
+  /** Optional announcement banner shown above the published site (BP38). */
+  announcementBanner?: SiteAnnouncementBanner | null;
+  /** Timestamp when the site was last unpublished (BP38). */
+  unpublishedAt?: number | null;
   /** The release its address serves. */
   release: string | null;
   createdAt: number;
@@ -103,6 +115,14 @@ export interface SitesRepository {
   projects(workspace: string, ids?: string[]): Promise<StoredProject[]>;
   /** The Site whose published address has this name. */
   projectAt(workspace: string, address: string): Promise<StoredProject | undefined>;
+  /** The Site whose custom domain matches this normalized hostname across the deployment (BP38). */
+  projectByDomain(domain: string): Promise<StoredProject | undefined>;
+  /** Publicly accessible published Sites matching this address or id across workspaces (BP38). */
+  publicProjectsByAddress(address: string): Promise<StoredProject[]>;
+  /** Records a privacy-safe daily page view for a Site (BP38). */
+  recordPageView(workspace: string, site: string, day: string, path: string): Promise<void>;
+  /** Reads daily page view aggregates for a Site from `sinceDay` inclusive (YYYY-MM-DD, BP38). */
+  pageViews(workspace: string, site: string, sinceDay: string): Promise<{ day: string; path: string; views: number }[]>;
   /** Adds a Site. Refuses one that is there already, which a second start of the same Site meets. */
   addProject(project: StoredProject): Promise<boolean>;
   /**

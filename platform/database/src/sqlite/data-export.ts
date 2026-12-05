@@ -8,8 +8,6 @@ import type { SqliteDatabase } from "./database.ts";
 export function sqliteDataExports(database: SqliteDatabase): DataExportRepository {
   const insert = database.prepare(insertDataExport);
   const selectOne = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND id = ?");
-  const selectAll = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? ORDER BY created_at DESC, id ASC LIMIT ?");
-  const selectByStatus = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC, id ASC LIMIT ?");
   const remove = database.prepare("DELETE FROM data_exports WHERE workspace_id = ? AND id = ?");
   const selectExpired = database.prepare("SELECT * FROM data_exports WHERE status = 'ready' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at ASC, id ASC LIMIT ?");
 
@@ -23,9 +21,12 @@ export function sqliteDataExports(database: SqliteDatabase): DataExportRepositor
     },
     async list(workspace, options = {}) {
       const limit = options.limit ?? 50;
-      const rows = (options.status
-        ? selectByStatus.all(workspace, options.status, limit)
-        : selectAll.all(workspace, limit)) as DataExportRow[];
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (options.status) { where.push("status = ?"); values.push(options.status); }
+      if (options.scope) { where.push("scope = ?"); values.push(options.scope); }
+      if (options.requestedBy) { where.push("json_extract(requested_by, '$.id') = ?"); values.push(options.requestedBy); }
+      const rows = database.prepare(`SELECT * FROM data_exports WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values, limit) as DataExportRow[];
       return rows.map(dataExportOf);
     },
     async update(workspace, id, patch, options) {

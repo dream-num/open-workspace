@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
+import type { DirectoryAttributeDefinition } from "@open-workspace/core/directory-admin";
 import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
@@ -33,6 +34,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
     departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
     adminScopes: new Map<string, Omit<AdminScope, "principalName" | "principalEmail">>(),
+    directoryAttributes: new Map<string, DirectoryAttributeDefinition>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
   };
@@ -529,6 +531,38 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.members.set(key(workspace, userId), next);
       return true;
     },
+    updateDirectoryProfile: async (workspace, userId, profile) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there) return false;
+      const next = { ...there };
+      if ("phone" in profile) { if (profile.phone) next.phone = profile.phone; else delete next.phone; }
+      if ("location" in profile) { if (profile.location) next.location = profile.location; else delete next.location; }
+      if ("hiddenFromDirectory" in profile) {
+        if (profile.hiddenFromDirectory) next.hiddenFromDirectory = true;
+        else delete next.hiddenFromDirectory;
+      }
+      if ("customAttributes" in profile) {
+        if (profile.customAttributes && Object.keys(profile.customAttributes).length > 0) {
+          next.customAttributes = structuredClone(profile.customAttributes);
+        } else {
+          delete next.customAttributes;
+        }
+      }
+      state.members.set(key(workspace, userId), next);
+      return true;
+    },
+    directoryAttributes: async (workspace) => [...state.directoryAttributes.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((left, right) => left.key.localeCompare(right.key))
+      .map((entry) => structuredClone(entry)),
+    directoryAttribute: async (workspace, attrKey) => {
+      const found = state.directoryAttributes.get(key(workspace, attrKey));
+      return found ? structuredClone(found) : undefined;
+    },
+    putDirectoryAttribute: async (attribute) => {
+      state.directoryAttributes.set(key(attribute.workspaceId, attribute.key), structuredClone(attribute));
+    },
+    removeDirectoryAttribute: async (workspace, attrKey) => state.directoryAttributes.delete(key(workspace, attrKey)),
     adminScopes: async (workspace) => [...state.adminScopes.values()]
       .filter((entry) => entry.workspaceId === workspace)
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))

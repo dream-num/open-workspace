@@ -1,11 +1,14 @@
-import type { Contact, ContactChanges, ContactMatch, PhoneNumber } from "@open-workspace/contacts-contracts";
+import type {
+  Contact, ContactChanges, ContactMatch, DuplicatePair, PhoneNumber,
+  SharedExternalContact, SharedExternalContactChanges, SharedExternalContactDetails,
+} from "@open-workspace/contacts-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentLanguage, indexText, searchQuery } from "@open-workspace/intl/search";
 import { isPlainDate } from "@open-workspace/intl/time";
 import { checkedAddress, checkedName, phoneOf } from "./structures.ts";
 
 export function invalid(message: string): never { throw new WorkspaceError("invalid_input", message); }
-const fold = (value: string) => value.trim().normalize("NFKC").toLowerCase();
+export const fold = (value: string) => value.trim().normalize("NFKC").toLowerCase();
 
 export function unique<T>(values: T[], key: (value: T) => string) {
   const found = new Set<string>();
@@ -20,6 +23,14 @@ export function unique<T>(values: T[], key: (value: T) => string) {
 function phoneKey(phone: PhoneNumber) {
   const extension = /(?:ext\.?|x)\s*(\d+)$/i.exec(phone.value)?.[1];
   return phone.e164 ? phone.e164 + (extension ? "x" + extension : "") : phone.value;
+}
+
+function cleanOptionalText(value: string | undefined, max: number, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (Array.from(trimmed).length > max) invalid(`${label} may contain up to ${max} characters.`);
+  return trimmed;
 }
 
 export function checkedDetails(input: ContactChanges) {
@@ -50,7 +61,35 @@ export function checkedDetails(input: ContactChanges) {
     const date = [String(year).padStart(4, "0"), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
     if (year < 1 || year > 9999 || !isPlainDate(date)) invalid("The birthday is not a calendar date.");
   }
-  return { name, emails, phones, addresses, ...(birthday && { birthday }) };
+  const company = cleanOptionalText(input.company, 256, "Company");
+  const title = cleanOptionalText(input.title, 256, "Job title");
+  const notes = cleanOptionalText(input.notes, 4000, "Notes");
+  const labelIds = input.labelIds ? unique(input.labelIds.map(id => id.trim()).filter(Boolean), id => id) : undefined;
+  if (labelIds && labelIds.length > 32) invalid("A contact can have up to 32 labels.");
+  return {
+    name, emails, phones, addresses,
+    ...(birthday && { birthday }),
+    ...(company && { company }),
+    ...(title && { title }),
+    ...(notes && { notes }),
+    ...(labelIds && labelIds.length > 0 && { labelIds }),
+  };
+}
+
+export function checkedExternalDetails(input: SharedExternalContactChanges): SharedExternalContactDetails {
+  const base = checkedDetails(input);
+  const departmentIds = input.departmentIds ? unique(input.departmentIds.map(id => id.trim()).filter(Boolean), id => id) : undefined;
+  if (departmentIds && departmentIds.length > 32) invalid("A shared external contact can be scoped to at most 32 departments.");
+  return {
+    name: base.name,
+    emails: base.emails,
+    phones: base.phones,
+    addresses: base.addresses,
+    ...(base.company && { company: base.company }),
+    ...(base.title && { title: base.title }),
+    ...(base.notes && { notes: base.notes }),
+    ...(departmentIds && departmentIds.length > 0 && { departmentIds }),
+  };
 }
 
 function duplicateKeys(contact: Contact) {
@@ -61,15 +100,45 @@ export function matchingFields(a: Contact, b: Contact): ContactMatch["reasons"] 
   return (["name", "email", "phone"] as const).filter(key => left[key].some(value => right[key].includes(value)));
 }
 
-export function searchContacts(rows: Contact[], query: string, locale: string, after: string | undefined, limit: number) {
-  const phrase = query.trim(), direct = fold(phrase), question = searchQuery(phrase);
-  const contacts = rows.filter(record => {
-    if (!phrase) return true;
-    const values = [record.name.full, ...Object.values(record.name.phonetic ?? {}), ...record.emails,
-      ...record.phones.flatMap(phone => [phone.value, phone.e164 ?? ""])];
-    return values.some(value => fold(value).includes(direct)) ||
-      !!question.match(values.map(value => indexText("contact", value, record.name.language ?? contentLanguage(value, locale))));
-  }).sort((a, b) => a.name.full.localeCompare(b.name.full, locale) || a.id.localeCompare(b.id));
+export function allDuplicatePairs(contacts: Contact[], locale: string): DuplicatePair[] {
+  const sorted = [...contacts].sort((a, b) => a.name.full.localeCompare(b.name.full, locale) || a.id.localeCompare(b.id));
+  const pairs: DuplicatePair[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const reasons = matchingFields(sorted[i], sorted[j]);
+      if (reasons.length) pairs.push({ primary: sorted[i], duplicate: sorted[j], reasons });
+    }
+  }
+  return pairs;
+}
+
+export function matchesContactQuery(record: { name: Contact["name"]; emails: string[]; phones: PhoneNumber[]; company?: string; title?: string }, query: string, locale: string): boolean {
+  const phrase = query.trim();
+  if (!phrase) return true;
+  const direct = fold(phrase), question = searchQuery(phrase);
+  const values = [
+    record.name.full, ...Object.values(record.name.phonetic ?? {}), ...record.emails,
+    ...record.phones.flatMap(phone => [phone.value, phone.e164 ?? ""]),
+    ...(record.company ? [record.company] : []),
+    ...(record.title ? [record.title] : []),
+  ];
+  return values.some(value => fold(value).includes(direct)) ||
+    !!question.match(values.map(value => indexText("contact", value, record.name.language ?? contentLanguage(value, locale))));
+}
+
+export function searchContacts(rows: Contact[], query: string, locale: string, after: string | undefined, limit: number, labelId?: string) {
+  const filtered = labelId ? rows.filter(record => record.labelIds?.includes(labelId)) : rows;
+  const contacts = filtered.filter(record => matchesContactQuery(record, query, locale))
+    .sort((a, b) => a.name.full.localeCompare(b.name.full, locale) || a.id.localeCompare(b.id));
+  const offset = after ? contacts.findIndex(contact => contact.id === after) + 1 : 0;
+  if (after && !offset) invalid("This page cursor is no longer in your search. Start from the first page.");
+  const page = contacts.slice(offset, offset + limit);
+  return { contacts: page, ...(offset + page.length < contacts.length && { next: page.at(-1)!.id }) };
+}
+
+export function searchExternalContacts(rows: SharedExternalContact[], query: string, locale: string, after: string | undefined, limit: number) {
+  const contacts = rows.filter(record => matchesContactQuery(record, query, locale))
+    .sort((a, b) => a.name.full.localeCompare(b.name.full, locale) || a.id.localeCompare(b.id));
   const offset = after ? contacts.findIndex(contact => contact.id === after) + 1 : 0;
   if (after && !offset) invalid("This page cursor is no longer in your search. Start from the first page.");
   const page = contacts.slice(offset, offset + limit);

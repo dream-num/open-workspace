@@ -175,6 +175,15 @@ test("RET-004: recordPolicyDeletion emits admin.retention.deleted event and writ
     service: "chat",
     resource: { workspace: "org-a", type: "chat.message", id: "msg-42" },
     retention: { app: "chat", ruleId: "rule-chat", count: 3, reason: "Expired after 30 days" },
+    ruleExecution: {
+      engine: "retention_rule",
+      ruleId: "rule-chat",
+      trigger: "retention.policy_delete",
+      targetType: "chat.message",
+      targetId: "msg-42",
+      action: "delete",
+      outcome: "applied",
+    },
   });
 });
 

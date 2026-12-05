@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { sourceKey, sourceName, type SourceOption } from "./turn-sources";
 import type { RunView } from "@open-workspace/copilot-contracts";
@@ -32,8 +32,20 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState<string>();
+  const pendingCaret = useRef<{ text: string; place: number } | null>(null);
   useEffect(() => { void loadSkills(true); }, []);
-  useEffect(() => { setCaret(field.current?.selectionStart ?? draft.length); }, [draft, field]);
+  useLayoutEffect(() => {
+    const pending = pendingCaret.current;
+    if (pending && draft === pending.text && field.current && field.current.value === pending.text) {
+      pendingCaret.current = null;
+      field.current.focus();
+      field.current.setSelectionRange(pending.place, pending.place);
+      setCaret(pending.place);
+      return;
+    }
+    if (pending && draft !== pending.text) pendingCaret.current = null;
+    setCaret(field.current?.selectionStart ?? draft.length);
+  }, [draft, field]);
   const found = mentionAt(draft, caret);
   const typed = found?.typed.toLocaleLowerCase() ?? "";
   const options: MentionOption[] = [];
@@ -56,10 +68,7 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
     const next = draft.slice(0, found.at) + replacement + draft.slice(caret);
     const place = found.at + replacement.length;
     setClosed(next);
-    requestAnimationFrame(() => {
-      if (!field.current || field.current.value !== next) return;
-      field.current.focus(); field.current.setSelectionRange(place, place); setCaret(place);
-    });
+    pendingCaret.current = { text: next, place };
     return next;
   };
   /** Moves through the offer and takes from it; answers the new text when a skill was taken. */

@@ -92,3 +92,9 @@ In this version nothing provides the transport that carries an organization's da
 - A limit changed with no `value` gives the organization's own up and takes the deployment's again; not set anywhere, nothing limits it.
 - `capability:region.migration.cancel` cancels a move that is planned, queued or copying: the organization stays where it is and what was copied is removed. It is refused during the switch, which ends by itself, and for a move that has ended.
 - `capability:region.region.remove` takes a registered region off the list. No data is touched. Ask first.
+
+## At-rest service coverage and department data regions
+
+- `capability:region.compliance.report` summarizes at-rest data region compliance across all Phase 1 services (Drive, Office, Mail, Calendar, Chat, Meet, Groups, Audit, AI/Copilot and Sites) and department overrides.
+- `capability:region.department.list` lists active departments with their direct or inherited data region.
+- `capability:region.department.set` assigns a registered storage region override to a department (verified against storage capabilities and residency policy), and `capability:region.department.clear` restores inheritance from the parent department or organization.

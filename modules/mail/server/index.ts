@@ -3,6 +3,7 @@ import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -12,6 +13,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { ADDRESS_BOOK } from "@open-workspace/server-core/address-book";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -64,7 +66,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
     models: [
       { id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
         description: "Proposes email wording from the writer’s instructions, refines tone or length, or proofreads the draft body they submit." },
@@ -91,6 +93,46 @@ export const mail = {
     } });
     const events = services.find(EVENTS);
     const audit = services.find(AUDIT_LOG);
+    // Organization & personal Takeout data export (BP37): exports non-secret mailbox metadata, aliases,
+    // delivery records and (for org-wide exports) org filtering rules — never credentials, passwords or tokens.
+    services.find(DATA_EXPORTERS)?.register({
+      id: "mail",
+      name: "Mail",
+      description: "Mailbox assignments, email aliases, delivery metadata and organization mail rules (excluding all credentials and tokens).",
+      moduleId: "mail",
+      async export(request, writer) {
+        const userFilter = request.users ? new Set(request.users) : undefined;
+        const bindings = (await repository.bindings(request.workspace))
+          .filter((entry) => !userFilter || userFilter.has(entry.user))
+          .map((entry) => ({
+            user: entry.user,
+            address: entry.address,
+            provider: entry.provider,
+            state: entry.state,
+            kind: entry.kind ?? "personal",
+            ...(entry.name ? { name: entry.name } : {}),
+            createdAt: entry.createdAt,
+          }));
+        const addresses = new Set(bindings.map((entry) => entry.address));
+        const aliases = (await repository.aliases(request.workspace))
+          .filter((entry) => !userFilter || addresses.has(entry.mailbox))
+          .map((entry) => ({ alias: entry.alias, mailbox: entry.mailbox, createdAt: entry.createdAt }));
+        writer.addJson("mailboxes.json", { workspace: request.workspace, bindings, aliases });
+        if (!userFilter) {
+          const rules = (await repository.orgRules(request.workspace)).map((rule) => ({
+            id: rule.id,
+            name: rule.name,
+            direction: rule.direction,
+            enabled: rule.enabled,
+            priority: rule.priority,
+            action: rule.action,
+            createdAt: rule.createdAt,
+            updatedAt: rule.updatedAt,
+          }));
+          writer.addJson("rules.json", { workspace: request.workspace, rules });
+        }
+      },
+    });
     // The providers reach a person's mailbox only with that person's sealed credential, which accounts opens.
     let imap: ReturnType<typeof imapProvider> | undefined;
     let microsoft: ReturnType<typeof microsoftProvider> | undefined;
@@ -98,7 +140,18 @@ export const mail = {
     // G7: where each provider keeps the organization's mail, asked of its residency policy where the region module is (G9).
     const region = services.find(REGION_POLICY);
     const regions = mailRegions(settings, region);
-    region?.declareProviders("mail", (workspace) => regions.placements(workspace));
+    region?.declareProviders("mail", async (workspace) => {
+      const external = await regions.placements(workspace);
+      return [{
+        id: "mail.workspace",
+        name: "Workspace mailbox store",
+        kind: "database",
+        region: region.homeRegion?.() ?? "local-primary",
+        stores: true,
+        processes: false,
+        private: true,
+      }, ...external];
+    });
     const accounts = createAccounts({
       settings, repository, secrets: services.find(SECRETS), events, audit, origin, regions,
       checkImap: (server, secret) => imap!.check(server, secret),
@@ -125,7 +178,7 @@ export const mail = {
       },
     });
     const service = createMail({
-      memberships, trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
+      memberships, addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {

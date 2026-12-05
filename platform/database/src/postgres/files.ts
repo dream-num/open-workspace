@@ -3,7 +3,7 @@ import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
   type FileLabelRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
-import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
+import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
   storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
@@ -269,6 +269,29 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
         byUser[row.owner] = b;
       }
       return { count, totalBytes, byUser };
+    },
+    async putOrganizePlan(on, workspace, plan) {
+      await on.query(`
+        INSERT INTO drive_ai_organize_plans (workspace_id, id, user_id, status, plan_json, created_at, expires_at, applied_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET status = excluded.status, plan_json = excluded.plan_json, expires_at = excluded.expires_at, applied_at = excluded.applied_at
+      `, [workspace, plan.id, plan.userId, plan.status, JSON.stringify(plan.plan), plan.createdAt, plan.expiresAt, plan.appliedAt ?? null]);
+    },
+    async organizePlan(on, workspace, id) {
+      const [row] = (await on.query<OrganizePlanRow>(
+        "SELECT id, user_id, status, plan_json, created_at, expires_at, applied_at FROM drive_ai_organize_plans WHERE workspace_id = $1 AND id = $2",
+        [workspace, id],
+      )).rows;
+      return row && organizePlanFromRow(row);
+    },
+    async updateOrganizePlanStatus(on, workspace, id, userId, fromStatus, toStatus, now, appliedAt) {
+      const result = await on.query(`
+        UPDATE drive_ai_organize_plans
+        SET status = $1, applied_at = COALESCE($2, applied_at)
+        WHERE workspace_id = $3 AND id = $4 AND user_id = $5 AND status = $6 AND expires_at > $7
+      `, [toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now]);
+      return (result.rowCount ?? 0) > 0;
     },
   }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument"] });
 }

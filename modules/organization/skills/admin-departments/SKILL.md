@@ -70,3 +70,9 @@ Nothing. Department hierarchy and profile fields live inside the organization's 
 - **Move:** call `capability:organization.department.move` with the previous `parentId`.
 - **Member departments:** call `capability:organization.member.departments.set` with the previous `primaryDepartmentId` and `secondaryDepartmentIds`.
 - **Archive:** archived departments preserve history and cannot be unarchived here; create a new department if needed.
+
+## Seat capacity (1–300 seats) and directory administration
+
+- **Licensed seats:** Inspect utilization with `capability:organization.seats.get` and configure `setting:organization.seatLimit` (1–300), `setting:organization.seatEnforcement` (`hard` or `soft`), and `setting:organization.seatWarningPercent` with `capability:organization.seats.update`. Active non-guest members consume seats; guests and suspended members do not.
+- **Directory sharing & fields:** Inspect directory rules with `capability:organization.directory.settings.get` and update `setting:organization.directorySharing`, `setting:organization.directoryExternalSharing`, `setting:organization.directoryVisibleFields`, and `setting:organization.directoryEditableFields` with `capability:organization.directory.settings.update`.
+- **Custom directory attributes & profiles:** List definitions with `capability:organization.directory.attribute.list`, create/update with `capability:organization.directory.attribute.save`, delete with `capability:organization.directory.attribute.delete`, and update a member's phone, location, hide-from-directory flag or custom attribute values with `capability:organization.directory.profile.update`.

@@ -37,6 +37,7 @@ import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
+import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@open-workspace/core/data-export";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
@@ -116,6 +117,7 @@ import { parseTrustedProxies, requestTransport } from "@open-workspace/server-co
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
@@ -441,7 +443,22 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     // Each audit record also goes to the journal, which keeps those of calls that took access away.
     audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
-    gate: (id, definition) => holdGate(hold, id, definition.kind),
+    gate: async (id, definition, context) => {
+      await holdGate(hold, id, definition.kind);
+      if (
+        definition.effect !== "none"
+        && context.actor.kind !== "system"
+        && definition.module !== "region"
+        && definition.module !== "regionfixture"
+        && definition.module !== "regiontarget"
+        && definition.module !== "identity"
+        && definition.module !== "workspace"
+        && id !== "admin.setting.change"
+      ) {
+        const region = started?.find(REGION_POLICY);
+        if (region) await region.check(context, "store", { service: definition.module });
+      }
+    },
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
@@ -739,7 +756,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   app.addHook("onRequest", async (request, reply) => {
     if (!isContentHost(request.headers.host)) return;
     const path = request.url.split("?", 1)[0];
-    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path === "/_workspace/bridge.js")) return;
+    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path.startsWith("/p/") || path === "/_workspace/bridge.js")) return;
     return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
   });
   // Collects the schema of every route declared from here on into one description of the interface.
@@ -989,7 +1006,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
   const runWorker = () => startWorker({
-      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, now: machine.clock, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
         // Requests nobody decided within their life pass to their next deciders or lapse; decided ones are kept a quarter.
         await requests!.sweep(now);
@@ -998,7 +1015,42 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
-        await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now);
+        await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now, 100, async (entry) => {
+          const scope: DataExportScope = entry.scope ?? "organization";
+          const expiryCtx = {
+            workspace: entry.workspace,
+            actor: { id: "system:data-export", kind: "service" as const, name: "Data export" },
+            scopes: ["write" as const],
+            channel: "automation" as const,
+            requestId: `export-expire-${entry.id}`,
+          };
+          await database.work.audit.add({
+            id: randomUUID(),
+            workspace: entry.workspace,
+            at: now,
+            actor: expiryCtx.actor,
+            channel: expiryCtx.channel,
+            capability: "admin.export.expire",
+            outcome: "done",
+            requestId: expiryCtx.requestId,
+            operation: {
+              service: "admin",
+              resource: { workspace: entry.workspace, type: DATA_EXPORT_RESOURCE, id: entry.id },
+              takeout: {
+                exportId: entry.id,
+                scope,
+                stage: "expired",
+                apps: entry.apps,
+                ...(entry.users ? { usersCount: entry.users.length } : {}),
+              },
+            },
+          }).catch(() => undefined);
+          await events.publish(expiryCtx, dataExportEvents.expired.type, {
+            id: entry.id,
+            scope,
+            apps: entry.apps,
+          }, { subject: entry.id }).catch(() => undefined);
+        });
       },
     });
   startWork = () => {

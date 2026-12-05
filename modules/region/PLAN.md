@@ -35,3 +35,8 @@ Proves: GAT-31, GAT-32, in the same two test files.
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BP38 — Organization-wide at-rest data region coverage & department overrides (ORG-BP-003)
+
+- [x] At-rest provider declarations across all 10 Phase 1 services (Drive, Office, Mail, Calendar, Chat, Meet, Groups/Directory, Audit/Exports, AI/Copilot, Sites) and capability pipeline residency gate.
+- [x] Department/OU-level data region assignments with ancestor inheritance (`region_department_assignments`, migration 576; `region.department.{list,set,clear}`, `region.department.changed`), organization-wide compliance report (`region.compliance.report`), and Admin › Account › Data regions compliance, department, and policy tester UI (`ORG-BP-AT-03`).

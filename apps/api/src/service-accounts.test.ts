@@ -8,8 +8,13 @@ import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, kindGrant, PAGE, type Headers } from "./testing.ts";
 
-/** Reading the organization's brand is Admin's one tool for everyone (U4), and not administration. */
+/** Reading the organization's brand is Admin's non-administrative tool for every caller including service accounts (U4). */
 const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
+/** Member self-service personal Takeout (BP37): non-administrative for human members, never offered to service accounts. */
+const memberNonAdmin = new Set([
+  ...everyone,
+  "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",
+]);
 
 /*
  * Service accounts and consent (K6, decision 0056; AGF-030 to AGF-032): the acceptance scenarios AGT-24, AGT-25 and
@@ -532,7 +537,7 @@ for (const engine of engines) {
       const plain = await app("Hedy's assistant", hedy, { items: [kindGrant("drive.file", "reach", "read")] }, "acme");
       const tools = await toolNames(server, plain.headers);
       assert.ok(tools.includes("drive_file_list"));
-      assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
+      assert.deepEqual(tools.filter((name) => !memberNonAdmin.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
       assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
       assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
       assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Acme books", "Acme's ledger", "Box", "Shelf"]);

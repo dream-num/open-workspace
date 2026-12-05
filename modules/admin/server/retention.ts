@@ -2,9 +2,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
+  RETENTION_RESOURCE,
   retentionCapabilities as definitions,
   type LegalHoldState, type RetentionAction, type RetentionApp, type RetentionCheckInput,
 } from "@open-workspace/core/retention";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 
@@ -44,7 +46,22 @@ export function retentionServiceCapabilities(retention?: RetentionPort): Capabil
       }, context) {
         requireAdmin(context);
         checkExpectedWorkspace(context, input.expectedWorkspace);
-        return retention.saveRule(context, input);
+        const saved = await retention.saveRule(context, input);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: RETENTION_RESOURCE, id: saved.id },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: saved.id,
+            ruleName: saved.name,
+            trigger: "admin.policy_update",
+            targetType: saved.app,
+            targetId: saved.scope ?? saved.app,
+            action: saved.action,
+            outcome: saved.enabled ? "enabled" : "disabled",
+          },
+        });
+        return saved;
       },
     },
     {
@@ -52,7 +69,19 @@ export function retentionServiceCapabilities(retention?: RetentionPort): Capabil
       async run(input: { id: string; expectedWorkspace?: string }, context) {
         requireAdmin(context);
         checkExpectedWorkspace(context, input.expectedWorkspace);
-        return retention.deleteRule(context, input.id);
+        const deleted = await retention.deleteRule(context, input.id);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: RETENTION_RESOURCE, id: input.id },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: input.id,
+            trigger: "admin.policy_update",
+            action: "delete_rule",
+            outcome: "done",
+          },
+        });
+        return deleted;
       },
     },
     {
@@ -69,7 +98,22 @@ export function retentionServiceCapabilities(retention?: RetentionPort): Capabil
       }, context) {
         requireAdmin(context);
         checkExpectedWorkspace(context, input.expectedWorkspace);
-        return retention.createHold(context, input);
+        const hold = await retention.createHold(context, input);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: RETENTION_RESOURCE, id: hold.id },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: hold.id,
+            ruleName: hold.name,
+            trigger: "admin.legal_hold",
+            targetType: hold.app,
+            targetId: hold.targetResources?.[0] ?? hold.targetUsers?.[0] ?? hold.app,
+            action: "create_hold",
+            outcome: "active",
+          },
+        });
+        return hold;
       },
     },
     {
@@ -77,14 +121,43 @@ export function retentionServiceCapabilities(retention?: RetentionPort): Capabil
       async run(input: { id: string; reason?: string; expectedWorkspace?: string }, context) {
         requireAdmin(context);
         checkExpectedWorkspace(context, input.expectedWorkspace);
-        return retention.releaseHold(context, input.id, input.reason);
+        const released = await retention.releaseHold(context, input.id, input.reason);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: RETENTION_RESOURCE, id: released.id },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: released.id,
+            ruleName: released.name,
+            trigger: "admin.legal_hold",
+            targetType: released.app,
+            action: "release_hold",
+            outcome: "released",
+          },
+        });
+        return released;
       },
     },
     {
       definition: definitions.check,
       async run(input, context) {
         requireAdmin(context);
-        return retention.canDeleteByPolicy(context, input as unknown as RetentionCheckInput);
+        const checkInput = input as unknown as RetentionCheckInput;
+        const decision = await retention.canDeleteByPolicy(context, checkInput);
+        noteAudit(context, {
+          service: "admin",
+          resource: { workspace: context.workspace, type: checkInput.app, id: checkInput.resourceId },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: decision.holdId ?? decision.ruleId ?? "none",
+            trigger: "retention.policy_check",
+            targetType: checkInput.app,
+            targetId: checkInput.resourceId,
+            action: decision.blockedBy === "hold" ? "block_by_hold" : decision.blockedBy === "rule" ? "block_by_rule" : "allow",
+            outcome: decision.allowed ? "allowed" : "blocked",
+          },
+        });
+        return decision;
       },
     },
   ];

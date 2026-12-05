@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/core/groups";
+import type { AddressBookEntry } from "@open-workspace/core/address-book";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
 import { useT } from "../i18n";
@@ -8,8 +9,9 @@ import type { WorkspaceFile } from "../model";
 import { errorText, Modal } from "../shell";
 import { filesChanged } from "../storage";
 import { PersonName } from "../people/PersonCard";
+import { searchAddressBook } from "../people/directory";
 import { composing, embedded } from "../text";
-import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Users, X } from "../ui/icons";
+import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Tag, Users, X } from "../ui/icons";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("sharing");
@@ -50,6 +52,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"people" | "adding" | "settings">("people");
   const [query, setQuery] = useState("");
+  const [addressSuggestions, setAddressSuggestions] = useState<AddressBookEntry[] | null>(null);
+  const [addressFallback, setAddressFallback] = useState(false);
   const [picked, setPicked] = useState<Person[]>([]);
   const [role, setRole] = useState<Role>("editor");
   const [copied, setCopied] = useState(false);
@@ -145,14 +149,50 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   /* ---- adding people ---- */
   const granted = new Set(people.map((entry) => keyOf(entry.subject)));
   const needle = query.trim().toLowerCase();
-  const suggestions: Person[] = needle ? [
+  useEffect(() => {
+    if (!needle || !canShare) { setAddressSuggestions(null); setAddressFallback(false); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void searchAddressBook({ query: needle, sources: ["directory", "group", "label"], limit: 12 })
+        .then(({ results }) => { if (live) { setAddressSuggestions(results); setAddressFallback(false); } },
+          () => { if (live) { setAddressSuggestions(null); setAddressFallback(true); } });
+    }, 100);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [needle, canShare]);
+  type ShareSuggestion = Person & { source?: AddressBookEntry["source"]; memberUserIds?: string[]; memberCount?: number };
+  const fallbackSuggestions: ShareSuggestion[] = needle ? [
     ...members.filter((member) => member.state === "active" && member.userId !== access?.owner)
-      .map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email })),
-    ...groups.map((group): Person => ({ kind: "group", id: group.id, name: group.name, email: group.email })),
+      .map((member): ShareSuggestion => ({ kind: "user", id: member.userId, name: member.name, email: member.email, source: "directory" })),
+    ...groups.map((group): ShareSuggestion => ({ kind: "group", id: group.id, name: group.name, email: group.email, source: "group" })),
   ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
     .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
-  const add = (entry: Person) => {
-    setPicked([...picked, entry]);
+  const addressMapped: ShareSuggestion[] = (addressSuggestions ?? []).flatMap((entry): ShareSuggestion[] => {
+    if (entry.kind === "person" && entry.source === "directory") {
+      if (entry.id === access?.owner || granted.has(`user:${entry.id}`) || picked.some((c) => c.kind === "user" && c.id === entry.id)) return [];
+      return [{ kind: "user", id: entry.id, name: entry.name, email: entry.email, source: "directory" }];
+    }
+    if (entry.kind === "group") {
+      if (granted.has(`group:${entry.id}`) || picked.some((c) => c.kind === "group" && c.id === entry.id)) return [];
+      return [{ kind: "group", id: entry.id, name: entry.name, email: entry.email, source: "group", memberCount: entry.memberCount }];
+    }
+    if (entry.kind === "label" && entry.memberUserIds?.length) {
+      const addable = entry.memberUserIds.filter((uid) => uid !== access?.owner && !granted.has(`user:${uid}`) && !picked.some((c) => c.kind === "user" && c.id === uid));
+      if (!addable.length) return [];
+      return [{ kind: "user", id: entry.id, name: entry.name, source: "label", memberUserIds: addable, memberCount: addable.length }];
+    }
+    return [];
+  });
+  const suggestions: ShareSuggestion[] = addressFallback ? fallbackSuggestions : addressSuggestions !== null ? addressMapped.slice(0, 10) : [];
+  const add = (entry: ShareSuggestion) => {
+    if (entry.source === "label" && entry.memberUserIds?.length) {
+      const additions: Person[] = entry.memberUserIds.map((uid) => {
+        const m = members.find((row) => row.userId === uid);
+        return { kind: "user", id: uid, name: m?.name ?? uid, email: m?.email };
+      });
+      setPicked([...picked, ...additions]);
+    } else {
+      setPicked([...picked, { kind: entry.kind, id: entry.id, name: entry.name, email: entry.email } as Person]);
+    }
     setQuery("");
     setView("adding");
     field.current?.focus();
@@ -226,9 +266,13 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       </div>
       {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
       {suggestions.length > 0 && <ul className="sh-suggestions" role="listbox">
-        {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
-          <span className="sh-avatar" aria-hidden>{entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
-          <span className="sh-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
+        {suggestions.map((entry) => <li key={`${entry.source ?? entry.kind}:${entry.id}`} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
+          <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+          <span className="sh-who">
+            <span className="pp-name-row"><strong>{entry.name}</strong>{entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}</span>
+            {entry.email && <small>{entry.email}</small>}
+            {entry.source === "label" && entry.memberCount !== undefined && <small>{t("workspace.people.labelContacts", { count: entry.memberCount })}</small>}
+          </span>
         </li>)}
       </ul>}
     </div>}

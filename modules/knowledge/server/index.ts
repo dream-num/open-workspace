@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { redactSearchQuery } from "@open-workspace/core/audit-families";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -10,6 +12,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
 import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -410,15 +413,75 @@ export const knowledge: ServerModule = {
       }
       return { sources: sources.sort((a, b) => a.type.localeCompare(b.type)) };
     } };
-    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => searchSources.search(input, context) };
+    const searchHashOf = (text: string) => createHash("sha256").update(text.trim().toLowerCase()).digest("hex").slice(0, 16);
+    const searchScopeOf = (input: { module?: string; type?: string; place?: ResourceRef; entity?: string }) => {
+      const scopes: string[] = [];
+      if (input.module) scopes.push(input.module);
+      if (input.type) scopes.push(input.type);
+      if (input.place) scopes.push(input.place.type);
+      if (input.entity) scopes.push("entity");
+      return scopes.length ? [...new Set(scopes)] : ["all"];
+    };
+    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = {
+      definition: knowledgeCapabilities.search,
+      async run(input, context) {
+        const result = await searchSources.search(input, context);
+        const { queryPreview, redacted } = redactSearchQuery(input.query);
+        noteAudit(context, {
+          service: "knowledge",
+          search: {
+            queryPreview,
+            queryHash: searchHashOf(input.query),
+            ...(redacted ? { redacted: true } : {}),
+            scope: searchScopeOf(input),
+            resultCount: result.passages.length,
+            ...(input.ranking ? { ranking: input.ranking } : {}),
+          },
+        });
+        return result;
+      },
+    };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => searchSources.get(id, context) };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: organization.get };
-    const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: organization.search };
+    const entities: Capability<EntitySearchInput & Record<string, unknown>> = {
+      definition: knowledgeGraphCapabilities.search,
+      async run(input, context) {
+        const result = await organization.search(input, context);
+        const { queryPreview, redacted } = redactSearchQuery(input.query);
+        noteAudit(context, {
+          service: "knowledge",
+          search: {
+            queryPreview,
+            queryHash: searchHashOf(input.query),
+            ...(redacted ? { redacted: true } : {}),
+            scope: input.type ? ["entity", input.type] : ["entity"],
+            resultCount: result.entities.length,
+          },
+        });
+        return result;
+      },
+    };
     const related: Capability<EntityRelatedInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.related, run: organization.related };
     // Offered only where a model serves the use: an organization that chose none, or turned it off, is not shown it (AI-03).
     const answer: Capability<KnowledgeAnswerInput & Record<string, unknown>> = {
-      definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
+      definition: knowledgeGraphCapabilities.answer,
+      availability: answers.available,
+      async run(input, context, signal) {
+        const result = await answers.answer(input, context, signal);
+        const { queryPreview, redacted } = redactSearchQuery(input.question);
+        noteAudit(context, {
+          service: "knowledge",
+          search: {
+            queryPreview,
+            queryHash: searchHashOf(input.question),
+            ...(redacted ? { redacted: true } : {}),
+            scope: searchScopeOf(input),
+            resultCount: result.sources.length,
+          },
+        });
+        return result;
+      },
     };
     const searchAdministration: Capability[] = [
       { definition: knowledgeOcrTest, async run(_input, context) {

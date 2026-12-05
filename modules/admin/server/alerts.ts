@@ -284,6 +284,16 @@ export function securityAlertService(options: SecurityAlertServiceOptions): {
       noteAudit(context, {
         service: "admin",
         resource: { workspace: context.workspace, type: ADMIN_ALERT_RESOURCE, id: updated.id },
+        ruleExecution: {
+          engine: "security_alert",
+          ruleId: updated.kind,
+          ruleName: updated.title,
+          trigger: "alert.triage",
+          targetType: ADMIN_ALERT_RESOURCE,
+          targetId: updated.id,
+          action: `status:${updated.status}`,
+          outcome: "done",
+        },
       });
       await events?.publish(context, securityAlertEvents.updated.type, {
         id: updated.id,
@@ -509,6 +519,19 @@ export function securityAlertService(options: SecurityAlertServiceOptions): {
         raised.push(alert);
       }
       const totalOpen = await repository.countOpen(context.workspace);
+      noteAudit(context, {
+        service: "admin",
+        resource: { workspace: context.workspace, type: ADMIN_ALERT_RESOURCE, id: raised[0]?.id ?? "evaluate" },
+        ruleExecution: {
+          engine: "security_alert",
+          ruleId: raised[0]?.kind ?? "security_alert.evaluate",
+          trigger: "alert.evaluate",
+          targetType: ADMIN_ALERT_RESOURCE,
+          targetId: raised[0]?.id ?? context.workspace,
+          action: raised.length > 0 ? "alert_raised" : "no_match",
+          outcome: "done",
+        },
+      });
       return { evaluatedAt, windowMinutes, raised, totalOpen };
     }),
   ];

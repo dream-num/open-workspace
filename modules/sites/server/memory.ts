@@ -5,6 +5,7 @@ export function memorySites(): SitesRepository {
   let state = {
     retained: new Map<string, string>(), projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
     releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(), homes: new Map<string, StoredHome>(),
+    pageViews: new Map<string, { workspace: string; site: string; day: string; path: string; views: number }>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
@@ -22,6 +23,27 @@ export function memorySites(): SitesRepository {
     async projectAt(workspace, address) {
       const found = [...state.projects.values()].find((project) => project.workspace === workspace && project.address === address);
       return found && copy(found);
+    },
+    async projectByDomain(domain) {
+      const normalized = domain.trim().toLowerCase();
+      const found = [...state.projects.values()].find((project) => project.customDomain?.toLowerCase() === normalized);
+      return found && copy(found);
+    },
+    async publicProjectsByAddress(address) {
+      return [...state.projects.values()]
+        .filter((project) => Boolean(project.publicAccess) && Boolean(project.release) && (project.address === address || project.id === address))
+        .map(copy);
+    },
+    async recordPageView(workspace, site, day, path) {
+      const at = key(workspace, site, day, path);
+      const current = state.pageViews.get(at);
+      state.pageViews.set(at, { workspace, site, day, path, views: (current?.views ?? 0) + 1 });
+    },
+    async pageViews(workspace, site, sinceDay) {
+      return [...state.pageViews.values()]
+        .filter((entry) => entry.workspace === workspace && entry.site === site && entry.day >= sinceDay)
+        .sort((left, right) => left.day.localeCompare(right.day) || left.path.localeCompare(right.path))
+        .map(({ day, path, views }) => ({ day, path, views }));
     },
     async addProject(project) {
       const at = key(project.workspace, project.id);
@@ -44,6 +66,7 @@ export function memorySites(): SitesRepository {
       for (const [at, entry] of state.versions) if (entry.workspace === workspace && entry.site === id) state.versions.delete(at);
       for (const [at, entry] of state.releases) if (entry.workspace === workspace && entry.site === id) state.releases.delete(at);
       for (const [at, entry] of state.proposals) if (entry.workspace === workspace && entry.site === id) state.proposals.delete(at);
+      for (const [at, entry] of state.pageViews) if (entry.workspace === workspace && entry.site === id) state.pageViews.delete(at);
     },
     async version(workspace, site, version) { const found = state.versions.get(key(workspace, site, version)); return found && copy(found); },
     async versions(workspace, site, limit) {

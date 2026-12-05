@@ -253,7 +253,21 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   confine(root.origin);
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
   const language = frame.info.language;
+  const banner = frame.info.announcementBanner;
+  const isHomePage = !target.page || target.page === "index.html";
+  const showBanner = Boolean(banner?.enabled && banner.message && (!banner.homeOnly || isHomePage));
   return <div className={`ss-frame-shell ${className ?? ""}`}>
+    {showBanner && banner && (
+      <div className="ss-announcement-banner" role="region" aria-label={t("sites.banner.region")}
+        style={banner.color ? { backgroundColor: banner.color } : undefined}>
+        <span>{banner.message}</span>
+        {banner.linkUrl && (
+          <a href={banner.linkUrl} target={banner.linkUrl.startsWith("https://") ? "_blank" : undefined} rel="noopener noreferrer">
+            {banner.linkLabel || banner.linkUrl}
+          </a>
+        )}
+      </div>
+    )}
     {language && language.supported.length > 1 && <div className="ss-frame-language">
       <label htmlFor={`${frameName}-language`}>{t("sites.frameLanguage")}</label>
       <select id={`${frameName}-language`} value={language.tag} onChange={(event) => setChosen(event.target.value)}>

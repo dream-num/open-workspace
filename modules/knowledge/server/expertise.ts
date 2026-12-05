@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
+import { redactSearchQuery } from "@open-workspace/core/audit-families";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { confirmedSpeechType, knowledgeExpertiseCapabilities, speakerRelation, type EntityNeighbourhood, type KnowledgeContribution, type KnowledgeContributions } from "@open-workspace/core/knowledge";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -68,7 +71,23 @@ export function expertiseCapabilities(graph: ReturnType<typeof knowledgeGraph>, 
     }
   };
   const search: Capability<{ query: string }> = { definition: knowledgeExpertiseCapabilities.search, async run(input, context) {
-    if (!await enabled(context.workspace)) return empty();
+    const recordSearch = (resultCount: number) => {
+      const { queryPreview, redacted } = redactSearchQuery(input.query);
+      noteAudit(context, {
+        service: "knowledge",
+        search: {
+          queryPreview,
+          queryHash: createHash("sha256").update(input.query).digest("hex"),
+          redacted,
+          scope: ["expertise"],
+          resultCount,
+        },
+      });
+    };
+    if (!await enabled(context.workspace)) {
+      recordSearch(0);
+      return empty();
+    }
     const candidates: KnowledgeContribution[] = [], seen = new Set<string>();
     const words = new Set(indexWords(input.query, context.localization?.uiLocale ?? "und"));
     let cursor: string | undefined;
@@ -89,8 +108,17 @@ export function expertiseCapabilities(graph: ReturnType<typeof knowledgeGraph>, 
       }
       cursor = hits.nextCursor;
       const visible = await disclosed(candidates, context, false);
-      if (visible.length >= 20 || !cursor) return await enabled(context.workspace) ? { enabled: true, entries: visible.slice(0, 20) } : empty();
+      if (visible.length >= 20 || !cursor) {
+        if (!await enabled(context.workspace)) {
+          recordSearch(0);
+          return empty();
+        }
+        const results = visible.slice(0, 20);
+        recordSearch(results.length);
+        return { enabled: true, entries: results };
+      }
     } while (cursor);
+    recordSearch(0);
     return { enabled: true, entries: [] };
   } };
   const mine: Capability<{ cursor?: string }> = { definition: knowledgeExpertiseCapabilities.mine, async run({ cursor }, context) {

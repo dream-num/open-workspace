@@ -7,6 +7,7 @@ import type { SitesRepository, StoredHome, StoredProject, StoredProposal, Stored
 const ada = { id: "ada", name: "Ada" };
 const project = (id: string, change: Partial<StoredProject> = {}): StoredProject => ({
   workspace: "default", id, version: 0, address: null, editorsPublish: false, release: null,
+  publicAccess: false, customDomain: null, searchIndexing: true, announcementBanner: null, analyticsId: null, unpublishedAt: null,
   createdAt: 100, createdBy: ada, updatedAt: 100, updatedBy: ada, ...change,
 });
 const version = (site: string, number: number, change: Partial<StoredVersion> = {}): StoredVersion => ({

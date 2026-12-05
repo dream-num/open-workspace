@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | G9, in the [roadmap](../../docs/roadmap.md#globalization) |
+| Work packages | G9, BP38 (Phase 1 at-rest service coverage, department/OU data regions & compliance summary), in the [roadmap](../../docs/roadmap.md#globalization) |
 | Requirements | GLB-043 (reported only), GLB-054 to GLB-060 |
 | Read first | [Globalization, section 10](../../docs/design/globalization.md#10-regions-and-residency), [decision 0009](../../docs/decisions/0009-globalization-baseline.md) |
 | Depends on | `platform/*`; its pages are in `modules/admin` |
@@ -33,6 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | G9.1 | Regions, the organization's region, policies, `local-primary` for a deployment on one machine; the Admin pages | done (GAT-01 for the region, in `apps/api/src/regions.test.ts`) |
 | G9.2 | The check, and the port the API, the queue, the worker, search, exports and outside connections ask it through (GAT-30) | done for the check, the port and the region module's own operations; the other modules ask it in their own packages |
 | G9.3 | Moving an organization (GAT-31); the operations view of versions and providers (GAT-32) | done with a second region stood in; a move between two real deployments waits for the transport of N9 |
+| BP38 | Organization-wide at-rest data region coverage across all 10 Phase 1 services (`region.compliance.report`), capability pipeline residency gate, department/OU region assignments with subtree inheritance (`region.department.{list,set,clear}`, `region.department.changed`, migration 576), and Admin › Account › Data regions compliance/department/tester UI (ORG-BP-003) | done (`apps/api/src/org-region-sites-bp38.test.ts`, `tests/org-region-sites-bp38.spec.ts`) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

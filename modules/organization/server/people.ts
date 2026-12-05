@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { ancestorIdsOf, formatDepartmentPath } from "@open-workspace/core/departments";
+import type { DirectoryAdminSettings } from "@open-workspace/core/directory-admin";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { administers, type Group, type Member } from "@open-workspace/core/organization";
@@ -72,6 +73,8 @@ export interface DirectorySources {
   canManageMember?(context: ExecutionContext, targetUserId: string): Promise<boolean>;
   /** Resolves department ids visible to `context` under `organization.directoryVisibility` (`undefined` = all visible). */
   visibleDepartments?(context: ExecutionContext): Promise<Set<string> | undefined>;
+  /** Effective employee directory administration rules for the workspace (BP38; ORG-BP-002). */
+  directorySettings?(workspace: string): Promise<DirectoryAdminSettings>;
   log?(error: unknown): void;
 }
 
@@ -101,8 +104,18 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
   const findsOrganization = (context: ExecutionContext) =>
     context.role !== undefined && context.role !== "guest" && context.actor.kind !== "system";
 
+  const isDirectoryAdmin = (context: ExecutionContext) => administers(context.role) || context.scopes.includes("admin");
+
   async function sight(context: ExecutionContext): Promise<Sight> {
-    if (findsOrganization(context)) return { organization: true };
+    if (findsOrganization(context)) {
+      if (!isDirectoryAdmin(context) && sources.directorySettings) {
+        const rules = await sources.directorySettings(context.workspace).catch(() => undefined);
+        if (rules?.sharing === "disabled") {
+          return { organization: false, people: new Set([context.actor.id]) };
+        }
+      }
+      return { organization: true };
+    }
     const people = new Set<string>();
     if (context.actor.kind === "system" || !context.role) return { organization: false, people };
     people.add(context.actor.id);
@@ -121,7 +134,12 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const wanted = ids ?? (seen.organization ? undefined : [...seen.people ?? []]);
     if (wanted && !wanted.length) return [];
     const found = await repository.members(context.workspace, wanted);
-    return found.filter((member) => member.state === "active" && (seen.organization || seen.people?.has(member.userId)));
+    const adminViewer = isDirectoryAdmin(context);
+    return found.filter((member) =>
+      member.state === "active"
+      && (seen.organization || seen.people?.has(member.userId))
+      && (adminViewer || member.userId === context.actor.id || !member.hiddenFromDirectory),
+    );
   }
 
   async function agents(context: ExecutionContext, seen: Sight, of?: string[]): Promise<DirectoryAgent[]> {
@@ -133,9 +151,9 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     return all;
   }
 
-  const personEntry = (member: Member): DirectoryEntry => ({
+  const personEntry = (member: Member, hideEmail = false): DirectoryEntry => ({
     kind: "person", id: member.userId, name: member.name,
-    ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}),
+    ...(member.email && !hideEmail ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}),
     ...(member.reading ? { reading: member.reading } : {}), ...(member.role === "guest" ? { guest: true as const } : {}),
   });
   const groupEntry = (group: Group): DirectoryEntry => ({
@@ -175,9 +193,11 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const among = new Set(input.among ?? []);
     const recent = new Map((input.recent ?? []).map((id, index) => [id, index] as const));
 
+    const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
+    const hideExternalEmail = context.role === "guest" && rules?.externalSharing === "none";
     const candidates: DirectoryEntry[] = [];
     const members = kinds.has("person") || kinds.has("agent") ? await people(context, seen) : [];
-    if (kinds.has("person")) candidates.push(...members.map(personEntry));
+    if (kinds.has("person")) candidates.push(...members.map((member) => personEntry(member, hideExternalEmail && member.userId !== context.actor.id)));
     if (kinds.has("group") && seen.organization) {
       const visibleDepts = await sources.visibleDepartments?.(context);
       const visibleGroups = (await repository.groups(context.workspace))
@@ -311,8 +331,26 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       }
     }
 
+    const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
+    const adminViewer = isDirectoryAdmin(context);
+    const visibleFields = new Set<string>(rules?.visibleFields ?? ["title", "department", "manager", "phone", "location", "customAttributes"]);
+    const attrDefsByKey = new Map((rules?.customAttributes ?? []).map((attr) => [attr.key, attr]));
+    const isGuest = context.role === "guest";
+    const externalMode = rules?.externalSharing ?? "organization_users";
+
     for (const member of members) {
-      const card: DirectoryCard = personEntry(member);
+      const selfView = member.userId === context.actor.id;
+      const fullView = adminViewer || selfView;
+      const canSeeField = (field: string) => {
+        if (fullView) return true;
+        if (isGuest) {
+          if (externalMode === "none") return false;
+          if (externalMode === "organization_users") return (field === "title" || field === "department") && visibleFields.has(field);
+          return visibleFields.has(field);
+        }
+        return visibleFields.has(field);
+      };
+      const card: DirectoryCard = personEntry(member, isGuest && externalMode === "none" && !selfView);
       if (sees) {
         const of = (await repository.groupsOf(context.workspace, member.userId)).filter((id) => groupNames.has(id));
         // A group whose members the reader may not see does not say on someone's card that they are in it.
@@ -321,18 +359,35 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         card.groups = shown.map((id) => ({ id, name: groupNames.get(id)! })).sort((left, right) => left.name.localeCompare(right.name));
       }
       if (seen.organization) {
-        if (member.title) card.title = member.title;
+        if (member.title && canSeeField("title")) card.title = member.title;
         const primaryDeptId = memberDeptsMap?.get(member.userId)?.primaryDepartmentId;
-        if (primaryDeptId && deptDisplayPaths?.has(primaryDeptId)) {
+        if (primaryDeptId && deptDisplayPaths?.has(primaryDeptId) && canSeeField("department")) {
           card.departmentId = primaryDeptId;
           card.departmentPath = deptDisplayPaths.get(primaryDeptId);
         }
-        if (inVisibleDept(member.userId)) {
+        if (inVisibleDept(member.userId) && canSeeField("manager")) {
           const manager = member.managerId ? activeOrgMembers?.get(member.managerId) : undefined;
-          if (manager && inVisibleDept(manager.userId)) card.manager = { id: manager.userId, name: manager.name };
+          if (manager && inVisibleDept(manager.userId) && (adminViewer || manager.userId === context.actor.id || !manager.hiddenFromDirectory)) {
+            card.manager = { id: manager.userId, name: manager.name };
+          }
           const reports = directReportCounts?.get(member.userId) ?? 0;
           if (reports > 0) card.directReportCount = reports;
         }
+      } else if (isGuest && externalMode !== "none") {
+        if (member.title && canSeeField("title")) card.title = member.title;
+      }
+      if (member.phone && canSeeField("phone")) card.phone = member.phone;
+      if (member.location && canSeeField("location")) card.location = member.location;
+      if (member.employeeId && canSeeField("employeeId")) card.employeeId = member.employeeId;
+      if (member.costCenter && canSeeField("costCenter")) card.costCenter = member.costCenter;
+      if (member.customAttributes && canSeeField("customAttributes")) {
+        const filtered: Record<string, string | number | boolean> = {};
+        for (const [attrKey, val] of Object.entries(member.customAttributes)) {
+          const def = attrDefsByKey.get(attrKey);
+          if (!def) continue;
+          if (adminViewer || def.visibility === "organization" || (selfView && def.selfEditable)) filtered[attrKey] = val;
+        }
+        if (Object.keys(filtered).length > 0) card.customAttributes = filtered;
       }
       const zone = await sources.timeZone?.(context.workspace, member.userId).catch(() => undefined);
       if (zone) card.timeZone = zone;
@@ -364,6 +419,11 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       const canManage = await sources.canManageMember?.(context, target);
       if (!canManage) {
         throw new WorkspaceError("forbidden", "Only the organization's administrators set how someone else's name is read.");
+      }
+    } else if (own && !administers(context.role) && !context.scopes.includes("admin") && sources.directorySettings) {
+      const rules = await sources.directorySettings(context.workspace).catch(() => undefined);
+      if (rules && !rules.editableFields.includes("reading")) {
+        throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own name reading.");
       }
     }
     const value = reading.trim().replace(/\s+/g, " ") || undefined;

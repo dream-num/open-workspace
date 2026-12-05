@@ -29,7 +29,7 @@ export type ModelNeed = (typeof modelNeeds)[number];
  * module against its own usage records. A caller names the allowance a request counts against; `draw` defaults to
  * `imageGeneration`.
  */
-export const modelAllowances = ["docStyleImitation", "imageGeneration", "presentationGeneration", "sheetGeneration", "sheetCanvas"] as const;
+export const modelAllowances = ["docStyleImitation", "imageGeneration", "presentationGeneration", "sheetGeneration", "sheetCanvas", "pdfSpokenSummary", "driveOrganize"] as const;
 export type ModelAllowance = (typeof modelAllowances)[number];
 
 /** One place in one module that needs a model, declared in the module's manifest. */

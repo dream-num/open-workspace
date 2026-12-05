@@ -177,6 +177,17 @@
 .cp-spoken-stale { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .cp-spoken-player { width: 100%; height: 40px; }
 .cp-spoken-sections { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-drive-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.cp-drive-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cp-drive-label { font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-drive-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); resize: vertical; }
+.cp-drive-check { display: flex; align-items: flex-start; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.cp-drive-answer { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.cp-drive-citations, .cp-drive-subblock { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cp-organize-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cp-organize-item { padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-page); }
+.cp-organize-detail { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.cp-organize-detail small { color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .cp-narration-results { display: flex; flex-direction: column; gap: 8px; }
 .cp-narration-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .cp-narration-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

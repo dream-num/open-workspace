@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { ancestorIdsOf, formatDepartmentPath, isDescendantPath, type Department } from "@open-workspace/core/departments";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -48,6 +50,51 @@ export function expandAffectedDepartmentIds(
   return [...affected];
 }
 
+export interface SyncedDepartmentGroup {
+  groupId: string;
+  groupName: string;
+  departmentId: string;
+  memberCount: number;
+  removed?: boolean;
+}
+
+/**
+ * Records audit entries under `organization.group.department.sync` for automatic department groups updated
+ * during a department tree or member department change (BP37; AUD-BP-002).
+ */
+export async function auditDepartmentGroupSync(
+  audit: AuditRepository | undefined,
+  context: ExecutionContext,
+  synced: readonly SyncedDepartmentGroup[],
+  at: number = Date.now(),
+): Promise<void> {
+  if (!audit || synced.length === 0) return;
+  for (const item of synced) {
+    await audit.add({
+      id: randomUUID(),
+      workspace: context.workspace,
+      at,
+      actor: context.actor,
+      channel: context.channel,
+      capability: "organization.group.department.sync",
+      outcome: "done",
+      requestId: context.requestId,
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      operation: {
+        service: "organization",
+        resource: { workspace: context.workspace, type: "organization.group", id: item.groupId },
+        groupChange: {
+          groupId: item.groupId,
+          groupName: item.groupName,
+          groupKind: "department",
+          action: item.removed ? "delete" : "department_sync",
+          memberCount: item.memberCount,
+        },
+      },
+    }).catch(() => undefined);
+  }
+}
+
 /**
  * Synchronizes automatic system-managed department groups (`includeDescendants: true` and `false`) for the given
  * departments (or all active departments when `departmentIds` is omitted). Must run inside the organization write
@@ -58,7 +105,8 @@ export async function syncDepartmentGroups(
   workspace: string,
   departmentIds?: Iterable<string>,
   now: number = Date.now(),
-): Promise<void> {
+): Promise<SyncedDepartmentGroup[]> {
+  const synced: SyncedDepartmentGroup[] = [];
   const [allDepartments, allMembers, memberDeptMap] = await Promise.all([
     store.departments(workspace, { includeArchived: true }),
     store.members(workspace),
@@ -99,6 +147,10 @@ export async function syncDepartmentGroups(
     if (dept.state !== "active") {
       await store.removeGroup(workspace, subtreeId);
       await store.removeGroup(workspace, directId);
+      synced.push(
+        { groupId: subtreeId, groupName: `${dept.name} and below`, departmentId: dept.id, memberCount: 0, removed: true },
+        { groupId: directId, groupName: `${dept.name} (direct only)`, departmentId: dept.id, memberCount: 0, removed: true },
+      );
       continue;
     }
 
@@ -136,7 +188,12 @@ export async function syncDepartmentGroups(
 
     await store.setGroupUserMembers(workspace, directId, directUsers);
     await store.setGroupUserMembers(workspace, subtreeId, subtreeUsers);
+    synced.push(
+      { groupId: subtreeId, groupName: `${dept.name} and below`, departmentId: dept.id, memberCount: subtreeUsers.length },
+      { groupId: directId, groupName: `${dept.name} (direct only)`, departmentId: dept.id, memberCount: directUsers.length },
+    );
   }
+  return synced;
 }
 
 /** Resolves active non-guest member user ids of a department (primary and secondary), optionally including descendants. */

@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | S1, S2, S3, S4, G8, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | S1, S2, S3, S4, G8, BP38 (anonymous public publishing, custom domains, indexing, banners, unpublish & analytics), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | SITE-01 to SITE-14, GLB-053; scenarios SAT-06 to SAT-18 ([the supplement](../../docs/requirements-copilot-sites.md)) |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
@@ -37,7 +37,8 @@ The catalog distinguishes writing a draft, previewing it and publishing to its a
 | S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17, SAT-18 step 3) | done: `apps/api/src/sites-bindings.test.ts` over HTTP, MCP and the page's bridge on both databases, `modules/office/server/tools/ranges.test.ts` for what stays in a sheet, `tests/sites-bindings.spec.ts` in the browser; what is left is under "Open" in the [design](DESIGN.md#open) |
 | S3 | Binding in the browser, joined to collaboration (SAT-07) | done: live values through the live channel and the bridge, records tried unsaved on the server's engine; `apps/api/src/sites-live.test.ts` on both databases, `tests/sites-live.spec.ts` in the browser; no engine in the browser and no inspection view, as the [design](DESIGN.md#open) says |
 | S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | done: `apps/api/src/company-home.test.ts` over HTTP and MCP on both databases, `tests/company-home.spec.ts` in the browser; what is left is under "Open" in the [design](DESIGN.md#open) |
-| Later | Grants on a binding (SAT-09), anonymous sites, snapshots, builds | planned |
+| BP38 | Business Plus Sites parity: org `sites.publicPublishing` policy, anonymous public publishing on separate sandboxed origin (`/p/*`, `#/public-sites/*`), custom domains, search engine `noindex` control, announcement banners, immediate unpublish (`sites.release.unpublish`), and privacy-safe page view analytics (`sites.analytics.get`, migration 577) (ORG-BP-004) | done (`apps/api/src/org-region-sites-bp38.test.ts`, `tests/org-region-sites-bp38.spec.ts`) |
+| Later | Grants on a binding (SAT-09), snapshots, builds | planned |
 | G8 | A site's languages, routing and direction; visitors negotiated within them; bindings in typed values (GAT-29) | done: `server/languages.test.ts`, `apps/api/src/sites-languages.test.ts` over HTTP, MCP and the page's bridge on both databases; the page's test is written in `tests/sites-languages.spec.ts` and not yet run ([PLAN.md](PLAN.md#g8-a-sites-languages)) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

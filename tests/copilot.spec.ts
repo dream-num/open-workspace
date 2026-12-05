@@ -145,7 +145,7 @@ test("desktop Sheets and Slides use the same measured panel as Docs", async ({ p
 });
 
 test("from an app without a context provider the panel says Copilot does not see the app, and still answers (SAT-04)", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#/contacts");
   const side = await openPanel(page);
   // The page narrows beside the panel, which stands on the right as Gemini's does.
   const box = (await side.boundingBox())!;

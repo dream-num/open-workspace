@@ -1,5 +1,6 @@
+import type { DriveOrganizePlan } from "@open-workspace/core/drive-ai";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember, type TeamDriveRole } from "@open-workspace/core/team-drives";
-import type { StoredTeamDrive } from "@open-workspace/drive-server/repository";
+import type { StoredOrganizePlan, StoredTeamDrive } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // A project keeps its catalog row and id. Membership and policy belong to the organization's Drive.
@@ -46,11 +47,27 @@ const minutesDocuments = `CREATE TABLE drive_minutes_documents (
   file_id TEXT NOT NULL UNIQUE, PRIMARY KEY (workspace_id, user_id, summary_id, revision)
 );`;
 
+const aiOrganizePlans = (ts: "INTEGER" | "BIGINT") => `
+  CREATE TABLE drive_ai_organize_plans (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'cancelled')),
+    plan_json TEXT NOT NULL,
+    created_at ${ts} NOT NULL,
+    expires_at ${ts} NOT NULL,
+    applied_at ${ts},
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX drive_ai_organize_plans_user ON drive_ai_organize_plans (workspace_id, user_id, created_at);
+`;
+
 export const driveMigrations: Migration[] = [
   { id: 16, name: "team drives and their members", sqlite: teamDrives, postgres: teamDrives },
   { id: 282, name: "personal first-day file pairs", sqlite: firstDayFiles, postgres: firstDayFiles },
   { id: 283, name: "withdrawn personal first-day files", sqlite: firstDayWithdrawals, postgres: firstDayWithdrawals },
   { id: 291, name: "personal document copied from an exact minutes revision", sqlite: minutesDocuments, postgres: minutesDocuments },
+  { id: 555, name: "drive AI organization preview plans (BP32)", sqlite: aiOrganizePlans("INTEGER"), postgres: aiOrganizePlans("BIGINT") },
 ];
 
 export interface TeamDriveRow {
@@ -78,3 +95,23 @@ export const teamDriveRow = (row: TeamDriveRow): StoredTeamDrive => ({
 export type TeamDriveMemberRow = Omit<TeamDriveMember, "name"> & { name: string | null };
 export const teamDriveMember = ({ userId, role, name }: TeamDriveMemberRow): TeamDriveMember =>
   ({ userId, role, ...(name ? { name } : {}) });
+
+export interface OrganizePlanRow {
+  id: string;
+  user_id: string;
+  status: "pending" | "applied" | "cancelled";
+  plan_json: string;
+  created_at: number | string;
+  expires_at: number | string;
+  applied_at: number | string | null;
+}
+
+export const organizePlanFromRow = (row: OrganizePlanRow): StoredOrganizePlan => ({
+  id: row.id,
+  userId: row.user_id,
+  status: row.status,
+  plan: JSON.parse(row.plan_json) as DriveOrganizePlan,
+  createdAt: Number(row.created_at),
+  expiresAt: Number(row.expires_at),
+  ...(row.applied_at !== null && row.applied_at !== undefined ? { appliedAt: Number(row.applied_at) } : {}),
+});

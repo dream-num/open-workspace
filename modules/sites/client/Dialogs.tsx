@@ -1,7 +1,10 @@
 import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
-import { addressProblem, directionOfTag, siteFileType, type LanguageRouting, type SiteLanguages, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import {
+  addressProblem, analyticsIdProblem, customDomainProblem, directionOfTag, siteFileType, sitesAddresses,
+  type LanguageRouting, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteLanguages, type SiteNavigationItem, type SiteVersion,
+} from "@open-workspace/sites-contracts";
 import { interfaceLanguages } from "@open-workspace/core/localization";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
@@ -10,7 +13,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Building, Globe, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { listVersions, publish, reviewPublication, type Project } from "./api";
+import { getAnalytics, listVersions, publish, reviewPublication, unpublish, updateProject, type Project } from "./api";
 
 /* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
 
@@ -174,13 +177,30 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
           <small>{draftGeneral ? t("sites.share.organizationEdits") : t("sites.share.onlyAdded")}</small></span>
       </div>
       <div className="ss-general">
-        <span className={`ss-avatar ${siteGeneral ? "open" : ""}`} aria-hidden>{siteGeneral ? <Building size={20}/> : <Globe size={20}/>}</span>
+        <span className={`ss-avatar ${project.publicAccess || siteGeneral ? "open" : ""}`} aria-hidden>{project.publicAccess ? <Globe size={20}/> : siteGeneral ? <Building size={20}/> : <Lock size={20}/>}</span>
         <span className="ss-who"><strong>{t("sites.share.publishedSite")}</strong>
-          <select className="ss-plain" value={siteGeneral ? "members" : "restricted"} disabled={!project.access.canShare || busy} aria-label={t("sites.share.publishedAccess")}
-            onChange={(event) => void act(() => event.target.value === "members" ? grantSite({ kind: "members" }, "viewer") : revokeSite({ kind: "members" }))}>
-            <option value="restricted">{t("sites.share.restricted")}</option><option value="members">{organization}</option>
+          <select className="ss-plain" value={project.publicAccess ? "public" : siteGeneral ? "members" : "restricted"} disabled={!project.access.canShare || busy} aria-label={t("sites.share.publishedAccess")}
+            onChange={(event) => {
+              const next = event.target.value;
+              void act(async () => {
+                if (next === "public") {
+                  await updateProject({ site: project.id, publicAccess: true });
+                } else {
+                  if (project.publicAccess) await updateProject({ site: project.id, publicAccess: false });
+                  if (next === "members") await grantSite({ kind: "members" }, "viewer");
+                  else if (siteGeneral) await revokeSite({ kind: "members" });
+                }
+              });
+            }}>
+            <option value="restricted">{t("sites.share.restricted")}</option>
+            <option value="members">{organization}</option>
+            <option value="public" disabled={!canManage}>{t("sites.share.public")}</option>
           </select>
-          <small>{siteGeneral ? t("sites.share.organizationViews") : t("sites.share.onlyNamed", { count: sitePeople.length })}</small></span>
+          <small>{project.publicAccess ? t("sites.share.publicViews") : siteGeneral ? t("sites.share.organizationViews") : t("sites.share.onlyNamed", { count: sitePeople.length })}</small>
+          {project.publicAccess && project.address && project.published && (
+            <small><a href={sitesAddresses.publicView(project.address)} target="_blank" rel="noopener noreferrer">{t("sites.share.openPublicLink")}</a></small>
+          )}
+        </span>
         <button type="button" className="text-button" onClick={() => setView("published")}>{t("sites.share.manage")}</button>
       </div>
       <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("sites.share.done")}</button></div>
@@ -188,14 +208,17 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
   </Modal>;
 }
 
-/** Publish to the web: the address, the version, who can see it; Google Sites' search setting is shown off, with why. */
-export function PublishDialog({ project, onClose, onPublished }: { project: Project; onClose: () => void; onPublished: (url: string) => void }) {
+/** Publish to the web: the address, the version, who can see it, search indexing and unpublish (BP38). */
+export function PublishDialog({ project, onClose, onPublished, onUnpublished }: {
+  project: Project; onClose: () => void; onPublished: (url: string) => void; onUnpublished?: () => void;
+}) {
   const t = useT();
   const title = useId();
   const suggested = useMemo(() => project.address ?? (project.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "site"), [project]);
   const [address, setAddress] = useState(suggested);
   const [versions, setVersions] = useState<SiteVersion[]>([]);
   const [version, setVersion] = useState(project.version);
+  const [hideFromSearch, setHideFromSearch] = useState(!project.searchIndexing);
   const directory = useDirectory();
   const [review, setReview] = useState<Awaited<ReturnType<typeof reviewPublication>>>();
   const [refresh, setRefresh] = useState(0);
@@ -221,6 +244,9 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
     setBusy(true);
     setFailure("");
     try {
+      if (project.access.canManage && (!hideFromSearch) !== Boolean(project.searchIndexing)) {
+        await updateProject({ site: project.id, searchIndexing: !hideFromSearch });
+      }
       const done = await publish({ site: project.id, version, address, review: publication.token, ...(confirmRepair ? { confirmRepair } : {}) });
       onPublished(new URL(done.url, location.href).toString());
     } catch (error) {
@@ -256,8 +282,19 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
       </ul></>}
     </>}
     <h3>{t("sites.searchSettings")}</h3>
-    <label className="ss-check disabled" title={t("sites.searchUnavailable")}><input type="checkbox" checked disabled/>{t("sites.notInSearch")}</label>
+    <label className="ss-check">
+      <input type="checkbox" checked={hideFromSearch} disabled={!project.access.canManage || busy}
+        onChange={(event) => setHideFromSearch(event.target.checked)}/>
+      {t("sites.notInSearch")}
+    </label>
     <div className="dialog-actions">
+      {project.published && project.access.canPublish && (
+        <button type="button" className="text-button" disabled={busy} onClick={() => {
+          setBusy(true);
+          setFailure("");
+          void unpublish(project.id).then(() => { onUnpublished?.(); }, (error: unknown) => setFailure(errorText(error))).finally(() => setBusy(false));
+        }}>{t("sites.unpublish")}</button>
+      )}
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
       {repair ? <button type="button" className="primary" disabled={busy || Boolean(problem) || !publication} onClick={() => void go(true)}>{t("sites.bound.publishAnyway")}</button>
         : <button type="button" className="primary" disabled={busy || Boolean(problem) || !publication} onClick={() => void go()}>{t("sites.publish")}</button>}
@@ -343,13 +380,16 @@ export function NewPageDialog({ taken, onClose, onCreate }: { taken: string[]; o
   </Modal>;
 }
 
-/** Settings, as Google Sites lays them out: Navigation and Brand images here; the others are not part of a workspace Site. */
-export function SettingsDialog({ project, onClose, onSave }: {
-  project: Project; onClose: () => void; onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null; languages: SiteLanguages | null }) => Promise<void>;
+/** Settings, as Google Sites lays them out: Navigation, Brand images, Languages, Custom domains, Analytics and Announcement banner (BP38). */
+export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
+  project: Project;
+  onClose: () => void;
+  onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null; languages: SiteLanguages | null }) => Promise<void>;
+  onProjectChanged?: () => void;
 }) {
   const t = useT();
   const title = useId();
-  const [section, setSection] = useState<"navigation" | "brand" | "languages">("navigation");
+  const [section, setSection] = useState<"navigation" | "brand" | "languages" | "domains" | "analytics" | "banner">("navigation");
   // The languages the Site's pages are written in (G8): the author's own language does not decide a visitor's.
   const [supported, setSupported] = useState<string[]>(project.languages?.supported ?? []);
   const [fallback, setFallback] = useState(project.languages?.default ?? "");
@@ -364,17 +404,76 @@ export function SettingsDialog({ project, onClose, onSave }: {
   const languages: SiteLanguages | null = supported.length ? { supported, default: fallback || supported[0], routing } : null;
   const [items, setItems] = useState(project.navigation);
   const [logo, setLogo] = useState(project.logo ?? "");
+  const [customDomain, setCustomDomain] = useState(project.customDomain ?? "");
+  const [analyticsId, setAnalyticsId] = useState(project.analyticsId ?? "");
+  const [analytics, setAnalytics] = useState<SiteAnalyticsReport>();
+  const [bannerEnabled, setBannerEnabled] = useState(Boolean(project.announcementBanner?.enabled));
+  const [bannerMessage, setBannerMessage] = useState(project.announcementBanner?.message ?? "");
+  const [bannerLinkLabel, setBannerLinkLabel] = useState(project.announcementBanner?.linkLabel ?? "");
+  const [bannerLinkUrl, setBannerLinkUrl] = useState(project.announcementBanner?.linkUrl ?? "");
+  const [bannerColor, setBannerColor] = useState(project.announcementBanner?.color ?? "#1a73e8");
+  const [projectFailure, setProjectFailure] = useState("");
+  const [savingAll, setSavingAll] = useState(false);
+
+  useEffect(() => {
+    if (section !== "analytics") return;
+    void getAnalytics(project.id, 30).then(setAnalytics, () => undefined);
+  }, [project.id, section]);
+
+  const domainError = customDomain.trim() ? customDomainProblem(customDomain) : undefined;
+  const analyticsError = analyticsId.trim() ? analyticsIdProblem(analyticsId) : undefined;
   const images = project.files.filter((file) => file.type.startsWith("image/")).map((file) => file.path);
   const pages = project.files.filter((file) => /\.html?$/.test(file.path)).map((file) => file.path);
+
+  const saveAll = async () => {
+    if (domainError || analyticsError) return;
+    setSavingAll(true);
+    setProjectFailure("");
+    try {
+      const domainTrimmed = customDomain.trim().toLowerCase() || null;
+      const analyticsTrimmed = analyticsId.trim() || null;
+      const nextBanner: SiteAnnouncementBanner | null = bannerEnabled || bannerMessage.trim()
+        ? {
+            enabled: bannerEnabled,
+            message: bannerMessage.trim(),
+            ...(bannerLinkLabel.trim() ? { linkLabel: bannerLinkLabel.trim() } : {}),
+            ...(bannerLinkUrl.trim() ? { linkUrl: bannerLinkUrl.trim() } : {}),
+            color: bannerColor,
+          }
+        : null;
+      const projectChanged = project.access.canManage && (
+        domainTrimmed !== (project.customDomain ?? null)
+        || analyticsTrimmed !== (project.analyticsId ?? null)
+        || JSON.stringify(nextBanner) !== JSON.stringify(project.announcementBanner ?? null)
+      );
+      if (projectChanged) {
+        await updateProject({
+          site: project.id,
+          customDomain: domainTrimmed,
+          analyticsId: analyticsTrimmed,
+          announcementBanner: nextBanner,
+        });
+        onProjectChanged?.();
+      }
+      await onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null, languages });
+    } catch (error) {
+      setProjectFailure(errorText(error));
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
   return <Modal className="ss-settings" labelledBy={title} onClose={onClose}>
     <div className="ss-dialog-head"><h2 id={title}>{t("sites.settings")}</h2></div>
+    {projectFailure && <p className="ss-error" role="alert">{projectFailure}</p>}
     <div className="ss-settings-body">
       <nav aria-label={t("sites.settings")}>
         <button type="button" aria-current={section === "navigation"} onClick={() => setSection("navigation")}>{t("sites.settingsNavigation")}</button>
         <button type="button" aria-current={section === "brand"} onClick={() => setSection("brand")}>{t("sites.settingsBrand")}</button>
         <button type="button" aria-current={section === "languages"} onClick={() => setSection("languages")}>{t("sites.settingsLanguages")}</button>
-        <button type="button" disabled title={t("sites.customDomainsUnavailable")}>{t("sites.settingsDomains")}</button>
-        <button type="button" disabled title={t("sites.analyticsUnavailable")}>{t("sites.settingsAnalytics")}</button>
+        <button type="button" aria-current={section === "domains"} onClick={() => setSection("domains")}>{t("sites.settingsDomains")}</button>
+        <button type="button" aria-current={section === "analytics"} onClick={() => setSection("analytics")}>{t("sites.settingsAnalytics")}</button>
+        <button type="button" aria-current={section === "banner"} onClick={() => setSection("banner")}>{t("sites.settingsBanner")}</button>
       </nav>
       {section === "navigation" ? <div>
         <ul className="ss-navigation">
@@ -408,6 +507,45 @@ export function SettingsDialog({ project, onClose, onSave }: {
           <option value="single">{t("sites.routing.single")}</option>
         </select>
         {!supported.length && <p className="ss-note">{t("sites.languagesNone")}</p>}
+      </div> : section === "domains" ? <div>
+        <label className="ss-label" htmlFor={`${title}-domain`}>{t("sites.customDomainLabel")}</label>
+        <input id={`${title}-domain`} className="ss-input" value={customDomain} disabled={!project.access.canManage}
+          placeholder={t("sites.customDomainPlaceholder")} aria-invalid={Boolean(domainError)}
+          onChange={(event) => setCustomDomain(event.target.value.toLowerCase())}/>
+        {domainError && <small className="ss-error">{domainError}</small>}
+        <p className="ss-note">{t("sites.customDomainHint")}</p>
+      </div> : section === "analytics" ? <div>
+        <label className="ss-label" htmlFor={`${title}-analytics`}>{t("sites.analyticsIdLabel")}</label>
+        <input id={`${title}-analytics`} className="ss-input" value={analyticsId} disabled={!project.access.canManage}
+          placeholder={t("sites.analyticsIdPlaceholder")} aria-invalid={Boolean(analyticsError)}
+          onChange={(event) => setAnalyticsId(event.target.value)}/>
+        {analyticsError && <small className="ss-error">{analyticsError}</small>}
+        <p className="ss-note">{t("sites.analyticsHint")}</p>
+        {analytics && <div className="ss-analytics-card">
+          <strong>{t("sites.analyticsTotalViews", { count: analytics.totalViews, days: analytics.daysWindow })}</strong>
+          {analytics.topPages.length > 0 && <ul className="ss-release-list">
+            {analytics.topPages.map((entry) => <li key={entry.path}><code>{entry.path}</code> — {t("sites.analyticsPageViews", { count: entry.views })}</li>)}
+          </ul>}
+        </div>}
+      </div> : section === "banner" ? <div>
+        <label className="ss-check">
+          <input type="checkbox" checked={bannerEnabled} disabled={!project.access.canManage}
+            onChange={(event) => setBannerEnabled(event.target.checked)}/>
+          {t("sites.banner.enable")}
+        </label>
+        <label className="ss-label" htmlFor={`${title}-banner-msg`}>{t("sites.banner.message")}</label>
+        <input id={`${title}-banner-msg`} className="ss-input" maxLength={300} value={bannerMessage} disabled={!project.access.canManage}
+          onChange={(event) => setBannerMessage(event.target.value)}/>
+        <label className="ss-label" htmlFor={`${title}-banner-label`}>{t("sites.banner.linkLabel")}</label>
+        <input id={`${title}-banner-label`} className="ss-input" maxLength={80} value={bannerLinkLabel} disabled={!project.access.canManage}
+          onChange={(event) => setBannerLinkLabel(event.target.value)}/>
+        <label className="ss-label" htmlFor={`${title}-banner-url`}>{t("sites.banner.linkUrl")}</label>
+        <input id={`${title}-banner-url`} className="ss-input" maxLength={500} value={bannerLinkUrl} disabled={!project.access.canManage}
+          placeholder={t("sites.banner.linkUrlPlaceholder")}
+          onChange={(event) => setBannerLinkUrl(event.target.value)}/>
+        <label className="ss-label" htmlFor={`${title}-banner-color`}>{t("sites.banner.color")}</label>
+        <input id={`${title}-banner-color`} type="color" value={bannerColor} disabled={!project.access.canManage}
+          onChange={(event) => setBannerColor(event.target.value)}/>
       </div> : <div>
         <label className="ss-label" htmlFor={`${title}-logo`}>{t("sites.logo")}</label>
         <select id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
@@ -419,7 +557,7 @@ export function SettingsDialog({ project, onClose, onSave }: {
     </div>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" onClick={() => void onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null, languages })}>{t("sites.save")}</button>
+      <button type="button" className="primary" disabled={savingAll || Boolean(domainError) || Boolean(analyticsError)} onClick={() => void saveAll()}>{t("sites.save")}</button>
     </div>
   </Modal>;
 }

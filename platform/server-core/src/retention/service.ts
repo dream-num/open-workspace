@@ -255,6 +255,15 @@ export function createRetentionService(options: RetentionServiceOptions): Retent
             count,
             ...(reason ? { reason } : {}),
           },
+          ruleExecution: {
+            engine: "retention_rule",
+            ruleId: input.ruleId ?? "policy",
+            trigger: "retention.policy_delete",
+            targetType: resourceType,
+            targetId: resourceId,
+            action: "delete",
+            outcome: "applied",
+          },
         },
       });
     },

@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { directorySettingKeys, seatSettingKeys } from "@open-workspace/core/directory-admin";
 import { trustedDomainSettingKeys } from "@open-workspace/core/trusted-domains";
 
 registerMessages("organization", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -18,7 +19,10 @@ export const organizationPages: AdminPage[] = [
   { id: "organization.audiences", section: "directory", name: "Target audiences", messages: "organization", order: 25, Page: lazy(() => import("./TargetAudiences")) },
   { id: "organization.units", section: "directory", name: "Departments", messages: "organization", order: 30, Page: lazy(() => import("./Departments")) },
   { id: "organization.orgchart", section: "directory", name: "Org chart", messages: "organization", order: 35, Page: lazy(() => import("./OrgChart")) },
-  { id: "organization.account", section: "account", name: "Account settings", messages: "organization", order: 5, Page: lazy(() => import("./Account")) },
+  { id: "organization.directorySettings", section: "directory", name: "Directory settings", messages: "organization", order: 40,
+    Page: lazy(() => import("./DirectorySettings")), managedSettings: Object.values(directorySettingKeys) },
+  { id: "organization.account", section: "account", name: "Account settings", messages: "organization", order: 5,
+    Page: lazy(() => import("./Account")), managedSettings: Object.values(seatSettingKeys) },
   { id: "console.roles", section: "account", name: "Admin roles", messages: "organization", order: 20, Page: lazy(() => import("./Roles")) },
   { id: "organization.domains", section: "account", name: "Domains", messages: "organization", order: 25, Page: lazy(() => import("./Domains")) },
   // Security › Trusted domains, for limiting external sharing, guest invitations and outside messaging (BP18, ADP-040).

@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, OrgTemplateRecord, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
 export function memoryOffice(): OfficeRepository {
@@ -7,6 +7,7 @@ export function memoryOffice(): OfficeRepository {
   const reviews = new Map<string, DocumentReviewRecord>();
   const worktrees = new Map<string, WorktreeRecord>();
   const spoken = new Map<string, SpokenDocumentRecord>();
+  const templates = new Map<string, OrgTemplateRecord>();
   const key = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   const repository: OfficeRepository = {
@@ -71,6 +72,33 @@ export function memoryOffice(): OfficeRepository {
     async spokenDocument(workspace, id) {
       const found = spoken.get(key(workspace, id));
       return found && copy(found);
+    },
+    async orgTemplates(workspace, filter = {}) {
+      return [...templates.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter.kind || entry.kind === filter.kind)
+          && (filter.includeArchived || entry.status === "published"))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
+        .map(copy);
+    },
+    async orgTemplate(workspace, id) {
+      const found = templates.get(key(workspace, id));
+      return found && copy(found);
+    },
+    async createOrgTemplate(record) {
+      const at = key(record.workspace, record.id);
+      if (templates.has(at)) throw new Error("An organization template with this id already exists.");
+      templates.set(at, copy(record));
+    },
+    async updateOrgTemplate(record, expectedVersion) {
+      const at = key(record.workspace, record.id);
+      const kept = templates.get(at);
+      if (!kept || kept.version !== expectedVersion) return false;
+      templates.set(at, copy(record));
+      return true;
+    },
+    async deleteOrgTemplate(workspace, id) {
+      return templates.delete(key(workspace, id));
     },
     atomically: (change) => change(repository),
   };

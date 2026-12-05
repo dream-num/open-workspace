@@ -1,4 +1,5 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
+import { orgTemplateColumns, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
   type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
@@ -88,5 +89,33 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       return row && spokenDocumentRow(row);
     },
     spokenDocument: readSpoken,
+    async orgTemplates(on, workspace, filter = {}) {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.kind) { params.push(filter.kind); clauses.push(`kind = $${params.length}`); }
+      if (!filter.includeArchived) clauses.push("status = 'published'");
+      return (await on.query<OrgTemplateRow>(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`, params)).rows.map(orgTemplateFromRow);
+    },
+    async orgTemplate(on, workspace, id) {
+      const row = (await on.query<OrgTemplateRow>("SELECT * FROM office_org_templates WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && orgTemplateFromRow(row);
+    },
+    async createOrgTemplate(on, record) {
+      await on.query(
+        `INSERT INTO office_org_templates (${orgTemplateColumns.join(", ")}) VALUES (${orgTemplateColumns.map((_, i) => `$${i + 1}`).join(", ")})`,
+        orgTemplateValues(record),
+      );
+    },
+    async updateOrgTemplate(on, record, expected) {
+      const result = await on.query(
+        `UPDATE office_org_templates SET title = $1, description = $2, category = $3, status = $4, version = $5, updated_at = $6, updated_by = $7
+         WHERE workspace_id = $8 AND id = $9 AND version = $10`,
+        [record.title, record.description, record.category, record.status, record.version, record.updatedAt, record.updatedBy, record.workspace, record.id, expected],
+      );
+      return (result.rowCount ?? 0) > 0;
+    },
+    async deleteOrgTemplate(on, workspace, id) {
+      return ((await on.query("DELETE FROM office_org_templates WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+    },
   }, { lock: "office" });
 }

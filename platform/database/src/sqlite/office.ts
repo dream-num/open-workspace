@@ -1,4 +1,5 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
+import { orgTemplateColumns, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
   type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
@@ -30,6 +31,11 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
   const spokenById = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND id = ?");
   const latestSpoken = sql("SELECT * FROM office_spoken_documents WHERE workspace_id = ? AND source_id = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const orgTemplateById = sql("SELECT * FROM office_org_templates WHERE workspace_id = ? AND id = ?");
+  const createOrgTemplate = sql(`INSERT INTO office_org_templates (${orgTemplateColumns.join(", ")}) VALUES (${orgTemplateColumns.map(() => "?").join(", ")})`);
+  const updateOrgTemplate = sql(`UPDATE office_org_templates SET title = ?, description = ?, category = ?, status = ?, version = ?, updated_at = ?, updated_by = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?`);
+  const deleteOrgTemplate = sql("DELETE FROM office_org_templates WHERE workspace_id = ? AND id = ?");
   const read = (workspace: string, file: string) => { const row = locale.get(workspace, file) as LocaleRow | undefined; return row && localeRow(row); };
   const readExport = (workspace: string, id: string) => { const row = exported.get(workspace, id) as ExportRow | undefined; return row && exportRow(row); };
   const readSpoken = (workspace: string, id: string) => { const row = spokenById.get(workspace, id) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); };
@@ -57,5 +63,19 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     saveSpokenDocument: (record) => { saveSpoken.run(...spokenDocumentValues(record)); return readSpoken(record.workspace, record.id)!; },
     latestSpokenDocument: (workspace, source) => { const row = latestSpoken.get(workspace, source) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); },
     spokenDocument: readSpoken,
+    orgTemplates: (workspace, filter = {}) => {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.kind) { clauses.push("kind = ?"); params.push(filter.kind); }
+      if (!filter.includeArchived) clauses.push("status = 'published'");
+      return (sql(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...params) as OrgTemplateRow[]).map(orgTemplateFromRow);
+    },
+    orgTemplate: (workspace, id) => { const row = orgTemplateById.get(workspace, id) as OrgTemplateRow | undefined; return row && orgTemplateFromRow(row); },
+    createOrgTemplate: (record) => void createOrgTemplate.run(...orgTemplateValues(record)),
+    updateOrgTemplate: (record, expected) => updateOrgTemplate.run(
+      record.title, record.description, record.category, record.status, record.version, record.updatedAt, record.updatedBy,
+      record.workspace, record.id, expected,
+    ).changes > 0,
+    deleteOrgTemplate: (workspace, id) => deleteOrgTemplate.run(workspace, id).changes > 0,
   });
 }

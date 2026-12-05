@@ -297,4 +297,37 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.equal(await store.draft(one, "drafted", "ada"), undefined);
     assert.equal(await store.draft(one, "drafted", "grace"), undefined);
   });
+
+  test(`${name}: organization classification label definitions and file label assignments are isolated and cascade on file delete (BP30)`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("labeled-1", { kind: "doc" }));
+    await store.createLabelDefinition(one, {
+      id: "lbl-1", name: "Confidentiality", description: "Sensitivity level", color: "red",
+      fields: [{ id: "level", name: "Level", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }, { id: "secret", label: "Secret" }] }],
+      state: "active", version: 1, createdAt: 10, createdBy: "ada", updatedAt: 10, updatedBy: "ada",
+    });
+    assert.equal((await store.labelDefinitions(one)).length, 1);
+    assert.equal((await store.labelDefinitions(two)).length, 0);
+    assert.equal(await store.updateLabelDefinition(one, {
+      id: "lbl-1", name: "Confidentiality", description: "Updated", color: "orange",
+      fields: [{ id: "level", name: "Level", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }, { id: "secret", label: "Secret" }] }],
+      state: "active", version: 2, createdAt: 10, createdBy: "ada", updatedAt: 20, updatedBy: "ada",
+    }, 99), false);
+    assert.equal(await store.updateLabelDefinition(one, {
+      id: "lbl-1", name: "Confidentiality", description: "Updated", color: "orange",
+      fields: [{ id: "level", name: "Level", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }, { id: "secret", label: "Secret" }] }],
+      state: "active", version: 2, createdAt: 10, createdBy: "ada", updatedAt: 20, updatedBy: "ada",
+    }, 1), true);
+    assert.equal((await store.labelDefinition(one, "lbl-1"))?.version, 2);
+    await store.putFileLabel(one, { fileId: "labeled-1", labelId: "lbl-1", values: { level: "secret" }, updatedAt: 30, updatedBy: "ada" });
+    assert.deepEqual(plain(await store.fileLabels(one, "labeled-1")), [{ fileId: "labeled-1", labelId: "lbl-1", values: { level: "secret" }, updatedAt: 30, updatedBy: "ada" }]);
+    assert.equal((await store.allFileLabels(one)).length, 1);
+    assert.equal((await store.allFileLabels(two)).length, 0);
+    await assert.rejects(store.putFileLabel(two, { fileId: "labeled-1", labelId: "lbl-1", values: {}, updatedAt: 31, updatedBy: "ada" }));
+    assert.equal(await store.removeFileLabel(one, "labeled-1", "lbl-1"), true);
+    assert.equal(await store.removeFileLabel(one, "labeled-1", "lbl-1"), false);
+    await store.putFileLabel(one, { fileId: "labeled-1", labelId: "lbl-1", values: { level: "internal" }, updatedAt: 40, updatedBy: "ada" });
+    await store.remove(one, ["labeled-1"]);
+    assert.deepEqual(await store.fileLabels(one, "labeled-1"), []);
+  });
 }

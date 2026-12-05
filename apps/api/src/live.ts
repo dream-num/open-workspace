@@ -29,10 +29,9 @@ const CLOSING_MS = 1_000;
 function fromOwnPage(request: IncomingMessage, page: string | undefined) {
   const origin = request.headers.origin;
   if (!origin) return true;
-  if (origin === page) return true;
+  if (page) return origin === page;
   const host = URL.canParse(origin) ? new URL(origin).host : undefined;
-  const forwarded = String(request.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
-  return Boolean(host && (host === request.headers.host || host === forwarded));
+  return Boolean(host && host === request.headers.host);
 }
 
 const pathOf = (url = "") => url.split("?")[0];

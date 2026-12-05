@@ -60,7 +60,7 @@ import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
-import { serveCapabilities } from "@open-workspace/protocol-http";
+import { serveCapabilities, statusOf } from "@open-workspace/protocol-http";
 import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
@@ -105,7 +105,7 @@ import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-co
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
-import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { errorForChannel, isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { transportSettingKeys } from "@open-workspace/core/transport";
 import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
@@ -563,6 +563,22 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   // A process that runs api or collab apart answers only what its role is sent (N5), whoever handles it.
   keepToRoles(app, config.roles);
+  // Never leak stack traces, SQL fragments, or internal driver errors to HTTP clients (ASVS V7.4.1).
+  app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown; code?: string }, request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (isWorkspaceError(error) && error.code !== "internal") return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
+    const status = typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 600 ? error.statusCode : 500;
+    if (status < 500) {
+      const message = error.validation ? "The request input is not valid."
+        : error.code === "FST_ERR_CTP_INVALID_JSON_BODY" ? "The request body is not valid JSON."
+        : error.code === "FST_ERR_CTP_BODY_TOO_LARGE" ? "The request body exceeds the maximum allowed size."
+        : error.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE" ? "Unsupported content type."
+        : error.message;
+      return reply.code(status).send({ code: "invalid_input", message });
+    }
+    request.log.error(error, "Unhandled server error.");
+    return reply.code(500).send({ code: "internal", message: "An internal error occurred." });
+  });
   // Every request and upgrade, the Univer Server SDK's among them, is given its id, counted and written to the log
   // once answered (N7); WebSocket connections are counted while they are open.
   const sockets = socketCounter(gauges.sockets);
@@ -606,6 +622,30 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (request.routeOptions.url) (request.raw as Routed)[ROUTE] = request.routeOptions.url;
   });
   const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  const pageOrigin = setup?.sessions.origin ?? (config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined);
+  const stateChanging = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+  // SAML 2.0 ACS and OIDC RP-Initiated Logout accept cross-origin browser form POSTs and perform their own validation.
+  const crossOriginFormPost = (path: string) =>
+    /^\/workspace-api\/auth\/saml\/[^/]+\/acs$/.test(path) || path === "/workspace-api/oauth/logout";
+  const allowedOrigin = (raw: IncomingMessage, origin: string) => {
+    if (pageOrigin && origin === pageOrigin) return true;
+    if (hasAccounts) return false;
+    if (!URL.canParse(origin) || !raw.headers.host) return false;
+    const parsed = new URL(origin);
+    const scheme = requestTransport(raw, trustedProxy).encrypted ? "https:" : "http:";
+    return parsed.host === raw.headers.host && parsed.protocol === scheme;
+  };
+  // Reject cross-origin browser state-changing requests across both accounts and local deployments (ASVS V4.2.2).
+  app.addHook("onRequest", async (request, reply) => {
+    if (!stateChanging.has(request.method)) return;
+    const origin = request.headers.origin;
+    if (typeof origin !== "string" || !origin) return;
+    const path = request.url.split("?", 1)[0];
+    if (crossOriginFormPost(path)) return;
+    if (!allowedOrigin(request.raw, origin)) {
+      return reply.code(403).header("Cache-Control", "no-store").send({ code: "forbidden", message: "Cross-origin state-changing requests are not allowed." });
+    }
+  });
   const hstsFor = async (raw: IncomingMessage, workspace?: string): Promise<string | undefined> => {
     if (!requestTransport(raw, trustedProxy).encrypted) return undefined;
     const required = workspace
@@ -613,11 +653,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
       : await configuration.value<boolean>(transportSettingKeys.requireEncrypted).catch(() => false);
     return required ? "max-age=31536000; includeSubDomains" : undefined;
   };
-  app.addHook("onSend", async (request, reply) => {
-    if (reply.hasHeader("strict-transport-security")) return;
-    const hsts = await hstsFor(request.raw, request.principal?.workspace?.id);
-    if (hsts) reply.header("Strict-Transport-Security", hsts);
-  });
+  const apiSecurityHeaders: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "Cache-Control": "no-store",
+  };
   // Keep the content hostname reserved even when this installation omits the Sites module.
   const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
     ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
@@ -630,6 +673,29 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (!host || !contentHostname) return false;
     try { return new URL(`http://${host}`).hostname === contentHostname; } catch { return false; }
   };
+  app.addHook("onSend", async (request, reply) => {
+    const path = request.url.split("?", 1)[0];
+    if (!reply.hasHeader("x-content-type-options")) reply.header("X-Content-Type-Options", "nosniff");
+    if (!isContentHost(request.headers.host)) {
+      if (path.startsWith(`${API}/`) || path === API || path.startsWith("/universer-api/")) {
+        for (const [name, value] of Object.entries(apiSecurityHeaders)) {
+          if (!reply.hasHeader(name.toLowerCase())) reply.header(name, value);
+        }
+      } else if (path.startsWith("/embed/")) {
+        // Embedded picker and editor frames are hosted inside approved portal iframes (workspace.embedOrigins).
+        if (!reply.hasHeader("referrer-policy")) reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+        if (!reply.hasHeader("permissions-policy")) reply.header("Permissions-Policy", "geolocation=(), payment=(), usb=()");
+      } else {
+        if (!reply.hasHeader("referrer-policy")) reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+        if (!reply.hasHeader("permissions-policy")) reply.header("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()");
+        if (!reply.hasHeader("x-frame-options")) reply.header("X-Frame-Options", "SAMEORIGIN");
+      }
+    }
+    if (!reply.hasHeader("strict-transport-security")) {
+      const hsts = await hstsFor(request.raw, request.principal?.workspace?.id);
+      if (hsts) reply.header("Strict-Transport-Security", hsts);
+    }
+  });
   app.addHook("onRequest", async (request, reply) => {
     if (!isContentHost(request.headers.host)) return;
     const path = request.url.split("?", 1)[0];
@@ -865,7 +931,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     version, ...guidance, results, taskBearer,
     responseHeaders: async (raw, workspace) => {
       const hsts = await hstsFor(raw, workspace);
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { ...apiSecurityHeaders };
       if (hsts) headers["Strict-Transport-Security"] = hsts;
       return headers;
     },

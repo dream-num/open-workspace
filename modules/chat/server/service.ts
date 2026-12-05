@@ -24,6 +24,7 @@ import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
@@ -61,6 +62,7 @@ export interface ChatDeps {
   callsAvailable?(context: ExecutionContext): Promise<Availability>;
   /** The models, where they are installed: what makes a voice message's transcript (VOI-033). Without them there is none. */
   models?: ModelService;
+  storageQuota?: StorageQuotaPort;
   /** Told when work that goes on after an answer fails, a transcript among it. */
   log?(error: unknown): void;
   /**
@@ -1493,6 +1495,7 @@ export function createChat(deps: ChatDeps) {
       const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(quote && { quote }), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
       await projectOwn(context, conversation, sent);
+      await deps.storageQuota?.addUsageDelta(context.workspace, "chat", "user", context.actor.id, recording.bytes.byteLength, 1).catch(() => undefined);
       if (heard && sent.message.voice?.media === media) {
         const work = transcribe(context, conversation, id, recording);
         transcribing.add(work);
@@ -1584,6 +1587,9 @@ export function createChat(deps: ChatDeps) {
       // A voice message's transcript is an event of its own: what was said goes with the message.
       if (stored.voice && stored.editEvent) await provider.redact(context.workspace, room(conversation), stored.editEvent, "The voice message was removed.");
       await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by);
+      if (stored.voice && stored.voice.size > 0) {
+        await deps.storageQuota?.addUsageDelta(context.workspace, "chat", "user", stored.sender, -stored.voice.size, -1).catch(() => undefined);
+      }
       return { conversation: conversation.id, message: stored.id, removed: true };
     },
 

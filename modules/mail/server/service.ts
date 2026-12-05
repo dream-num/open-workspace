@@ -5,6 +5,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -219,6 +220,7 @@ export function createMail(deps: {
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
+  storageQuota?: StorageQuotaPort;
   events?: Events;
   audit?: AuditRepository;
   /** Who people of the organization are, by id; someone not a member is left out. */
@@ -642,6 +644,17 @@ export function createMail(deps: {
       throw error;
     }
     await repository.updateSend({ ...record, state: outcome.state, outcome, updatedAt: now() });
+    if (outcome.state !== "refused" && deps.storageQuota) {
+      const sentBytes = Buffer.byteLength(effectiveMessage.subject ?? "", "utf8")
+        + Buffer.byteLength(effectiveMessage.text ?? "", "utf8")
+        + Buffer.byteLength(effectiveMessage.html ?? "", "utf8")
+        + (effectiveMessage.attachments ?? []).reduce((sum, file) => sum + ("bytes" in file ? file.bytes.byteLength : file.size), 0);
+      if (sentBytes > 0) {
+        const subjectKind = target.mailbox.kind === "personal" ? "user" : "organization";
+        const subjectId = target.mailbox.kind === "personal" ? context.actor.id : target.mailbox.address;
+        await deps.storageQuota.addUsageDelta(context.workspace, "mail", subjectKind, subjectId, sentBytes, 1).catch(() => undefined);
+      }
+    }
     // E2: the draft it was written in goes once it went (MAIL-023); one gone already is not an error.
     const draft = input.draft && outcome.state !== "refused" ? input.draft : undefined;
     if (draft) await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, draft).catch(() => undefined);
@@ -2277,6 +2290,21 @@ export function createMail(deps: {
         attachments: decoded.filter((f) => f.bytes.byteLength > 0).map(({ name, type, bytes }) => ({ name, type, bytes })),
         headers: input.headers,
       });
+      if (deps.storageQuota) {
+        const inboundBytes = Buffer.byteLength(subject ?? "", "utf8")
+          + Buffer.byteLength(input.text ?? "", "utf8")
+          + Buffer.byteLength(input.html ?? "", "utf8")
+          + totalBytes;
+        if (inboundBytes > 0) {
+          if (ownerUsers.size > 0) {
+            for (const ownerUser of ownerUsers) {
+              await deps.storageQuota.addUsageDelta(context.workspace, "mail", "user", ownerUser, inboundBytes, 1).catch(() => undefined);
+            }
+          } else {
+            await deps.storageQuota.addUsageDelta(context.workspace, "mail", "organization", deliveryMailbox, inboundBytes, 1).catch(() => undefined);
+          }
+        }
+      }
       return {
         accepted: true,
         mailbox: deliveryMailbox,

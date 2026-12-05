@@ -107,6 +107,7 @@ const resourceKindFlags = {
   "drive.source": true, // An outside file source that Drive can browse or mount.
   "drive.upload": true, // A resumable upload to Drive.
   "drive.label": true, // An organization-defined classification label and its fields.
+  "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
   "office.export": true, // The provenance and format of an exported Office file.
@@ -191,6 +192,7 @@ const resourceKindFlags = {
   "admin.alert": true, // Organization security alerts and administrator triage decisions.
   "admin.export": true, // An organization data export job and its downloadable archive.
   "admin.retention": true, // Organization retention rules, legal holds and policy deletion checks.
+  "admin.storage": true, // Organization pooled storage overview, per-user and per-shared-drive quotas and cleanup recommendations.
   "admin.indexing": true, // An indexing control for one module or place.
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.

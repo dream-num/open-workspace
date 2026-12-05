@@ -236,6 +236,35 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return database.prepare("DELETE FROM drive_file_labels WHERE workspace_id = ? AND file_id = ? AND label_id = ?")
         .run(workspace, fileId, labelId).changes > 0;
     },
+    contentSizes(workspace) {
+      const rows = database.prepare(`
+        SELECT file_id, COALESCE(size, LENGTH(CAST(body AS BLOB)), 0) AS bytes
+        FROM file_contents
+        WHERE workspace_id = ?
+      `).all(workspace) as { file_id: string; bytes: number }[];
+      const result: Record<string, number> = {};
+      for (const row of rows) result[row.file_id] = Number(row.bytes) || 0;
+      return result;
+    },
+    draftSizes(workspace) {
+      const rows = database.prepare(`
+        SELECT owner, COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS bytes
+        FROM file_drafts
+        WHERE workspace_id = ?
+        GROUP BY owner
+      `).all(workspace) as { owner: string; count: number; bytes: number }[];
+      let count = 0;
+      let totalBytes = 0;
+      const byUser: Record<string, number> = {};
+      for (const row of rows) {
+        const c = Number(row.count) || 0;
+        const b = Number(row.bytes) || 0;
+        count += c;
+        totalBytes += b;
+        byUser[row.owner] = b;
+      }
+      return { count, totalBytes, byUser };
+    },
   }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };
 }

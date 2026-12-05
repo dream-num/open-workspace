@@ -1,7 +1,8 @@
 import { ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatFlowSend, chatFlowSource } from "@open-workspace/core/recipient";
-import { useId, useState, type ReactNode } from "react";
-import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { FLOW_SCHEDULE_METADATA, type FlowDocument, type FlowFinding, type FlowFunction, type FlowSchedule, type FlowScheduleSettings, type FlowStarter, type FlowTask } from "@open-workspace/automation-contracts";
+import type { DstPolicy } from "@open-workspace/core/localization";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
   addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
@@ -16,7 +17,8 @@ import { withCalendarOffset, type CalendarOffset } from "@open-workspace/automat
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
@@ -441,6 +443,7 @@ export interface PanelProps {
   starters: FlowStarter[];
   findings: FlowFinding[];
   editable: boolean;
+  activeSchedule?: FlowSchedule;
   onChange(definition: FlowDocument): void;
   onRemove(pointer: string): void;
   onMove(pointer: string, offset: -1 | 1): void;
@@ -862,11 +865,213 @@ function MentionStarterFields({ definition, onChange }: Pick<PanelProps, "defini
   </>;
 }
 
-function StarterPanel({ definition, starters, editable, onChange, findings }: PanelProps) {
+type ScheduleMode = "daily" | "weekdays" | "weekly" | "monthly" | "custom" | "every" | "after";
+const SCHEDULE_MODES: ScheduleMode[] = ["daily", "weekdays", "weekly", "monthly", "custom", "every", "after"];
+const WEEKDAYS = ["1", "2", "3", "4", "5", "6", "0"] as const;
+const DAYS_OF_MONTH = Array.from({ length: 28 }, (_, index) => String(index + 1));
+
+function browserTimeZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
+}
+function fallbackZones(): string[] {
+  try {
+    const supported = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone");
+    if (supported?.length) return supported;
+  } catch { /* fall through */ }
+  return ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Asia/Tokyo", "Asia/Shanghai"];
+}
+function pad2(value: number) { return String(value).padStart(2, "0"); }
+
+function parseScheduleState(schedule: { cron?: string; every?: unknown; after?: unknown } | undefined): {
+  mode: ScheduleMode; time: string; weekday: string; monthDay: string; cron: string;
+} {
+  if (schedule?.every !== undefined) return { mode: "every", time: "09:00", weekday: "1", monthDay: "1", cron: "0 9 * * 1-5" };
+  if (schedule?.after !== undefined) return { mode: "after", time: "09:00", weekday: "1", monthDay: "1", cron: "0 9 * * 1-5" };
+  const cron = typeof schedule?.cron === "string" ? schedule.cron.trim() : "0 9 * * 1-5";
+  const parts = cron.split(/\s+/);
+  if (parts.length === 5 && /^\d{1,2}$/.test(parts[0]) && /^\d{1,2}$/.test(parts[1])) {
+    const minute = Number(parts[0]);
+    const hour = Number(parts[1]);
+    if (minute >= 0 && minute <= 59 && hour >= 0 && hour <= 23) {
+      const time = `${pad2(hour)}:${pad2(minute)}`;
+      if (parts[2] === "*" && parts[3] === "*" && parts[4] === "*") return { mode: "daily", time, weekday: "1", monthDay: "1", cron };
+      if (parts[2] === "*" && parts[3] === "*" && parts[4] === "1-5") return { mode: "weekdays", time, weekday: "1", monthDay: "1", cron };
+      if (parts[2] === "*" && parts[3] === "*" && /^[0-7]$/.test(parts[4])) return { mode: "weekly", time, weekday: parts[4] === "7" ? "0" : parts[4], monthDay: "1", cron };
+      if (/^([1-9]|1\d|2[0-8])$/.test(parts[2]) && parts[3] === "*" && parts[4] === "*") return { mode: "monthly", time, weekday: "1", monthDay: parts[2], cron };
+    }
+  }
+  return { mode: "custom", time: "09:00", weekday: "1", monthDay: "1", cron };
+}
+
+function buildCron(mode: Exclude<ScheduleMode, "custom" | "every" | "after">, time: string, weekday: string, monthDay: string): string {
+  const [rawHour = "9", rawMinute = "0"] = time.split(":");
+  const hour = Math.max(0, Math.min(23, Number(rawHour) || 0));
+  const minute = Math.max(0, Math.min(59, Number(rawMinute) || 0));
+  if (mode === "daily") return `${minute} ${hour} * * *`;
+  if (mode === "weekdays") return `${minute} ${hour} * * 1-5`;
+  if (mode === "weekly") return `${minute} ${hour} * * ${weekday}`;
+  return `${minute} ${hour} ${monthDay} * *`;
+}
+
+/** Zoned schedule trigger form (G4, FLW-BP-001): recurrence or 5-field cron, IANA time zone, DST & missed-run policy, and live preview. */
+function ScheduleStarterFields({ definition, activeSchedule, editable, onChange }: Pick<PanelProps, "definition" | "activeSchedule" | "editable" | "onChange">) {
+  const t = useT();
+  const locale = useLocale();
+  const id = useId();
+  const schedule = definition.schedule as { cron?: string; every?: unknown; after?: unknown } | undefined;
+  const metadata = (definition.document.metadata ?? {}) as Record<string, unknown>;
+  const settings = ((metadata[FLOW_SCHEDULE_METADATA] && typeof metadata[FLOW_SCHEDULE_METADATA] === "object")
+    ? metadata[FLOW_SCHEDULE_METADATA] : {}) as FlowScheduleSettings;
+  const parsed = parseScheduleState(schedule);
+  const [customMode, setCustomMode] = useState(false);
+  const mode: ScheduleMode = customMode && schedule?.cron !== undefined ? "custom" : parsed.mode;
+  const dst: DstPolicy = { skipped: settings.dst?.skipped === "shiftForward" ? "shiftForward" : "skip", repeated: settings.dst?.repeated === "later" ? "later" : "earlier" };
+  const expired: "cancel" | "keep" = settings.expired === "keep" ? "keep" : "cancel";
+  const timeZone = settings.timeZone ?? "";
+
+  const loadedZones = useLoaded(() => api.timeZones(), []);
+  const zones = useMemo(() => {
+    const base = loadedZones.value?.zones?.length ? loadedZones.value.zones : fallbackZones();
+    const list = new Set<string>([browserTimeZone(), ...base]);
+    if (timeZone) list.add(timeZone);
+    return [...list].sort();
+  }, [loadedZones.value, timeZone]);
+
+  const preview = useLoaded(
+    () => schedule?.cron
+      ? api.previewSchedule({ cron: schedule.cron, ...(timeZone ? { timeZone } : {}), dst, count: 3 })
+      : Promise.resolve(undefined),
+    [schedule?.cron, timeZone, dst.skipped, dst.repeated],
+  );
+
+  const write = (nextSchedule: FlowDocument["schedule"], nextSettings: FlowScheduleSettings) => {
+    const cleaned: FlowScheduleSettings = {
+      ...(nextSettings.timeZone ? { timeZone: nextSettings.timeZone } : {}),
+      ...(nextSettings.dst ? { dst: nextSettings.dst } : {}),
+      ...(nextSettings.calendar ? { calendar: nextSettings.calendar } : {}),
+      ...(nextSettings.expired ? { expired: nextSettings.expired } : {}),
+    };
+    const nextMeta = { ...metadata };
+    if (Object.keys(cleaned).length) nextMeta[FLOW_SCHEDULE_METADATA] = cleaned;
+    else delete nextMeta[FLOW_SCHEDULE_METADATA];
+    onChange({
+      ...definition,
+      document: { ...definition.document, metadata: nextMeta },
+      schedule: nextSchedule,
+    });
+  };
+
+  const changeMode = (nextMode: ScheduleMode) => {
+    if (nextMode === "every") {
+      setCustomMode(false);
+      const { calendar: _cal, ...withoutCal } = settings;
+      write({ every: typeof schedule?.every === "string" ? schedule.every : "PT1H" }, withoutCal);
+      return;
+    }
+    if (nextMode === "after") {
+      setCustomMode(false);
+      const { calendar: _cal, ...withoutCal } = settings;
+      write({ after: typeof schedule?.after === "string" ? schedule.after : "PT1H" }, withoutCal);
+      return;
+    }
+    if (nextMode === "custom") {
+      setCustomMode(true);
+      write({ cron: parsed.cron }, settings);
+      return;
+    }
+    setCustomMode(false);
+    write({ cron: buildCron(nextMode, parsed.time, parsed.weekday, parsed.monthDay) }, settings);
+  };
+
+  const isCron = mode !== "every" && mode !== "after";
+  return <div className="fl-object fl-schedule-form">
+    <div className="fl-field">
+      <label htmlFor={`${id}-mode`}>{t("flows.schedule.recurrence")}</label>
+      <select id={`${id}-mode`} value={mode} onChange={(event) => changeMode(event.target.value as ScheduleMode)}>
+        {SCHEDULE_MODES.map((entry) => <option key={entry} value={entry}>{t(`flows.schedule.mode.${entry}`)}</option>)}
+      </select>
+    </div>
+    {mode !== "custom" && isCron && <div className="fl-pair">
+      <div className="fl-field">
+        <label htmlFor={`${id}-time`}>{t("flows.schedule.time")}</label>
+        <input id={`${id}-time`} type="time" value={parsed.time} onChange={(event) => {
+          if (event.target.value) write({ cron: buildCron(mode, event.target.value, parsed.weekday, parsed.monthDay) }, settings);
+        }}/>
+      </div>
+      {mode === "weekly" && <div className="fl-field">
+        <label htmlFor={`${id}-weekday`}>{t("flows.schedule.weekday")}</label>
+        <select id={`${id}-weekday`} value={parsed.weekday} onChange={(event) => write({ cron: buildCron("weekly", parsed.time, event.target.value, parsed.monthDay) }, settings)}>
+          {WEEKDAYS.map((day) => <option key={day} value={day}>{t(`flows.schedule.day.${day}`)}</option>)}
+        </select>
+      </div>}
+      {mode === "monthly" && <div className="fl-field">
+        <label htmlFor={`${id}-monthday`}>{t("flows.schedule.dayOfMonth")}</label>
+        <select id={`${id}-monthday`} value={parsed.monthDay} onChange={(event) => write({ cron: buildCron("monthly", parsed.time, parsed.weekday, event.target.value) }, settings)}>
+          {DAYS_OF_MONTH.map((day) => <option key={day} value={day}>{day}</option>)}
+        </select>
+      </div>}
+    </div>}
+    {isCron && <div className="fl-field">
+      <label htmlFor={`${id}-cron`}>{t("flows.schedule.cron")}</label>
+      <input id={`${id}-cron`} value={schedule?.cron ?? ""} placeholder="0 9 * * 1-5" onChange={(event) => {
+        setCustomMode(true);
+        write({ cron: event.target.value }, settings);
+      }}/>
+      <p className="fl-field-hint">{t("flows.schedule.cronHint")}</p>
+    </div>}
+    {mode === "every" && <DurationField label={t("flows.schedule.everyLabel")} value={schedule?.every ?? "PT1H"} disabled={!editable}
+      onChange={(every) => write({ every }, settings)}/>}
+    {mode === "after" && <DurationField label={t("flows.schedule.afterLabel")} value={schedule?.after ?? "PT1H"} disabled={!editable}
+      onChange={(after) => write({ after }, settings)}/>}
+    <div className="fl-field">
+      <label htmlFor={`${id}-zone`}>{t("flows.schedule.timeZone")}</label>
+      <select id={`${id}-zone`} value={timeZone} onChange={(event) => write(definition.schedule, { ...settings, timeZone: event.target.value || undefined })}>
+        <option value="">{t("flows.starter.scheduleOwnZone")}</option>
+        {zones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+      </select>
+    </div>
+    <div className="fl-field">
+      <label htmlFor={`${id}-dst-skipped`}>{t("flows.schedule.dstSkipped")}</label>
+      <select id={`${id}-dst-skipped`} value={dst.skipped} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, skipped: event.target.value as DstPolicy["skipped"] } })}>
+        <option value="skip">{t("flows.schedule.dstSkipped.skip")}</option>
+        <option value="shiftForward">{t("flows.schedule.dstSkipped.shiftForward")}</option>
+      </select>
+    </div>
+    <div className="fl-field">
+      <label htmlFor={`${id}-dst-repeated`}>{t("flows.schedule.dstRepeated")}</label>
+      <select id={`${id}-dst-repeated`} value={dst.repeated} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, repeated: event.target.value as DstPolicy["repeated"] } })}>
+        <option value="earlier">{t("flows.schedule.dstRepeated.earlier")}</option>
+        <option value="later">{t("flows.schedule.dstRepeated.later")}</option>
+      </select>
+    </div>
+    <div className="fl-field">
+      <label htmlFor={`${id}-expired`}>{t("flows.schedule.expired")}</label>
+      <select id={`${id}-expired`} value={expired} onChange={(event) => write(definition.schedule, { ...settings, expired: event.target.value as "cancel" | "keep" })}>
+        <option value="cancel">{t("flows.schedule.expired.cancel")}</option>
+        <option value="keep">{t("flows.schedule.expired.keep")}</option>
+      </select>
+    </div>
+    {activeSchedule?.next && <p className="fl-schedule-next" role="status">
+      {t("flows.schedule.nextActive", { local: activeSchedule.next.occurrence, zone: activeSchedule.timeZone })}
+    </p>}
+    {isCron && preview.value && preview.value.occurrences.length > 0 && <div className="fl-schedule-preview" aria-label={t("flows.schedule.previewTitle")}>
+      <p className="fl-field-hint"><strong>{t("flows.schedule.previewTitle")}</strong> ({preview.value.timeZone})</p>
+      <ul>
+        {preview.value.occurrences.slice(0, 3).map((item, index) => <li key={index}>
+          <span>{item.shownAs ?? item.occurrence}</span>
+          {item.at && <span className="fl-field-hint"> · {formatWhen(Date.parse(item.at), locale)}</span>}
+          {item.applied !== "exact" && <span className="fl-badge">{t(`flows.schedule.applied.${item.applied}`)}</span>}
+        </li>)}
+      </ul>
+    </div>}
+    {isCron && Boolean(preview.error) && <p className="fl-field-problem" role="note">{errorText(preview.error)}</p>}
+  </div>;
+}
+
+function StarterPanel({ definition, starters, editable, onChange, findings, activeSchedule }: PanelProps) {
   const t = useT();
   const schedule = definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
   const filter = schedule?.on?.one?.with;
-  // A flow on a schedule is shown as one; its times are not edited here yet, and choosing another starter replaces them.
   const timed = isTimed(definition);
   const judged = startsOnAgent(definition);
   const type = judged ? JUDGED : timed ? TIMED : filter?.type as string | undefined;
@@ -888,27 +1093,31 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
             next.document = { ...next.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: { condition: "" } } };
             delete next.input;
+          } else if (event.target.value === TIMED) {
+            next.schedule = { cron: "0 9 * * 1-5" };
+            next.document = { ...next.document, metadata: { ...metadata, [FLOW_SCHEDULE_METADATA]: { timeZone: browserTimeZone(), dst: { skipped: "skip", repeated: "earlier" }, expired: "cancel" } } };
+            delete next.input;
           } else if (event.target.value) { next.schedule = { on: { one: { with: { type: event.target.value } } } }; delete next.input; } else delete next.schedule;
           onChange(next);
         }}>
           <option value="">{t("flows.starter.manual")}</option>
+          <option value={TIMED}>{t("flows.starter.schedule")}</option>
           <option value={JUDGED}>{t("flows.starter.agent")}</option>
-          {timed && <option value={TIMED} disabled>{t("flows.starter.schedule")}</option>}
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type === chatMessageCreated ? t("flows.chat.receives") : entry.type === ownMentionReceived ? t("flows.chat.ownMention") : entry.type}</option>)}
           </optgroup>)}
         </select>
         {starter && <p className="fl-field-hint">{starter.description}</p>}
         {timed && <p className="fl-field-hint">{scheduleLine(definition, t)}</p>}
-        {timed && <p className="fl-field-hint">{t("flows.starter.scheduleHint")}</p>}
         {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
       </div>
+      {timed && <ScheduleStarterFields definition={definition} activeSchedule={activeSchedule} editable={editable} onChange={onChange}/>}
       {judged && <AgentStarter definition={definition} starters={starters} onChange={onChange}/>}
       {type === TABLE_RECORD_ADDED && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.table.starterLead")}</p>

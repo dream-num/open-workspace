@@ -13,7 +13,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useLoaded, usePolling } from "./api";
 import { appOfModule, Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
@@ -35,6 +35,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const principal = useSession()?.principal;
   const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
   const [approvals, setApprovals] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const loaded = useLoaded(() => Promise.all([api.flow(id), api.functions(), api.starters()]), [id]);
   const [flow, setFlow] = useState<FlowView>();
   const [definition, setDefinition] = useState<FlowDocument>();
@@ -192,7 +193,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       <span className="fl-bar-gap"/>
       <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} onClick={() => setSide("checks")}><CircleAlert size={18}/>{t("flows.editor.checks")}</button>
       <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} onClick={() => setSide("versions")}><History size={18}/>{t("flows.editor.versions")}</button>
-      <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => setSide("test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
+      <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => setSide(side === "test" ? "step" : "test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
+      <button type="button" className="fl-tab" onClick={() => setExporting(true)}><Download size={18}/>{t("flows.export.button")}</button>
       {administrator && editable && (flow.enabled ? flow.service : !organizationReview && !needsPersonalActivation(definition)) &&
         <button type="button" className="fl-tab" disabled={!flow.enabled && !canRun} onClick={() => setApprovals(true)}><ShieldCheck size={18}/>{t(flow.enabled ? "flows.orgApprovals.title" : "flows.orgApprovals.organization")}</button>}
       <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || ((organizationReview || flow.service) && !administrator) || (!flow.enabled && !canRun)} onClick={turn}>
@@ -219,7 +221,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         </div>
       </div>
       <aside className="fl-side" aria-label={t(`flows.editor.side.${side}`)}>
-        {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable}
+        {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}
           onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift} onPlace={move}/>}
         {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
         {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
@@ -229,8 +231,53 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       </aside>
     </div>
     {administrator && editable && approvals && <OrganizationApprovals flow={flow} revision={revision.current} onChange={setFlow} onClose={() => setApprovals(false)}/>}
+    {exporting && <ExportModal id={id} revision={revision.current} name={flow.name} onClose={() => setExporting(false)}/>}
     {adding && <AddStep functions={[...functions.values()]} onClose={() => setAdding(undefined)} onChoose={choose}/>}
   </div>;
+}
+
+/** Exports the current draft revision as an Open Workflow DSL 1.0 YAML or JSON document (FLW-015, FLW-BP-001). */
+function ExportModal({ id, revision, name, onClose }: { id: string; revision: number; name: string; onClose(): void }) {
+  const t = useT();
+  const [format, setFormat] = useState<"yaml" | "json">("yaml");
+  const [copied, setCopied] = useState(false);
+  const exported = useLoaded(() => api.exportFlow(id, format, revision), [id, format, revision]);
+  const copy = async () => {
+    if (!exported.value) return;
+    await navigator.clipboard?.writeText(exported.value.content).catch(() => undefined);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  const download = () => {
+    if (!exported.value) return;
+    const blob = new Blob([exported.value.content], { type: exported.value.mediaType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow";
+    link.href = url;
+    link.download = `${slug}.${format}`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return <Modal className="fl-io-modal" labelledBy="fl-export-title" onClose={onClose}>
+    <div className="fl-add-head">
+      <h2 id="fl-export-title">{t("flows.export.title")}</h2>
+      <button type="button" className="fl-icon-button" aria-label={t("flows.add.close")} onClick={onClose}><X size={20}/></button>
+    </div>
+    <p className="fl-panel-lead">{t("flows.export.lead")}</p>
+    <div className="fl-io-formats" role="group" aria-label={t("flows.export.format")}>
+      <button type="button" className={`fl-button ${format === "yaml" ? "primary" : ""}`} onClick={() => setFormat("yaml")}>{t("flows.export.yaml")}</button>
+      <button type="button" className={`fl-button ${format === "json" ? "primary" : ""}`} onClick={() => setFormat("json")}>{t("flows.export.json")}</button>
+    </div>
+    {Boolean(exported.error) && <p className="fl-error" role="alert">{errorText(exported.error)}</p>}
+    {!exported.value && !exported.error && <p className="fl-loading" role="status">{t("flows.loading")}</p>}
+    {exported.value && <textarea className="fl-io-code" aria-label={t("flows.export.content")} readOnly rows={14} value={exported.value.content}/>}
+    <div className="fl-describe-actions">
+      <button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button>
+      <button type="button" className="fl-button" disabled={!exported.value} onClick={copy}>{copied ? t("flows.export.copied") : t("flows.export.copy")}</button>
+      <button type="button" className="fl-button primary" disabled={!exported.value} onClick={download}><Download size={18}/>{t("flows.export.download")}</button>
+    </div>
+  </Modal>;
 }
 
 /** What the owner's agent decided each time it was asked, with its reasons and the run it started (WA4, WSA-027). */
@@ -385,11 +432,11 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
       <label className="fl-radio"><input type="radio" name="fl-event" checked={picked === ""} onChange={() => setPicked("")}/>{t("flows.test.sample")}</label>
       {(events.value ?? []).map((event) => <label key={event.id} className="fl-radio"><input type="radio" name="fl-event" checked={picked === event.id} onChange={() => setPicked(event.id)}/>
         {String(event.data.subject ?? event.data.name ?? event.subject ?? event.id)} · {new Date(event.time).toLocaleString()}</label>)}
-    </fieldset> : <fieldset className="fl-test-input">
+    </fieldset> : Object.keys(schema?.properties ?? {}).length > 0 ? <fieldset className="fl-test-input">
       <legend>{t("flows.test.values")}</legend>
       {Object.entries(schema?.properties ?? {}).map(([key]) => <div key={key} className="fl-field"><label htmlFor={`fl-test-${key}`}>{key}{schema?.required?.includes(key) ? " *" : ""}</label>
         <input id={`fl-test-${key}`} value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value })}/></div>)}
-    </fieldset>}
+    </fieldset> : null}
     <button type="button" className="fl-button primary" disabled={!canRun} title={canRun ? undefined : t("flows.test.fixFirst")} onClick={start}><FlaskConical size={18}/>{t("flows.test.start")}</button>
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {run && <>

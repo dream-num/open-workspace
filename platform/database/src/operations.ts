@@ -36,12 +36,14 @@ import { openWorkspaceDatabase, type DatabaseKind, type WorkspaceDatabase } from
 /** The SQLite files of a data directory: the workspace's own, and the Univer Server SDK's. */
 const SQLITE_FILES = ["workspace.sqlite", "collaboration.sqlite"] as const;
 /** What a data directory holds that a set keeps otherwise, or never: the databases, the key, the work of the stores. */
-const LEFT_OUT = /^(workspace|collaboration)\.sqlite(-wal|-shm|-journal)?$|^secret\.key$|^journal\.syslog\.json$|(^|\/)\.pending(\/|$)/;
+const LEFT_OUT = /^(workspace|collaboration)\.sqlite(-wal|-shm|-journal)?$|^secret\.key$|^journal\.syslog\.json$|(^|\/)(\.pending|\.upgrade)(\/|$)/;
 
 // The managed private mail server keeps its own SQLite store, also when the workspace uses PostgreSQL.
 const MAIL_DATABASE = "mail/data/stalwart.sqlite3";
 const MAIL_DATABASE_FILES = /^mail\/data\/stalwart\.sqlite3(?:-wal|-shm|-journal)?$/;
 const MAIL_EXECUTABLE = /^data\/mail\/stalwart-[0-9A-Za-z.-]+\/stalwart$/;
+const SQLITE_SIDECAR = /\.sqlite3?-(wal|shm|journal)$/;
+const SQLITE_ARCHIVE_FILE = /\.sqlite3?$/;
 const mailKeyRequired = "The managed mail server is included in this backup. Give a customer-held backup key with --key-file.";
 
 /** The connection settings a PostgreSQL tool reads from its environment, so that no password is on a command line. */
@@ -82,14 +84,15 @@ function restoreDump(dump: string, url: string): Promise<void> {
       child.on("error", (error) => fail(new Error(`${child === writer ? "pg_restore" : "psql"} could not be started: ${error.message}. Install PostgreSQL's client tools, of the server's version or newer.`)));
     }
     let rest = "";
+    runner.stdin!.on("error", () => undefined);
     writer.stdout!.setEncoding("utf8");
     writer.stdout!.on("data", (chunk: string) => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
       const kept = lines.filter((line) => !/^SET transaction_timeout = /.test(line));
-      if (kept.length) runner.stdin!.write(kept.join("\n") + "\n");
+      if (kept.length && !runner.stdin!.destroyed) runner.stdin!.write(kept.join("\n") + "\n");
     });
-    writer.stdout!.on("end", () => { if (rest) runner.stdin!.write(rest); runner.stdin!.end(); });
+    writer.stdout!.on("end", () => { if (rest && !runner.stdin!.destroyed) runner.stdin!.write(rest); runner.stdin!.end(); });
     const closed = (child: import("node:child_process").ChildProcess) => new Promise<number | null>((ended) => child.on("close", ended));
     void Promise.all([closed(writer), closed(runner)]).then(([written, ran]) => {
       if (written === 0 && ran === 0) done();
@@ -145,6 +148,8 @@ export interface BackupOptions {
   objects?: { area: string; store: BlobStorage }[];
   /** The journal's target and its last entry, read before the copy begins. */
   journal?: { target: string; last(): Promise<{ seq: number; at: number } | undefined> };
+  /** Optional external Stalwart mail archive or backup directory to include in the set (BP44; BKP-001). */
+  mailArchiveDir?: string;
   now?: () => number;
   /** Told of each part as it goes in, for a terminal to show progress. */
   progress?(line: string): void;
@@ -156,12 +161,31 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
   const now = options.now ?? Date.now;
   const managed = existsSync(join(config.data, "mail"));
   if (managed && !options.passphrase) throw new Error(mailKeyRequired);
+  const configuredMailDir = options.mailArchiveDir ?? config.mailBackupDir;
+  let mailArchiveRoot: string | undefined;
+  if (configuredMailDir) {
+    const resolvedMail = resolve(configuredMailDir);
+    const dataRoot = resolve(config.data);
+    // Avoid duplicating a directory already backed up inside WORKSPACE_DATA.
+    if (resolvedMail !== dataRoot && !resolvedMail.startsWith(dataRoot + sep)) {
+      let info: Awaited<ReturnType<typeof stat>>;
+      try {
+        info = await stat(resolvedMail);
+      } catch {
+        throw new Error(`The configured mail archive directory ${resolvedMail} does not exist.`);
+      }
+      if (!info.isDirectory()) throw new Error(`The configured mail archive directory ${resolvedMail} is not a directory.`);
+      mailArchiveRoot = resolvedMail;
+    }
+  }
   const set = await createSet(options.to, { ...(options.passphrase ? { passphrase: options.passphrase } : {}) });
   const notes: string[] = [];
   const last = await options.journal?.last();
   const takenAt = now();
   const work = await mkdtemp(join(tmpdir(), "workspace-backup-"));
+  const inside = resolve(options.to);
   let mailCopied = false;
+  let mailArchiveCount = 0;
   try {
     const copies = await copyDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl }, work);
     for (const copy of copies) {
@@ -190,11 +214,32 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
       mailCopied = true;
       options.progress?.("managed mail database");
     }
+    if (mailArchiveRoot) {
+      let dbIndex = 0;
+      for await (const path of filesUnder(mailArchiveRoot)) {
+        if (SQLITE_SIDECAR.test(path)) continue;
+        const full = resolve(mailArchiveRoot, path);
+        if (full === inside || full.startsWith(inside + sep)) continue;
+        if (SQLITE_ARCHIVE_FILE.test(path)) {
+          const snapshot = join(work, `mail-archive-${dbIndex++}.sqlite`);
+          const mailDb = new Database(full, { readonly: true });
+          try {
+            mailDb.prepare("VACUUM INTO ?").run(snapshot);
+          } finally {
+            mailDb.close();
+          }
+          await set.add(`mail-archive/${path}`, "mail", createReadStream(snapshot));
+        } else {
+          await set.add(`mail-archive/${path}`, "mail", createReadStream(full));
+        }
+        mailArchiveCount++;
+      }
+      options.progress?.(`${mailArchiveCount} files of the mail archive directory`);
+    }
   } finally {
     await rm(work, { recursive: true, force: true });
   }
   // The originals, and whatever else the data directory holds: brand images, extensions, the license.
-  const inside = resolve(options.to);
   let count = 0;
   for await (const path of filesUnder(config.data)) {
     if (path.startsWith("mail/")) {
@@ -247,6 +292,8 @@ export interface RestoreOptions {
   apart?: { address?: string };
   /** With an object store, where each area's objects go back. */
   objects?: (area: string) => BlobStorage;
+  /** Optional empty directory where archived mail files (`mail-archive/...`) are restored (BP44; BKP-002). */
+  mailArchiveDir?: string;
   now?: () => number;
   progress?(line: string): void;
 }
@@ -273,6 +320,11 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
   if (hasManagedMail && !key) throw new Error(mailKeyRequired);
   const directory = resolve(target.directory);
   if (!await isEmptyDirectory(directory)) throw new Error(`${directory} is not empty. A restore goes into an empty data directory, so that nothing of another installation mixes in.`);
+  const mailParts = manifest.parts.filter((entry) => entry.role === "mail");
+  const mailTarget = mailParts.length > 0 && options.mailArchiveDir ? resolve(options.mailArchiveDir) : undefined;
+  if (mailTarget && !await isEmptyDirectory(mailTarget)) {
+    throw new Error(`${mailTarget} is not empty. Restore mail archive data into an empty directory.`);
+  }
   await mkdir(directory, { recursive: true });
   const database = manifest.parts.filter((part) => part.role === "database" || part.role === "collaboration");
   if (target.database === "postgres") {
@@ -313,6 +365,15 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
         throw error;
       }
     }
+  }
+  if (mailParts.length > 0) {
+    const mailDestination = mailTarget ?? join(directory, "restored", "mail-archive");
+    await mkdir(mailDestination, { recursive: true, mode: 0o700 });
+    for (const part of mailParts) {
+      const relativeMail = part.path.startsWith("mail-archive/") ? part.path.slice("mail-archive/".length) : part.path;
+      await extractPart(options.from, part, key, join(mailDestination, relativeMail));
+    }
+    options.progress?.("mail archive restored");
   }
   for (const part of manifest.parts.filter((entry) => entry.role === "configuration")) {
     // Kept for the administrators to compare with the new deployment's own; nothing applies it by itself.
@@ -363,6 +424,39 @@ async function emptyPostgres(url: string) {
   try {
     const { rows } = await client.query<{ count: string }>("SELECT count(*) AS count FROM pg_tables WHERE schemaname = 'public'");
     if (Number(rows[0]?.count ?? 0) > 0) throw new Error("The PostgreSQL database to restore into is not empty. Make a new database for the restore.");
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * Empties the public schema of a PostgreSQL database before a verified rollback restore (BP44; BKP-003).
+ * Drops views, tables, sequences and enum types owned in `public` without requiring superuser `DROP SCHEMA`.
+ */
+export async function clearPostgresDatabase(url: string): Promise<void> {
+  const { default: pg } = await import("pg");
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    const { rows: matviews } = await client.query<{ matviewname: string }>("SELECT matviewname FROM pg_matviews WHERE schemaname = 'public'");
+    for (const { matviewname } of matviews) await client.query(`DROP MATERIALIZED VIEW IF EXISTS "public"."${matviewname.replaceAll('"', '""')}" CASCADE`);
+    const { rows: views } = await client.query<{ viewname: string }>("SELECT viewname FROM pg_views WHERE schemaname = 'public'");
+    for (const { viewname } of views) await client.query(`DROP VIEW IF EXISTS "public"."${viewname.replaceAll('"', '""')}" CASCADE`);
+    const { rows: tables } = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
+    for (const { tablename } of tables) await client.query(`DROP TABLE IF EXISTS "public"."${tablename.replaceAll('"', '""')}" CASCADE`);
+    const { rows: sequences } = await client.query<{ sequencename: string }>("SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'");
+    for (const { sequencename } of sequences) await client.query(`DROP SEQUENCE IF EXISTS "public"."${sequencename.replaceAll('"', '""')}" CASCADE`);
+    const { rows: routines } = await client.query<{ signature: string; prokind: string }>(
+      "SELECT p.oid::regprocedure::text AS signature, p.prokind FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')",
+    );
+    for (const { signature, prokind } of routines) {
+      const kind = prokind === "p" ? "PROCEDURE" : "FUNCTION";
+      await client.query(`DROP ${kind} IF EXISTS ${signature} CASCADE`);
+    }
+    const { rows: types } = await client.query<{ typname: string }>(
+      "SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')",
+    );
+    for (const { typname } of types) await client.query(`DROP TYPE IF EXISTS "public"."${typname.replaceAll('"', '""')}" CASCADE`);
   } finally {
     await client.end();
   }

@@ -24,7 +24,7 @@ A backup holds the state of its moment. A share taken back an hour later is not 
 
 - `capability:workspace.journal.check` reads the journal back and reports how many entries it has, the last one, and every gap, bad signature or broken chain. A journal that goes to syslog is reported as not readable here: it is checked at the collector.
 - `capability:workspace.restore.get` answers the last restore of this deployment: whether the server is still held, which revocations it applied again and which it passed over and why, what it invalidated, and whether it was restored apart. `null` means it was never restored.
-- `capability:admin.setting.list` with scope `deployment`: `setting:workspace.journal`, `setting:workspace.database`, `setting:workspace.storage`, and whether `setting:workspace.secretKey` is set.
+- `capability:admin.setting.list` with scope `deployment`: `setting:workspace.journal`, `setting:workspace.database`, `setting:workspace.storage`, `setting:workspace.mailBackupDir` (when an external mail archive directory is backed up alongside the workspace), and whether `setting:workspace.secretKey` is set.
 - Ask where backup sets are kept, who holds the backup key, and when a restore was last rehearsed.
 
 ## Steps
@@ -40,7 +40,7 @@ Without a journal a deployment can still be restored, and is told that revocatio
 ### Backing up while the server runs
 
 1. The administrator makes a key for the backups and keeps it apart from them, in their own store of secrets (Outside the workspace, 1). You never see it.
-2. On the machine: `open-workspace backup --to <a new directory> --key-file <the key's file>`. It prints the set's id, its time, its parts, whether it is encrypted and the journal's last entry. The set is one directory: the database, the files' originals (or the bucket's, with an object store), the configuration without anything that holds a secret, the sealed secret key in an encrypted set, and `manifest.json`, written last. A directory without a manifest is a backup that did not finish.
+2. On the machine: `open-workspace backup --to <a new directory> --key-file <the key's file> [--mail-dir <mail archive directory>]`. It prints the set's id, its time, its parts, whether it is encrypted, whether an external mail archive (`setting:workspace.mailBackupDir` / `--mail-dir`) was included and the journal's last entry. The set is one directory: the database, the files' originals (or the bucket's, with an object store), any configured external mail archive (`mail-archive/`), the configuration without anything that holds a secret, the sealed secret key in an encrypted set, and `manifest.json`, written last. A directory without a manifest is a backup that did not finish.
 3. `open-workspace backup verify <the set> --key-file <the key's file>` answers `"ok": true` and `"opened": true`, with every part's hash. A part changed or missing is named and the command exits with 1.
 4. Schedule both nightly, and copy the sets to another site. For PostgreSQL the machine needs its client tools (`pg_dump`, `pg_restore`) of the server's version or newer.
 

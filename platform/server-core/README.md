@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | FR1 (the first set-up), W2, W3, W6, W7, W14, K2, N2, N3, N5, N7, G2, X1, X4, EN3 (the journal of revocations outside the machine, backup sets, the hold of a restored server), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | FR1 (the first set-up), W2, W3, W6, W7, W14, K2, N2, N3, N5, N7, G2, X1, X4, EN3 (the journal of revocations outside the machine, backup sets, the hold of a restored server), BP44 (`mail` backup part role and `WORKSPACE_MAIL_BACKUP_DIR` setting), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, AUTH-08, AUTH-09, GLB-008, GLB-010, GLB-018, AGF-001, AGF-004, AGF-005 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |
@@ -58,6 +58,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | AP3 | The request service with its routing, expiry and capabilities; confirmations bound to an act's fingerprint in the pipeline, run once under the confirmation's own idempotency key; requests for access from a refused agent call; tasks that wait for a request and go on with its answer (AGP-030, AGP-031, AGP-033, AGP-034) | implemented on `wp/ap3-requests-confirmations`: `src/requests/*.test.ts`, `src/capabilities.test.ts`, `apps/api/src/requests.test.ts` |
 | AP3.6 | A person's own agent asked by request like an app (#480); `askFirst`, `askedByItsPerson`, `registry.claim` for a step a module runs itself, `EnqueueOptions.like`; an administrator's own agent administers whatever `workspace.mcpAdministration` says, confirmed once for a whole plan (`Requests.plan`, `registry.planned`, `withinPlan`; owner's answers 21 and 22) | in progress on `wp/ap3-step6-asking`: `src/capabilities.test.ts`, `src/tasks/queue.test.ts` |
 | W2 | Registry and pipeline; the tools become capabilities (AT-27, AT-37). The page's routes follow in W5 | done |
+| BP44 | `PartRole` `"mail"` in `src/operations/backup.ts` and `WORKSPACE_MAIL_BACKUP_DIR` (`workspace.mailBackupDir`) deployment setting with English and zh-CN catalogs | done |
 | K3 | The `NOTIFICATIONS` port (`notifications.ts`): a module registers its texts and tells people once per business key; the notifications module provides it | done |
 | W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | done. Per-organization enablement with W9 |
 | W6 | Configuration definitions, loader, store, secrets (AT-39 to AT-46, AT-48, AT-49); with `modules/admin` | done in `src/config/` ([decision 0012](../../docs/decisions/0012-settings-and-secrets.md)). AT-48 waits for a module that changes a setting's meaning |

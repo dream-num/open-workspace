@@ -22,7 +22,7 @@ export const BACKUP_FORMAT = "open-workspace-backup";
 export const MANIFEST = "manifest.json";
 
 /** What a part of a set holds. */
-export type PartRole = "database" | "collaboration" | "originals" | "configuration" | "secret-key";
+export type PartRole = "database" | "collaboration" | "originals" | "mail" | "configuration" | "secret-key";
 
 export interface BackupPart {
   /** Its path inside the set, with forward slashes. */

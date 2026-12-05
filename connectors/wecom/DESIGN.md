@@ -8,7 +8,7 @@ WeCom required three small, general additions to the [chat platform interface](.
 
 | WeCom protocol detail | Interface addition |
 | --- | --- |
-| Callback signature (`msg_signature`, `timestamp`, `nonce`) and URL verification (`echostr`) arrive in URL query parameters on `GET` and `POST` | `PlatformDelivery.query` and `PlatformDelivery.method`, plus a `GET` route on `serveChatPlatformEvents` restricted strictly to verification challenges (`405` otherwise). |
+| Callback signature (`msg_signature`, `timestamp`, `nonce`) and URL verification (`echostr`) arrive in URL query parameters on `GET` and `POST` | `PlatformDelivery.query` and `PlatformDelivery.method`, `challengeMethod?: "GET" \| "POST"` on `ChatPlatformConnector`, and a `GET` route on `serveChatPlatformEvents` restricted up front to connectors declaring `challengeMethod: "GET"` and rejecting non-challenge reads with `405` before any state mutation. |
 | Callback URL verification expects the decrypted `echostr` as `text/plain` rather than JSON `{"challenge": ...}` | `challengeFormat?: "json" \| "text"` on `ChatPlatformConnector`. |
 | Outbound APIs authenticate via `?access_token=...` instead of `Authorization` or a custom header | `bearerQueryParam?: string` on `ChatPlatformConnector`, appended by `chatPlatformSender` after checking `origins`. |
 

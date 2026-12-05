@@ -124,7 +124,7 @@ export function encryptWecom(plain: string, encodingAesKey: string, receiveId: s
 }
 
 function isChallengeRequest(delivery: PlatformDelivery): boolean {
-  return delivery.method === "GET" || (delivery.rawBody === "" && queryParam(delivery.query, "echostr") !== undefined);
+  return delivery.method === "GET" || (delivery.method === undefined && delivery.rawBody === "" && queryParam(delivery.query, "echostr") !== undefined);
 }
 
 /**

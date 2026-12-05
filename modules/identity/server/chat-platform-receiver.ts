@@ -83,6 +83,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       // A replacement character introduced by decoding would change the bytes the connector verifies.
       if (!received) return { status: 401 };
       const connector = registered.connect(row.botUserId);
+      if (received.method === "GET" && connector.challengeMethod !== "GET") return { status: 405 };
       const credentials = await readCredentials(secrets, connector, row);
       const at = now();
       // Without the platform's keys nothing can be told apart. Answering 503 lets the platform send it again.
@@ -103,6 +104,8 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       const delivery = connector.open ? connector.open(received, credentials) : received;
       if (!delivery) return { status: 401 };
       const event = connector.read(delivery);
+      // A GET callback may only answer a verification challenge and must never mutate installation state.
+      if (received.method === "GET" && event.kind !== "challenge") return { status: 405 };
       // One app's credentials may serve multiple installations. Verify the destination before recording contact.
       const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);
       if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) {
@@ -128,7 +131,6 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
           ? { status: 200, body: event.challenge, contentType: "text/plain; charset=utf-8" }
           : { status: 200, body: { challenge: event.challenge } };
       }
-      if (received.method === "GET") return { status: 405 };
       if (row.state === "pending") return { status: 200 };
       if (!deliveryId) return { status: 400 };
       const proof = row.botUserId && registered.conversations?.pairedText?.binding?.activity(delivery, row.botUserId);
@@ -202,6 +204,8 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
     const registered = platforms.get(platform);
     if (!registered) return { status: 404 };
     const signer = registered.connect();
+    // Reject GET up front for platforms that do not use GET setup verification, before reading keys, secrets or signatures.
+    if (received?.method === "GET" && signer.challengeMethod !== "GET") return { status: 405 };
     const signed = signer.signingKeys !== undefined;
     let keys: string | undefined;
     if (signed) {
@@ -261,7 +265,9 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         params: { type: "object", required: ["platform", "installation"], properties: { platform: { type: "string" }, installation: { type: "string" } } } },
     }, async (request, reply) => {
       const { platform, installation } = request.params;
-      if (chat.platforms.get(platform)?.keep) return reply.code(404).send();
+      const entry = chat.platforms.get(platform);
+      if (!entry || entry.keep) return reply.code(404).send();
+      if (entry.connect().challengeMethod !== "GET") return reply.code(405).send();
       const result = await receive(platform, installation,
         { headers: request.headers, rawBody: "", query: request.query, method: "GET" },
         { channel: "http", requestId: request.id });

@@ -46,8 +46,8 @@ interface ParsedChildren {
 
 /** Parses elements inside `text` starting at `offset` until `</closingTag>`. */
 function parseElementBody(text: string, offset: number, closingTag: string, allowNested: boolean): ParsedChildren | undefined {
-  const fields: Record<string, string> = {};
-  const children: Record<string, Record<string, string>> = {};
+  const fields: Record<string, string> = Object.create(null);
+  const children: Record<string, Record<string, string>> = Object.create(null);
   const duplicates = new Set<string>();
   const seen = new Set<string>();
   let pos = offset;

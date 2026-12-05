@@ -50,6 +50,7 @@ test("WeCom connector declares its platform metadata, credentials, and host boun
   assert.equal(connector.installationFrom, "corpId");
   assert.equal(connector.speakerSigned, true);
   assert.equal(connector.bearerQueryParam, "access_token");
+  assert.equal(connector.challengeMethod, "GET");
   assert.equal(connector.challengeFormat, "text");
   assert.deepEqual(connector.origins, [wecomHost]);
   assert.equal(connector.exchangeOrigin, wecomHost);

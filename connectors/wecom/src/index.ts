@@ -39,6 +39,7 @@ export function wecomConnector(botUserId?: string): ChatPlatformConnector {
     // WeCom carries access_token in the URL query string rather than an Authorization header.
     bearerQueryParam: "access_token",
     // GET callback URL verification answers with the decrypted echostr as plain text.
+    challengeMethod: "GET",
     challengeFormat: "text",
     origins: [wecomHost],
     exchangeOrigin: wecomHost,

@@ -196,6 +196,8 @@ export interface ChatPlatformConnector {
   /** Where a platform carries the bearer in a URL query parameter instead of a header (WeCom's `access_token`).
    * Absent, the caller sends it in `bearerHeader` or `Authorization`. A request the connector builds never names this parameter. */
   readonly bearerQueryParam?: string;
+  /** HTTP method used for setup verification challenges: `"POST"` by default, or `"GET"` for platforms such as WeCom. */
+  readonly challengeMethod?: "GET" | "POST";
   /** How a setup verification challenge is answered over HTTP: JSON `{"challenge": …}` by default, or `"text"` for
    * plain text (WeCom's decrypted `echostr`). */
   readonly challengeFormat?: "json" | "text";

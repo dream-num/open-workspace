@@ -215,6 +215,10 @@ for (const engine of engines) {
     const handovers = () => ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 });
 
     // 2. GET callback URL verification (echostr) — refused until token & encodingAesKey match and CorpID matches.
+    // Non-GET platforms (such as Slack and DingTalk) reject GET up front with 405 before touching keys, secrets or DB.
+    assert.equal((await ws.call("GET", "/workspace-api/chat-platforms/slack/T_TEST/events")).status, 405);
+    assert.equal((await ws.call("GET", "/workspace-api/chat-platforms/dingtalk/dingrobot/events")).status, 405);
+
     assert.equal((await getChallenge(challenge("verify_me_123", { timestamp: nowSec() }))).status, 401);
     assert.equal((await call(ops.update.id, { id, credentials: { token, encodingAesKey } })).body.state, "pending");
     // Wrong token signature, expired timestamp, wrong EncodingAESKey, and wrong CorpID are all refused.
@@ -222,6 +226,9 @@ for (const engine of engines) {
     assert.equal((await getChallenge(challenge("verify_me_123", { timestamp: String(Math.floor(Date.now() / 1000) - 301) }))).status, 401);
     assert.equal((await getChallenge(challenge("verify_me_123", { timestamp: nowSec(), encodingAesKey: otherEncodingAesKey }))).status, 401);
     assert.equal((await getChallenge(challenge("verify_me_123", { timestamp: nowSec(), receiveId: "ww_wrong_corp" }))).status, 401);
+    // A signed GET whose decrypted echostr is empty or whitespace is rejected with 405 and does not set verifiedAt.
+    assert.equal((await getChallenge(challenge("", { timestamp: nowSec() }))).status, 405);
+    assert.equal((await getChallenge(challenge("   ", { timestamp: nowSec() }))).status, 405);
     assert.equal((await listed()).verifiedAt, undefined);
 
     const verifiedChallenge = await getChallenge(challenge("verify_me_123", { timestamp: nowSec() }));

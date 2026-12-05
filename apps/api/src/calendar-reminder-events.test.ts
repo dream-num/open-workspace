@@ -8,6 +8,16 @@ import { installed } from "./modules.ts";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 10_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await what();
+    if (done(value)) return value;
+    if (Date.now() > end) throw new Error(`Waited ${timeout} ms in vain; last: ${JSON.stringify(value)}`);
+    await delay(50);
+  }
+}
+
 copilotScenario("only the person changing a Calendar reminder can see its history or start a Flow", async (t, db) => {
   let authorization!: Authorization;
   const modules = installed.map(module => module.manifest.id !== "calendar" ? module : { ...module, start(context, services) {
@@ -58,9 +68,11 @@ copilotScenario("only the person changing a Calendar reminder can see its histor
   await tool("calendar_reminder_set", { ...target, minutes: null });
   await ok("calendar.reminder.set", { ...target, minutes: null }, guest);
   const history = { types: [type] };
-  const own = await ok("workspace.event.list", history, guest);
+  // Outbox reads on PostgreSQL stop behind any concurrent publisher (such as the embedded worker's flow runs),
+  // so wait until the committed reminder events are visible before asserting their counts.
+  const own = await until(() => ok("workspace.event.list", history, guest), page => page.events.length === 3);
   assert.equal(own.events.length, 3);
-  assert.equal((await tool("workspace_event_list", history)).events.length, 3);
+  assert.equal((await until(() => tool("workspace_event_list", history), page => page.events.length === 3)).events.length, 3);
   for (const who of [admin, colleague]) assert.deepEqual((await ok("workspace.event.list", history, who)).events, []);
   assert.deepEqual(await ok("admin.event.list", { type, limit: 10 }, admin), []);
   const rows: EventEnvelope[] = await app.database.work.outbox.list({ workspace: "default", type, limit: 10 });
@@ -76,7 +88,7 @@ copilotScenario("only the person changing a Calendar reminder can see its histor
 
   // An active guest may use a reminder for an event they are invited to.
   await ok("calendar.reminder.set", { ...target, minutes: 15 }, visitor);
-  assert.equal((await ok("workspace.event.list", history, visitor)).events.length, 1);
+  assert.equal((await until(() => ok("workspace.event.list", history, visitor), page => page.events.length === 1)).events.length, 1);
 
   const delayed = await watch(colleague, true);
   await ok("calendar.reminder.set", { ...target, minutes: 15 }, colleague);

@@ -411,23 +411,60 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         }
       }
 
-      async function executeTurn(caption: Caption, receivedAt: number) {
+      async function executeTurn(
+        caption: Caption,
+        receivedAt: number,
+        preloadedLimits?: Awaited<ReturnType<typeof settingsOf>>,
+      ) {
         if (session.signal.aborted || session.held() || activeSpeakers.size > 0 || budgetStopped) return;
         // Hard invariant (AGH-027, HAT-14): an agent's caption NEVER triggers any agent turn or model call.
         if (caption.byAgent || agentParticipants.has(caption.participant)) return;
-        const roster = await session.roster().catch(() => [] as ParticipantView[]);
+        const [roster, acting, limits] = await Promise.all([
+          session.roster().catch(() => [] as ParticipantView[]),
+          session.acting(),
+          preloadedLimits ? Promise.resolve(preloadedLimits) : settingsOf(),
+        ]);
         for (const p of roster) {
           nameByParticipant.set(p.id, { id: p.user.id, name: p.user.name });
           if (p.kind === "agent") agentParticipants.add(p.id);
         }
         const speaker = roster.find((p) => p.id === caption.participant);
         if (speaker?.kind === "agent") return;
-        const acting = await session.acting();
-        const limits = await settingsOf();
-        const [appt, presentation] = await Promise.all([
-          appointmentSettings(acting),
-          currentPresentation(acting),
-        ]);
+        // If the utterance is already guaranteed to speak (addressed by name or expectingReply),
+        // fetch appointment settings, presentation, agenda, and default hosting skill in one roundtrip (AGH-300).
+        const definitelySpeaks = decideTurn({
+          agentName: session.delegation.agent.name,
+          caption,
+          held: session.held(),
+          quiet: true,
+          expectingReply,
+          presenting: false,
+          speakingShare: tracker.share(),
+          maxSpeakingShare: limits.maxShare,
+        }).action === "speak";
+        let appt: CallAgentSettings | undefined;
+        let presentation: CallPresentation | undefined;
+        let agendaView: MeetingAgendaView | undefined;
+        let hostingSkill: ResolvedRoleSkill | undefined;
+        if (definitelySpeaks) {
+          const [loadedAppt, loadedPres, loadedAgenda, defaultSkill] = await Promise.all([
+            appointmentSettings(acting),
+            currentPresentation(acting),
+            currentAgendaView(acting),
+            resolveHostingSkill(undefined),
+          ]);
+          appt = loadedAppt;
+          presentation = loadedPres;
+          agendaView = loadedAgenda;
+          hostingSkill = appt?.skill && appt.skill !== defaultSkill?.id
+            ? await resolveHostingSkill(appt.skill)
+            : defaultSkill;
+        } else {
+          [appt, presentation] = await Promise.all([
+            appointmentSettings(acting),
+            currentPresentation(acting),
+          ]);
+        }
         const agentPresenting = Boolean(
           presentation &&
           presentation.presenter.kind === "agent" &&
@@ -480,9 +517,13 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         };
         const chosenLanguage = appt?.language ?? caption.language;
         const languageNote = chosenLanguage ? ` Respond in language ${chosenLanguage}.` : "";
-        const agendaView = await currentAgendaView(acting);
+        if (!definitelySpeaks) {
+          [agendaView, hostingSkill] = await Promise.all([
+            currentAgendaView(acting),
+            resolveHostingSkill(appt?.skill),
+          ]);
+        }
         const agendaNote = agendaSystemContext(agendaView);
-        const hostingSkill = await resolveHostingSkill(appt?.skill);
         const skillNote = hostingSkill ? roleSkillBlock(hostingSkill, appt?.instructions) : "";
         const roleSkillRef = hostingSkill ? { id: hostingSkill.id, name: hostingSkill.name, source: hostingSkill.source } : undefined;
         const presentationNote = presentationSystemContext(presentation);
@@ -626,7 +667,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         clearPause();
         const item = pending;
         if (!item || activeSpeakers.size > 0 || session.signal.aborted || session.held()) return;
-        const { pauseMs } = await settingsOf();
+        const limits = await settingsOf();
+        const { pauseMs } = limits;
         if (pending !== item || activeSpeakers.size > 0 || session.signal.aborted) return;
         const endedAt = lastVoiceEndAt.get(item.caption.participant);
         // Pause and recognition overlap from when the speaker stopped talking (AGH-300).
@@ -635,7 +677,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           pauseTimer = undefined;
           if (pending !== item || activeSpeakers.size > 0 || session.signal.aborted) return;
           pending = undefined;
-          void executeTurn(item.caption, item.receivedAt).catch((error) => {
+          void executeTurn(item.caption, item.receivedAt, limits).catch((error) => {
             if (!session.signal.aborted) log(error, "Running a call agent turn failed");
           });
         };

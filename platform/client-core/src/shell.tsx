@@ -12,6 +12,7 @@ import { useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./navigation";
+import { loadSkinPart } from "./interface";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
@@ -67,7 +68,7 @@ export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }
 const overlays = import("./overlays");
 const PopoverMenu = lazy(() => overlays.then((module) => ({ default: module.PopoverMenu })));
 const ModalDialog = lazy(() => overlays.then((module) => ({ default: module.ModalDialog })));
-const ShareDialogPart = lazy(() => import("./sharing/ShareDialog"));
+const ShareDialogPart = lazy(() => Promise.all([import("./sharing/ShareDialog"), loadSkinPart("sharing"), loadSkinPart("people")]).then(([module]) => module));
 
 /** Google's Share dialog for a file the workspace server keeps (sharing/ShareDialog.tsx), loaded when first opened. */
 export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {

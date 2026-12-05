@@ -10,7 +10,7 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
 
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
 const families: [RegExp, ModelCapability[]][] = [
-  [/embed/i, ["embedding"]],
+  [/embed|^bge[-_]/i, ["embedding"]],
   // Models that draw: OpenAI's, and the families a company's own image servers usually name.
   [/^(gpt-image|dall-e|chatgpt-image)|imagen|stable-diffusion|^sd(xl|3)|^flux/i, ["image"]],
   // OpenAI's models that hold realtime transcription sessions give words while audio arrives.

@@ -9,7 +9,7 @@ const property = (name) => `--ow-${name.replaceAll(".", "-")}`;
 const migrated = [
   "interfaces/google/skin/shell.css",
   "interfaces/google/skin/home.css",
-  "platform/client-core/src/ui/ui.css",
+  "interfaces/google/skin/editor.css",
   "modules/drive/client/drive.css",
 ];
 

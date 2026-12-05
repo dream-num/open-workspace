@@ -250,6 +250,8 @@ export interface SayInput {
   interrupt?: boolean;
   text?: string;
   language?: string;
+  /** Time already spent waiting for the speech model's response before streaming began (AGH-300). */
+  synthMs?: number;
 }
 
 export interface CallVoiceOptions {
@@ -936,16 +938,17 @@ export function createCallVoice(options: CallVoiceOptions) {
           : undefined;
 
       const startedAt = now();
-      const startedPerf = performance.now();
-      await repository.putVoiceUtterance({
-        workspace, call, id: utterance.id, delegation, participant: agent.participant, format: utterance.format,
-        ...(sampleRate !== undefined ? { sampleRate } : {}),
-        ...(utterance.text !== undefined ? { text: utterance.text } : {}),
-        ...(utterance.language !== undefined ? { language: utterance.language } : {}),
-        interrupt: Boolean(utterance.interrupt), state: "playing", playedMs: 0,
-        createdAt: startedAt, updatedAt: startedAt,
-      }).catch((error) => log(error, "Recording a voice utterance failed"));
-      await setState(workspace, call, delegation, "speaking", { utterance: utterance.id }).catch(() => undefined);
+      await Promise.all([
+        repository.putVoiceUtterance({
+          workspace, call, id: utterance.id, delegation, participant: agent.participant, format: utterance.format,
+          ...(sampleRate !== undefined ? { sampleRate } : {}),
+          ...(utterance.text !== undefined ? { text: utterance.text } : {}),
+          ...(utterance.language !== undefined ? { language: utterance.language } : {}),
+          interrupt: Boolean(utterance.interrupt), state: "playing", playedMs: 0,
+          createdAt: startedAt, updatedAt: startedAt,
+        }).catch((error) => log(error, "Recording a voice utterance failed")),
+        setState(workspace, call, delegation, "speaking", { utterance: utterance.id }).catch(() => undefined),
+      ]);
 
       // If a human is already speaking when playback starts, arm barge-in right away.
       if (speakingHumans.size > 0 && !bargeTimer) {
@@ -969,13 +972,14 @@ export function createCallVoice(options: CallVoiceOptions) {
       let seq = 0;
       let timestamp = 0;
       let firstSent = false;
+      const streamReadStart = performance.now();
       const frames = utterance.format === "opus" ? oggOpusPackets(utterance.audio) : pcmFrames(utterance.audio, sampleRate ?? 24_000);
       try {
         for await (const payload of frames) {
           if (speech.abort.signal.aborted || !conn.stream.open) break;
           if (!firstSent) {
             firstSent = true;
-            const firstMs = Math.max(0, performance.now() - startedPerf);
+            const firstMs = (utterance.synthMs ?? 0) + Math.max(0, performance.now() - streamReadStart);
             emitStage({ call, utterance: utterance.id, stage: "synthesize", ms: firstMs });
             const playStart = performance.now();
             conn.stream.sendFrame({ direction: "say", format: utterance.format, stream: num, sequence: seq++, timestamp, voice: true, payload });

@@ -1,6 +1,6 @@
 # Models: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). The whole design, with the Admin pages, private models and translation, is [docs/design/models.md](../../docs/design/models.md). A1, voice input (V1, V4), tidying and reading aloud (V5), policies and budgets (A2), and AI features (A6) are built; private models (A4) and translation (A3) are not.
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). The whole design, with the Admin pages, private models and translation, is [docs/design/models.md](../../docs/design/models.md). A1, voice input (V1, V4), tidying and reading aloud (V5), policies and budgets (A2), private models (A4) and AI features (A6) are built; translation (A3) lives in `modules/translation`.
 
 ## Shape
 

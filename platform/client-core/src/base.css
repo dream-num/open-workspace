@@ -11,3 +11,8 @@
 [dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
 /* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
 bdi { unicode-bidi: isolate; }
+
+/* A protected file may not be printed, whatever interface pack is installed (ENT-025). */
+@media print {
+  .editor-shell[data-print-restricted] { display: none; }
+}

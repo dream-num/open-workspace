@@ -24,6 +24,14 @@ export function resourceRevision(workspace: string, row: Row) {
   return { resource, revision: typeof row.passage_revision === "string" ? row.passage_revision : undefined };
 }
 export const sqliteMatch = (words: string[]) => words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
+/** Build an OR-of-AND tsquery from pre-tokenized words without invoking PostgreSQL's locale-dependent text parser. */
+export const postgresWordsQuery = (param: string) => `(SELECT string_agg('(' || term || ')', ' | ')::tsquery FROM (
+  SELECT string_agg('''' || replace(replace(lower(part), '\\', '\\\\'), '''', '''''') || '''', ' & ') AS term
+  FROM jsonb_array_elements_text(${param}::jsonb) WITH ORDINALITY AS input(word, idx),
+    LATERAL unnest(string_to_array(input.word, ' ')) AS part
+  WHERE part <> '' AND octet_length(lower(part)) <= 2046
+  GROUP BY idx
+) terms WHERE term IS NOT NULL)`;
 export const personKey = (person: string) => person.includes("@") ? person.toLowerCase() : person;
 
 export function usableVector(vector: PassageVector | undefined): vector is PassageVector {
@@ -315,13 +323,12 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
       JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
       WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);
   } else if (words.length) {
-    // Construct the OR from individually parsed lexemes; punctuation from a caller is never tsquery syntax.
-    const tsquery = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
-       FROM jsonb_array_elements_text(${bind(JSON.stringify(words))}::jsonb) AS terms(word))`;
+    // Build the OR directly from pre-tokenized words so punctuation is never tsquery syntax and CJK never depends on LC_CTYPE.
+    const tsquery = postgresWordsQuery(bind(JSON.stringify(words)));
     const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
-    candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
+    candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(knowledge_words_vector(p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
-      WHERE p.workspace_id=${workspace} AND to_tsvector('simple',p.words) @@ q.words`);
+      WHERE p.workspace_id=${workspace} AND knowledge_words_vector(p.words) @@ q.words`);
   }
   if (usableVector(query.vector)) {
     const { connection, model, values: embedding } = query.vector;

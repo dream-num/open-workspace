@@ -5,7 +5,9 @@ import { useT } from "../i18n";
 import { Mic, Send, Settings, Stop, X } from "../ui/icons";
 import { deviceRecognizers, installDeviceLanguage, type DeviceRecognizers } from "./device";
 import { listen, type ListeningSession, type VoicePhase } from "./session";
-import "./voice.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("voice");
 
 /**
  * What was said, within the text handed to the composer: the words as they were recognized, where they stand in that

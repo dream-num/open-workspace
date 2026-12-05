@@ -21,11 +21,15 @@ export interface TeamDriveMember {
   role: TeamDriveRole;
   name?: string;
   /**
-   * Set for a service account of the organization (decision 0056), which a shared drive takes as a member as Google
-   * Drive does: by name, with a role, and only where the drive lets in people from outside its members' standing,
-   * since a service account has a guest's. Absent for a person.
+   * Set for a service account of the organization (decision 0056), which a shared drive takes as an internal member
+   * with a role, whether or not the drive allows organization guests. Absent for a person.
    */
   kind?: "service";
+}
+
+export interface TeamDriveServiceAccount {
+  id: string;
+  name: string;
 }
 
 export interface TeamDrive {
@@ -111,6 +115,11 @@ export const teamDriveOperations = {
   removeMember: {
     id: "drive.drive.member.remove", acts: [{ act: "remove_member", resource: "drive.drive" }],
     input: shape({ id: idSchema, userId: idSchema }, ["id", "userId"]), output: byId,
+  },
+  serviceAccounts: {
+    id: "drive.drive.serviceaccount.list", acts: [{ act: "read", resource: "drive.drive" }],
+    input: byId,
+    output: shape({ accounts: { type: "array", items: shape({ id: idSchema, name: { type: "string" } }, ["id", "name"]) } }, ["accounts"]),
   },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "acts" | "id" | "input" | "output">>;
 

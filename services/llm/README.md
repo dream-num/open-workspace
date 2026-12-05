@@ -6,7 +6,14 @@ This optional OpenAI-compatible service runs chat and embeddings on the host CPU
 
 Use Node 24 or later and pnpm 10.33.4. In this directory, run `pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts` on the target operating system and architecture. This installs only an upstream prebuilt binding for that platform. Runtime compilation, downloads and GPU layer offload are disabled.
 
-Place either or both GGUF files from [the catalog](catalog.ts) in a directory readable by the service. The catalog records each publisher, pinned revision, byte count, SHA-256 and license. Copy the files from a connected machine for an offline host. Startup checks every installed model against the catalog before opening the socket.
+Place either or both GGUF files from [the catalog](catalog.ts) in a directory readable by the service. The catalog offers only models whose license allows commercial use (`Apache-2.0` or `MIT`), and records each publisher, pinned revision (`version`), byte count, SHA-256, source URL and license. To inspect the catalog or fetch models with their provenance recorded to `catalog-provenance.json`, run:
+
+```sh
+node main.ts --catalog
+node main.ts --fetch --directory ./model-assets
+```
+
+Copy the verified files (and optional `catalog-provenance.json`) from a connected machine for an offline host. Startup checks every installed model against the catalog before opening the socket. Authenticated `GET /v1/models` returns each installed model with its `context_length` and catalog provenance; authenticated `GET /v1/catalog` lists the full commercial-use catalog and whether each entry is installed.
 
 Set `WORKSPACE_LLM_DIRECTORY` to that directory and supply `WORKSPACE_LLM_SECRET` from a local credential store (at least 32 bytes). Run `node main.ts`. The default URL to enter in **Admin › Apps › AI models** is `http://127.0.0.1:3060/v1`. To run the same service in a container, build with `docker build -f services/llm/Dockerfile .` from the repository root, mount the directory read-only at `/models`, supply the secret at runtime and bind the published port to loopback. The ordinary workspace image contains neither the runtime nor its weights.
 

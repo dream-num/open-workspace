@@ -80,7 +80,7 @@ export interface CallAgents {
    * speak now, or another agent speaks (AGH-025). When `text` is given, RTC publishes the agent's caption with
    * `byAgent: true` (AGH-120).
    */
-  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean; text?: string; language?: string }): Promise<Spoken>;
+  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean; text?: string; language?: string; synthMs?: number }): Promise<Spoken>;
   /**
    * Drops what the agent is saying and has queued, at once, from the calling process, the holder or not: it asks the
    * call voice service itself (`voice.clear`), so a hold or a stop made on an API machine waits for no worker.

@@ -10,7 +10,9 @@ import { useT } from "./i18n";
 import { deviceTimeZone } from "./localization";
 import { errorText, Modal } from "./shell";
 import { Search, X } from "./ui/icons";
-import "./knowledge.css";
+import { loadSkinPart } from "./interface";
+
+void loadSkinPart("knowledge");
 
 export function passageHref(passage: KnowledgePassage) {
   const { anchor, resource } = passage;

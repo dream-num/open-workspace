@@ -4,7 +4,9 @@ import { useT } from "../i18n";
 import { Copy, ShieldCheck } from "../ui/icons";
 import { Avatar } from "./PeoplePicker";
 import { personActions } from "./actions";
-import "./people.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("people");
 
 /*
  * The group card (PEO-009, PAT-11): wherever a group is named, in a picker's choice, a mention, a share, an invitation

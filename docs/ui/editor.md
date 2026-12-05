@@ -1,6 +1,6 @@
 # The editor shell, compared with Google's
 
-The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/editor/Editor.tsx), styled in [ui.css](../../platform/client-core/src/ui/ui.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
+The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/editor/Editor.tsx), styled in [editor.css](../../interfaces/google/skin/editor.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
 
 ## Title bar
 
@@ -218,7 +218,7 @@ The [offline font qualification](../parity/release-languages.md#offline-fonts-an
 
 EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps failing, or the editor meets a conflict with changes the server had not taken, a dialog over the editor says why and where the changes are: "Your changes are kept as a draft" once the server has them, "Your changes could not be saved" while the tab still holds them, for a protected file (kept nowhere) and without a server. It offers Compare (a table of Where, In the file now and In your draft: cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`), Download my changes (disabled with the reason when the file's settings do not let the person download it), Keep mine as a copy (a new file "<name> (my changes)" next to the original, which opens), Later and Keep theirs. A draft found when the file opens is offered in a bar under the toolbar with Review and Discard.
 
-The dialog uses the shell's own dialog, buttons and table styles (`platform/client-core/src/ui/ui.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.
+The dialog uses the shell's own dialog, buttons and table styles (`interfaces/google/skin/editor.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.
 
 ### Other people in the open file
 

@@ -1,5 +1,8 @@
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
-import { mailConnectKinds, type MailConnectKind, type MailMode } from "@open-workspace/mail-contracts";
+import {
+  MAIL_INBOUND_ATTACHMENT_LIMIT, MAIL_OUTBOUND_ATTACHMENT_LIMIT, mailConnectKinds, mailSpamActions,
+  type MailConnectKind, type MailMode, type MailSpamAction,
+} from "@open-workspace/mail-contracts";
 import type { StalwartConnection } from "./providers/stalwart.ts";
 
 /*
@@ -70,6 +73,39 @@ export const mailSettings: ConfigDefinition[] = [
   // E4: how long each recipient's delivery of a send is kept (MAIL-031).
   setting({ key: "mail.delivery.retentionDays", type: "integer", default: 90, minimum: 7, maximum: 730, label: "Keep delivery records",
     description: "How many days the workspace keeps what became of each recipient of a message sent from the organization's mail server: 90 by default, from 7 days to 2 years (MAIL-031). The records hold no subject, text or file; older ones are forgotten with their send." }),
+  // BP22: POP/IMAP access policy, spam/malware protection, attachment limits, legal signature, and outgoing mail gateway.
+  setting({ key: "mail.imapEnabled", type: "boolean", default: true, label: "Allow external IMAP clients",
+    description: "Whether members may connect external mail clients (such as Thunderbird or Apple Mail) to their organization Stalwart mailboxes over IMAP. Turned off, IMAP client access and credential issuance are refused." }),
+  setting({ key: "mail.popEnabled", type: "boolean", default: false, label: "Allow external POP clients",
+    description: "Whether members may connect external mail clients to their organization Stalwart mailboxes over POP3. Turned off by default; when disabled, POP client access and credential issuance are refused." }),
+  setting({ key: "mail.security.spamFilterEnabled", type: "boolean", default: true, label: "Filter spam mail",
+    description: "Evaluate incoming mail against the organization's spam filter threshold and route flagged messages to Spam or Quarantine." }),
+  setting({ key: "mail.security.spamThreshold", type: "integer", default: 5, minimum: 1, maximum: 20, label: "Spam score threshold",
+    description: "Spam score threshold (1 to 20, default 5) at or above which incoming messages are flagged as spam." }),
+  setting({ key: "mail.security.spamAction", type: "enum", options: [...mailSpamActions], default: "spam", label: "Action for spam messages",
+    description: "What happens to incoming messages flagged as spam: move to Spam (spam), route to Quarantine (quarantine), or reject at delivery (reject)." }),
+  setting({ key: "mail.security.virusScanEnabled", type: "boolean", default: true, label: "Block infected mail and attachments",
+    description: "Scan incoming and outgoing messages and attachments for malware signatures (including EICAR) and block infected deliveries." }),
+  setting({ key: "mail.security.blockExecutableAttachments", type: "boolean", default: true, label: "Block executable attachments",
+    description: "Block attachments with executable extensions (.exe, .bat, .cmd, .scr, .pif, .com, .vbs) on outgoing and incoming mail." }),
+  setting({ key: "mail.legalSignature", type: "string", label: "Mandatory legal signature",
+    description: "An organization-wide legal disclaimer automatically appended to every outgoing message in plain text and HTML. Senders cannot remove it." }),
+  setting({ key: "mail.attachments.maxOutboundBytes", type: "integer", default: MAIL_OUTBOUND_ATTACHMENT_LIMIT, minimum: 1024 * 1024, maximum: 50 * 1024 * 1024, label: "Maximum outbound attachment size (bytes)",
+    description: "Maximum combined size of attachments on an outgoing message in bytes. Defaults to 25 MB (26,214,400 bytes), matching Google Workspace." }),
+  setting({ key: "mail.attachments.maxInboundBytes", type: "integer", default: MAIL_INBOUND_ATTACHMENT_LIMIT, minimum: 1024 * 1024, maximum: 100 * 1024 * 1024, label: "Maximum inbound attachment size (bytes)",
+    description: "Maximum combined size of attachments on an incoming message in bytes. Defaults to 50 MB (52,428,800 bytes), matching Google Workspace." }),
+  setting({ key: "mail.gateway.enabled", type: "boolean", default: false, label: "Organization outgoing mail gateway",
+    description: "Route outgoing organization mail through the configured SMTP relay gateway." }),
+  setting({ key: "mail.gateway.host", type: "string", label: "Outgoing gateway host",
+    description: "Host name of the organization-wide outgoing SMTP relay gateway, such as smtp-relay.example.com." }),
+  setting({ key: "mail.gateway.port", type: "integer", default: 587, minimum: 1, maximum: 65535, label: "Outgoing gateway port",
+    description: "SMTP port of the outgoing gateway: 587 for STARTTLS, 465 for TLS." }),
+  setting({ key: "mail.gateway.security", type: "enum", options: ["starttls", "tls", "none"], default: "starttls", label: "Outgoing gateway security",
+    description: "Transport security for the outgoing SMTP gateway: starttls, tls, or none for loopback testing only." }),
+  setting({ key: "mail.gateway.user", type: "string", label: "Outgoing gateway user name",
+    description: "Optional user name for authenticating to the outgoing SMTP gateway." }),
+  setting({ key: "mail.gateway.secret", type: "secret", label: "Outgoing gateway password",
+    description: "Optional password for authenticating to the outgoing SMTP gateway. Kept sealed on the server." }),
   // Where Google's and Microsoft's services are reached: the deployment's alone, so that nobody below it can point the
   // server elsewhere. Microsoft's national clouds are other addresses.
   endpoint("mail.google.authorizeEndpoint", "Google sign-in address", "https://accounts.google.com/o/oauth2/v2/auth", "Google's OAuth authorization endpoint"),
@@ -225,6 +261,35 @@ export function mailSettingsOf(reader: SettingsReader) {
     }),
     /** How many days delivery records are kept (MAIL-031). */
     deliveryDays: async (workspace: string): Promise<number> => Math.min(730, Math.max(7, Number(await value<number>(workspace, "mail.delivery.retentionDays")) || 90)),
+    /** BP22: POP and IMAP external client access switches. */
+    imapEnabled: async (workspace: string): Promise<boolean> => (await value<boolean>(workspace, "mail.imapEnabled")) ?? true,
+    popEnabled: async (workspace: string): Promise<boolean> => (await value<boolean>(workspace, "mail.popEnabled")) ?? false,
+    /** BP22: spam, virus, attachment limits, and mandatory legal signature policy. */
+    async securityPolicy(workspace: string) {
+      const spamActionRaw = await value<string>(workspace, "mail.security.spamAction");
+      const spamAction: MailSpamAction = (mailSpamActions as readonly string[]).includes(spamActionRaw ?? "") ? spamActionRaw as MailSpamAction : "spam";
+      return {
+        spamFilterEnabled: (await value<boolean>(workspace, "mail.security.spamFilterEnabled")) ?? true,
+        spamThreshold: Math.min(20, Math.max(1, Number(await value<number>(workspace, "mail.security.spamThreshold")) || 5)),
+        spamAction,
+        virusScanEnabled: (await value<boolean>(workspace, "mail.security.virusScanEnabled")) ?? true,
+        blockExecutableAttachments: (await value<boolean>(workspace, "mail.security.blockExecutableAttachments")) ?? true,
+        maxOutboundAttachmentBytes: Math.max(1024 * 1024, Number(await value<number>(workspace, "mail.attachments.maxOutboundBytes")) || MAIL_OUTBOUND_ATTACHMENT_LIMIT),
+        maxInboundAttachmentBytes: Math.max(1024 * 1024, Number(await value<number>(workspace, "mail.attachments.maxInboundBytes")) || MAIL_INBOUND_ATTACHMENT_LIMIT),
+        legalSignature: (await value<string>(workspace, "mail.legalSignature")) ?? "",
+      };
+    },
+    /** BP22: organization-wide outgoing SMTP gateway settings. */
+    async gateway(workspace: string) {
+      const enabled = (await value<boolean>(workspace, "mail.gateway.enabled")) ?? false;
+      const host = (await value<string>(workspace, "mail.gateway.host"))?.trim() || undefined;
+      const port = Number(await value<number>(workspace, "mail.gateway.port")) || 587;
+      const secRaw = await value<string>(workspace, "mail.gateway.security");
+      const security: "starttls" | "tls" | "none" = secRaw === "tls" || secRaw === "none" ? secRaw : "starttls";
+      const user = (await value<string>(workspace, "mail.gateway.user"))?.trim() || undefined;
+      const secret = await reader.secret("mail.gateway.secret", { organization: workspace });
+      return { enabled, host, port, security, user, secret };
+    },
     /** The address the instance is reached at, which an administrator may see. */
     address: (workspace: string): Promise<string | undefined> => value<string>(workspace, "mail.stalwart.url"),
     /** The organization's instance, or why it cannot be reached, or nothing when mail is off. */

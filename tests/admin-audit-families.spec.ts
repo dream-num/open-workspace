@@ -24,14 +24,18 @@ test("an administrator investigates all qualified audit event families in Admin,
   test.setTimeout(180_000);
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = pages;
+  let previousRetention: number | undefined;
   try {
     const graceId = await idOf(grace);
     const stamp = Date.now().toString(36);
 
-    // 1. Administrator actions (`admin.`)
-    const settings = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
-    const mcpSetting = settings.find((entry) => entry.key === "workspace.mcpAdministration");
-    await call(hedy, "admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: mcpSetting?.own?.version ?? 0 });
+    // 1. Administrator actions (`admin.`) — change a non-MCP setting and restore prior value in `finally`.
+    const settings = await call<{ key: string; effective: unknown; own?: { version: number; value?: unknown } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+    const retention = settings.find((entry) => entry.key === "admin.dataExportRetentionDays");
+    const prior = typeof retention?.own?.value === "number" ? retention.own.value : typeof retention?.effective === "number" ? retention.effective : 30;
+    const next = prior === 30 ? 29 : 30;
+    await call(hedy, "admin.setting.change", { key: "admin.dataExportRetentionDays", value: next, expectedVersion: retention?.own?.version ?? 0 });
+    previousRetention = prior;
 
     // 2. Group administration (`organization.group.`)
     const group = await call<{ id: string }>(hedy, "organization.group.save", { name: `Audit Group ${stamp}` });
@@ -139,6 +143,19 @@ test("an administrator investigates all qualified audit event families in Admin,
     await hedy.getByRole("tab", { name: "App adoption", exact: true }).click();
     await expect(hedy.getByRole("table", { name: "App adoption" }).getByRole("row").filter({ hasText: "Drive" }).first()).toBeVisible();
   } finally {
+    if (previousRetention !== undefined) {
+      try {
+        const current = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+        const retention = current.find((entry) => entry.key === "admin.dataExportRetentionDays");
+        await call(hedy, "admin.setting.change", {
+          key: "admin.dataExportRetentionDays",
+          value: previousRetention,
+          expectedVersion: retention?.own?.version ?? 0,
+        });
+      } catch {
+        // Best-effort restore so account teardown still completes on unexpected failure.
+      }
+    }
     await closeAccounts(pages);
   }
 });

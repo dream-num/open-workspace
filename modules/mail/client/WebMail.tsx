@@ -13,12 +13,15 @@ import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
-  Search, Send, ShieldCheck, SlidersHorizontal, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
+  Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
+import type { Availability } from "@open-workspace/core/capability";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer, type ComposerHandle } from "./Composer";
+import { MailAiPanel } from "./MailAiPanel";
+import { ThreadAiTools } from "./MailAiWidgets";
 import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
@@ -288,10 +291,12 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
-function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
+function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
+  assistant?: Availability; timeZone: string; aiPanelOpen: boolean; onToggleAiPanel: () => void;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
-  onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
+  onReply: (message: MailMessage, all: boolean) => void; onReplyWithText: (message: MailMessage, text: string) => void; onDraftSaved: (notice: string) => void;
+  onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
   onBlockSender: (sender: string) => void;
 }) {
@@ -327,6 +332,9 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
       <button type="button" className="ml-round" disabled={retained} onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t(retained ? "mail.web.retained" : "mail.web.markUnread")}><Mail size={20}/></button>
     </div>
     <h2 className="ml-subject">{thread.subject || t("mail.web.noSubject")}</h2>
+    {last && <ThreadAiTools key={`${mailbox.address}:${thread.id}:${last.id}`} mailbox={mailbox.address} message={last} canSend={canSend}
+      assistant={assistant} timeZone={timeZone} panelOpen={aiPanelOpen} onTogglePanel={onToggleAiPanel}
+      onReplyWithText={onReplyWithText} onDraftSaved={onDraftSaved}/>}
     {thread.messages.map((message) => <section key={message.id} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
       <header>
         <span className="ml-avatar large" aria-hidden="true">{initial(message.from)}</span>
@@ -384,6 +392,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [options, setOptions] = useState(false);
   // On a phone the navigation opens over the list, so it starts closed there.
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
+  const [aiPanel, setAiPanel] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const openingDraft = useRef(0);
   const composer = useRef<ComposerHandle>(null);
@@ -538,20 +547,24 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (current.personalSettings) {
       try {
         const signature = await mailApi.signature(current.address);
-        if (signature.text) fresh.text = "\n\n" + signature.text;
+        if (signature.text) fresh.text = fresh.text ? `${fresh.text}\n\n${signature.text}` : "\n\n" + signature.text;
       } catch (failure) {
         if (request === openingDraft.current) setNotice(t("mail.signature.missing", { reason: errorText(failure) }));
       }
     }
     if (request === openingDraft.current) setDraft(fresh);
   };
-  const reply = (message: MailMessage, all: boolean) => {
+  const reply = (message: MailMessage, all: boolean, initialText?: string) => {
     if (!current) return;
     const self = current.address;
     const mine = message.from === self;
     const to = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
     const cc = all ? [...(mine ? [] : message.to), ...message.cc].filter((entry) => entry !== self && !to.includes(entry)) : [];
-    compose({ mode: all ? "replyAll" : "reply", message: message.id, to: to.join(", "), cc: cc.join(", "), subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}` });
+    compose({
+      mode: all ? "replyAll" : "reply", message: message.id, to: to.join(", "), cc: cc.join(", "),
+      subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`,
+      ...(initialText !== undefined ? { text: initialText } : {}),
+    });
   };
   const forward = (message: MailMessage) => compose({ mode: "forward", message: message.id, subject: /^fwd:/i.test(message.subject) ? message.subject : `Fwd: ${message.subject}` });
   // E4: Gmail's Forward as attachment: a new message with this one attached whole, as an .eml (MAIL-040).
@@ -653,6 +666,8 @@ export default function WebMail({ app, route }: AppPageProps) {
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>
     <div className="ph-bar-end">
+      {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
+        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20}/></button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
         {current.personalSettings && <>
           <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
@@ -749,7 +764,11 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} changeStar={changeStar} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread} onBlockSender={blockSender}
+        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} assistant={status?.assistant} timeZone={readerZone}
+          aiPanelOpen={aiPanel} onToggleAiPanel={() => setAiPanel((open) => !open)} changeStar={changeStar} back={back}
+          onReply={reply} onReplyWithText={(message, text) => reply(message, false, text)}
+          onDraftSaved={(savedMsg) => { setNotice(savedMsg); loadFolders(); }}
+          onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread} onBlockSender={blockSender}
           labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">
@@ -772,6 +791,7 @@ export default function WebMail({ app, route }: AppPageProps) {
           </ul>}
         </>}
       </main>
+      {aiPanel && address && <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/>}
     </div>
     {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
       outboundLimit={status?.limits?.outboundAttachmentBytes} legalSignature={status?.legalSignature}

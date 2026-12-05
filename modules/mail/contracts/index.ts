@@ -4,6 +4,7 @@ import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
 import { mailImportJobEvents } from "./import-jobs.ts";
 export * from "./policies.ts";
 export * from "./import-jobs.ts";
+export * from "./ai.ts";
 
 /*
  * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over
@@ -613,6 +614,7 @@ export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
 /** What `mail.status.get` answers, for anyone in the organization. */
 export interface MailStatus {
   writing?: Availability;
+  assistant?: Availability;
   /** Whether this deployment offers self-hosted mail at all. */
   selfHosted: boolean;
   mode: MailMode;

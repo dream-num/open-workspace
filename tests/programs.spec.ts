@@ -151,8 +151,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
     // BP23 member self-service personal mail import jobs (IMAP, MBOX, EML).
     "mail_import_personal_job_list", "mail_import_personal_job_get", "mail_import_personal_job_start", "mail_import_personal_job_cancel",
-    // Mail core policies, aliases, sender blocking, and personalized bulk email (BP22).
+    // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), and Mail CRM context lookup (BP24; model-gated Mail AI tools appear once enabled).
     "mail_alias_list", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
+    "mail_ai_crm_context",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",

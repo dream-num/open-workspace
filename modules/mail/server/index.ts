@@ -1,6 +1,6 @@
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
-import { MAILBOX_RESOURCE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -17,12 +17,16 @@ import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
+import { TIME } from "@open-workspace/server-core/time";
+import { WORKSPACE_CONNECTOR_PORT } from "@open-workspace/server-core/workspace-connectors";
+import { createMailAi } from "./ai.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import { mailKnowledge } from "./knowledge.ts";
 import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
@@ -60,11 +64,19 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT],
-    models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
-      description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
-    aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
-      description: "Generate or proofread email text for review. The selected model receives the instructions or draft body the writer submits." }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    models: [
+      { id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
+        description: "Proposes email wording from the writer’s instructions, refines tone or length, or proofreads the draft body they submit." },
+      { id: MAIL_ASSISTANT_USE, kind: "chat", sends: ["messages", "typed"], personal: true, label: "Mail assistant",
+        description: "Summarizes email threads, proposes contextual replies, answers questions about readable mail, and extracts meeting scheduling intent." },
+    ],
+    aiFeatures: translateFeatures([
+      { id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
+        description: "Generate, refine (formalize, elaborate, shorten, polish), or proofread email text for review. The selected model receives only the instructions or draft body the writer submits." },
+      { id: "mail.assistant", name: "Mail AI assistant", uses: [MAIL_ASSISTANT_USE], runs: "asked",
+        description: "Summarize email threads, propose contextual replies, answer questions about readable mail, and suggest meeting times. The selected model receives readable messages, optional CRM context, and instructions you submit." },
+    ], { "zh-CN": featuresZhCN }),
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
   },
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
@@ -167,7 +179,19 @@ export const mail = {
         return reply.code(503).send({ code: "unavailable", message: "The mail service could not start authorization." });
       }
     });
-    const capabilities = mailCapabilities(service, accounts, imports, importJobs);
+    const ai = createMailAi({
+      models: services.find(MODELS),
+      registry,
+      connectors: () => services.find(WORKSPACE_CONNECTOR_PORT),
+      accountAddresses: () => services.find(ACCOUNT_ADDRESSES),
+      memberships,
+      time: services.find(TIME),
+      use: (asked, addr, need) => service.use(asked, addr, need),
+      thread: (asked, input) => service.thread(asked, input),
+      search: (asked, input) => service.search(asked, input),
+      draftSave: (asked, input) => service.draftSave(asked, input),
+    });
+    const capabilities = mailCapabilities(service, accounts, imports, importJobs, ai);
     const requests = services.find(REQUESTS);
     requests?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;

@@ -6,7 +6,7 @@ import type { Todo } from "./todos.ts";
 
 const time = createTimeService();
 const todo = (id: string, change: Partial<Todo>): Todo => ({
-  id, list: "primary:grace", owner: { id: "grace" }, title: id, state: "open", overdue: false, busy: true, position: 0, steps: { total: 0, done: 0 }, related: [],
+  id, list: "primary:grace", owner: { id: "grace" }, title: id, state: "open", overdue: false, busy: true, starred: false, position: 0, steps: { total: 0, done: 0 }, related: [],
   membersCanEdit: false, createdBy: { kind: "person", id: "grace" }, version: 1, access: "manage", ...change,
 });
 const week = ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"];

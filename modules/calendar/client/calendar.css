@@ -364,3 +364,8 @@
 .cal-meet-detail { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .cal-meet-join { display: inline-flex; align-items: center; height: var(--ow-control-height-36, 36px); padding: 0 16px; border-radius: var(--ow-radius-18, 18px); background: var(--ow-color-primary, #0b57d0); color: var(--ow-color-on-primary, #fff); font: 500 14px/20px var(--ow-font-family-display); text-decoration: none; }
 .cal-meet-join:hover { filter: brightness(0.95); }
+
+/* Star toggle on task rows and inside the task detail panel. */
+.cal-star { color: var(--ow-color-on-surface-variant, #444746); }
+.cal-star.starred { color: var(--ow-color-primary, #0b57d0); }
+.cal-star:disabled { opacity: .38; cursor: default; }

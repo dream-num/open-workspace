@@ -68,6 +68,8 @@ import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
+import { sqliteTodos } from "../sqlite/todos.ts";
+import { postgresTodos } from "../postgres/todos.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -409,6 +411,18 @@ async function seeded() {
     firstSeenAt: now, lastSeenAt: now + 200, assignee: "u-ada", resolutionNote: "Reviewing certificate.",
     updatedBy: "u-ada", updatedAt: now + 300, auditFilter: { kind: "identity.saml.", resource: "idp-move" },
   });
+  const todos = sqliteTodos(database);
+  await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
+  await todos.putTodo({
+    id: "todo-starred", workspace: "default", list: "primary:u-ada", owner: "u-ada", title: "Prepare launch deck", state: "open",
+    busy: true, starred: true, position: 0, related: [], membersCanEdit: false, createdBy: { kind: "person", id: "u-ada", name: "Ada" },
+    version: 1, createdAt: now, updatedAt: now,
+  });
+  await todos.putTodo({
+    id: "todo-plain", workspace: "default", list: "primary:u-ada", owner: "u-ada", title: "Archive old notes", state: "open",
+    busy: true, starred: false, position: 1, related: [], membersCanEdit: false, createdBy: { kind: "person", id: "u-ada", name: "Ada" },
+    version: 1, createdAt: now + 1, updatedAt: now + 1,
+  });
   database.close();
   return { directory, now };
 }
@@ -474,7 +488,7 @@ function expectedTables() {
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 },
-    { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
+    { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
     { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
@@ -571,6 +585,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
+  const [todosBefore, todosMoved] = [sqliteTodos(source), postgresTodos(target)];
+  assert.deepEqual(await todosMoved.todo("default", "todo-starred"), await todosBefore.todo("default", "todo-starred"));
+  assert.equal((await todosMoved.todo("default", "todo-starred"))?.starred, true);
+  assert.deepEqual(await todosMoved.todo("default", "todo-plain"), await todosBefore.todo("default", "todo-plain"));
+  assert.equal((await todosMoved.todo("default", "todo-plain"))?.starred, false);
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
   const movedSso = postgresSso(target);

@@ -20,7 +20,7 @@ interface TodoView {
   due?: { date: PlainDate; time?: PlainTime; timeZone?: TimeZoneId; at?: Instant };   // a date in the owner's zone, or a time in its zone with its instant
   overdue: boolean;                                                                   // for the viewer's zone
   planned?: { start: LocalDateTime; end: LocalDateTime; timeZone; startAt; endAt; afterDue: boolean };
-  busy: boolean; repeat?: { rule }; series?; parent?; position; steps: { total; done };
+  busy: boolean; starred: boolean; repeat?: { rule }; series?; parent?; position; steps: { total; done };
   related: { id; name? }[]; membersCanEdit; assignedTo?; assignedBy?;
   source?: { type; id; anchor?; available: true } | { type; available: false };       // asked of the source's module at read time
   createdBy: { kind: "person" | "agent" | "app"; id; name?; for? };
@@ -32,7 +32,7 @@ interface TodoView {
 | --- | --- | --- |
 | `todos.list.list`, `.create`, `.update`, `.delete` | The caller's lists, "My tasks" (`primary:<id>`, there for every member and kept once something is put in it) first, then those shared with them; making, renaming, deleting one's own (never "My tasks") | all |
 | `todos.list.access`, `.share`, `.unshare` | Whom a list is shared with: `read` (a viewer of `todos.list`) or `write` (an editor) | all |
-| `todos.item.list` | Everything the caller may see, steps included, filtered by `view` or kept to what is due or planned between two instants for the calendar (pending ones left out) | all |
+| `todos.item.list` | Everything the caller may see, steps included, filtered by `view` (including `starred`), `starred` boolean, or kept to what is due or planned between two instants for the calendar (pending ones left out) | all |
 | `todos.item.get`, `.create`, `.update`, `.delete` | One to-do; making one as the person, `proposed` into their pending or as a step; changing it from `expectedVersion` when given | all |
 | `todos.item.schedule`, `.unschedule` | The planned block, and only it | all |
 | `todos.item.complete`, `.reopen` | Done in every view; open steps refused until `steps` says `complete` or `leave`; a repeating to-do makes its next occurrence, or `skip` moves on | all |
@@ -44,7 +44,7 @@ The setting `todos.reminderMinutes` (organization and person, 30 by default as G
 
 ## Data
 
-`todo_lists`, `todos` and `todo_people` (migration 181, `platform/database/src/schema/todos.ts`). A to-do's row has in columns what it is found by (list, owner, parent, state, the instants its planned block runs between) and the rest as JSON text; `todo_people` holds its related members and its assignee, so "Shared with me" and a person's pending are found by index.
+`todo_lists`, `todos` and `todo_people` (migrations 181 and 445, `platform/database/src/schema/todos.ts`). A to-do's row has in columns what it is found by (list, owner, parent, state, starred, the instants its planned block runs between) and the rest as JSON text; `todo_people` holds its related members and its assignee, so "Shared with me" and a person's pending are found by index.
 
 ## How it works
 

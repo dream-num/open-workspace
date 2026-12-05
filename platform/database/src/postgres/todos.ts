@@ -37,10 +37,10 @@ function todos(database: PostgresDatabase, reads: string[]) {
     planned: async (on, workspace, owners, from, to) => owners.length === 0 ? [] : (await on.query<TodoRow>(`SELECT * FROM todos WHERE workspace_id = $1 AND owner_id = ANY($2::text[])
       AND state = 'open' AND planned_from IS NOT NULL AND planned_from < $3 AND planned_to > $4`, [workspace, owners, to, from])).rows.map(todoRow),
     async putTodo(on, entry) {
-      await on.query(`INSERT INTO todos (workspace_id, id, list_id, owner_id, parent_id, state, planned_from, planned_to, data, version, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      await on.query(`INSERT INTO todos (workspace_id, id, list_id, owner_id, parent_id, state, planned_from, planned_to, data, version, created_at, updated_at, starred)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (workspace_id, id) DO UPDATE SET list_id = excluded.list_id, owner_id = excluded.owner_id, parent_id = excluded.parent_id, state = excluded.state,
-          planned_from = excluded.planned_from, planned_to = excluded.planned_to, data = excluded.data, version = excluded.version, updated_at = excluded.updated_at`, todoValues(entry));
+          planned_from = excluded.planned_from, planned_to = excluded.planned_to, data = excluded.data, version = excluded.version, updated_at = excluded.updated_at, starred = excluded.starred`, todoValues(entry));
       await on.query("DELETE FROM todo_people WHERE workspace_id = $1 AND todo_id = $2", [entry.workspace, entry.id]);
       for (const values of todoPeople(entry)) {
         await on.query("INSERT INTO todo_people (workspace_id, todo_id, person_id, role) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", values);

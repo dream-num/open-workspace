@@ -7,7 +7,7 @@ import type { TodoListRecord, TodoRecord, TodoRepository } from "./repository.ts
 const list = (id: string, change: Partial<TodoListRecord> = {}): TodoListRecord =>
   ({ id, workspace: "default", owner: "ada", title: `List ${id}`, primary: false, version: 1, createdAt: 100, updatedAt: 100, ...change });
 const todo = (id: string, change: Partial<TodoRecord> = {}): TodoRecord => ({
-  id, workspace: "default", list: "mine", owner: "ada", title: `To-do ${id}`, state: "open", busy: true, position: 0, related: [], membersCanEdit: false,
+  id, workspace: "default", list: "mine", owner: "ada", title: `To-do ${id}`, state: "open", busy: true, starred: false, position: 0, related: [], membersCanEdit: false,
   createdBy: { kind: "person", id: "ada" }, version: 1, createdAt: 100, updatedAt: 100, ...change,
 });
 const ids = (found: { id: string }[]) => found.map((entry) => entry.id).sort();
@@ -40,7 +40,7 @@ export function todoRepositoryContract(name: string, make: () => TodoRepository 
       planned: { start: "2026-11-26T14:00:00", end: "2026-11-26T15:00:00", timeZone: "Asia/Tokyo" }, plannedFrom: 5_000, plannedTo: 8_600,
       repeat: { rule: "FREQ=WEEKLY;BYDAY=FR", start: "2026-11-20T17:00:00", after: "2026-11-20T17:00:00" }, series: "first", position: 3,
       related: ["bob"], membersCanEdit: true, assignedTo: "grace", assignedBy: "ada", source: { type: "drive.file", id: "minutes", anchor: { kind: "action", id: "a1", at: 61_000 } },
-      createdBy: { kind: "app", id: "planner", name: "Planner", for: "ada" }, completedAt: 900, completedBy: "ada", state: "done", busy: false,
+      createdBy: { kind: "app", id: "planner", name: "Planner", for: "ada" }, completedAt: 900, completedBy: "ada", state: "done", busy: false, starred: true,
     });
     await store.putTodo(full);
     await store.putTodo(todo("step", { parent: "full", position: 1 }));
@@ -57,8 +57,8 @@ export function todoRepositoryContract(name: string, make: () => TodoRepository 
 
     // Replaced whole: fields left out are gone, and whom it involves follows.
     const { notes: _notes, source: _source, assignedTo: _to, ...rest } = full;
-    await store.putTodo({ ...rest, related: [], version: 2 });
-    assert.deepEqual(await store.todo("default", "full"), { ...rest, related: [], version: 2 });
+    await store.putTodo({ ...rest, starred: false, related: [], version: 2 });
+    assert.deepEqual(await store.todo("default", "full"), { ...rest, starred: false, related: [], version: 2 });
     assert.deepEqual(ids(await store.involving("default", "bob")), []);
     assert.deepEqual(ids(await store.involving("default", "grace")), []);
 

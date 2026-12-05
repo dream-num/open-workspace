@@ -49,11 +49,11 @@ const LOOKAHEAD = 2000;
 /** The reminder's lead when the setting is not there, as Google Calendar's default notification: 30 minutes before. */
 export const DEFAULT_REMINDER_MINUTES = 30;
 
-type ListView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
+type ListView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "starred" | "done";
 
 interface ItemInput {
   title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; planned?: { start: string; end: string; timeZone?: TimeZoneId } | null;
-  repeat?: string | null; busy?: boolean; parent?: string | null; related?: string[]; source?: TodoSource; proposed?: boolean; position?: number;
+  repeat?: string | null; busy?: boolean; starred?: boolean; parent?: string | null; related?: string[]; source?: TodoSource; proposed?: boolean; position?: number;
   membersCanEdit?: boolean; expectedVersion?: number;
 }
 
@@ -345,7 +345,7 @@ export function todoService(options: {
         ...(record.due ? { due: { ...record.due, ...(due !== undefined ? { at: instant(due) } : {}) } } : {}), overdue: overdue(record, zone),
         ...(record.planned && record.plannedFrom !== undefined && record.plannedTo !== undefined
           ? { planned: { ...record.planned, startAt: instant(record.plannedFrom), endAt: instant(record.plannedTo), afterDue: afterDue(record) } } : {}),
-        busy: record.busy, ...(record.repeat ? { repeat: { rule: record.repeat.rule } } : {}), ...(record.series ? { series: record.series } : {}),
+        busy: record.busy, starred: Boolean(record.starred), ...(record.repeat ? { repeat: { rule: record.repeat.rule } } : {}), ...(record.series ? { series: record.series } : {}),
         ...(record.parent ? { parent: record.parent } : {}), position: record.position,
         steps: { total: own.length, done: own.filter((step) => step.state === "done").length },
         related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
@@ -478,7 +478,7 @@ export function todoService(options: {
         // Its steps come along open, as titles to do again.
         let position = 0;
         for (const step of (await store.steps(context.workspace, current.id)).sort((left, right) => left.position - right.position)) {
-          await store.putTodo({ id: randomUUID(), workspace: step.workspace, list: made.list, owner: made.owner, title: step.title, state: "open", busy: step.busy, parent: id, position: position++, related: [], membersCanEdit: false, createdBy: step.createdBy, version: 1, createdAt: stamp, updatedAt: stamp });
+          await store.putTodo({ id: randomUUID(), workspace: step.workspace, list: made.list, owner: made.owner, title: step.title, state: "open", busy: step.busy, starred: false, parent: id, position: position++, related: [], membersCanEdit: false, createdBy: step.createdBy, version: 1, createdAt: stamp, updatedAt: stamp });
         }
         await publish(context, todoEvents.created.type, made, { state: "open", by: creatorOf(context).kind });
       }
@@ -513,7 +513,7 @@ export function todoService(options: {
       await keptList(store, list);
       const record: TodoRecord = {
         id: randomUUID(), workspace: context.workspace, list: list.id, owner: itemOwner, title, ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
-        state: pending ? "pending" : "open", ...(due ? { due } : {}), ...(planned ?? {}), busy: input.busy ?? true,
+        state: pending ? "pending" : "open", ...(due ? { due } : {}), ...(planned ?? {}), busy: input.busy ?? true, starred: Boolean(input.starred),
         ...(repeat && due ? { repeat: { rule: repeat, start: dueKey(due) } } : {}), ...(parent ? { parent: parent.id } : {}),
         position: await positionIn(store, { workspace: context.workspace, list: list.id, owner: itemOwner, ...(parent ? { parent: parent.id } : {}) }),
         related, membersCanEdit: false, ...(source ? { source } : {}), createdBy: creatorOf(context), version: 1, createdAt: stamp, updatedAt: stamp,
@@ -569,6 +569,7 @@ export function todoService(options: {
       fields.push("repeat");
     } else if (changes.due && record.repeat && !record.repeat.after) changes.repeat = { ...record.repeat, start: dueKey(changes.due) };
     if (input.busy !== undefined) { changes.busy = input.busy; fields.push("busy"); }
+    if (input.starred !== undefined) { changes.starred = input.starred; fields.push("starred"); }
     if (input.position !== undefined) { changes.position = input.position; fields.push("position"); }
     if (input.membersCanEdit !== undefined) { changes.membersCanEdit = input.membersCanEdit; fields.push("membersCanEdit"); }
     let added: string[] = [];
@@ -746,7 +747,7 @@ export function todoService(options: {
     return one(context, saved, level);
   }
 
-  async function itemList(context: ExecutionContext, input: { list?: string; view?: ListView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) {
+  async function itemList(context: ExecutionContext, input: { list?: string; view?: ListView; starred?: boolean; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) {
     const zone = zoneOf(input.timeZone, context);
     const me = context.actor.id;
     if ((input.from === undefined) !== (input.to === undefined)) invalid("Give from and to together.");
@@ -780,6 +781,7 @@ export function todoService(options: {
     const view = input.view ?? "all";
     const keep = ({ record }: { record: TodoRecord }) => {
       if (record.state === "dismissed") return false;
+      if (input.starred !== undefined && Boolean(record.starred) !== input.starred) return false;
       const waitsForMe = record.state === "pending" && (record.assignedTo ? record.assignedTo === me : record.owner === me);
       switch (view) {
         case "all": return true;
@@ -791,6 +793,7 @@ export function todoService(options: {
         case "undated": return record.state === "open" && !record.due && !record.parent;
         case "assigned": return record.assignedTo === me || (record.owner === me && Boolean(record.assignedBy) && record.assignedBy !== me);
         case "shared": return record.owner !== me && record.related.includes(me);
+        case "starred": return record.state === "open" && Boolean(record.starred);
         case "done": return record.state === "done";
       }
     };
@@ -882,7 +885,7 @@ export function todoService(options: {
       await events.publish(context, todoEvents.listShared.type, { list: list.id, subject: input.subject }, { subject: list.id });
       return own ? { list: list.id, entries: [] } : accessList(context, list);
     }),
-    capability<{ list?: string; view?: ListView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }>(ops.listItems, (input, context) => itemList(context, input)),
+    capability<{ list?: string; view?: ListView; starred?: boolean; from?: Instant; to?: Instant; timeZone?: TimeZoneId }>(ops.listItems, (input, context) => itemList(context, input)),
     capability<{ item: string; timeZone?: TimeZoneId }>(ops.getItem, async (input, context) => {
       const { record, level } = await reach(context, input.item);
       return one(context, record, level, input.timeZone ? zoneOf(input.timeZone, context) : undefined);
@@ -1042,6 +1045,7 @@ export function todoService(options: {
           state: "pending",
           ...(due ? { due } : {}),
           busy: true,
+          starred: false,
           position: await positionIn(store, { workspace: proposal.workspace, list: list.id, owner: proposal.owner }),
           related: [],
           membersCanEdit: false,

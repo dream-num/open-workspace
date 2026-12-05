@@ -1,6 +1,7 @@
+import type { LabelDefinition } from "@open-workspace/core/document-management";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredUpload } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileLabel, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -25,6 +26,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let uploads = new Map<string, StoredUpload>();
   let drafts = new Map<string, StoredDraft & { workspace: string }>();
+  let labelDefs = new Map<string, LabelDefinition & { workspace: string }>();
+  let fileLabelMap = new Map<string, StoredFileLabel & { workspace: string }>();
+  const labelDefKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
+  const fileLabelKey = (workspace: string, fileId: string, labelId: string) => [workspace, fileId, labelId].join("\u0000");
   const draftKey = (workspace: string, file: string, owner: string) => [workspace, file, owner].join("\u0000");
   const uploadOf = (workspace: string, id: string) => uploads.get(id)?.workspace === workspace ? uploads.get(id) : undefined;
   const hasDrive = (workspace: string, id: string) => drives.has(id) && files.get(id)?.workspace === workspace;
@@ -160,6 +165,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
         for (const [key, draft] of drafts) if (draft.workspace === workspace && draft.fileId === id) drafts.delete(key);
+        for (const [key, assigned] of fileLabelMap) if (assigned.workspace === workspace && assigned.fileId === id) fileLabelMap.delete(key);
       }
     },
     async marks(workspace, user) {
@@ -269,9 +275,65 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return drafts.delete(draftKey(workspace, fileId, owner));
     },
+    async labelDefinitions(workspace, includeArchived = false) {
+      await pause();
+      return [...labelDefs.values()]
+        .filter((entry) => entry.workspace === workspace && (includeArchived || entry.state === "active"))
+        .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1))
+        .map(({ workspace: _workspace, ...def }) => structuredClone(def));
+    },
+    async labelDefinition(workspace, id) {
+      await pause();
+      const found = labelDefs.get(labelDefKey(workspace, id));
+      if (!found) return undefined;
+      const { workspace: _workspace, ...def } = structuredClone(found);
+      return def;
+    },
+    async createLabelDefinition(workspace, definition) {
+      writing();
+      await pause();
+      const key = labelDefKey(workspace, definition.id);
+      if (labelDefs.has(key)) throw new Error("A label with this id already exists.");
+      labelDefs.set(key, { ...structuredClone(definition), workspace });
+    },
+    async updateLabelDefinition(workspace, definition, expectedVersion) {
+      writing();
+      await pause();
+      const key = labelDefKey(workspace, definition.id);
+      const current = labelDefs.get(key);
+      if (!current || current.version !== expectedVersion) return false;
+      labelDefs.set(key, { ...structuredClone(definition), workspace });
+      return true;
+    },
+    async fileLabels(workspace, fileId) {
+      await pause();
+      return [...fileLabelMap.values()]
+        .filter((entry) => entry.workspace === workspace && entry.fileId === fileId)
+        .sort((a, b) => a.labelId.localeCompare(b.labelId))
+        .map(({ workspace: _workspace, ...record }) => structuredClone(record));
+    },
+    async allFileLabels(workspace) {
+      await pause();
+      return [...fileLabelMap.values()]
+        .filter((entry) => entry.workspace === workspace)
+        .sort((a, b) => a.fileId.localeCompare(b.fileId) || a.labelId.localeCompare(b.labelId))
+        .map(({ workspace: _workspace, ...record }) => structuredClone(record));
+    },
+    async putFileLabel(workspace, record) {
+      writing();
+      await pause();
+      if (files.get(record.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      if (!labelDefs.has(labelDefKey(workspace, record.labelId))) throw new Error("There is no such label in the organization.");
+      fileLabelMap.set(fileLabelKey(workspace, record.fileId, record.labelId), { ...structuredClone(record), workspace });
+    },
+    async removeFileLabel(workspace, fileId, labelId) {
+      writing();
+      await pause();
+      return fileLabelMap.delete(fileLabelKey(workspace, fileId, labelId));
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
+      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap) };
       try {
         return await change(store);
       } catch (error) {
@@ -285,6 +347,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         members = before.members;
         uploads = before.uploads;
         drafts = before.drafts;
+        labelDefs = before.labelDefs;
+        fileLabelMap = before.fileLabelMap;
         throw error;
       }
     },

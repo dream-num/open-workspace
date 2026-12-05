@@ -1,4 +1,8 @@
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
+import {
+  fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
+  type FileLabelRow, type LabelDefinitionRow,
+} from "../schema/document-management.ts";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
@@ -188,6 +192,54 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     },
     async expiredUploads(on, now, limit) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);
+    },
+    async labelDefinitions(on, workspace, includeArchived = false) {
+      const sql = includeArchived
+        ? "SELECT * FROM drive_label_definitions WHERE workspace_id = $1 ORDER BY name, id"
+        : "SELECT * FROM drive_label_definitions WHERE workspace_id = $1 AND state = 'active' ORDER BY name, id";
+      return (await on.query<LabelDefinitionRow>(sql, [workspace])).rows.map(labelDefinitionFromRow);
+    },
+    async labelDefinition(on, workspace, id) {
+      const [row] = (await on.query<LabelDefinitionRow>("SELECT * FROM drive_label_definitions WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows;
+      return row && labelDefinitionFromRow(row);
+    },
+    async createLabelDefinition(on, workspace, definition) {
+      await on.query(
+        `INSERT INTO drive_label_definitions (${labelDefinitionColumns.join(", ")}) VALUES (${labelDefinitionColumns.map((_, i) => `$${i + 1}`).join(", ")})`,
+        labelDefinitionValues(workspace, definition),
+      );
+    },
+    async updateLabelDefinition(on, workspace, definition, expectedVersion) {
+      const result = await on.query(`
+        UPDATE drive_label_definitions
+        SET name = $1, description = $2, color = $3, fields_json = $4, state = $5, version = $6, updated_at = $7, updated_by = $8
+        WHERE workspace_id = $9 AND id = $10 AND version = $11
+      `, [
+        definition.name, definition.description, definition.color ?? null, JSON.stringify(definition.fields),
+        definition.state, definition.version, definition.updatedAt, definition.updatedBy,
+        workspace, definition.id, expectedVersion,
+      ]);
+      return (result.rowCount ?? 0) > 0;
+    },
+    async fileLabels(on, workspace, fileId) {
+      return (await on.query<FileLabelRow>("SELECT * FROM drive_file_labels WHERE workspace_id = $1 AND file_id = $2 ORDER BY label_id", [workspace, fileId])).rows.map(fileLabelFromRow);
+    },
+    async allFileLabels(on, workspace) {
+      return (await on.query<FileLabelRow>("SELECT * FROM drive_file_labels WHERE workspace_id = $1 ORDER BY file_id, label_id", [workspace])).rows.map(fileLabelFromRow);
+    },
+    async putFileLabel(on, workspace, record) {
+      const kept = await on.query(`
+        INSERT INTO drive_file_labels (${fileLabelColumns.join(", ")})
+        SELECT ${fileLabelColumns.map((_, i) => `$${i + 1}`).join(", ")}
+        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+          AND EXISTS (SELECT 1 FROM drive_label_definitions WHERE workspace_id = $1 AND id = $3)
+        ON CONFLICT (workspace_id, file_id, label_id) DO UPDATE
+        SET values_json = excluded.values_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+      `, fileLabelValues(workspace, record));
+      if (!kept.rowCount) throw new Error("There is no such file or label in the organization.");
+    },
+    async removeFileLabel(on, workspace, fileId, labelId) {
+      return ((await on.query("DELETE FROM drive_file_labels WHERE workspace_id = $1 AND file_id = $2 AND label_id = $3", [workspace, fileId, labelId])).rowCount ?? 0) > 0;
     },
   }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument"] });
 }

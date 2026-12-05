@@ -25,7 +25,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace install [--data DIRECTORY] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN] [--platform linux|darwin|win32] [--dry-run]\nopen-workspace https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig|FILE.ps1|FILE.command|FILE.sh [--data DIRECTORY]\nopen-workspace https trust --os macos|windows|linux|ios|android [--out FILE] [--data DIRECTORY]\nopen-workspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|command|sh] [--port PORT] [--data DIRECTORY]\nopen-workspace firewall rules|show|watch [--data DIRECTORY] [--port HTTPS_PORT] [--backend auto|firewalld|ufw|pf|windows] [--pf-hook open-workspace|system]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add llm --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace install [--data DIRECTORY] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN] [--platform linux|darwin|win32] [--dry-run]\nopen-workspace https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig|FILE.ps1|FILE.command|FILE.sh [--data DIRECTORY]\nopen-workspace https trust --os macos|windows|linux|ios|android [--out FILE] [--data DIRECTORY]\nopen-workspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|command|sh] [--port PORT] [--data DIRECTORY]\nopen-workspace firewall rules|show|watch [--data DIRECTORY] [--port HTTPS_PORT] [--backend auto|firewalld|ufw|pf|windows] [--pf-hook open-workspace|system]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check | upgrade [--rollback | status] [--data DIRECTORY] [--backup-dir DIRECTORY] [--key-file FILE] [--mail-dir DIRECTORY] [--health-url URL] [--dry-run] [--json]\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add llm --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -200,7 +200,7 @@ if (command === "start" || command.startsWith("--")) {
   const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
   await saveLicense(dataPath(values.data), input);
   console.log("Deployment license stored. Restart the workspace server to apply it.");
-} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args[1] !== "check" && !args.includes("--check"))) {
+} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args.some(arg => arg === "--msi" || arg.startsWith("--msi=")))) {
   const { values } = parseArgs({ args: args.slice(command === "service" ? 2 : 1), options: { msi: { type: "string" } } });
   const restart = await installWindowsMsi(values.msi);
   console.log(restart ? "Windows Installer completed. Restart the machine to finish the update." : "Windows Installer completed.");
@@ -272,10 +272,36 @@ if (command === "start" || command.startsWith("--")) {
   const { values, positionals } = parseArgs({
     args: args.slice(1),
     allowPositionals: true,
-    options: { force: { type: "boolean" }, check: { type: "boolean" }, data: { type: "string" }, json: { type: "boolean" } },
+    options: {
+      force: { type: "boolean" },
+      check: { type: "boolean" },
+      rollback: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+      data: { type: "string" },
+      "backup-dir": { type: "string" },
+      from: { type: "string" },
+      "key-file": { type: "string" },
+      "secret-key-file": { type: "string" },
+      "mail-dir": { type: "string" },
+      journal: { type: "string" },
+      "from-version": { type: "string" },
+      "to-version": { type: "string" },
+      "apply-command": { type: "string" },
+      "health-url": { type: "string" },
+      json: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
   });
-  if (values.check || values.data !== undefined || values.json) {
-    // Single-machine pre-upgrade check (BP41): delegates to the CLI host readiness checker.
+  const singleMachine = Boolean(
+    values.help || values.check || values.rollback || values["dry-run"] || values.data !== undefined ||
+    values["backup-dir"] !== undefined || values.from !== undefined || values["key-file"] !== undefined ||
+    values["secret-key-file"] !== undefined || values["mail-dir"] !== undefined ||
+    values.journal !== undefined || values["from-version"] !== undefined || values["to-version"] !== undefined ||
+    values["apply-command"] !== undefined || values["health-url"] !== undefined || values.json ||
+    positionals[0] === "rollback" || positionals[0] === "status",
+  );
+  if (singleMachine) {
+    // Single-machine pre-upgrade check, checkpointed upgrade, status, and rollback (BP41, BP44).
     await import("../runtime/apps/cli/src/main.js");
   } else {
     const host = hostService();

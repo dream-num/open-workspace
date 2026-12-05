@@ -30,4 +30,32 @@ export default {
     label: "每份来源读取的字符数",
     description: "每份来源文档发送给模型的字符数；来源只读取了一部分时会告知用户。默认 16,000，与智能助手读取一次工具回答的长度相同。",
   },
+  "office.branding.enabled": {
+    label: "启用默认品牌文档与主题",
+    description: "为新建的文档、智能文档、表格和演示文稿自动应用组织默认字体、主强调色、页眉文本和幻灯片主题。",
+  },
+  "office.branding.useOrgBrand": {
+    label: "继承组织品牌设置",
+    description: "当文档品牌设置设为继承时，自动从「账号 › 品牌」读取默认字体、强调色和页眉名称。",
+  },
+  "office.branding.fontFamily": {
+    label: "默认文档字体",
+    description: "新建文档、表格和演示文稿使用的默认字体；选择 inherit 则继承组织品牌字体。",
+  },
+  "office.branding.accentColor": {
+    label: "默认文档强调色",
+    description: "用于文档页眉、表格表头/工作表标签页和幻灯片主题的主强调色（#rrggbb），或设为 inherit 继承组织品牌色。",
+  },
+  "office.branding.headerText": {
+    label: "默认文档页眉文本",
+    description: "自动添加到新建分页文档和演示文稿的页眉文本；设为 inherit 继承组织品牌名称，设为 none 则不添加。",
+  },
+  "office.branding.slideTheme": {
+    label: "默认幻灯片主题",
+    description: "新建演示文稿使用的默认幻灯片背景主题：light（浅色）、tinted（品牌浅色调）或 dark（深色）。",
+  },
+  "office.branding.sheetHeaderStyle": {
+    label: "默认表格表头样式",
+    description: "在新建电子表格中为第 1 行表头单元格应用组织强调色和品牌字体，并设置工作表标签颜色。",
+  },
 } satisfies Record<string, SettingTranslation>;

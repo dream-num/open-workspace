@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailBindingRow, type MailDeliveryRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -101,5 +101,32 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2)", [workspace, before]);
       return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2", [workspace, before])).rowCount ?? 0;
     },
+    aliases: async (on, workspace, mailbox) => (mailbox === undefined
+      ? await on.query<MailAliasRow>("SELECT * FROM mail_aliases WHERE workspace_id = $1 ORDER BY alias_address", [workspace])
+      : await on.query<MailAliasRow>("SELECT * FROM mail_aliases WHERE workspace_id = $1 AND target_address = $2 ORDER BY alias_address", [workspace, mailbox])).rows.map(aliasRow),
+    async alias(on, workspace, aliasAddress) {
+      const row = (await on.query<MailAliasRow>("SELECT * FROM mail_aliases WHERE workspace_id = $1 AND alias_address = $2", [workspace, aliasAddress])).rows[0];
+      return row && aliasRow(row);
+    },
+    addAlias: async (on, record) => ((await on.query("INSERT INTO mail_aliases (workspace_id, alias_address, target_address, created_by, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", aliasValues(record))).rowCount ?? 0) > 0,
+    removeAlias: async (on, workspace, aliasAddress) => ((await on.query("DELETE FROM mail_aliases WHERE workspace_id = $1 AND alias_address = $2", [workspace, aliasAddress])).rowCount ?? 0) > 0,
+    orgRules: async (on, workspace) => (await on.query<MailOrgRuleRow>("SELECT * FROM mail_org_rules WHERE workspace_id = $1 ORDER BY priority, id", [workspace])).rows.map(orgRuleRow),
+    async orgRule(on, workspace, id) {
+      const row = (await on.query<MailOrgRuleRow>("SELECT * FROM mail_org_rules WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && orgRuleRow(row);
+    },
+    async putOrgRule(on, rule) {
+      await on.query(`INSERT INTO mail_org_rules (workspace_id, id, name, direction, enabled, priority, conditions, action, created_by, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, direction = excluded.direction, enabled = excluded.enabled, priority = excluded.priority,
+          conditions = excluded.conditions, action = excluded.action, updated_at = excluded.updated_at`, orgRuleValues(rule));
+    },
+    removeOrgRule: async (on, workspace, id) => ((await on.query("DELETE FROM mail_org_rules WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0,
+    blockedSenders: async (on, workspace, user) => (await on.query<MailBlockedSenderRow>("SELECT * FROM mail_blocked_senders WHERE workspace_id = $1 AND user_id = $2 ORDER BY sender", [workspace, user])).rows.map(blockedSenderRow),
+    async putBlockedSender(on, record) {
+      await on.query(`INSERT INTO mail_blocked_senders (workspace_id, user_id, sender, action, created_at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (workspace_id, user_id, sender) DO UPDATE SET action = excluded.action`, blockedSenderValues(record));
+    },
+    removeBlockedSender: async (on, workspace, user, sender) => ((await on.query("DELETE FROM mail_blocked_senders WHERE workspace_id = $1 AND user_id = $2 AND sender = $3", [workspace, user, sender])).rowCount ?? 0) > 0,
   }, { lock: "mail" });
 }

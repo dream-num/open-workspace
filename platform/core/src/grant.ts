@@ -106,9 +106,12 @@ const resourceKindFlags = {
   "drive.draft": true, // A person's unsaved changes kept beside a Drive file.
   "drive.source": true, // An outside file source that Drive can browse or mount.
   "drive.upload": true, // A resumable upload to Drive.
+  "drive.label": true, // An organization-defined classification label and its fields.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
   "office.export": true, // The provenance and format of an exported Office file.
+  "office.branding": true, // An organization's default document branding and themes.
+  "office.template": true, // An organization template in the template gallery.
   "sites.site": true, // A Site with its files, draft, previews, releases and publication audience.
   "sites.binding": true, // A Site's binding to a spreadsheet, including the records it exposes.
   "sites.proposal": true, // A proposed change awaiting review by a Site editor.

@@ -14,4 +14,8 @@ export const officePages: AdminPage[] = [
     id: "exchange.settings", section: "apps", name: "Office import and export", messages: "office", order: 50, deployment: true, managedSettings: ["exchange.clusterLicense"],
     Page: lazy(() => import("./AdminCollaboration")),
   },
+  {
+    id: "office.document-management", section: "apps", name: "Document templates & branding", messages: "office", order: 51,
+    Page: lazy(() => import("./AdminDocumentManagement")),
+  },
 ];

@@ -6,10 +6,17 @@ import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Plus } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { BackgroundWork } from "./BackgroundWork";
+import { BriefingPanel } from "./BriefingPanel";
+import { ConnectorsPanel } from "./ConnectorsPanel";
 import { Conversation } from "./Conversation";
+import { DeckCreator } from "./DeckCreator";
+import { GemsPanel } from "./GemsPanel";
 import { History } from "./History";
+import { ImageStudio } from "./ImageStudio";
 import { Profile } from "./Profile";
+import { ResearchPanel } from "./ResearchPanel";
 import { Skills } from "./Skills";
+import { WorkspaceAppsCard } from "./WorkspaceAppsCard";
 import { useAgent } from "./agent-store";
 import { startOver } from "./store";
 import "./copilot.css";
@@ -17,6 +24,7 @@ import "./copilot.css";
 const Notebooks = lazy(() => import("./Notebooks"));
 
 type Tab = "history" | "search" | "notebooks" | "profile" | "agent" | "skills";
+type MainMode = "chat" | "gems" | "research" | "briefing" | "images" | "decks" | "connectors";
 
 function routeTab(route: string): { tab: Tab; notebookId?: string } {
   const [, , section, sub] = route.split("/");
@@ -27,8 +35,9 @@ function routeTab(route: string): { tab: Tab; notebookId?: string } {
 
 /*
  * Copilot's own page, the global entry (COP-01), laid out as Drive's "Ask Gemini" page (docs/ui/copilot.md): a column
- * of the person's conversations on the left and the conversation in a panel beside it, sharing the side panel's
- * conversation and runs, alongside unified Search and Research Notebooks (BP35).
+ * of the person's conversations on the left and the conversation or BP29 studio tools (Gems, Research, Daily Briefing,
+ * Image Studio, Deck Creator, Workspace Connectors) in the main area beside it, alongside unified Search and Research
+ * Notebooks (BP35).
  */
 export default function Page({ app, route }: AppPageProps) {
   const t = useT();
@@ -36,6 +45,7 @@ export default function Page({ app, route }: AppPageProps) {
   const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const initial = routeTab(route);
   const [tab, setTab] = useState<Tab>(initial.tab);
+  const [mode, setMode] = useState<MainMode>("chat");
   const pendingTab = useRef<Tab | undefined>(undefined);
   useEffect(() => {
     if (pendingTab.current) {
@@ -57,12 +67,20 @@ export default function Page({ app, route }: AppPageProps) {
   }
 
   const wideTool = tab === "search" || tab === "notebooks";
-
+  const modes: { id: MainMode; label: string }[] = [
+    { id: "chat", label: "copilot.bp29.mode.chat" },
+    { id: "gems", label: "copilot.bp29.mode.gems" },
+    { id: "research", label: "copilot.bp29.mode.research" },
+    { id: "briefing", label: "copilot.bp29.mode.briefing" },
+    { id: "images", label: "copilot.bp29.mode.images" },
+    { id: "decks", label: "copilot.bp29.mode.decks" },
+    { id: "connectors", label: "copilot.bp29.mode.connectors" },
+  ];
   return <div className="cp-page">
     <ProductBar app={app}/>
     <div className="cp-page-body">
       <aside className="cp-sources">
-        <button type="button" className="cp-new" onClick={() => { selectTab("history"); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
+        <button type="button" className="cp-new" onClick={() => { selectTab("history"); setMode("chat"); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
         <div className="cp-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === "history"} onClick={() => selectTab("history")}>{t("copilot.conversations")}</button>
           <button type="button" role="tab" aria-selected={tab === "search"} onClick={() => selectTab("search")}>{t("copilot.search.title")}</button>
@@ -82,8 +100,22 @@ export default function Page({ app, route }: AppPageProps) {
           <Suspense fallback={null}><Notebooks initialId={initial.notebookId}/></Suspense>
         ) : <>
           <h1 className="cp-page-title">{title}</h1>
-          <BackgroundWork/>
-          <Conversation wide onAgent={() => setTab("agent")}/>
+          <WorkspaceAppsCard/>
+          <div className="cp-bp-modes" role="tablist" aria-label={t("copilot.bp29.modes.label")}>
+            {modes.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={mode === entry.id} className="cp-bp-mode-tab" onClick={() => setMode(entry.id)}>
+              {t(entry.label)}
+            </button>)}
+          </div>
+          {mode === "chat" && <>
+            <BackgroundWork/>
+            <Conversation wide onAgent={() => selectTab("agent")}/>
+          </>}
+          {mode === "gems" && <GemsPanel/>}
+          {mode === "research" && <ResearchPanel/>}
+          {mode === "briefing" && <BriefingPanel/>}
+          {mode === "images" && <ImageStudio/>}
+          {mode === "decks" && <DeckCreator/>}
+          {mode === "connectors" && <ConnectorsPanel/>}
         </>}
       </main>
     </div>

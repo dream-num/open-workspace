@@ -89,7 +89,10 @@ if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   state.relay = "false";
 }
 
-const accountByAddress = (address) => state.accounts.find((entry) => entry.emailAddress === String(address).toLowerCase());
+const accountByAddress = (address) => {
+  const lower = String(address).toLowerCase();
+  return state.accounts.find((entry) => entry.emailAddress === lower || (entry.aliases ?? []).includes(lower));
+};
 
 function adminPasswordMatches(secret) {
   if (adminVerifier.startsWith("{SHA256}")) return createHash("sha256").update(secret).digest("base64") === adminVerifier.slice(8);
@@ -297,6 +300,7 @@ function run(name, args, who, responses, created) {
       case "x:Domain/get": return registryGet(state.domains, args, (domain) => ({ id: domain.id, "@type": "Domain", name: domain.name, enable: domain.enable }));
       case "x:Account/get": return registryGet(state.accounts, args, (account) => ({
         id: account.id, "@type": typeOf(account), name: account.name, domainId: account.domainId, emailAddress: account.emailAddress,
+        ...(account.aliases?.length ? { emails: [...account.aliases] } : {}),
         ...(typeOf(account) === "User" ? { memberGroupIds: { ...account.memberGroupIds } } : {}), ...(account.description ? { description: account.description } : {}),
       }));
       case "x:NetworkListener/get": return registryGet(state.listeners, args, (listener) => listener);
@@ -367,6 +371,8 @@ function run(name, args, who, responses, created) {
               else if (path.startsWith("memberGroupIds/")) {
                 const group = path.slice("memberGroupIds/".length);
                 if (flag) account.memberGroupIds[group] = true; else delete account.memberGroupIds[group];
+              } else if (path === "emails" && Array.isArray(flag)) {
+                account.aliases = [...new Set(flag.map((item) => String(item).trim().toLowerCase()).filter(Boolean))];
               }
             }
             out.updated[key] = null;

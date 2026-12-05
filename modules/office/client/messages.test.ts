@@ -11,7 +11,7 @@ test("the editors' Chinese catalogs have every message, with its English source'
   // The others translate texts whose English is kept beside them in code: names of apps, kinds of file and
   // templates, template content and watermarks, the name of the module's Admin page, and the menus. None takes an argument.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^office\.(app|kind|template|watermark)\.|^office\.admin\.[a-z]+\.settings\.name$/);
+    assert.match(id, /^office\.(app|kind|template|watermark)\.|^office\.admin\.[\w.-]+\.name$/);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
   for (const [id, text] of Object.entries(menus)) {

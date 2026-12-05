@@ -1,0 +1,185 @@
+import type { LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
+import type { StoredFileLabel } from "@open-workspace/drive-server/repository";
+import type { OrgTemplateRecord } from "@open-workspace/office-server/repository";
+import type { Migration } from "./migration.ts";
+
+/*
+ * BP30 Document management (DOCM-002, DOCM-004):
+ * - drive_label_definitions: organization-defined classification labels and typed fields
+ * - drive_file_labels: label & field-value assignments attached to Drive files/folders
+ * - office_org_templates: organization template gallery records with frozen Univer snapshots
+ */
+
+const tables = (big: string) => `
+  CREATE TABLE drive_label_definitions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    fields_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('active', 'archived')),
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX drive_label_definitions_state ON drive_label_definitions (workspace_id, state);
+
+  CREATE TABLE drive_file_labels (
+    workspace_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    label_id TEXT NOT NULL,
+    values_json TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, label_id),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, label_id) REFERENCES drive_label_definitions (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX drive_file_labels_label ON drive_file_labels (workspace_id, label_id);
+
+  CREATE TABLE office_org_templates (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'General',
+    source_file_id TEXT,
+    snapshot_json TEXT NOT NULL,
+    preview TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('published', 'archived')),
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX office_org_templates_kind ON office_org_templates (workspace_id, kind, status);
+`;
+
+export const documentManagementMigration: Migration = {
+  id: 505,
+  name: "document management: drive labels and office organization templates",
+  sqlite: tables("INTEGER"),
+  postgres: tables("BIGINT"),
+};
+
+export const documentManagementTables = [
+  "drive_label_definitions",
+  "drive_file_labels",
+  "office_org_templates",
+] as const;
+
+export interface LabelDefinitionRow {
+  workspace_id: string;
+  id: string;
+  name: string;
+  description: string;
+  color: string | null;
+  fields_json: string;
+  state: string;
+  version: number | string;
+  created_at: number | string;
+  created_by: string;
+  updated_at: number | string;
+  updated_by: string;
+}
+
+export const labelDefinitionColumns = [
+  "workspace_id", "id", "name", "description", "color", "fields_json", "state", "version",
+  "created_at", "created_by", "updated_at", "updated_by",
+] as const;
+
+export const labelDefinitionValues = (workspace: string, def: LabelDefinition) => [
+  workspace, def.id, def.name, def.description, def.color ?? null, JSON.stringify(def.fields),
+  def.state, def.version, def.createdAt, def.createdBy, def.updatedAt, def.updatedBy,
+];
+
+export const labelDefinitionFromRow = (row: LabelDefinitionRow): LabelDefinition => ({
+  id: row.id,
+  name: row.name,
+  description: row.description,
+  ...(row.color ? { color: row.color as LabelDefinition["color"] } : {}),
+  fields: JSON.parse(row.fields_json),
+  state: row.state as LabelDefinition["state"],
+  version: Number(row.version),
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+  updatedAt: Number(row.updated_at),
+  updatedBy: row.updated_by,
+});
+
+export interface FileLabelRow {
+  workspace_id: string;
+  file_id: string;
+  label_id: string;
+  values_json: string;
+  updated_at: number | string;
+  updated_by: string;
+}
+
+export const fileLabelColumns = ["workspace_id", "file_id", "label_id", "values_json", "updated_at", "updated_by"] as const;
+
+export const fileLabelValues = (workspace: string, record: StoredFileLabel) => [
+  workspace, record.fileId, record.labelId, JSON.stringify(record.values), record.updatedAt, record.updatedBy,
+];
+
+export const fileLabelFromRow = (row: FileLabelRow): StoredFileLabel => ({
+  fileId: row.file_id,
+  labelId: row.label_id,
+  values: JSON.parse(row.values_json),
+  updatedAt: Number(row.updated_at),
+  updatedBy: row.updated_by,
+});
+
+export interface OrgTemplateRow {
+  workspace_id: string;
+  id: string;
+  kind: string;
+  title: string;
+  description: string;
+  category: string;
+  source_file_id: string | null;
+  snapshot_json: string;
+  preview: string;
+  status: string;
+  version: number | string;
+  created_at: number | string;
+  created_by: string;
+  updated_at: number | string;
+  updated_by: string;
+}
+
+export const orgTemplateColumns = [
+  "workspace_id", "id", "kind", "title", "description", "category", "source_file_id",
+  "snapshot_json", "preview", "status", "version", "created_at", "created_by", "updated_at", "updated_by",
+] as const;
+
+export const orgTemplateValues = (record: OrgTemplateRecord) => [
+  record.workspace, record.id, record.kind, record.title, record.description, record.category,
+  record.sourceFileId ?? null, JSON.stringify(record.snapshot), record.preview, record.status,
+  record.version, record.createdAt, record.createdBy, record.updatedAt, record.updatedBy,
+];
+
+export const orgTemplateFromRow = (row: OrgTemplateRow): OrgTemplateRecord => ({
+  workspace: row.workspace_id,
+  id: row.id,
+  kind: row.kind as OrgTemplateKind,
+  title: row.title,
+  description: row.description,
+  category: row.category,
+  ...(row.source_file_id !== null ? { sourceFileId: row.source_file_id } : {}),
+  snapshot: JSON.parse(row.snapshot_json),
+  preview: row.preview,
+  status: row.status as OrgTemplateStatus,
+  version: Number(row.version),
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+  updatedAt: Number(row.updated_at),
+  updatedBy: row.updated_by,
+});

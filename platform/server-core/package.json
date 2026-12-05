@@ -77,6 +77,7 @@
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
+    "./monitoring": "./src/monitoring.ts",
     "./setup": "./src/setup.ts",
     "./setup-session": "./src/setup-session.ts",
     "./notifications": "./src/notifications.ts",
@@ -132,7 +133,8 @@
     "./place-memory": "./src/place-memory.ts",
     "./transport": "./src/transport.ts",
     "./translation": "./src/translation.ts",
-    "./trusted-domains": "./src/trusted-domains.ts"
+    "./trusted-domains": "./src/trusted-domains.ts",
+    "./workspace-connectors": "./src/workspace-connectors.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

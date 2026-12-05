@@ -152,6 +152,38 @@ for (const kind of ["sqlite", "postgres"] as const) {
   });
 }
 
+test("restore refuses crafted traversal paths in manifest without writing outside target roots", async () => {
+  const source = temporary("traversal-src");
+  const target = temporary("traversal-dst");
+  const mailDst = temporary("traversal-mail");
+  const set = join(temporary("traversal-set"), "set");
+  const secret = Buffer.alloc(32, 9);
+  const config = readConfig({ WORKSPACE_DATA: source, WORKSPACE_DATABASE: "sqlite", WORKSPACE_SECRET_KEY: secret.toString("base64") });
+  const db = await openWorkspaceDatabase("sqlite", { directory: source });
+  await db.close();
+  const manifest = await backUp({ config, to: set });
+
+  for (const evilPart of [
+    { path: "mail-archive/../escaped.txt", role: "mail", bytes: 4, sha256: "0".repeat(64) },
+    { path: "data/../escaped.txt", role: "originals", bytes: 4, sha256: "0".repeat(64) },
+  ]) {
+    const evilSet = join(temporary("traversal-evil"), "set");
+    mkdirSync(evilSet, { recursive: true });
+    writeFileSync(join(evilSet, "manifest.json"), JSON.stringify({ ...manifest, parts: [...manifest.parts, evilPart] }));
+    writeFileSync(join(evilSet, "escaped.txt"), "evil");
+    mkdirSync(join(evilSet, "database"), { recursive: true });
+    writeFileSync(join(evilSet, "database", "workspace.sqlite"), readFileSync(join(set, "database", "workspace.sqlite")));
+    const dst = join(target, evilPart.role);
+    const mail = join(mailDst, evilPart.role);
+    await assert.rejects(
+      restore({ from: evilSet, target: { database: "sqlite", directory: dst }, secretKey: secret, mailArchiveDir: mail }),
+      /unsafe path traversal/,
+    );
+    assert.equal(existsSync(join(target, "escaped.txt")), false);
+    assert.equal(existsSync(join(mailDst, "escaped.txt")), false);
+  }
+});
+
 function envelope(type: string, data: Record<string, unknown>, request: string) {
   return {
     specversion: "1.0" as const, id: `event-${request}`, source: "/workspaces/default/modules/authorization", type, subject: String(data.resource), time: new Date().toISOString(),

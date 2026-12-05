@@ -101,3 +101,47 @@ test("backup, verify and restore apart from the command line, with the journal's
   const usage = terminal(work);
   assert.equal(await main(["restore", "nightly", "--address", "https://x.example.com"], usage.shell, deployment), exitCodes.usage);
 });
+
+test("BKP-AT-01: backup, verify and restore include a configured external mail archive directory (--mail-dir / WORKSPACE_MAIL_BACKUP_DIR)", async (context) => {
+  const data = temporary(context, "mail-data");
+  const mailDir = temporary(context, "mail-archive");
+  const work = temporary(context, "mail-work");
+  const secret = randomBytes(32).toString("base64");
+  const deployment = { WORKSPACE_DATA: data, WORKSPACE_SECRET_KEY: secret, WORKSPACE_MAIL_BACKUP_DIR: mailDir };
+  const database = await openWorkspaceDatabase("sqlite", { directory: data });
+  await database.accounts.putUser({ id: "ada", name: "Ada", email: "ada@example.com" }, Date.now(), true);
+  await database.close();
+
+  mkdirSync(join(mailDir, "attachments"), { recursive: true });
+  writeFileSync(join(mailDir, "attachments", "invoice.bin"), Buffer.from([1, 2, 3, 250, 255]));
+  const keyFile = join(work, "backup.key");
+  writeFileSync(keyFile, "bp44-mail-archive-backup-key-value\n");
+
+  const backup = terminal(work);
+  assert.equal(await main(["backup", "--to", "with-mail", "--key-file", keyFile], backup.shell, deployment), exitCodes.ok, backup.err.join("\n"));
+  const summary = JSON.parse(backup.out.join("\n")) as { encrypted: boolean; mailArchive: boolean };
+  assert.deepEqual([summary.encrypted, summary.mailArchive], [true, true]);
+
+  const verified = terminal(work);
+  assert.equal(await main(["backup", "verify", "with-mail", "--key-file", keyFile], verified.shell, deployment), exitCodes.ok, verified.err.join("\n"));
+  assert.equal(JSON.parse(verified.out.join("\n")).opened, true);
+
+  // Restore into a clean data dir and clean mail dir.
+  const restoredData = temporary(context, "mail-restored-data");
+  const restoredMail = temporary(context, "mail-restored-archive");
+  const restoring = terminal(work);
+  assert.equal(
+    await main(["restore", "with-mail", "--key-file", keyFile, "--mail-dir", restoredMail], restoring.shell, { ...deployment, WORKSPACE_DATA: restoredData }),
+    exitCodes.ok,
+    restoring.err.join("\n"),
+  );
+  assert.deepEqual(readFileSync(join(restoredMail, "attachments", "invoice.bin")), Buffer.from([1, 2, 3, 250, 255]));
+
+  // Refuses restoring into a non-empty mail archive directory.
+  const nonEmpty = terminal(work);
+  assert.equal(
+    await main(["restore", "with-mail", "--key-file", keyFile, "--mail-dir", restoredMail], nonEmpty.shell, { ...deployment, WORKSPACE_DATA: temporary(context, "mail-empty-data") }),
+    exitCodes.failed,
+  );
+  assert.match(nonEmpty.err.join("\n"), /not empty/);
+});

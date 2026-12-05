@@ -10,15 +10,15 @@ const desktopProjects = {
   webkit: { name: "webkit", use: { browserName: "webkit", viewport: desktopViewport } },
 } satisfies Record<string, PlaywrightTestProject>;
 type DesktopBrowserKey = keyof typeof desktopProjects;
-const browserAliases: Record<string, DesktopBrowserKey> = {
-  chrome: "chrome",
-  chromium: "chromium",
-  edge: "msedge",
-  msedge: "msedge",
-  firefox: "firefox",
-  safari: "webkit",
-  webkit: "webkit",
-};
+const browserAliases = new Map<string, DesktopBrowserKey>([
+  ["chrome", "chrome"],
+  ["chromium", "chromium"],
+  ["edge", "msedge"],
+  ["msedge", "msedge"],
+  ["firefox", "firefox"],
+  ["safari", "webkit"],
+  ["webkit", "webkit"],
+]);
 
 /**
  * Default `pnpm test:e2e` and `--list` stay on desktop Chrome alone for speed. Passing `--project=<browser>` or
@@ -40,10 +40,14 @@ function selectedProjects(): PlaywrightTestProject[] {
   if (raw === "all") {
     return [desktopProjects.chrome, desktopProjects.msedge, desktopProjects.firefox, desktopProjects.webkit];
   }
+  const tokens = raw.split(",").map((entry) => entry.trim()).filter(Boolean);
+  if (!tokens.length) {
+    throw new Error(`Invalid WORKSPACE_E2E_BROWSER "${raw}". Expected one of: chrome, chromium, msedge (edge), firefox, webkit (safari), or all.`);
+  }
   const picked: PlaywrightTestProject[] = [];
   const seen = new Set<DesktopBrowserKey>();
-  for (const token of raw.split(",").map((entry) => entry.trim()).filter(Boolean)) {
-    const key = browserAliases[token];
+  for (const token of tokens) {
+    const key = browserAliases.get(token);
     if (!key) {
       throw new Error(`Unknown WORKSPACE_E2E_BROWSER "${token}". Expected one of: chrome, chromium, msedge (edge), firefox, webkit (safari), or all.`);
     }
@@ -52,7 +56,7 @@ function selectedProjects(): PlaywrightTestProject[] {
       picked.push(desktopProjects[key]);
     }
   }
-  return picked.length ? picked : [desktopProjects.chrome];
+  return picked;
 }
 // The test servers are on this machine. With a proxy set in the shell, the check whether a server is up went to the
 // proxy, and the servers were never started; loopback addresses are kept away from it, for the tests' own requests too.

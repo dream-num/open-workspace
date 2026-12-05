@@ -9,6 +9,7 @@ import { cell, downloadSnapshot, menuItem, row, saved, side, startEmpty } from "
  */
 
 interface ErrorRecorder {
+  withUniverUpstream: <T>(run: () => Promise<T>) => Promise<T>;
   assertClean: () => Promise<void>;
 }
 
@@ -17,33 +18,48 @@ interface ErrorRecorder {
 //    Chromium 140+'s default Permissions-Policy unload deprecation message.
 // 2. @univerjs/network univer.network.socket.service calls WebSocket.send() without checking readyState during
 //    editor teardown/navigation, logging "WebSocket is already in CLOSING or CLOSED state." in Chromium.
-const KNOWN_UPSTREAM_CONSOLE_ERRORS = [
+const KNOWN_UNIVER_UPSTREAM_CONSOLE_ERRORS = [
   /^Permissions policy violation: unload is not allowed in this document\.$/,
   /^WebSocket is already in CLOSING or CLOSED state\.$/,
 ];
 
-async function recordRuntimeErrors(page: Page): Promise<ErrorRecorder> {
+async function recordRuntimeErrors(page: Page, options: { allowUniverUpstream?: boolean } = {}): Promise<ErrorRecorder> {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
+  const rejections: string[] = [];
+  let allowUniverUpstream = options.allowUniverUpstream ?? false;
+
   page.on("pageerror", (error) => pageErrors.push(String(error)));
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
-    if (KNOWN_UPSTREAM_CONSOLE_ERRORS.some((pattern) => pattern.test(text))) return;
+    if (allowUniverUpstream && KNOWN_UNIVER_UPSTREAM_CONSOLE_ERRORS.some((pattern) => pattern.test(text))) return;
     consoleErrors.push(text);
   });
+
+  // Persist unhandled promise rejections on the Node side so records survive page.reload() and full navigations.
+  await page.exposeFunction("__owRecordUnhandledRejection", (reason: string) => {
+    rejections.push(reason);
+  });
   await page.addInitScript(() => {
-    const bucket: string[] = [];
-    (window as unknown as { __owUnhandledRejections?: string[] }).__owUnhandledRejections = bucket;
     window.addEventListener("unhandledrejection", (event) => {
-      bucket.push(String(event.reason));
+      const record = (window as unknown as { __owRecordUnhandledRejection?: (reason: string) => void })
+        .__owRecordUnhandledRejection;
+      record?.(String(event.reason));
     });
   });
+
   return {
+    async withUniverUpstream<T>(run: () => Promise<T>): Promise<T> {
+      const previous = allowUniverUpstream;
+      allowUniverUpstream = true;
+      try {
+        return await run();
+      } finally {
+        allowUniverUpstream = previous;
+      }
+    },
     async assertClean() {
-      const rejections = await page.evaluate(
-        () => (window as unknown as { __owUnhandledRejections?: string[] }).__owUnhandledRejections ?? [],
-      );
       expect(pageErrors, "uncaught page errors").toEqual([]);
       expect(consoleErrors, "console.error messages").toEqual([]);
       expect(rejections, "unhandled promise rejections").toEqual([]);
@@ -128,27 +144,35 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
   await page.getByRole("radio", { name: "List layout" }).click();
   await expect(row(page, "compat-note.txt")).toBeVisible();
 
+  // Drive steps must complete with zero console/page errors or unhandled rejections before entering Univer.
+  await errors.assertClean();
+
   // 3. Office spreadsheet creation, Univer canvas editing, reload and persistence.
-  await page.goto("/#/sheet");
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
-  await saved(page);
-  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
-  await expect(grid).toBeVisible();
-  await grid.click({ position: { x: 76, y: 35 } });
-  await page.keyboard.type("Browser verified");
-  await page.keyboard.press("Enter");
-  const firstExport = await downloadSnapshot(page);
-  const firstSheet = firstExport.data.sheets[firstExport.data.sheetOrder[0]];
-  expect(firstSheet.cellData[0][0].v).toBe("Browser verified");
-  await page.reload();
-  await saved(page);
-  const reloadedExport = await downloadSnapshot(page);
-  const reloadedSheet = reloadedExport.data.sheets[reloadedExport.data.sheetOrder[0]];
-  expect(reloadedSheet.cellData[0][0].v).toBe("Browser verified");
+  //    Allowlist the two documented upstream Univer 1.6.0 Chromium teardown messages ONLY for this Univer lifecycle.
+  await errors.withUniverUpstream(async () => {
+    await page.goto("/#/sheet");
+    await page.getByRole("button", { name: /^Budget tracker/ }).click();
+    await saved(page, 30_000);
+    const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+    await expect(grid).toBeVisible();
+    await grid.click({ position: { x: 76, y: 35 } });
+    await page.keyboard.type("Browser verified");
+    await page.keyboard.press("Enter");
+    const firstExport = await downloadSnapshot(page);
+    const firstSheet = firstExport.data.sheets[firstExport.data.sheetOrder[0]];
+    expect(firstSheet.cellData[0][0].v).toBe("Browser verified");
+    await errors.assertClean();
+    await page.reload();
+    await saved(page, 30_000);
+    const reloadedExport = await downloadSnapshot(page);
+    const reloadedSheet = reloadedExport.data.sheets[reloadedExport.data.sheetOrder[0]];
+    expect(reloadedSheet.cellData[0][0].v).toBe("Browser verified");
+    // Navigate away inside the Univer scope so its editor-teardown socket close stays isolated from Admin.
+    await page.goto("/#/admin/p/console.apps");
+    await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  });
 
   // 4. Admin console controls (switch, checkboxes, radios and keyboard focus-visible).
-  await page.goto("/#/admin/p/console.apps");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   const switches = page.locator('input[type="checkbox"][role="switch"]');
   await expect(switches.first()).toBeVisible();
   const switchBox = await switches.first().boundingBox();
@@ -167,7 +191,7 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
   expect(Math.round(checkboxBox?.width ?? 0)).toBe(18);
   expect(Math.round(checkboxBox?.height ?? 0)).toBe(18);
 
-  // Keyboard focus visibility: Tabbing onto an interactive control produces a visible focus state.
+  // Keyboard focus visibility: Tabbing onto an interactive control renders an actual outline or focus box-shadow.
   await checkbox.focus();
   await page.keyboard.press("Tab");
   const focused = await page.evaluate(() => {
@@ -178,14 +202,13 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
       tag: active.tagName,
       outlineStyle: style.outlineStyle,
       boxShadow: style.boxShadow,
-      matchesFocusVisible: active.matches(":focus-visible"),
     };
   });
   expect(focused).not.toBeNull();
   expect(focused!.tag).not.toBe("BODY");
   expect(
-    focused!.matchesFocusVisible || focused!.outlineStyle !== "none" || focused!.boxShadow !== "none",
-    "keyboard Tab moves focus visibly onto an interactive element",
+    focused!.outlineStyle !== "none" || focused!.boxShadow !== "none",
+    `expected visible focus ring (outline or box-shadow) on ${focused!.tag}`,
   ).toBe(true);
 
   await errors.assertClean();

@@ -159,14 +159,20 @@ test("skips sending frames when the WebSocket is already closing or closed", (co
   const channel = connectLive(options);
   const stopFirst = channel.listen(["files.file.changed"], () => {});
   const stopSecond = channel.listen(["files.file.created"], () => {});
+  const stopThird = channel.listen(["files.file.deleted"], () => {});
   const [socket] = sockets;
   socket.onopen?.();
   assert.equal(socket.sent.length, 1);
 
   // Browser navigation/unload transitions readyState before onclose fires; unsubscribing must not call send().
   socket.readyState = 2; // CLOSING
+  stopThird();
+  assert.equal(socket.sent.length, 1);
+
+  socket.readyState = 3; // CLOSED
   stopSecond();
   assert.equal(socket.sent.length, 1);
+
   stopFirst();
   channel.close();
 });

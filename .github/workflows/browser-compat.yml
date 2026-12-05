@@ -14,6 +14,8 @@ on:
     paths:
       - ".github/workflows/browser-compat.yml"
       - "playwright.config.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
       - "tests/browser-compat.spec.ts"
       - "apps/web/**"
       - "platform/client-core/**"
@@ -81,6 +83,16 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
           fi
+      - name: Read Playwright version for browser cache key
+        id: pw
+        if: matrix.browser == 'firefox' || matrix.browser == 'webkit'
+        run: echo "version=$(node -p 'require(\"./package.json\").devDependencies[\"@playwright/test\"]')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser binaries
+        if: matrix.browser == 'firefox' || matrix.browser == 'webkit'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ matrix.browser }}-${{ steps.pw.outputs.version }}
       - name: Ensure browser engine is installed
         env:
           BROWSER: ${{ matrix.browser }}

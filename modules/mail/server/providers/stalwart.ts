@@ -1,9 +1,8 @@
 import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type {
-  DeliveryStatus, MailAbilities, MailStarChange, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
-  MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
+import { sanitizeFolderName, type DeliveryStatus, type MailAbilities, type MailStarChange, type MailAttachment, type MailboxAccess, type MailFolder, type MailFolderList, type MailLabel, type MailMessage, type MailMove, type MailPage, type MailProvider, type MailProviderState, type MailSearch,
+  type MailSummary, type MailThread, type OutgoingDraft, type OutgoingMessage, type RecipientOutcome, type ReportedDelivery, type SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { nativeVacation } from "./vacation.ts";
@@ -936,6 +935,87 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const id = created.created?.inbound?.id;
       if (!id) throw unavailable(`The mail server refused inbound delivery: ${created.notCreated?.inbound?.description ?? created.notCreated?.inbound?.type ?? "unknown error"}.`);
       return { id, messageId };
+    },
+    /**
+     * BP23: imports a single parsed email message into a target Stalwart mailbox, mapping standard folders
+     * (inbox, sent, drafts, trash, spam, archive) and creating custom labels/folders when missing.
+     */
+    async importMessage(address: string, input: {
+      folder: string;
+      from: { name?: string; email: string }[];
+      to: { name?: string; email: string }[];
+      cc?: { name?: string; email: string }[];
+      subject: string;
+      messageId: string;
+      inReplyTo?: string[];
+      references?: string[];
+      text: string;
+      html?: string;
+      receivedAt?: string;
+      sentAt?: string;
+      keywords?: Record<string, boolean>;
+      attachments?: { name: string; type: string; bytes: Uint8Array; cid?: string; inline?: boolean }[];
+    }): Promise<{ id: string; folderId: string; targetFolder: string }> {
+      const where = await reach({ address });
+      const found = await folders(where);
+      const rawFolder = sanitizeFolderName(input.folder);
+      const lower = rawFolder.toLowerCase();
+      let boxId: string | undefined;
+      let targetFolder = rawFolder;
+      if (lower === "inbox") { boxId = found.inbox; targetFolder = "INBOX"; }
+      else if (lower === "sent" || lower === "sent items" || lower === "sent mail" || lower === "[gmail]/sent mail") { boxId = found.sent; targetFolder = "Sent"; }
+      else if (lower === "drafts" || lower === "[gmail]/drafts") { boxId = found.drafts; targetFolder = "Drafts"; }
+      else if (lower === "trash" || lower === "deleted items" || lower === "deleted" || lower === "bin" || lower === "[gmail]/trash") { boxId = found.trash; targetFolder = "Trash"; }
+      else if (lower === "spam" || lower === "junk" || lower === "junk mail" || lower === "junk e-mail" || lower === "[gmail]/spam") { boxId = found.junk; targetFolder = "Spam"; }
+      else if (lower === "archive" || lower === "[gmail]/all mail") {
+        targetFolder = "Archive";
+        boxId = found.archive ?? found.list.find((entry) => entry.name.toLowerCase() === "archive")?.id;
+        if (!boxId) {
+          const made = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, create: { archive: { name: "Archive", role: "archive", parentId: null } } }, "a"]]), "a") as { created?: { archive?: { id: string } } };
+          boxId = made.created?.archive?.id;
+        }
+      } else {
+        const existing = found.list.find((entry) => entry.name.toLowerCase() === lower);
+        if (existing) {
+          boxId = existing.id;
+          targetFolder = existing.name;
+        } else {
+          const made = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, create: { label: { name: rawFolder, parentId: null } } }, "l"]]), "l") as {
+            created?: { label?: { id: string } }; notCreated?: { label?: { type: string; description?: string } };
+          };
+          boxId = made.created?.label?.id;
+          if (!boxId) throw unavailable(`The mail server would not create folder ${rawFolder}: ${made.notCreated?.label?.description ?? made.notCreated?.label?.type ?? "unknown error"}.`);
+        }
+      }
+      if (!boxId) boxId = found.inbox;
+      if (!boxId) throw unavailable(`The mailbox ${address} has no target folder for ${rawFolder}.`);
+
+      const uploaded: (MailAttachment & { cid?: string; inline?: boolean })[] = [];
+      for (const file of input.attachments ?? []) {
+        const placed = await upload(where, where.accountId, { name: file.name, type: file.type, bytes: file.bytes });
+        uploaded.push({ ...placed, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) });
+      }
+      const cleanMsgId = input.messageId.trim().replace(/^<|>$/g, "") || `${randomUUID()}@${domainOf(address)}`;
+      const created = result(await jmap(where, [["Email/set", { accountId: where.accountId, create: { imported: {
+        mailboxIds: { [boxId]: true },
+        keywords: input.keywords ?? {},
+        messageId: [cleanMsgId],
+        ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
+        ...(input.references?.length ? { references: input.references } : {}),
+        from: input.from.length ? input.from : [{ email: address }],
+        to: input.to.length ? input.to : [{ email: address }],
+        ...(input.cc?.length ? { cc: input.cc } : {}),
+        subject: input.subject,
+        bodyValues: { body: { value: input.text }, ...(input.html ? { html: { value: input.html } } : {}) },
+        textBody: [{ partId: "body", type: "text/plain" }],
+        ...(input.html ? { htmlBody: [{ partId: "html", type: "text/html" }] } : {}),
+        ...(uploaded.length ? { attachments: uploaded.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, ...(file.cid ? { cid: file.cid } : {}), disposition: file.inline ? "inline" : "attachment" })) } : {}),
+        ...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
+        ...(input.sentAt ? { sentAt: input.sentAt } : {}),
+      } } }, "imp"]]), "imp", "Email/set") as { created?: { imported?: { id?: string } }; notCreated?: Record<string, { type: string; description?: string }> };
+      const id = created.created?.imported?.id;
+      if (!id) throw unavailable(`The mail server refused the imported message: ${created.notCreated?.imported?.description ?? created.notCreated?.imported?.type ?? "unknown error"}.`);
+      return { id, folderId: boxId, targetFolder };
     },
     /**
      * Makes a shared mailbox: a group account of Stalwart 1.x (`x:Account` of type Group), which cannot sign in and

@@ -1,7 +1,9 @@
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
+import { mailImportJobEvents } from "./import-jobs.ts";
 export * from "./policies.ts";
+export * from "./import-jobs.ts";
 
 /*
  * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over
@@ -835,4 +837,4 @@ export const mailEvents: EventDefinition[] = [{
   type: "mail.shared.removed", version: 1, resource: "mail.mailbox",
   description: "An administrator removed a shared mailbox from the workspace: nobody opens it here any longer. Its mail stays on the mail server.",
   data: { type: "object", required: ["address"], properties: { address: string("The shared mailbox's address.") } },
-}, ...mailCoreEvents];
+}, ...mailCoreEvents, ...mailImportJobEvents];

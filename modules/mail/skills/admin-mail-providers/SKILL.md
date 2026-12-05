@@ -62,6 +62,7 @@ To allow members to use **Mail settings › Import old mail** for their own assi
 3. Show both addresses to the administrator. On confirmation, call `capability:mail.import.run` with the import id and latest revision. Read `capability:mail.import.get` for per-folder source, target, copied, already copied and failed counts. The source owner receives a notice.
 4. `capability:mail.import.stop` interrupts this copy and retains the working archive. A later run copies newly arrived mail. `capability:mail.import.retry` retries just the reported failures. Every change needs the latest revision.
 5. After checking the result, ask the administrator before calling `capability:mail.import.end`. This permanently erases the private working copy. Mail already delivered to the target and the original personal connection remain available.
+6. For streamlined small-team bulk IMAP migrations (up to 100 mailboxes without a separate Vandelay worker), use `capability:mail.import.job.create` (with structured mailbox mappings or CSV, folder mapping, and SSRF-checked IMAP host), list jobs with `capability:mail.import.job.list`, inspect per-mailbox progress and partial errors with `capability:mail.import.job.get`, resume or retry failed items idempotently with `capability:mail.import.job.retry`, and cancel active jobs while erasing sealed credentials with `capability:mail.import.job.cancel`. Never ask for or repeat source passwords or OAuth tokens in chat; direct the administrator to Admin › Apps › Mail › Bring mail in.
 
 ### Regions
 

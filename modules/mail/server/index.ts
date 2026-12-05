@@ -28,6 +28,7 @@ import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts
 import { welcomeNewMailboxes } from "./welcome.ts";
 import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { mailImports } from "./imports.ts";
+import { createMailImportJobs } from "./import-jobs.ts";
 import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
@@ -132,6 +133,10 @@ export const mail = {
     }
     const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin), tasks, events, services.find(NOTIFICATIONS),
       memberships, settings.personalImports, accounts.importOAuth);
+    const importJobs = createMailImportJobs({
+      repository, settings, stalwartClientOf: (workspace) => provider.client(workspace),
+      secrets: services.find(SECRETS), events, memberships,
+    });
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
     for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
       context.app.post<{ Body: PrivateImportLogin }>(path, {
@@ -162,13 +167,60 @@ export const mail = {
         return reply.code(503).send({ code: "unavailable", message: "The mail service could not start authorization." });
       }
     });
-    const capabilities = mailCapabilities(service, accounts, imports);
-    services.find(REQUESTS)?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
+    const capabilities = mailCapabilities(service, accounts, imports, importJobs);
+    const requests = services.find(REQUESTS);
+    requests?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;
       // Attachment names and versions are already in the confirmed facts. Never copy their bytes into a preview.
       return { mailbox, to, ...(cc !== undefined && { cc }), ...(bcc !== undefined && { bcc }),
         ...(subject !== undefined && { subject }), ...(text !== undefined && { text }) };
     });
+    // BP23: Strip all credentials, raw CSV lines, and archive message content before agent approval requests are persisted.
+    requests?.registerReviewInput("mail.import.job.create", ({ name, provider, host, port, security, folderMap, items, csv, runNow }) => {
+      const safeItems = Array.isArray(items)
+        ? items.map((entry) => {
+          const row = entry as Record<string, unknown>;
+          return {
+            ...(typeof row.sourceAddress === "string" ? { sourceAddress: row.sourceAddress } : {}),
+            ...(typeof row.targetAddress === "string" ? { targetAddress: row.targetAddress } : {}),
+            ...(typeof row.sourceUser === "string" ? { sourceUser: row.sourceUser } : {}),
+          };
+        })
+        : undefined;
+      return {
+        ...(typeof name === "string" ? { name } : {}),
+        ...(typeof provider === "string" ? { provider } : {}),
+        ...(typeof host === "string" ? { host } : {}),
+        ...(typeof port === "number" ? { port } : {}),
+        ...(typeof security === "string" ? { security } : {}),
+        ...(folderMap !== undefined ? { folderMap } : {}),
+        ...(safeItems !== undefined ? { items: safeItems } : {}),
+        ...(typeof csv === "string" && csv.length > 0 ? { hasCsv: true } : {}),
+        ...(typeof runNow === "boolean" ? { runNow } : {}),
+      };
+    });
+    requests?.registerReviewInput("mail.import.job.retry", ({ jobId, credentials }) => ({
+      ...(typeof jobId === "string" ? { jobId } : {}),
+      ...(credentials && typeof credentials === "object" ? { hasReplacementCredentials: Object.keys(credentials as object).length > 0 } : {}),
+    }));
+    requests?.registerReviewInput("mail.import.personal.job.start", ({
+      sourceKind, targetAddress, name, provider, host, port, security, sourceAddress, sourceUser, folderMap, targetFolder, content, messages, runNow,
+    }) => ({
+      ...(typeof sourceKind === "string" ? { sourceKind } : {}),
+      ...(typeof targetAddress === "string" ? { targetAddress } : {}),
+      ...(typeof name === "string" ? { name } : {}),
+      ...(typeof provider === "string" ? { provider } : {}),
+      ...(typeof host === "string" ? { host } : {}),
+      ...(typeof port === "number" ? { port } : {}),
+      ...(typeof security === "string" ? { security } : {}),
+      ...(typeof sourceAddress === "string" ? { sourceAddress } : {}),
+      ...(typeof sourceUser === "string" ? { sourceUser } : {}),
+      ...(folderMap !== undefined ? { folderMap } : {}),
+      ...(typeof targetFolder === "string" ? { targetFolder } : {}),
+      ...(typeof content === "string" && content.length > 0 ? { hasArchiveContent: true } : {}),
+      ...(Array.isArray(messages) ? { messageCount: messages.length } : {}),
+      ...(typeof runNow === "boolean" ? { runNow } : {}),
+    }));
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

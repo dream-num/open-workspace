@@ -14,6 +14,7 @@ export default {
   "calendar.addTitle": "Add title",
   "calendar.allDay": "All day",
   "calendar.allDayRow": "All-day events",
+  "calendar.timeGrid": "Schedule grid",
   "calendar.applied.earlier": "Its start comes twice as the clocks go back: it is the first of the two.",
   "calendar.applied.later": "Its start comes twice as the clocks go back: it is the second of the two.",
   "calendar.applied.shiftForward": "Its start falls in the hour the clocks skip: it starts when they have moved forward.",

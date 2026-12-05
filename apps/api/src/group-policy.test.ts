@@ -15,7 +15,7 @@ import { accountsServer } from "./testing.ts";
 const key = "copilot.agentExternalActions";
 interface PolicyRow { key: string; effective: { value?: unknown; source: string; sourceGroups?: string[]; locked?: { reason: string } } }
 
-for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: delegated group policy applies the organization's locks and the strictest membership (WAT-25)`, async (t) => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: IT group exceptions honor organization locks and safety floors across nested groups (BP51)`, async (t) => {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   const { capability, app, mcp, person, database } = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,admin,authorization", WORKSPACE_DATABASE: engine,
@@ -31,49 +31,43 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: delegated
   const localTeam = await makeGroup("Local team");
   for (const [id, kind, member] of [[sales, "user", "lee"], [localTeam, "user", "lee"], [regulated, "group", localTeam]] as const)
     assert.equal((await capability("organization.group.add", { id, kind, member }, ada)).status, 200);
-  await capability("organization.group.admin.add", { groupId: sales, userId: "grace" }, ada);
-  const assistant = await app("Grace's assistant", grace, "read write");
-  const tool = async (name: string, args: object, headers = assistant.headers) =>
-    (await mcp("tools/call", { name, arguments: args }, headers)).body.result;
+  // W16 group administrator capabilities were removed in BP51 Step B.
+  assert.equal((await capability("organization.group.admin.add", { groupId: sales, userId: "grace" }, ada)).status, 404);
   const set = (groupId: string, value: string, expectedVersion: number) => ({ groupId, key, value, expectedVersion });
-  assert.equal((await tool("admin_setting_list", { scope: "group", groupId: sales })).isError, true);
   await capability("admin.setting.change", { key: "workspace.mcpAdministration", expectedVersion: 0, value: true }, ada);
   // An owner's ordinary app is a member. A live membership lookup must not restore authority missing from its grant.
   const ordinaryOwnerApp = await app("Ada's ordinary client", ada, "read write");
   const ownerAdminApp = await app("Ada's administration client", ada, "read write administer");
+  const tool = async (name: string, args: object, headers = ownerAdminApp.headers) =>
+    (await mcp("tools/call", { name, arguments: args }, headers)).body.result;
   for (const [name, input] of [
     ["admin_setting_list", { scope: "group", groupId: regulated }],
     ["admin_setting_preview", set(regulated, "ask", 0)], ["admin_setting_history", { key, groupId: regulated }],
     ["admin_setting_change", set(regulated, "ask", 0)],
   ] as const) assert.equal((await tool(name, input, ordinaryOwnerApp.headers)).isError, true);
   assert.ok(JSON.parse((await tool("admin_setting_list", { scope: "group", groupId: regulated }, ownerAdminApp.headers)).content[0].text).length > 0);
-  const available = await tool("admin_setting_list", { scope: "group", groupId: sales });
-  assert.ok(JSON.parse(available.content[0].text).some((s: PolicyRow) => s.key === key));
-  assert.equal((await tool("admin_setting_list", { scope: "group", groupId: regulated })).isError, true);
-  assert.equal((await tool("admin_setting_change", set(regulated, "forbidden", 0))).isError, true);
+  // Non-admin Grace cannot read or set group policy exceptions.
+  assert.equal((await capability("admin.setting.list", { scope: "group", groupId: sales }, grace)).status, 403);
+  assert.equal((await capability("admin.setting.change", set(sales, "ask", 0), grace)).status, 403);
+
   const initial = await tool("admin_setting_change", set(sales, "ask", 0));
   assert.equal(JSON.parse(initial.content[0].text).effective.value, "ask");
   assert.equal((await capability("admin.setting.change", set(regulated, "forbidden", 0), ada)).status, 200);
   const view = async () => ((await capability("admin.setting.list", { scope: "user" }, lee)).body as PolicyRow[]).find((row) => row.key === key)!.effective;
   assert.deepEqual(await view(), { key, value: "forbidden", source: "group", sourceGroups: [regulated] });
-  assert.equal((await capability("admin.setting.change", set(sales, "allowed", 1), grace)).status, 200);
+  // Because `copilot.agentExternalActions` is a safety floor, steepest restriction wins across groups.
+  assert.equal((await capability("admin.setting.change", set(sales, "allowed", 1), ada)).status, 200);
   assert.equal((await view()).value, "forbidden");
-  const reader = await app("Grace's read-only app", grace, "read");
-  assert.equal((await tool("admin_setting_change", set(sales, "ask", 2), reader.headers)).isError, true);
+  // Organization lock stops group overrides below it.
   assert.equal((await capability("admin.setting.change", { key, value: "ask", lock: "Organization rule", expectedVersion: 0 }, ada)).status, 200);
   assert.equal((await tool("admin_setting_change", { ...set(sales, "allowed", 2), lock: null })).isError, true);
-  assert.equal((await capability("admin.setting.change", { key, value: "allowed", expectedVersion: 1, lock: null }, grace)).status, 403);
   assert.equal((await view()).locked?.reason, "Organization rule");
-  assert.equal((await capability("admin.setting.history", { key, groupId: sales }, grace)).body.length, 2);
-  assert.equal((await capability("admin.setting.history", { key: "identity.clientSecret", groupId: sales }, grace)).status >= 400, true);
+  assert.equal((await capability("admin.setting.history", { key, groupId: sales }, ada)).body.length, 2);
   const events = await database.work.outbox.list({ workspace: "default", type: "admin.group.setting.changed", limit: 20 });
-  const salesEvents = events.filter((event) => event.subject === sales).sort((a, b) => (a.data as {version: number}).version - (b.data as {version: number}).version);
+  const salesEvents = events.filter((event) => event.subject === sales).sort((a, b) => (a.data as { version: number }).version - (b.data as { version: number }).version);
   assert.deepEqual(salesEvents.map((event) => [event.actorid, event.data]), [
-    ["grace", { groupId: sales, key, version: 1 }], ["grace", { groupId: sales, key, version: 2 }],
+    ["ada", { groupId: sales, key, version: 1 }], ["ada", { groupId: sales, key, version: 2 }],
   ]);
-  assert.ok((await database.work.audit.list({ workspace: "default", actor: "grace", capability: "admin.setting.change", limit: 20 })).some((e) => e.outcome === "forbidden"));
-  await capability("organization.group.admin.remove", { groupId: sales, userId: "grace" }, ada);
-  assert.equal((await tool("admin_setting_list", { scope: "group", groupId: sales })).isError, true);
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: opting an existing personal limit into groups preserves earlier values, versions and history`, async () => {

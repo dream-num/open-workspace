@@ -4,7 +4,7 @@ import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -89,11 +89,26 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE workspace_groups.workspace_id = excluded.workspace_id
   `);
   const removeGroup = sql("DELETE FROM workspace_groups WHERE workspace_id = ? AND id = ?");
-  const administrators = sql(`SELECT a.user_id, u.name, u.email FROM workspace_group_administrators AS a
-    JOIN users AS u ON u.id = a.user_id WHERE a.workspace_id = ? AND a.group_id = ? ORDER BY lower(u.name), u.id`);
-  const administered = sql(`${administeredGroupDirectory} WHERE a.workspace_id = ? AND a.user_id = ? ORDER BY lower(g.name), g.id`);
-  const addAdministrator = sql("INSERT INTO workspace_group_administrators (workspace_id, group_id, user_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
-  const removeAdministrator = sql("DELETE FROM workspace_group_administrators WHERE workspace_id = ? AND group_id = ? AND user_id = ?");
+  const removePrincipalAdminScopes = sql("DELETE FROM workspace_admin_scopes WHERE workspace_id = ? AND principal_kind = ? AND principal_id = ?");
+  const adminScopeSelect = `
+    SELECT s.*,
+      CASE WHEN s.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+      CASE WHEN s.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+    FROM workspace_admin_scopes AS s
+    LEFT JOIN users AS u ON s.principal_kind = 'user' AND u.id = s.principal_id
+    LEFT JOIN workspace_groups AS g ON s.principal_kind = 'group' AND g.workspace_id = s.workspace_id AND g.id = s.principal_id
+  `;
+  const listAdminScopes = sql(`${adminScopeSelect} WHERE s.workspace_id = ? ORDER BY s.created_at, s.id`);
+  const getAdminScope = sql(`${adminScopeSelect} WHERE s.workspace_id = ? AND s.id = ?`);
+  const putAdminScope = sql(`
+    INSERT INTO workspace_admin_scopes (id, workspace_id, principal_kind, principal_id, role, scopes_json, privileges_json, created_at, created_by, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET principal_kind = excluded.principal_kind, principal_id = excluded.principal_id,
+      role = excluded.role, scopes_json = excluded.scopes_json, privileges_json = excluded.privileges_json,
+      updated_at = excluded.updated_at, version = excluded.version
+    WHERE workspace_admin_scopes.workspace_id = excluded.workspace_id
+  `);
+  const removeAdminScope = sql("DELETE FROM workspace_admin_scopes WHERE workspace_id = ? AND id = ?");
   // A group can hold groups, so the members' names come from either table.
   const groupMembers = sql(`
     SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
@@ -232,6 +247,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     arrival: (workspace, userId) => publicDestination(acceptedDestination(workspace, userId)),
     removeMember: (workspace, userId) => {
       clearDirectReportManager.run(workspace, userId);
+      removePrincipalAdminScopes.run(workspace, "user", userId);
       removeMember.run(workspace, userId);
     },
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
@@ -275,12 +291,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = group.get(workspace, id) as GroupRow | undefined;
       return row && groupRow(row);
     },
-    putGroup: (entry: Omit<Group, "memberCount">) => void putGroup.run(entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt),
-    removeGroup: (workspace, id) => void removeGroup.run(workspace, id),
-    groupAdministrators: (workspace, group) => (administrators.all(workspace, group) as AdministratorRow[]).map(administratorRow),
-    administeredGroups: (workspace, user) => administered.all(workspace, user) as { id: string; name: string }[],
-    addGroupAdministrator: (workspace, group, user) => addAdministrator.run(workspace, group, user).changes > 0,
-    removeGroupAdministrator: (workspace, group, user) => removeAdministrator.run(workspace, group, user).changes > 0,
+    putGroup: (entry: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">) => void putGroup.run(entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt),
+    removeGroup: (workspace, id) => {
+      removePrincipalAdminScopes.run(workspace, "group", id);
+      removeGroup.run(workspace, id);
+    },
     groupMembers: (workspace, id) => (groupMembers.all(workspace, id) as { kind: GroupMember["kind"]; id: string; name: string; email: string | null }[])
       .map((row) => ({ kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}) })),
     addGroupMember: (workspace, id, kind, memberId) => void addGroupMember.run(workspace, id, kind, memberId),
@@ -359,6 +374,16 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
       workspace, userId,
     ).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
+    adminScopes: (workspace) => (listAdminScopes.all(workspace) as AdminScopeRow[]).map(adminScopeRow),
+    adminScope: (workspace, id) => {
+      const row = getAdminScope.get(workspace, id) as AdminScopeRow | undefined;
+      return row && adminScopeRow(row);
+    },
+    putAdminScope: (entry) => void putAdminScope.run(
+      entry.id, entry.workspaceId, entry.principalKind, entry.principalId, entry.role,
+      JSON.stringify(entry.scopes), JSON.stringify(entry.privileges), entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
+    ),
+    removeAdminScope: (workspace, id) => removeAdminScope.run(workspace, id).changes > 0,
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

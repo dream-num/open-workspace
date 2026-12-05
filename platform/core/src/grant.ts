@@ -210,7 +210,8 @@ const resourceKindFlags = {
   "organization.organization": true, // An organization whose directory, membership and settings have a common scope.
   "organization.member": true, // A membership and role in an organization.
   "organization.department": true, // A department node in an organization's tree, its heads and its members.
-  "organization.group": true, // A directory group, its members and its administrators.
+  "organization.adminscope": true, // A delegated department administrator scope binding.
+  "organization.group": true, // A directory group and its members.
   "organization.invitation": true, // An invitation to become an organization member.
   "organization.domain": true, // A domain registered or verified by the organization.
   "organization.trusteddomain": true, // A partner domain trusted for external sharing, guest invitations and outside messaging.

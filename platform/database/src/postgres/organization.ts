@@ -3,7 +3,7 @@ import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -76,6 +76,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       ((await on.query("UPDATE memberships SET reading = $1 WHERE workspace_id = $2 AND user_id = $3", [reading ?? null, workspace, userId])).rowCount ?? 0) > 0,
     async removeMember(on, workspace, userId) {
       await on.query("UPDATE memberships SET manager_id = NULL WHERE workspace_id = $1 AND manager_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
       await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
     },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
@@ -155,16 +156,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         WHERE workspace_groups.workspace_id = excluded.workspace_id
       `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt]);
     },
-    async removeGroup(on, workspace, id) { await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
-    groupAdministrators: async (on, workspace, group) => (await on.query<AdministratorRow>(
-      `SELECT a.user_id, u.name, u.email FROM workspace_group_administrators AS a JOIN users AS u ON u.id = a.user_id
-       WHERE a.workspace_id = $1 AND a.group_id = $2 ORDER BY lower(u.name), u.id`, [workspace, group])).rows.map(administratorRow),
-    administeredGroups: async (on, workspace, user) => (await on.query<{ id: string; name: string }>(
-      `${administeredGroupDirectory} WHERE a.workspace_id = $1 AND a.user_id = $2 ORDER BY lower(g.name), g.id`, [workspace, user])).rows,
-    addGroupAdministrator: async (on, workspace, group, user) => (await on.query(
-      "INSERT INTO workspace_group_administrators (workspace_id, group_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [workspace, group, user])).rowCount === 1,
-    removeGroupAdministrator: async (on, workspace, group, user) => (await on.query(
-      "DELETE FROM workspace_group_administrators WHERE workspace_id = $1 AND group_id = $2 AND user_id = $3", [workspace, group, user])).rowCount === 1,
+    async removeGroup(on, workspace, id) {
+      await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
+      await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
     groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; name: string; email: string | null }>(`
       SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
       FROM workspace_group_members
@@ -356,6 +351,46 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         workspace, userId,
       ],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
+    adminScopes: async (on, workspace) => (await on.query<AdminScopeRow>(
+      `SELECT s.*,
+         CASE WHEN s.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+         CASE WHEN s.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+       FROM workspace_admin_scopes AS s
+       LEFT JOIN users AS u ON s.principal_kind = 'user' AND u.id = s.principal_id
+       LEFT JOIN workspace_groups AS g ON s.principal_kind = 'group' AND g.workspace_id = s.workspace_id AND g.id = s.principal_id
+       WHERE s.workspace_id = $1 ORDER BY s.created_at, s.id`,
+      [workspace],
+    )).rows.map(adminScopeRow),
+    async adminScope(on, workspace, id) {
+      const [row] = (await on.query<AdminScopeRow>(
+        `SELECT s.*,
+           CASE WHEN s.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+           CASE WHEN s.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+         FROM workspace_admin_scopes AS s
+         LEFT JOIN users AS u ON s.principal_kind = 'user' AND u.id = s.principal_id
+         LEFT JOIN workspace_groups AS g ON s.principal_kind = 'group' AND g.workspace_id = s.workspace_id AND g.id = s.principal_id
+         WHERE s.workspace_id = $1 AND s.id = $2`,
+        [workspace, id],
+      )).rows;
+      return row && adminScopeRow(row);
+    },
+    async putAdminScope(on, entry) {
+      await on.query(
+        `INSERT INTO workspace_admin_scopes (id, workspace_id, principal_kind, principal_id, role, scopes_json, privileges_json, created_at, created_by, updated_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (id) DO UPDATE SET principal_kind = excluded.principal_kind, principal_id = excluded.principal_id,
+           role = excluded.role, scopes_json = excluded.scopes_json, privileges_json = excluded.privileges_json,
+           updated_at = excluded.updated_at, version = excluded.version
+         WHERE workspace_admin_scopes.workspace_id = excluded.workspace_id`,
+        [
+          entry.id, entry.workspaceId, entry.principalKind, entry.principalId, entry.role,
+          JSON.stringify(entry.scopes), JSON.stringify(entry.privileges), entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
+        ],
+      );
+    },
+    removeAdminScope: async (on, workspace, id) => ((await on.query(
+      "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
+    )).rowCount ?? 0) > 0,
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -55,11 +55,16 @@ export function NewConversationDialog({ me, onClose, onMade }: { me: string; onC
   const [people, setPeople] = useState<ChatPerson[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const hasExternal = people.some((person) => person.external);
   async function start(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
-      onMade(await chatApi.create({ kind: people.length === 1 ? "direct" : "group", people: people.map((person) => person.id) }));
+      onMade(await chatApi.create({
+        kind: people.length === 1 ? "direct" : "group",
+        people: people.map((person) => person.id),
+        ...(people.length > 1 && hasExternal ? { allowsGuests: true } : {}),
+      }));
     } catch (failure) {
       setError(errorText(failure));
       setBusy(false);
@@ -68,6 +73,7 @@ export function NewConversationDialog({ me, onClose, onMade }: { me: string; onC
   return <Dialog title={t("chat.startConversation")} onClose={onClose}>
     <form onSubmit={start}>
       <PeopleField chosen={people} onChange={setPeople} exclude={[me]} label={t("chat.addPeopleField")}/>
+      {hasExternal && <p className="ch-warning">{t("chat.addingGuests")}</p>}
       {error && <p className="ch-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
         <button className="text-button" disabled={busy || !people.length}>{t("chat.start")}</button></div>
@@ -227,16 +233,23 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
   const [knowledgeTopics, setKnowledgeTopics] = useState<boolean>();
   const [discoverable, setDiscoverable] = useState(conversation.discoverable);
   const [joinApproval, setJoinApproval] = useState(Boolean(conversation.settings.joinApproval));
+  const [historyEnabled, setHistoryEnabled] = useState(conversation.historyEnabled);
   const [error, setError] = useState("");
   const rename = conversation.may.rename;
   const settings = conversation.may.changeSettings;
+  const toggleHistory = conversation.may.toggleHistory;
   async function save(event: FormEvent) {
     event.preventDefault();
     try {
-      await chatApi.update({
-        conversation: conversation.id, ...(rename.allowed && name !== conversation.name ? { name } : {}),
-        ...(settings.allowed ? { description, settings: { membersMayAdd, everyone, joinApproval: discoverable ? joinApproval : false, ...(agentMessageAnswers !== undefined && { agentMessageAnswers }), ...(knowledgeTopics !== undefined && { knowledgeTopics }) }, discoverable } : {}),
-      });
+      if (rename.allowed || settings.allowed) {
+        await chatApi.update({
+          conversation: conversation.id, ...(rename.allowed && name !== conversation.name ? { name } : {}),
+          ...(settings.allowed ? { description, settings: { membersMayAdd, everyone, joinApproval: discoverable ? joinApproval : false, ...(agentMessageAnswers !== undefined && { agentMessageAnswers }), ...(knowledgeTopics !== undefined && { knowledgeTopics }) }, discoverable } : {}),
+        });
+      }
+      if (toggleHistory.allowed && historyEnabled !== conversation.historyEnabled) {
+        await chatApi.setHistory(conversation.id, historyEnabled);
+      }
       onChanged();
       onClose();
     } catch (failure) {
@@ -261,10 +274,12 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
         <span><strong>{t("chat.discoverable")}</strong><small>{conversation.allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>
       {discoverable && !conversation.allowsGuests && <label className="ch-check"><input type="checkbox" checked={joinApproval} disabled={!settings.allowed} onChange={(event) => setJoinApproval(event.target.checked)}/>
         <span><strong>{t("chat.joinApproval")}</strong><small>{t("chat.joinApprovalMeans")}</small></span></label>}
+      <label className="ch-check"><input type="checkbox" checked={historyEnabled} disabled={!toggleHistory.allowed} onChange={(event) => setHistoryEnabled(event.target.checked)}/>
+        <span><strong>{t("chat.history.setting")}</strong><small>{!toggleHistory.allowed ? t(`chat.why.${toggleHistory.why}`) : t("chat.history.settingMeans")}</small></span></label>
       {!settings.allowed && <p className="ch-note">{t(`chat.why.${settings.why}`)}</p>}
       {error && <p className="ch-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
-        <button className="text-button" disabled={!rename.allowed && !settings.allowed}>{t("chat.save")}</button></div>
+        <button className="text-button" disabled={!rename.allowed && !settings.allowed && !toggleHistory.allowed}>{t("chat.save")}</button></div>
     </form>
   </Dialog>;
 }

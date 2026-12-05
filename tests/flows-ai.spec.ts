@@ -119,7 +119,7 @@ test("a template becomes a flow that is off, opened as its flowchart", async ({ 
   const withAi = page.getByRole("region", { name: "With AI" });
   await expect(withAi.getByRole("heading", { name: "Summarize a text into a document" })).toBeVisible();
   await expect(withAi.getByRole("listitem").filter({ hasText: "Write a one-page brief" }).first()).toContainText("Write the brief as a document");
-  await withAi.getByRole("button", { name: "Use the template Summarize a text into a document" }).click();
+  await withAi.getByRole("button", { name: "Use template Summarize a text into a document" }).click();
   await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/);
   await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Summarize a text into a document");
   await expect(card(page, "/do/0/summarize")).toContainText("Summarize");

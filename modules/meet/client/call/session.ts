@@ -52,6 +52,8 @@ export interface MediaDevice {
   load(routerRtpCapabilities: MediaRtpCapabilities): Promise<MediaRtpCapabilities>;
   /** Whether this device has a format of the call to send audio or video in. Asked once it is loaded. */
   canProduce(kind: "audio" | "video"): boolean;
+  /** Updates the ICE transport policy for subsequent transports (returns true if changed, false if unsupported/unchanged). */
+  setIceTransportPolicy?(policy: RTCIceTransportPolicy): boolean | void;
   sendTransport(description: TransportDescription, handlers: TransportHandlers & { produce(source: TrackSource, rtpParameters: MediaRtpParameters): Promise<string> }): DeviceSendTransport;
   recvTransport(description: TransportDescription, handlers: TransportHandlers): DeviceRecvTransport;
 }
@@ -94,6 +96,8 @@ export interface CallMediaOptions {
   onCallChanged?(): void;
   /** The call's live messages, as the server sends them to this device: captions among them (MA2). */
   onLive?(messages: CallLiveMessage[]): void;
+  /** Called when ICE restart could not recover a transport, letting the caller escalate to relay-only policy (TRN-002). */
+  onIceFallback?(): void;
   /** Opens the signaling channel; a test gives its own. */
   signaling?(options: SignalingOptions): Signaling;
   /** Waits between attempts to reconnect; a test does not wait. */
@@ -435,6 +439,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
       reason = undefined;
       return changed();
     }
+    if (device?.setIceTransportPolicy?.("relay")) options.onIceFallback?.();
     void lost();
   }
 

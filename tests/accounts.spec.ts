@@ -90,8 +90,8 @@ test("signs people in through the directory, keeps their files apart and signs t
   expect((await page.request.post(api("files"), { data: { kind: "folder", name: folder, parentId: null } })).status()).toBe(201);
   await page.reload();
   await expect(page.getByRole("gridcell", { name: folder, exact: true })).toBeVisible();
-  // Her session is hers on the workspace's page only: a page elsewhere that sends it along is nobody.
-  expect((await page.request.post(api("files"), { headers: { Origin: "http://elsewhere.example" }, data: { kind: "folder", name: "Planted", parentId: null } })).status()).toBe(401);
+  // Her session is hers on the workspace's page only: cross-origin state-changing requests are refused.
+  expect((await page.request.post(api("files"), { headers: { Origin: "http://elsewhere.example" }, data: { kind: "folder", name: "Planted", parentId: null } })).status()).toBe(403);
   expect((await page.request.post(api("sign-out"), { headers: { Origin: "http://elsewhere.example" } })).status()).toBe(403);
   expect((await page.request.get(api("session")).then((response) => response.json())).principal.user.name).toBe("Ada Lovelace");
 

@@ -1,4 +1,4 @@
-import type { Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
+import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
 import type { Group, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
@@ -155,6 +155,24 @@ const departmentsTables = (time: "INTEGER" | "BIGINT", pathCollation: "" | ' COL
   CREATE INDEX memberships_workspace_manager ON memberships (workspace_id, manager_id) WHERE manager_id IS NOT NULL;
 `;
 
+const adminScopesTable = (time: "INTEGER" | "BIGINT") => `
+  DROP TABLE IF EXISTS workspace_group_administrators;
+  CREATE TABLE workspace_admin_scopes (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    principal_kind TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    scopes_json TEXT NOT NULL,
+    privileges_json TEXT NOT NULL,
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${time} NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX workspace_admin_scopes_workspace_principal ON workspace_admin_scopes (workspace_id, principal_kind, principal_id);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -171,7 +189,9 @@ export const organizationMigrations: Migration[] = [{
 // Trusted partner domains allowlist per organization (BP18, ADP-040).
 { id: 345, name: "trusted partner domains allowlist", sqlite: trustedDomainsTable("INTEGER"), postgres: trustedDomainsTable("BIGINT") },
 // Department tree, primary/secondary memberships, heads and member profile fields (BP51 Step A, decision 0074).
-{ id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER", ""), postgres: departmentsTables("BIGINT", ' COLLATE "C"') }];
+{ id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER", ""), postgres: departmentsTables("BIGINT", ' COLLATE "C"') },
+// Delegated department admin scopes and removal of W16 group administrators (BP51 Step B, decision 0074).
+{ id: 476, name: "delegated department admin scopes and drop W16 group administrators", sqlite: adminScopesTable("INTEGER"), postgres: adminScopesTable("BIGINT"), removes: { since: "0.1.0" } }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -211,13 +231,22 @@ export const trustedDomainRow = (row: TrustedDomainRow): TrustedDomain => ({
   domain: row.domain, ...(row.note ? { note: row.note } : {}), addedBy: row.added_by, addedAt: Number(row.added_at),
 });
 
-export interface AdministratorRow { user_id: string; name: string; email: string | null }
-export const administratorRow = (row: AdministratorRow) => ({ userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}) });
-
-/** An inactive member has no effective authority. Keep their assignment on the roster so an administrator can revoke it. */
-export const administeredGroupDirectory = `SELECT g.id, g.name FROM workspace_group_administrators AS a
-  JOIN workspace_groups AS g ON g.workspace_id = a.workspace_id AND g.id = a.group_id
-  JOIN memberships AS m ON m.workspace_id = a.workspace_id AND m.user_id = a.user_id AND m.state = 'active' AND m.role <> 'guest'`;
+export interface AdminScopeRow {
+  id: string; workspace_id: string; principal_kind: string; principal_id: string; role: string;
+  scopes_json: string; privileges_json: string; created_at: number; created_by: string; updated_at: number; version: number;
+  principal_name?: string | null; principal_email?: string | null;
+}
+export const adminScopeRow = (row: AdminScopeRow): AdminScope => ({
+  id: row.id, workspaceId: row.workspace_id,
+  principalKind: row.principal_kind as "user" | "group",
+  principalId: row.principal_id,
+  ...(row.principal_name ? { principalName: row.principal_name } : {}),
+  ...(row.principal_email ? { principalEmail: row.principal_email } : {}),
+  role: row.role,
+  scopes: JSON.parse(row.scopes_json) as AdminScopeTarget[],
+  privileges: JSON.parse(row.privileges_json) as DelegatableAdminPrivilege[],
+  createdAt: Number(row.created_at), createdBy: row.created_by, updatedAt: Number(row.updated_at), version: Number(row.version),
+});
 
 export interface GroupRow { id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number }
 export const groupRow = (row: GroupRow): Group => ({

@@ -553,7 +553,7 @@ export default {
   "flows.templates.other": "More",
   "flows.templates.unavailable": "Not available here",
   "flows.templates.use": "Use template",
-  "flows.templates.useNamed": "Use the template {name}",
+  "flows.templates.useNamed": "Use template {name}",
   "flows.test.event": "Run it on",
   "flows.test.fixFirst": "Fix the checks first",
   "flows.test.lead": "Runs this draft once. Steps that can preview only preview; any other step that acts waits for you to say it may.",

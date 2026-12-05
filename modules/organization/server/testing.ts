@@ -16,28 +16,32 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     { id: "u-eve", name: "Eve" },
   ];
 
-  test(`${name}: group administration is explicit, scoped and removed with the group or the membership`, async () => {
+  test(`${name}: delegated admin scopes are stored per organization and removed with member or group deletion`, async () => {
     const store = await make(people);
-    await store.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: 0 });
-    await store.putGroup({ workspace: "default", id: "regional", name: "Regional", createdAt: 0 });
-    await store.addGroupMember("default", "regional", "group", "sales");
+    await store.putMember("default", "u-ada", "owner", "active", "test", 1);
     await store.putMember("default", "u-grace", "member", "active", "test", 1);
-    assert.ok(await store.addGroupAdministrator("default", "sales", "u-grace"));
-    assert.equal(await store.addGroupAdministrator("default", "sales", "u-grace"), false);
-    assert.deepEqual(await store.administeredGroups("default", "u-grace"), [{ id: "sales", name: "Sales" }]);
-    assert.deepEqual(await store.administeredGroups("elsewhere", "u-grace"), []);
-    assert.deepEqual(await store.groupsOf("default", "u-grace"), []);
-    await store.putMember("default", "u-grace", "member", "suspended", "test", 2);
-    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
-    assert.deepEqual((await store.groupAdministrators("default", "sales")).map(({ userId }) => userId), ["u-grace"], "a suspended member's existing grant can still be revoked");
-    await store.putMember("default", "u-grace", "guest", "active", "test", 3);
-    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
-    await store.removeMember("default", "u-grace");
-    await store.putMember("default", "u-grace", "member", "active", "test", 4);
-    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
-    assert.ok(await store.addGroupAdministrator("default", "sales", "u-grace"));
-    await store.removeGroup("default", "sales");
-    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
+    await store.putGroup({ workspace: "default", id: "ops", name: "Ops", createdAt: 1 });
+    await store.createDepartment({ id: "d-sales", workspaceId: "default", parentId: null, name: "Sales", sortOrder: 0, path: "/d-sales", state: "active", createdAt: 1, updatedAt: 1, version: 1 });
+    await store.putAdminScope({
+      id: "sc-1", workspaceId: "default", principalKind: "user", principalId: "u-grace", role: "department_admin",
+      scopes: [{ departmentId: "d-sales", includeDescendants: true }], privileges: ["departments.manage", "settings.department"],
+      createdAt: 10, createdBy: "u-ada", updatedAt: 10, version: 1,
+    });
+    await store.putAdminScope({
+      id: "sc-2", workspaceId: "default", principalKind: "group", principalId: "ops", role: "department_admin",
+      scopes: [{ departmentId: "d-sales", includeDescendants: false }], privileges: ["reports.read"],
+      createdAt: 11, createdBy: "u-ada", updatedAt: 11, version: 1,
+    });
+    const list = await store.adminScopes("default");
+    assert.equal(list.length, 2);
+    assert.equal(list[0].principalName, "Grace");
+    assert.equal(list[1].principalName, "Ops");
+    assert.deepEqual((await store.adminScope("default", "sc-1"))?.privileges, ["departments.manage", "settings.department"]);
+    assert.equal(await store.removeAdminScope("elsewhere", "sc-1"), false);
+    assert.equal(await store.removeAdminScope("default", "sc-1"), true);
+    assert.equal(await store.adminScope("default", "sc-1"), undefined);
+    await store.removeGroup("default", "ops");
+    assert.equal((await store.adminScopes("default")).length, 0);
   });
 
   test(`${name}: a member's reading is kept with their membership in one organization, and removed again`, async () => {

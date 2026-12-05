@@ -11,7 +11,7 @@ import type { ChatRepository, StoredConversation, StoredFaq, StoredMember, Store
  */
 
 const conversation = (id: string, change: Partial<StoredConversation> = {}): StoredConversation => ({
-  workspace: "default", id, kind: "space", name: id, allowsGuests: false, discoverable: false, settings: defaultSpaceSettings,
+  workspace: "default", id, kind: "space", name: id, historyEnabled: true, allowsGuests: false, discoverable: false, settings: defaultSpaceSettings,
   createdBy: "ada", createdAt: 1, changedAt: 1, lastPosition: 0, lastActivityAt: 1, version: 1, ...change,
 });
 const member = (conversationId: string, user: string, change: Partial<StoredMember> = {}): StoredMember => ({

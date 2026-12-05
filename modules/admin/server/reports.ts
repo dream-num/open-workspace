@@ -186,11 +186,19 @@ export function reportCapabilities(options: {
     run: run as Capability["run"],
   });
 
+  const reportScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
+    if (administers(context.role) || context.scopes.includes("admin")) return undefined;
+    const scoped = await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
+    if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see reports.");
+    return new Set(scoped);
+  };
+
   return [
     make<{ days?: number; from?: number; to?: number }>(adminReportCapabilities.trends, async (input, context): Promise<OrganizationTrendReport> => {
-      administering(context);
+      const allowedActors = await reportScope(context);
       const { from, to, days } = resolveRange(input, 7, now());
-      const { records, truncated } = await scanAudit(audit, { workspace: context.workspace, from, to });
+      const { records: rawRecords, truncated } = await scanAudit(audit, { workspace: context.workspace, from, to });
+      const records = allowedActors ? rawRecords.filter((r) => allowedActors.has(r.actor.id)) : rawRecords;
 
       const firstDay = utcDayStart(from);
       const buckets = new Map<string, { metrics: TrendMetrics; users: Set<string> }>();
@@ -221,12 +229,14 @@ export function reportCapabilities(options: {
     }),
 
     make<{ days?: number; from?: number; to?: number }>(adminReportCapabilities.apps, async (input, context): Promise<AppAdoptionReport> => {
-      administering(context);
+      const allowedActors = await reportScope(context);
       const { from, to } = resolveRange(input, 30, now());
-      const [{ records, truncated }, memberIds] = await Promise.all([
+      const [{ records: rawRecords, truncated }, rawMemberIds] = await Promise.all([
         scanAudit(audit, { workspace: context.workspace, from, to }),
-        memberships?.memberIds?.(context.workspace) ?? Promise.resolve(undefined),
+        allowedActors ? Promise.resolve([...allowedActors]) : (memberships?.memberIds?.(context.workspace) ?? Promise.resolve(undefined)),
       ]);
+      const records = allowedActors ? rawRecords.filter((r) => allowedActors.has(r.actor.id)) : rawRecords;
+      const memberIds = rawMemberIds;
 
       const stats = new Map<ReportAppId, { users: Set<string>; total: number; succeeded: number; refused: number; lastAt?: number }>();
       for (const app of reportApps) {
@@ -282,17 +292,21 @@ export function reportCapabilities(options: {
       days?: number; from?: number; to?: number;
       actor?: string; role?: ActivityRoleFilter; kind?: string; format?: "json" | "csv"; limit?: number;
     }>(adminReportCapabilities.activity, async (input, context): Promise<MemberActivityReport> => {
-      administering(context);
+      const allowedActors = await reportScope(context);
       const { from, to } = resolveRange(input, 30, now());
       const roleFilter: ActivityRoleFilter = input.role ?? "all";
       const limit = input.limit ?? 100;
-      const { records, truncated } = await scanAudit(audit, {
-        workspace: context.workspace,
-        from,
-        to,
-        ...(input.actor ? { actor: input.actor } : {}),
-        ...(input.kind ? { kind: input.kind } : {}),
-      });
+      const scanned = allowedActors && input.actor && !allowedActors.has(input.actor)
+        ? { records: [] as AuditRecord[], truncated: false }
+        : await scanAudit(audit, {
+          workspace: context.workspace,
+          from,
+          to,
+          ...(input.actor ? { actor: input.actor } : {}),
+          ...(input.kind ? { kind: input.kind } : {}),
+        });
+      const records = allowedActors ? scanned.records.filter((r) => allowedActors.has(r.actor.id)) : scanned.records;
+      const truncated = scanned.truncated;
 
       const byActor = new Map<string, {
         actorId: string;

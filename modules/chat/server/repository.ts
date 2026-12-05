@@ -26,6 +26,8 @@ export interface StoredConversation {
   /** The provider's room, once it was made there. */
   room?: string;
   encrypted?: boolean;
+  /** Whether history is on for this conversation (default true; CHT-BP-001, CHT-BP-002). */
+  historyEnabled?: boolean;
   allowsGuests: boolean;
   discoverable: boolean;
   settings: SpaceSettings;
@@ -42,6 +44,22 @@ export interface StoredConversation {
 }
 
 export type MemberState = "active" | "left" | "removed";
+
+export type ChatInvitationState = "pending" | "accepted" | "declined";
+
+/** A pending or answered Chat invitation when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
+export interface StoredChatInvitation {
+  workspace: string;
+  id: string;
+  conversation: string;
+  user: string;
+  invitedBy: string;
+  role: ConversationRole;
+  history: HistoryGrant;
+  state: ChatInvitationState;
+  createdAt: number;
+  respondedAt?: number;
+}
 
 export interface StoredMember {
   workspace: string;
@@ -727,7 +745,13 @@ export interface ChatRepository {
    */
   messagesAfter(workspace: string, position: number, limit: number, conversation?: string): Promise<StoredMessage[]>;
   /** Messages of direct and group conversations, or of spaces, written before a time: what retention removes. */
-  expired(workspace: string, kinds: ConversationKind[], before: number, limit: number): Promise<StoredMessage[]>;
+  expired(workspace: string, kinds: ConversationKind[], before: number, limit: number, afterPosition?: number): Promise<StoredMessage[]>;
+  /** Chat invitations for a user when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
+  invitationsForUser(workspace: string, user: string, state?: ChatInvitationState): Promise<StoredChatInvitation[]>;
+  /** Chat invitations for a conversation (CHT-BP-004). */
+  invitationsForConversation(workspace: string, conversation: string, state?: ChatInvitationState): Promise<StoredChatInvitation[]>;
+  invitation(workspace: string, id: string): Promise<StoredChatInvitation | undefined>;
+  putInvitation(entry: StoredChatInvitation): Promise<void>;
   stats(workspace: string): Promise<{ conversations: number; messages: number }>;
 }
 

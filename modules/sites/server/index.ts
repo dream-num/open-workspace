@@ -18,6 +18,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { siteAssets } from "./assets.ts";
 import { siteAccess, siteRef } from "./access.ts";
 import { bindingCapabilities, bindingEvents } from "./binding.capabilities.ts";
@@ -56,6 +57,10 @@ const settings: ServerConfigDefinition[] = [{
   description: "Whether an app acting for a person, over MCP or the command line, may publish and restore a Site's releases, for a person who may. Off, programs submit drafts and ask for previews, and people publish from the Sites page.",
   default: false, scopes: ["organization"], effect: "live",
 }, {
+  key: "sites.publicPublishing", version: 1, type: "boolean", label: "Allow public anonymous Sites",
+  description: "Whether Site owners and managers may publish Sites publicly for anonymous visitors without signing in. Off by default; private spreadsheet bindings are never exposed to anonymous visitors.",
+  default: false, scopes: ["organization"], effect: "live",
+}, {
   key: "sites.home.landing", version: 1, type: "boolean", label: "Start on the company home",
   description: "Whether the people in the company home's audience start on it after signing in. Off, they start where they did before, and the company home stays in the launcher and at its address (SITE-12).",
   default: true, scopes: ["organization"], effect: "live",
@@ -68,12 +73,22 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("sites", new URL("../skills/", import.meta.url));
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("sites", async () => [{
+      id: "sites.content",
+      name: "Sites drafts, blobs and published releases store",
+      kind: "storage",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     const repository = services.get(SITES_REPOSITORY);
     const documents = services.get(DOCUMENTS);
     const authorization = services.get(AUTHORIZATION);
@@ -120,13 +135,16 @@ export const sites: ServerModule = {
     // Bound to sheets (S2): the spreadsheet is reached through the catalog's pipeline, as whoever is looking.
     const registry = services.find(CAPABILITIES);
     if (registry && origin) services.find(PASSAGE_SOURCES)?.registerQuery(PUBLISHED_SITE, siteKnowledge(registry, repository, access, drafts, authorization));
+    const publicPublishingAllowed = async (workspace: string) =>
+      await configuration.value<boolean>("sites.publicPublishing", placesOf(workspace)) ?? false;
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
-    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry });
+    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry, publicPublishingAllowed });
     const capabilities = siteCapabilities({
       repository, drafts, bindings, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       signPublication: material => createHmac("sha256", siteKey("open-workspace.sites.publication.v1")).update(material).digest("hex"),
       limits,
       publishing,
+      publicPublishingAllowed,
       // A release of the company home is recorded as one, with who published or restored it (SITE-12): the pipeline's
       // own record names the capability and the person, and not which Site.
       async released(caller, site, action) {

@@ -4,8 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  addressProblem, defaultTheme, HOME_PAGE, languageRoutings, MOST_SITE_LANGUAGES, sitePathProblem, siteFileType, siteThemes,
-  type DataBinding, type SiteLanguages, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
+  addressProblem, analyticsIdProblem, customDomainProblem, defaultTheme, HOME_PAGE, languageRoutings, MOST_SITE_LANGUAGES, sitePathProblem, siteFileType, siteThemes,
+  type DataBinding, type SiteAnnouncementBanner, type SiteLanguages, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import type { Events } from "@open-workspace/server-core/events";
 import { canonicalize } from "@open-workspace/intl/negotiate";
@@ -267,11 +267,72 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     });
   }
 
-  /** Changes a Site's own settings: its address and whether its editors publish. */
-  async function settle(context: ExecutionContext, id: string, wanted: { address?: string | null; editorsPublish?: boolean }) {
+  /** Changes a Site's own settings: address, editorsPublish, publicAccess, customDomain, searchIndexing, analyticsId and announcementBanner. */
+  async function settle(
+    context: ExecutionContext,
+    id: string,
+    wanted: {
+      address?: string | null;
+      editorsPublish?: boolean;
+      publicAccess?: boolean;
+      customDomain?: string | null;
+      searchIndexing?: boolean;
+      analyticsId?: string | null;
+      announcementBanner?: SiteAnnouncementBanner | null;
+    },
+  ) {
     if (typeof wanted.address === "string") {
       const problem = addressProblem(wanted.address);
       if (problem) throw new WorkspaceError("invalid_input", problem);
+    }
+    let normalizedDomain: string | null | undefined;
+    if ("customDomain" in wanted) {
+      if (wanted.customDomain === null || wanted.customDomain === "") {
+        normalizedDomain = null;
+      } else if (typeof wanted.customDomain === "string") {
+        const problem = customDomainProblem(wanted.customDomain);
+        if (problem) throw new WorkspaceError("invalid_input", problem);
+        normalizedDomain = wanted.customDomain.trim().toLowerCase();
+      }
+    }
+    let normalizedAnalytics: string | null | undefined;
+    if ("analyticsId" in wanted) {
+      if (wanted.analyticsId === null || wanted.analyticsId === "") {
+        normalizedAnalytics = null;
+      } else if (typeof wanted.analyticsId === "string") {
+        const problem = analyticsIdProblem(wanted.analyticsId);
+        if (problem) throw new WorkspaceError("invalid_input", problem);
+        normalizedAnalytics = wanted.analyticsId.trim();
+      }
+    }
+    let normalizedBanner: SiteAnnouncementBanner | null | undefined;
+    if ("announcementBanner" in wanted) {
+      if (wanted.announcementBanner === null) {
+        normalizedBanner = null;
+      } else if (wanted.announcementBanner) {
+        const message = wanted.announcementBanner.message.trim();
+        if (wanted.announcementBanner.enabled && !message) {
+          throw new WorkspaceError("invalid_input", "An enabled announcement banner requires a message.");
+        }
+        if (message.length > 300) throw new WorkspaceError("invalid_input", "Announcement banner message must be at most 300 characters.");
+        const linkLabel = wanted.announcementBanner.linkLabel?.trim() || undefined;
+        const linkUrl = wanted.announcementBanner.linkUrl?.trim() || undefined;
+        if (linkUrl && !/^https:\/\/[^\s"'<>]+$/i.test(linkUrl) && !linkUrl.startsWith("/")) {
+          throw new WorkspaceError("invalid_input", "Announcement banner link must be an https:// URL or a relative path.");
+        }
+        const color = wanted.announcementBanner.color?.trim() || undefined;
+        if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
+          throw new WorkspaceError("invalid_input", "Announcement banner color must be a hex color such as #1a73e8.");
+        }
+        normalizedBanner = {
+          enabled: Boolean(wanted.announcementBanner.enabled),
+          message,
+          ...(linkLabel ? { linkLabel: linkLabel.slice(0, 80) } : {}),
+          ...(linkUrl ? { linkUrl } : {}),
+          ...(color ? { color } : {}),
+          ...(wanted.announcementBanner.homeOnly ? { homeOnly: true } : {}),
+        };
+      }
     }
     await project(context, id);
     return repository.atomically(async (store) => {
@@ -280,10 +341,44 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
         const taken = await store.projectAt(context.workspace, wanted.address);
         if (taken) throw new WorkspaceError("conflict", `The web address ${wanted.address} is taken by another Site. Choose another.`);
       }
-      const next = { ...current, ...("address" in wanted ? { address: wanted.address ?? null } : {}), ...("editorsPublish" in wanted ? { editorsPublish: Boolean(wanted.editorsPublish) } : {}), updatedAt: now(), updatedBy: personOf(context) };
+      if (normalizedDomain && normalizedDomain !== current.customDomain) {
+        const takenDomain = await store.projectByDomain(normalizedDomain);
+        if (takenDomain && (takenDomain.id !== id || takenDomain.workspace !== context.workspace)) {
+          throw new WorkspaceError("conflict", `The custom domain ${normalizedDomain} is already assigned to another Site.`);
+        }
+      }
+      const next: StoredProject = {
+        ...current,
+        ...("address" in wanted ? { address: wanted.address ?? null } : {}),
+        ...("editorsPublish" in wanted ? { editorsPublish: Boolean(wanted.editorsPublish) } : {}),
+        ...("publicAccess" in wanted ? { publicAccess: Boolean(wanted.publicAccess) } : {}),
+        ...(normalizedDomain !== undefined ? { customDomain: normalizedDomain } : {}),
+        ...("searchIndexing" in wanted ? { searchIndexing: Boolean(wanted.searchIndexing) } : {}),
+        ...(normalizedAnalytics !== undefined ? { analyticsId: normalizedAnalytics } : {}),
+        ...(normalizedBanner !== undefined ? { announcementBanner: normalizedBanner } : {}),
+        updatedAt: now(),
+        updatedBy: personOf(context),
+      };
       if (!await store.putProject(next, current.version)) throw new WorkspaceError("conflict", "The Site changed at the same moment. Try again.");
       await announce(context, "sites.project.updated", { site: id, version: current.version, fields: Object.keys(wanted) }, id);
       return next;
+    });
+  }
+
+  /** Takes a published Site offline without deleting its draft or release history (BP38). */
+  async function unpublish(context: ExecutionContext, id: string) {
+    await project(context, id);
+    return repository.atomically(async (store) => {
+      await beforeWrite?.(context, id, "publish", []);
+      const current = await store.project(context.workspace, id);
+      if (!current) throw new WorkspaceError("not_found", "There is no such Site.");
+      if (!current.release) throw new WorkspaceError("conflict", "This Site is not currently published.");
+      const at = now();
+      const previousRelease = current.release;
+      const next: StoredProject = { ...current, release: null, unpublishedAt: at, updatedAt: at, updatedBy: personOf(context) };
+      if (!await store.putProject(next, current.version)) throw new WorkspaceError("conflict", "The Site changed at the same moment. Try again.");
+      await announce(context, "sites.release.unpublished", { site: id, release: previousRelease }, id);
+      return { site: id, previousRelease, unpublishedAt: at };
     });
   }
 
@@ -351,7 +446,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
         restoredFrom: restoredFrom?.id ?? null, ...(media.length ? { media } : {}),
       };
       await store.addRelease(release);
-      if (!await store.putProject({ ...latest, address: chosen, release: release.id }, latest.version)) {
+      if (!await store.putProject({ ...latest, address: chosen, release: release.id, unpublishedAt: null }, latest.version)) {
         throw new WorkspaceError("conflict", "The draft changed at the same moment. Publish again.");
       }
       if (restoredFrom) await announce(context, "sites.release.restored", { site: id, release: release.id, number, version: versionNumber, restoredFrom: restoredFrom.id }, id);
@@ -360,7 +455,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     });
   }
 
-  return { project, version, read, prepare, prepareMedia, change, settle, publish, HOME_PAGE,
+  return { project, version, read, prepare, prepareMedia, change, settle, publish, unpublish, HOME_PAGE,
     availableAddress: (workspace: string, name: string) => freeAddress(repository, workspace, name) };
 }
 export type Drafts = ReturnType<typeof drafts>;

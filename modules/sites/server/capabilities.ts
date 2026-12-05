@@ -5,7 +5,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses, type BindingState, type ProposalKind, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
+  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses,
+  type BindingState, type ProposalKind, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
 } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { confirmedActOf, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
@@ -94,12 +95,30 @@ const accessFlags: JsonSchema = {
   type: "object", required: ["canEdit", "canPublish", "canView", "canShare", "canManage"],
   properties: { canEdit: { type: "boolean" }, canPublish: { type: "boolean" }, canView: { type: "boolean" }, canShare: { type: "boolean" }, canManage: { type: "boolean" } },
 };
+const bannerSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["enabled", "message"],
+  properties: {
+    enabled: { type: "boolean" },
+    message: { type: "string", maxLength: 300 },
+    linkLabel: { type: "string", maxLength: 80 },
+    linkUrl: { type: "string", maxLength: 500 },
+    color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+    homeOnly: { type: "boolean" },
+  },
+};
 const projectSchema: JsonSchema = {
   type: "object", required: ["id", "name", "address", "version", "files", "theme", "navigation", "logo", "editorsPublish", "published", "updatedAt", "updatedBy", "access"],
   properties: {
     id: { type: "string" }, name: { type: "string" }, address: { type: ["string", "null"], description: "The name of its published address, /s/<address>." },
     version: { type: "integer", description: "The draft's version, which a change names as its baseVersion." }, files: { type: "array", items: fileSchema },
     theme: themeSchema, navigation: navigationSchema, logo: { type: ["string", "null"] }, editorsPublish: { type: "boolean" },
+    publicAccess: { type: "boolean", description: "Whether the published release is viewable anonymously without signing in." },
+    customDomain: { type: ["string", "null"], description: "Optional custom hostname mapped to this published site." },
+    searchIndexing: { type: "boolean", description: "Whether public search engines may index this public site." },
+    analyticsId: { type: ["string", "null"], description: "Optional external analytics measurement identifier." },
+    announcementBanner: { anyOf: [bannerSchema, { type: "null" }], description: "Optional announcement banner shown above the published site." },
+    unpublishedAt: { type: ["number", "null"], description: "Timestamp when the site was last unpublished, if offline." },
+    publicUrl: { type: ["string", "null"], description: "Shareable anonymous public URL when publicly published." },
     published: { anyOf: [releaseSchema, { type: "null" }] }, updatedAt: { type: "number" }, updatedBy: person, access: accessFlags, driveId: { type: "string" },
     preview: { type: "string", description: "The address of the draft's preview, for its editors and publishers." },
     publishedUrl: { type: ["string", "null"], description: "The published address, once the Site is published." },
@@ -157,6 +176,8 @@ export interface CapabilityOptions {
   origin?: string;
   signPublication(material: string): string;
   publishing(context: ExecutionContext, site: string): Promise<void>;
+  /** Whether the organization allows anonymous public publishing (`sites.publicPublishing`). */
+  publicPublishingAllowed?(workspace: string): Promise<boolean>;
   /** Told when a release was published or restored, for what is recorded beside it. */
   released?(context: ExecutionContext, site: string, action: "publish" | "restore"): Promise<void>;
   now?(): number;
@@ -231,9 +252,17 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     if (!shown) throw new WorkspaceError("not_found", "There is no published version of this Site.");
     const releaseMedia = new Map((canPreview ? [] : release?.media ?? []).map((file) => [file.path, file]));
     const visibleFiles = shown.files.map((file) => releaseMedia.get(file.path) ?? file);
+    const publicAllowed = Boolean(project.publicAccess) && (await options.publicPublishingAllowed?.(context.workspace) ?? false);
     return {
       id, name: entry.name, address: project.address, version: shown.version, files: rights.canEdit ? visibleFiles : visibleFiles.map(({ driveFile: _source, ...file }) => file),
       theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
+      publicAccess: Boolean(project.publicAccess),
+      customDomain: project.customDomain ?? null,
+      searchIndexing: Boolean(project.searchIndexing),
+      analyticsId: project.analyticsId ?? null,
+      announcementBanner: project.announcementBanner ?? null,
+      unpublishedAt: project.unpublishedAt ?? null,
+      publicUrl: release && project.address && publicAllowed ? link(sitesAddresses.publicPath(project.address)) : null,
       published: release ? releaseOf(release) : null, updatedAt: canPreview ? project.updatedAt : release!.publishedAt,
       updatedBy: canPreview ? project.updatedBy : release!.publishedBy, access: rights,
       ...(entry.driveId ? { driveId: entry.driveId } : {}), ...(shown.settings.languages ? { languages: shown.settings.languages } : {}),
@@ -406,23 +435,56 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       await access.preview(context, id);
       return (await repository.versions(context.workspace, id, limit ?? 50)).map(versionSummary);
     }),
-    capability<{ site: string; address?: string; editorsPublish?: boolean }>({
+    capability<{
+      site: string;
+      address?: string;
+      editorsPublish?: boolean;
+      publicAccess?: boolean;
+      customDomain?: string | null;
+      searchIndexing?: boolean;
+      analyticsId?: string | null;
+      announcementBanner?: SiteAnnouncementBanner | null;
+    }>({
       ...command, id: "sites.project.update", idempotent: true,
       acts: [{ act: "manage_access", resource: "sites.site", target: "site", reaches: ["people"] }],
-      description: "Changes a Site's own settings: the name of its published address (publishers), and whether its draft's editors may publish (its owners). Answers with the Site. Its pages, theme and navigation change with sites.draft.update.",
+      description: "Changes a Site's own settings: published address (publishers), editorsPublish, anonymous publicAccess (when organization sites.publicPublishing is enabled), customDomain, searchIndexing, analyticsId and announcementBanner (owners/managers). Answers with the Site.",
       input: {
         type: "object", required: ["site"], additionalProperties: false,
         properties: {
-          site, address: { type: "string", description: "The name of the published address, /s/<address>: lower-case letters, digits and hyphens." },
+          site,
+          address: { type: "string", description: "The name of the published address, /s/<address>: lower-case letters, digits and hyphens." },
           editorsPublish: { type: "boolean", description: "Whether the draft's editors may publish and restore." },
+          publicAccess: { type: "boolean", description: "Whether anyone with the link can view the published release without signing in. Requires organization setting sites.publicPublishing." },
+          customDomain: { type: ["string", "null"], description: "Optional custom hostname mapped to this Site, such as docs.example.com, or null to clear." },
+          searchIndexing: { type: "boolean", description: "Whether public search engines are allowed to index this public Site (false emits noindex)." },
+          analyticsId: { type: ["string", "null"], description: "Optional external analytics measurement id, or null to clear." },
+          announcementBanner: { anyOf: [bannerSchema, { type: "null" }], description: "Optional announcement banner shown above the published Site, or null to clear." },
         },
       },
       output: projectSchema,
-    }, async ({ site: id, address, editorsPublish }, context) => {
-      if (editorsPublish !== undefined) await access.manage(context, id);
+    }, async ({ site: id, address, editorsPublish, publicAccess, customDomain, searchIndexing, analyticsId, announcementBanner }, context) => {
+      const managerField = editorsPublish !== undefined || publicAccess !== undefined || customDomain !== undefined
+        || searchIndexing !== undefined || analyticsId !== undefined || announcementBanner !== undefined;
+      if (managerField) await access.manage(context, id);
       if (address !== undefined) await access.publish(context, id);
-      if (editorsPublish === undefined && address === undefined) throw new WorkspaceError("invalid_input", "Name what to change: address or editorsPublish.");
-      await drafts.settle(context, id, { ...(address !== undefined ? { address } : {}), ...(editorsPublish !== undefined ? { editorsPublish } : {}) });
+      if (!managerField && address === undefined) {
+        throw new WorkspaceError("invalid_input", "Name what to change: address, editorsPublish, publicAccess, customDomain, searchIndexing, analyticsId or announcementBanner.");
+      }
+      if (publicAccess === true) {
+        const allowed = await options.publicPublishingAllowed?.(context.workspace) ?? false;
+        if (!allowed) {
+          throw new WorkspaceError("forbidden", "Your organization does not allow public anonymous Sites. Ask an administrator to enable sites.publicPublishing in Admin › Apps › Sites.");
+        }
+      }
+      await drafts.settle(context, id, {
+        ...(address !== undefined ? { address } : {}),
+        ...(editorsPublish !== undefined ? { editorsPublish } : {}),
+        ...(publicAccess !== undefined ? { publicAccess } : {}),
+        ...(customDomain !== undefined ? { customDomain } : {}),
+        ...(searchIndexing !== undefined ? { searchIndexing } : {}),
+        ...(analyticsId !== undefined ? { analyticsId } : {}),
+        ...(announcementBanner !== undefined ? { announcementBanner } : {}),
+      });
       return view(context, id);
     }),
     capability<{ site: string; version?: number; publication?: boolean }>({
@@ -507,6 +569,64 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       // Restoring is the way back from a release that went wrong, so it is not held up; it says what needs repair.
       const repair = await toRepair(context, id, release.version).catch(() => []);
       return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)), ...(repair.length ? { repair } : {}) };
+    }),
+    capability<{ site: string }>({
+      ...command, id: "sites.release.unpublish", idempotent: false,
+      acts: [{ act: "unpublish", resource: "sites.site", target: "site", reaches: ["people"] }],
+      description: "Takes a published Site offline immediately without deleting its draft versions or release history. Visitors and anonymous links stop serving pages until published again. Needs publishing permission.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
+      output: {
+        type: "object", required: ["site", "previousRelease", "unpublishedAt"],
+        properties: { site: { type: "string" }, previousRelease: { type: "string" }, unpublishedAt: { type: "number" } },
+      },
+    }, async ({ site: id }, context) => {
+      await publishing(context, id);
+      return drafts.unpublish(context, id);
+    }),
+    capability<{ site: string; days?: number }>({
+      ...query, id: "sites.analytics.get",
+      acts: [{ act: "read", resource: "sites.site", target: "site" }],
+      description: "Returns built-in privacy-safe page view analytics for a Site over the requested number of days (default 30, up to 365): total views, daily view totals, top pages and any configured analytics measurement id. For the Site's editors and publishers.",
+      input: {
+        type: "object", required: ["site"], additionalProperties: false,
+        properties: {
+          site,
+          days: { type: "integer", minimum: 1, maximum: 365, description: "Lookback window in UTC days. Defaults to 30." },
+        },
+      },
+      output: {
+        type: "object", required: ["site", "daysWindow", "totalViews", "analyticsId", "days", "topPages"],
+        properties: {
+          site: { type: "string" },
+          daysWindow: { type: "integer" },
+          totalViews: { type: "integer" },
+          analyticsId: { type: ["string", "null"] },
+          days: { type: "array", items: { type: "object", required: ["day", "views"], properties: { day: { type: "string" }, views: { type: "integer" } } } },
+          topPages: { type: "array", items: { type: "object", required: ["path", "views"], properties: { path: { type: "string" }, views: { type: "integer" } } } },
+        },
+      },
+    }, async ({ site: id, days }, context): Promise<SiteAnalyticsReport> => {
+      await access.preview(context, id);
+      const project = await drafts.project(context, id);
+      const daysWindow = Math.min(365, Math.max(1, days ?? 30));
+      const since = new Date(now() - (daysWindow - 1) * 86_400_000).toISOString().slice(0, 10);
+      const rows = await repository.pageViews(context.workspace, id, since);
+      const byDay = new Map<string, number>();
+      const byPath = new Map<string, number>();
+      let totalViews = 0;
+      for (const row of rows) {
+        totalViews += row.views;
+        byDay.set(row.day, (byDay.get(row.day) ?? 0) + row.views);
+        byPath.set(row.path, (byPath.get(row.path) ?? 0) + row.views);
+      }
+      return {
+        site: id,
+        daysWindow,
+        totalViews,
+        analyticsId: project.analyticsId ?? null,
+        days: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, views]) => ({ day, views })),
+        topPages: [...byPath.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20).map(([path, views]) => ({ path, views })),
+      };
     }),
     capability<{ site: string }>({
       ...query, id: "sites.release.list",
@@ -632,6 +752,7 @@ export const siteEvents = [
   { type: "sites.project.updated", description: "A Site's draft changed, or its settings: `fields` names what, `version` is the draft's version.", version: { type: "integer" }, fields: { type: "array", items: { type: "string" } } },
   { type: "sites.release.published", description: "A version of a Site's draft was published as its next release.", release: { type: "string" }, number: { type: "integer" }, version: { type: "integer" } },
   { type: "sites.release.restored", description: "An earlier release of a Site was published again as its next release.", release: { type: "string" }, number: { type: "integer" }, version: { type: "integer" }, restoredFrom: { type: "string" } },
+  { type: "sites.release.unpublished", description: "A publisher took a published Site offline without deleting its draft or release history.", release: { type: "string" } },
   { type: "sites.proposal.created", description: "Someone proposed a change of a Site: branding, navigation or a binding.", proposal: { type: "string" }, kind: { type: "string" } },
   { type: "sites.proposal.decided", description: "A proposal for a Site was accepted or rejected.", proposal: { type: "string" }, state: { type: "string" } },
 ].map(({ type, description, ...properties }) => ({

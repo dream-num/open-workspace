@@ -98,6 +98,8 @@ export interface OriginOptions {
   /** The Site's bindings to sheets, and the catalog's pipeline their capabilities run through. */
   bindings?: Bindings;
   registry?: CapabilityRegistry;
+  /** Whether the workspace enables anonymous public Sites (`sites.publicPublishing`). */
+  publicPublishingAllowed?(workspace: string): Promise<boolean>;
 }
 
 /** What a page's bridge may ask of a binding, and the capability that answers it: the same one a program calls. */
@@ -106,8 +108,44 @@ const dataActions: Record<string, string> = {
   "binding.try": "sites.binding.try",
 };
 
-export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry }: OriginOptions) {
+export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed }: OriginOptions) {
   const { app, allow, config } = server;
+  const todayDay = () => new Date().toISOString().slice(0, 10);
+  const normalizedViewPath = (raw?: string) => {
+    const cleaned = (raw ?? "").replace(/^\/+/, "").trim();
+    return cleaned || HOME_PAGE;
+  };
+  const withNoIndex = (html: string) => {
+    const meta = '<meta name="robots" content="noindex, nofollow">';
+    if (/<meta\s+[^>]*name=["']robots["']/i.test(html)) return html;
+    const head = /<head(\s[^>]*)?>/i.exec(html);
+    if (head) return html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length);
+    return meta + html;
+  };
+  const publicNav = (items: SiteInfo["navigation"]) => items.filter((item) => !("resource" in item.target));
+
+  /** Resolves a publicly accessible published Site by custom domain or published address, verifying org policy and Trash state. */
+  async function resolvePublicSite(given: string, domain?: string) {
+    const candidates: StoredProject[] = [];
+    if (domain?.trim()) {
+      const byDomain = await repository.projectByDomain(domain.trim().toLowerCase());
+      if (byDomain) candidates.push(byDomain);
+    } else if (given.trim()) {
+      candidates.push(...await repository.publicProjectsByAddress(given.trim()));
+    }
+    const eligible: { project: StoredProject; entry: NonNullable<Awaited<ReturnType<SiteAccessService["entryOf"]>>>; release: NonNullable<Awaited<ReturnType<SitesRepository["release"]>>> }[] = [];
+    for (const candidate of candidates) {
+      if (!candidate.publicAccess || !candidate.release) continue;
+      if (!await server.isOn(candidate.workspace)) continue;
+      if (!await publicPublishingAllowed?.(candidate.workspace)) continue;
+      const entry = await access.entryOf(candidate.workspace, candidate.id);
+      if (!entry) continue;
+      const release = await repository.release(candidate.workspace, candidate.release);
+      if (!release || release.site !== candidate.id) continue;
+      eligible.push({ project: candidate, entry, release });
+    }
+    return eligible.length === 1 ? eligible[0] : undefined;
+  }
 
   /** Whether a request came to the Site's origin. */
   async function onSiteOrigin(request: FastifyRequest) {
@@ -183,12 +221,77 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   }
   app.get<{ Params: { "*": string } }>("/t/*", { schema: { hide: true } }, serve);
 
-  // The published address people share is the workspace's: it leads to the page, which signs them in first.
+  // Anonymous public Site frames served from the separate Sites origin with strict sandbox CSP (BP38; ORG-BP-004).
+  async function servePublic(request: FastifyRequest<{ Params: { "*": string } }>, reply: FastifyReply) {
+    if (!await onSiteOrigin(request)) return reply.code(404).send({ message: "Not found." });
+    const [given = "", ...rest] = (request.params["*"] ?? "").split("/");
+    if (!rest.length) return reply.redirect(`/p/${given}/`, 301);
+    reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
+    const ticket = (await tickets()).read(given);
+    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    if (!ticket || !ticket.p || !ticket.r) return refuse(403, "This view has ended", "Open the public Site link again.");
+    const assets = await origin();
+    reply.header("Content-Security-Policy", [
+      "sandbox allow-scripts", "default-src 'none'", `script-src ${assets} 'unsafe-inline'`, `style-src ${assets} 'unsafe-inline'`,
+      `img-src ${assets} data:`, `font-src ${assets}`, `media-src ${assets}`, "connect-src 'none'", "worker-src 'none'",
+      "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${ticket.a}`,
+    ].join("; "));
+    const path = rest.join("/");
+    const project = await repository.project(ticket.w, ticket.s);
+    if (!project || !project.publicAccess || project.release !== ticket.r || !await server.isOn(ticket.w) || !await publicPublishingAllowed?.(ticket.w)) {
+      return refuse(404, "Site unavailable", "This public Site is no longer available.");
+    }
+    const entry = await access.entryOf(ticket.w, ticket.s);
+    if (!entry) return refuse(404, "Site unavailable", "This public Site is no longer available.");
+    if (request.headers["sec-fetch-dest"] === "document" && project.address) {
+      return reply.redirect(`${ticket.a}/${sitesAddresses.publicView(project.address, path || undefined)}`, 303);
+    }
+    const release = await repository.release(ticket.w, ticket.r);
+    if (!release || release.site !== ticket.s || release.version !== ticket.v) {
+      return refuse(404, "Release unavailable", "This release is unavailable.");
+    }
+    const version = await drafts.version(ticket.w, ticket.s, ticket.v);
+    const file = version && fileIn(version.files, path, version.settings.languages, ticket.l);
+    if (file?.driveFile) {
+      const revision = release.media?.find((item) => item.path === file.path) ?? file;
+      const anon: ExecutionContext = { workspace: ticket.w, actor: { id: "anonymous", name: "Visitor", kind: "person" }, scopes: ["read"], channel: "page", requestId: randomUUID() };
+      try { return reply.type(revision.type).send(await media.open(anon, ticket.s, revision, true)); }
+      catch (error) { if (!isWorkspaceError(error)) throw error; return refuse(statusOf[error.code], "Media unavailable", "This file is unavailable."); }
+    }
+    const found = file && await drafts.read(ticket.w, version.files, file.path);
+    if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
+    reply.type(found.file.type);
+    if (isPage(found.file.path)) {
+      let html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
+      if (ticket.l) html = withLanguage(html, ticket.l, directionOfTag(ticket.l));
+      if (!project.searchIndexing) html = withNoIndex(html);
+      return reply.send(html);
+    }
+    return reply.send(found.bytes);
+  }
+  app.get<{ Params: { "*": string } }>("/p/*", { schema: { hide: true } }, servePublic);
+
+  // Explicit anonymous public address leading directly to the unauthenticated public Site page.
+  app.get<{ Params: { "*": string } }>("/public/s/*", {
+    schema: { summary: "The anonymous public address of a Site", tags: ["sites"] },
+  }, async (request, reply) => {
+    const [name, ...rest] = (request.params["*"] ?? "").split("/");
+    if (!name || name.includes(RESERVED_FOLDER)) return reply.code(404).send({ message: "There is no such Site." });
+    return reply.redirect(`/${sitesAddresses.publicView(name, rest.join("/") || undefined)}`, 302);
+  });
+
+  // The published address people share is the workspace's: signed-in members open the authenticated view;
+  // anonymous visitors without a session cookie land directly on the public view when the Site is publicly published.
   app.get<{ Params: { "*": string } }>("/s/*", {
     schema: { summary: "The published address of a Site", tags: ["sites"] },
   }, async (request, reply) => {
     const [name, ...rest] = (request.params["*"] ?? "").split("/");
     if (!name || name.includes(RESERVED_FOLDER)) return reply.code(404).send({ message: "There is no such Site." });
+    const hasCookie = Boolean(request.headers.cookie);
+    if (!hasCookie) {
+      const pub = await resolvePublicSite(name);
+      if (pub) return reply.redirect(`/${sitesAddresses.publicView(pub.project.address ?? name, rest.join("/") || undefined)}`, 302);
+    }
     return reply.redirect(`/${sitesAddresses.view(name, rest.join("/") || undefined)}`, 302);
   });
 
@@ -248,8 +351,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
         navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
         ...await homeInfo(repository, who.workspace, id), ...(language ? { language } : {}),
+        ...(project.announcementBanner?.enabled ? { announcementBanner: project.announcementBanner } : {}),
       };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
+      if (release) {
+        await repository.recordPageView(who.workspace, id, todayDay(), normalizedViewPath(opened)).catch(() => undefined);
+      }
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
@@ -275,6 +382,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       if (ticket.r) await access.view(who, ticket.s);
       else await access.preview(who, ticket.s);
       const entry = await access.entryOf(who.workspace, ticket.s);
+      const project = await repository.project(who.workspace, ticket.s);
       const version = await drafts.version(who.workspace, ticket.s, ticket.v);
       const release = ticket.r && await repository.release(who.workspace, ticket.r);
       if (!entry || !version || (ticket.r && (!release || release.site !== ticket.s || release.version !== ticket.v))) {
@@ -284,12 +392,110 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         site: ticket.s, name: entry.name, version: ticket.v, release: release ? release.number : null,
         theme: version.settings.theme ?? defaultTheme, navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
         ...await homeInfo(repository, who.workspace, ticket.s), ...languageOf(version.settings.languages, ticket),
+        ...(project?.announcementBanner?.enabled ? { announcementBanner: project.announcementBanner } : {}),
       };
       return reply.header("Cache-Control", "no-store").send(info);
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
       return reply.code(statusOf[error.code]).send({ code: error.code, message: error.message });
     }
+  });
+
+  // Unauthenticated public Site frame launch (BP38; ORG-BP-004): serves ONLY explicitly public published Sites
+  // whose organization enables `sites.publicPublishing`. Never exposes private bindings or Drive files.
+  app.post<{ Body: { site?: string; domain?: string; page?: string; language?: string } }>(`${API}/sites/public-frame`, {
+    schema: {
+      summary: "Open an anonymous public Site frame without signing in", tags: ["sites"],
+      body: {
+        type: "object", additionalProperties: false,
+        properties: {
+          site: { type: "string", minLength: 1, maxLength: 80 },
+          domain: { type: "string", minLength: 3, maxLength: 253 },
+          page: { type: "string", maxLength: 200 },
+          language: { type: "string", minLength: 2, maxLength: 64 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const at = await origin();
+    if (!at) {
+      return reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: set WORKSPACE_SITES_ORIGIN." });
+    }
+    const requestHost = request.headers.host?.split(":")[0]?.toLowerCase();
+    const resolved = await resolvePublicSite(request.body.site ?? "", request.body.domain)
+      ?? (requestHost && !request.body.site ? await resolvePublicSite("", requestHost) : undefined);
+    if (!resolved) {
+      return reply.code(404).send({ code: "not_found", message: "There is no such public Site." });
+    }
+    const { project, entry, release } = resolved;
+    const version = await drafts.version(project.workspace, project.id, release.version);
+    if (!version) return reply.code(404).send({ code: "not_found", message: "There is no such public Site." });
+    const host = workspaceOrigin(request);
+    if (!host || new URL(host).hostname === new URL(at).hostname) {
+      return reply.code(503).send({ code: "not_configured", message: "Sites and the workspace require different hostnames." });
+    }
+    const language = visitorLanguage(version.settings.languages, {
+      ...(request.body.language ? { chosen: request.body.language } : {}),
+      ...(typeof request.headers["accept-language"] === "string" ? { accept: request.headers["accept-language"] } : {}),
+    });
+    const { ticket, expiresAt } = (await tickets()).issue({
+      w: project.workspace, s: project.id, u: "anonymous", n: "Visitor", r: release.id, v: release.version, a: host, p: true,
+      ...(language ? { l: language.tag, ls: language.source } : {}),
+    });
+    const info: SiteInfo = {
+      site: project.id, name: entry.name, release: release.number, version: release.version,
+      theme: version.settings.theme ?? defaultTheme,
+      navigation: publicNav(version.settings.navigation),
+      logo: version.settings.logo,
+      ...(language ? { language } : {}),
+      ...(project.announcementBanner?.enabled ? { announcementBanner: project.announcementBanner } : {}),
+      publicAccess: true,
+    };
+    const opened = request.body.page?.replace(/^\/+/, "") ?? "";
+    await repository.recordPageView(project.workspace, project.id, todayDay(), normalizedViewPath(opened)).catch(() => undefined);
+    return reply.header("Cache-Control", "no-store").send({
+      url: `${at}${originPaths.publicFrame(ticket, opened)}`,
+      origin: at,
+      expiresAt,
+      info,
+      address: project.address,
+      customDomain: project.customDomain ?? null,
+      searchIndexing: Boolean(project.searchIndexing),
+    });
+  });
+
+  app.post<{ Body: { site: string; ticket: string } }>(`${API}/sites/public-frame-info`, {
+    schema: {
+      tags: ["sites"], summary: "Read a public Site frame's display information",
+      body: { type: "object", required: ["site", "ticket"], additionalProperties: false, properties: {
+        site: { type: "string", minLength: 1, maxLength: 80 }, ticket: { type: "string", minLength: 1, maxLength: 4096 },
+      } },
+    },
+  }, async (request, reply) => {
+    const ticket = (await tickets()).read(request.body.ticket);
+    if (!ticket || !ticket.p || !ticket.r || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site) {
+      return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
+    }
+    const project = await repository.project(ticket.w, ticket.s);
+    if (!project || !project.publicAccess || project.release !== ticket.r || !await server.isOn(ticket.w) || !await publicPublishingAllowed?.(ticket.w)) {
+      return reply.code(404).send({ code: "not_found", message: "This frame is unavailable." });
+    }
+    const entry = await access.entryOf(ticket.w, ticket.s);
+    const version = await drafts.version(ticket.w, ticket.s, ticket.v);
+    const release = await repository.release(ticket.w, ticket.r);
+    if (!entry || !version || !release || release.site !== ticket.s || release.version !== ticket.v) {
+      return reply.code(404).send({ code: "not_found", message: "This frame is unavailable." });
+    }
+    const info: SiteInfo = {
+      site: ticket.s, name: entry.name, version: ticket.v, release: release.number,
+      theme: version.settings.theme ?? defaultTheme,
+      navigation: publicNav(version.settings.navigation),
+      logo: version.settings.logo,
+      ...languageOf(version.settings.languages, ticket),
+      ...(project.announcementBanner?.enabled ? { announcementBanner: project.announcementBanner } : {}),
+      publicAccess: true,
+    };
+    return reply.header("Cache-Control", "no-store").send(info);
   });
 
   /*

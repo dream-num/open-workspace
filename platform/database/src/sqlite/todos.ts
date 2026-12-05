@@ -15,9 +15,9 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
   const involving = sql("SELECT t.* FROM todos t JOIN todo_people p ON p.workspace_id = t.workspace_id AND p.todo_id = t.id WHERE t.workspace_id = ? AND p.person_id = ?");
   const one = sql("SELECT * FROM todos WHERE workspace_id = ? AND id = ?");
   const steps = sql("SELECT * FROM todos WHERE workspace_id = ? AND parent_id = ?");
-  const put = sql(`INSERT INTO todos (workspace_id, id, list_id, owner_id, parent_id, state, planned_from, planned_to, data, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const put = sql(`INSERT INTO todos (workspace_id, id, list_id, owner_id, parent_id, state, planned_from, planned_to, data, version, created_at, updated_at, starred) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, id) DO UPDATE SET list_id = excluded.list_id, owner_id = excluded.owner_id, parent_id = excluded.parent_id, state = excluded.state,
-      planned_from = excluded.planned_from, planned_to = excluded.planned_to, data = excluded.data, version = excluded.version, updated_at = excluded.updated_at`);
+      planned_from = excluded.planned_from, planned_to = excluded.planned_to, data = excluded.data, version = excluded.version, updated_at = excluded.updated_at, starred = excluded.starred`);
   const removePeople = sql("DELETE FROM todo_people WHERE workspace_id = ? AND todo_id = ?");
   const addPerson = sql("INSERT INTO todo_people (workspace_id, todo_id, person_id, role) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const removeStepPeople = sql("DELETE FROM todo_people WHERE workspace_id = ? AND todo_id IN (SELECT id FROM todos WHERE workspace_id = ? AND parent_id = ?)");

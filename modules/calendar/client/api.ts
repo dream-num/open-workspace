@@ -37,7 +37,7 @@ export interface EventView {
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
-  attendees?: string[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
+  attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
 }
 export interface BusyAnswer {
   calendar: string; person?: string; busy?: { start: Instant; end: Instant }[]; error?: "unavailable";

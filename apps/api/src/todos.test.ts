@@ -19,7 +19,7 @@ const TOKYO = "Asia/Tokyo", LONDON = "Europe/London";
 const WEEK = { from: "2026-11-22T15:00:00.000Z", to: "2026-11-29T15:00:00.000Z" };
 
 interface Todo {
-  id: string; list: string; owner: { id: string; name?: string }; title: string; state: string; version: number; access: string; overdue: boolean; busy: boolean; position: number;
+  id: string; list: string; owner: { id: string; name?: string }; title: string; state: string; version: number; access: string; overdue: boolean; busy: boolean; starred: boolean; position: number;
   due?: { date: string; time?: string; timeZone?: string; at?: string }; planned?: { start: string; end: string; timeZone: string; startAt: string; endAt: string; afterDue: boolean };
   repeat?: { rule: string }; series?: string; parent?: string; steps: { total: number; done: number }; related: { id: string; name?: string }[];
   assignedTo?: { id: string }; assignedBy?: { id: string }; source?: { type: string; id?: string; anchor?: object; available: boolean };
@@ -351,5 +351,40 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("todos.list.delete", { list: "primary:grace" }, grace)).status, 403);
     assert.deepEqual(await http("todos.list.delete", { list: team.id }), { list: team.id, deleted: true });
     assert.equal((await app.capability("todos.item.get", { item: chore.id }, grace)).status, 404);
+  });
+
+  test(`${engine}: starring and unstarring personal tasks works over HTTP and MCP with filters, events, and owner isolation`, async (t) => {
+    const { app, grace, ada, hedy, http, mcp, items, published } = await start(t);
+    const secondList = await http<{ id: string }>("todos.list.create", { title: "Projects" });
+    const plain = await http("todos.item.create", { title: "Review Q4 numbers" });
+    const initiallyStarred = await mcp("todos.item.create", { title: "Prepare board slides", list: secondList.id, starred: true });
+    const doneStarred = await http("todos.item.create", { title: "Archive Q3 deck", starred: true });
+    await http("todos.item.complete", { item: doneStarred.id });
+    assert.deepEqual([plain.starred, initiallyStarred.starred, doneStarred.starred], [false, true, true]);
+
+    // Filter by view: "starred" returns open starred tasks across lists; starred: true includes completed ones too.
+    assert.deepEqual((await items({ view: "starred" })).map((item) => item.id), [initiallyStarred.id]);
+    assert.deepEqual((await items({ starred: true })).map((item) => item.id).sort(), [doneStarred.id, initiallyStarred.id].sort());
+    assert.deepEqual((await items({ starred: false })).map((item) => item.id), [plain.id]);
+    // Same filter works over MCP.
+    const mcpStarred = await mcp<{ items: Todo[] }>("todos.item.list", { starred: true, view: "open" });
+    assert.deepEqual(mcpStarred.items.map((item) => item.id), [initiallyStarred.id]);
+
+    // Star via HTTP and unstar via MCP; both emit todos.item.changed with fields: ["starred"].
+    const starred = await http("todos.item.update", { item: plain.id, starred: true, expectedVersion: plain.version });
+    assert.equal(starred.starred, true);
+    assert.deepEqual((await items({ view: "starred" })).map((item) => item.id).sort(), [initiallyStarred.id, plain.id].sort());
+    const unstarred = await mcp("todos.item.update", { item: initiallyStarred.id, starred: false });
+    assert.equal(unstarred.starred, false);
+    assert.deepEqual((await items({ view: "starred" })).map((item) => item.id), [plain.id]);
+    const changedEvents = (await published("todos.item.changed")).filter((entry) => entry.item === plain.id || entry.item === initiallyStarred.id);
+    assert.deepEqual(changedEvents.map((entry) => [entry.item, entry.fields]), [[plain.id, ["starred"]], [initiallyStarred.id, ["starred"]]]);
+
+    // Owner isolation: Ada and admin Hedy cannot see or star Grace's private task; a read-only shared list viewer gets 403.
+    assert.equal((await app.capability("todos.item.update", { item: plain.id, starred: false }, ada)).status, 404);
+    assert.equal((await app.capability("todos.item.update", { item: plain.id, starred: false }, hedy)).status, 404);
+    assert.deepEqual(await items({ view: "starred" }, ada), []);
+    await http("todos.list.share", { list: secondList.id, subject: { kind: "user", id: "ada" }, level: "read" });
+    assert.equal((await app.capability("todos.item.update", { item: initiallyStarred.id, starred: true }, ada)).status, 403);
   });
 }

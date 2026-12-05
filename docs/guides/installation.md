@@ -1,6 +1,6 @@
 # Installing a workspace server
 
-What a server needs, which database to choose, and how to keep and move its data. Running a copy on one's own machine is in the [README](../../README.md#run-locally); licenses, accounts and modules are set as it says there.
+What a server needs, which database to choose, and how to keep and move its data. Running a copy on one's own machine is in the [README](../../README.md#run-locally); licenses, accounts and modules are set as it says there. For a step-by-step single-machine trial on a private LAN IP (`192.168.x.x`) with one-click OS trust and phone QR codes, see the [local-network trial guide](trial.md).
 
 ## Connect an existing model for AI features
 

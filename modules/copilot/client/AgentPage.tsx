@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
+import { ScheduledActions } from "./ScheduledActions";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -175,6 +176,8 @@ function WorkPage({ app }: AppPageProps) {
           <h2 id="ag-failures">{t("copilot.work.failures")}</h2>
           <ul className="ag-list">{status.failures.map((failure) => <Failure key={failure.id} failure={failure} name={status.agent.name}/>)}</ul>
         </section>}
+
+        <ScheduledActions/>
 
         <section className="ag-section" aria-labelledby="ag-activity">
           <h2 id="ag-activity">{t("copilot.work.activity")}</h2>

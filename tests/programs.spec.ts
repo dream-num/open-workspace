@@ -91,6 +91,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
+    "automation_flow_export", "automation_flow_import",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_taskowner_set", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
@@ -152,6 +153,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
+    "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
+    "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
@@ -188,12 +191,15 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_breakout_create", "meet_breakout_assign", "meet_breakout_open", "meet_breakout_broadcast", "meet_breakout_help", "meet_breakout_close", "meet_breakout_get",
     // After the meeting (MA9): posting/approving minutes, inspecting post status, listing/checking/muting action-item follow-ups.
     "meet_minutes_post", "meet_minutes_status", "meet_followup_list", "meet_followup_check", "meet_followup_mute",
+    // Meeting management, external guest invites, device preferences, audited media API and in-call assistant (BP27).
+    "meet_host_delegate", "meet_external_invite", "meet_external_revoke", "meet_preferences_get", "meet_preferences_update",
+    "meet_media_get", "meet_media_recording_get", "meet_media_transcript_get", "meet_assistant_ask",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
-    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "transcription_transcript_file", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2) and current AI allowances (BP19, GEN-013); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_allowances_get", "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
@@ -231,6 +237,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list", "copilot_skill_roles",
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
+    // Personal scheduled assistant actions backed by zoned flows (BP36).
+    "copilot_schedule_list", "copilot_schedule_create",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",
       "source_import", "source_list"].map(name => "contacts_" + name),
     // Outside subscriptions are the host's, as tasks are (X1).
@@ -243,7 +251,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
       "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",

@@ -135,7 +135,8 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(starter.locator(".fl-card")).not.toHaveClass(/invalid/);
     const panel = page.getByRole("complementary", { name: "Step" });
     await expect(panel.getByRole("combobox", { name: "Starts" }).locator("option:checked")).toHaveText("On a schedule");
-    await expect(panel).toContainText("this editor has no form for it yet");
+    await expect(panel.getByRole("textbox", { name: "Cron expression" })).toHaveValue("0 9 * * 1-5");
+    await expect(panel.getByRole("combobox", { name: "Time zone (IANA)" })).toHaveValue("America/New_York");
     await page.getByRole("switch").click();
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
     // Turned on, its zone and policy are fixed and its next occurrence is nine o'clock there.

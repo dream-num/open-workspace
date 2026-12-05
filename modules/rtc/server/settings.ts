@@ -70,4 +70,6 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "How long a join grant remains valid, in seconds." },
   { ...organization, key: "rtc.screenSharing", type: "enum", options: [...screenSharing], optionLabels: { hosts: "Only hosts", everyone: "Everyone" }, default: "everyone", label: "Screen sharing in new calls",
     description: "Who may share a screen in a call that starts: everyone in it, Google Meet's default, or only its hosts. A call's hosts change it for their call." },
+  { ...organization, key: "rtc.maxCallDurationMinutes", type: "integer", default: CALL_DEFAULTS.maxDurationMinutes, minimum: 1, maximum: CALL_DEFAULTS.maxDurationMinutes, narrows: true, label: "Maximum meeting duration (minutes)",
+    description: "Longest a single meeting call may run in minutes, up to 1440 (24 hours). Active calls reaching the limit end cleanly." },
 ];

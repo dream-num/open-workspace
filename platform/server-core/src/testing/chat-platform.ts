@@ -259,9 +259,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.equal(stateText(value.operations.states.body), shown.text);
       if (value.state.kind === "request") assert.equal(stateText(value.state.body), shown.text);
     }
-    // The caller adds the bearer, in the header the connector names or in Authorization.
+    // The caller adds the bearer, in the query parameter or header the connector names, or in Authorization.
     const bearerHeaders = ["authorization", ...(connector.bearerHeader === undefined ? [] : [connector.bearerHeader.toLowerCase()])];
     if (connector.bearerHeader !== undefined) assert.match(connector.bearerHeader, /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "the bearer's header is a header name");
+    if (connector.bearerQueryParam !== undefined) assert.match(connector.bearerQueryParam, /^[A-Za-z0-9_.-]+$/, "the bearer's query parameter is a valid parameter name");
     for (const origin of [...connector.origins ?? [], ...connector.exchangeOrigin === undefined ? [] : [connector.exchangeOrigin]]) {
       assert.equal(URL.parse(origin)?.origin, origin, "an origin is written as a URL's origin");
     }
@@ -269,6 +270,9 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       if (request.kind !== "request") continue;
       assert.equal(request.authorization, "bearer");
       assert.ok(Object.keys(request.headers).every(key => !bearerHeaders.includes(key.toLowerCase())));
+      if (connector.bearerQueryParam !== undefined) {
+        assert.equal(new URL(request.url).searchParams.has(connector.bearerQueryParam), false, "a request must not carry the bearer query parameter");
+      }
     }
     if (value.supports.identify && !connector.bot) {
       assert.ok(identity);

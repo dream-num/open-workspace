@@ -702,6 +702,9 @@ importers:
       '@open-workspace/connector-teams':
         specifier: workspace:*
         version: link:../../connectors/teams
+      '@open-workspace/connector-wecom':
+        specifier: workspace:*
+        version: link:../../connectors/wecom
       '@open-workspace/contacts-server':
         specifier: workspace:*
         version: link:../../modules/contacts/server
@@ -946,6 +949,15 @@ importers:
         version: link:../../platform/server-core
 
   connectors/teams:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/wecom:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
@@ -1617,9 +1629,6 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
-      '@open-workspace/transcription-server':
-        specifier: workspace:*
-        version: link:../../modules/transcription/server
       '@open-workspace/recording-server':
         specifier: workspace:*
         version: link:../../modules/recording/server
@@ -1641,6 +1650,9 @@ importers:
       '@open-workspace/todos-server':
         specifier: workspace:*
         version: link:../../modules/todos/server
+      '@open-workspace/transcription-server':
+        specifier: workspace:*
+        version: link:../../modules/transcription/server
       '@open-workspace/translation-server':
         specifier: workspace:*
         version: link:../../modules/translation/server
@@ -2840,6 +2852,7 @@ packages:
 
   '@resvg/resvg-wasm@2.6.2':
     resolution: {integrity: sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw==}
+    engines: {node: '>= 10'}
 
   '@rolldown/pluginutils@1.0.0-rc.3':
     resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}

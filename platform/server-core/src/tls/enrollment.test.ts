@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { checkServerIdentity, connect, createServer } from "node:tls";
 import test from "node:test";
 import { certificate, newSerial } from "./certificate.ts";
-import { exportLanRoot, lanTrustArtifact, lanTrustCommands, publicLanEnrollment, renderEnrollmentQrSvg } from "./enrollment.ts";
+import { exportLanRoot, lanTrustArtifact, lanTrustCommands, publicLanEnrollment } from "./enrollment.ts";
 import { initializeLanHttps, readLanInfo, renewLanHttps, selectTlsMode } from "./lan.ts";
+import { renderEnrollmentQrSvg } from "./qr.ts";
 
 async function verifyTls(bundle: string, root: string, hostOrIp: string) {
   const server = createServer({ cert: bundle, key: bundle }, socket => socket.end());

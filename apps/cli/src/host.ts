@@ -5,10 +5,11 @@ import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import {
-  exportLanRoot, lanTrustArtifact, lanTrustCommands, openLanEnrollment, renderEnrollmentQrSvg,
+  exportLanRoot, lanTrustArtifact, lanTrustCommands, openLanEnrollment,
   type EnrollmentFormat,
 } from "@open-workspace/server-core/tls/enrollment";
 import { initializeLanHttps, readLanAddress, renewLanHttps, selectTlsMode, type TlsModeSelection } from "@open-workspace/server-core/tls/lan";
+import { renderEnrollmentQrSvg } from "@open-workspace/server-core/tls/qr";
 import { CliError, exitCodes, type Terminal } from "./cli.ts";
 
 /*

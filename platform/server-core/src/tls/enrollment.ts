@@ -3,7 +3,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { renderSVG } from "uqr";
 import { isPrivateIpv4 } from "./lan.ts";
 
 export type EnrollmentFormat = "cer" | "crt" | "mobileconfig" | "ps1" | "sh" | "command";
@@ -162,11 +161,6 @@ export function lanTrustCommands(ip: string, fingerprint: string) {
     windows: `open-workspace https export --out ${slug}.ps1 && powershell -ExecutionPolicy Bypass -File .\\${slug}.ps1`,
     linux: `open-workspace https export --out ${slug}.sh && sh ./${slug}.sh`,
   };
-}
-
-/** Render an enrollment URL into a scannable SVG QR code. */
-export function renderEnrollmentQrSvg(url: string): string {
-  return renderSVG(url, { border: 4 });
 }
 
 /** Export the installation's public anchor or OS trust script for review in the device's native enrollment UI. */

@@ -68,7 +68,8 @@ test("the ontology described is the core's and that of the modules an organizati
   assert.deepEqual(all.types.find(type => type.id === "Message")?.resources, ["chat.message"]);
   assert.deepEqual(all.types.find(type => type.id === "Document")?.resources, ["drive.file"]);
   assert.deepEqual(all.types.find(type => type.id === "Person"), {
-    id: "Person", module: "core", description: "A person: a member or a guest of the organization, or someone it writes to.", sameAs: "https://schema.org/Person",
+    id: "Person", module: "core", moduleDisplay: { name: "Core", translations: { "zh-CN": "核心" } },
+    description: "A person: a member or a guest of the organization, or someone it writes to.", sameAs: "https://schema.org/Person",
     properties: [{ id: "name", description: "What it is called, as its source shows it to the reader.", sameAs: "https://schema.org/name" }], resources: [],
   });
   assert.deepEqual(all.relations.find(relation => relation.id === "authorOf")?.events, ["chat.message.created", "files.file.created"]);

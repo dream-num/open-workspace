@@ -290,7 +290,16 @@ export const regionOperations = {
             type: "object", required: ["key", "label"],
             properties: {
               key: { type: "string" }, label: { type: "string" },
-              translations: { type: "object", additionalProperties: { type: "object", properties: { label: { type: "string" }, description: { type: "string" } } } },
+              translations: {
+                type: "object",
+                additionalProperties: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" }, description: { type: "string" },
+                    options: { type: "object", additionalProperties: { type: "string" } },
+                  },
+                },
+              },
             },
           },
         },

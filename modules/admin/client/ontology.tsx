@@ -83,7 +83,7 @@ export default function Ontology({ revision }: { revision: number }) {
       </select></label>
       {entry && <>
         <p>{entry.description}</p>
-        <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale) })}</p>
+        <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale, `admin.module.${entry.module}`) })}</p>
         {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
         {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
         <Examples key={entry.id} entry={entry}/>

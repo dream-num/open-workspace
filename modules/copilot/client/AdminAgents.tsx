@@ -33,7 +33,10 @@ interface SettingEntry {
   own?: { value?: unknown; version: number; lock?: string };
 }
 interface GroupItem { id: string; name: string }
-interface FeatureItem { id: string; name: string; enabled: boolean; availability: { state: string; reason?: string } }
+interface FeatureItem {
+  id: string; name: string; translations?: Record<string, { name?: string; description?: string }>;
+  enabled: boolean; availability: { state: string; reason?: string };
+}
 interface AuditEntry {
   id: string; at: number; capability: string; outcome: string;
   actor: { id: string; name: string; kind: string; agent?: { id: string; name: string } };
@@ -275,12 +278,15 @@ function PolicyControlsPanel({
         <p className="ad-hint"><a href="#/admin/p/models.ai/features">{t("copilot.adminControls.manageFeatures")}</a></p>
         <table className="ad-table" aria-label={t("copilot.adminControls.featuresHeading")}>
           <thead><tr><th>{t("copilot.adminControls.feature")}</th><th>{t("copilot.adminAgents.state")}</th></tr></thead>
-          <tbody>{features.map((feature) => <tr key={feature.id}>
-            <td><strong>{feature.name}</strong> <code className="ad-code">{feature.id}</code></td>
-            <td><span className={`ad-status${feature.enabled && feature.availability.state === "ready" ? "" : " not_loaded"}`}>
-              {feature.enabled ? (feature.availability.state === "ready" ? t("copilot.adminControls.ready") : feature.availability.state) : t("copilot.adminControls.off")}
-            </span></td>
-          </tr>)}</tbody>
+          <tbody>{features.map((feature) => {
+            const names = feature.translations && Object.fromEntries(Object.entries(feature.translations).flatMap(([tag, entry]) => entry.name !== undefined ? [[tag, entry.name]] : []));
+            return <tr key={feature.id}>
+              <td><strong>{pickLocalized(feature.name, names, locale, `models.feature.${feature.id}.name`)}</strong> <code className="ad-code">{feature.id}</code></td>
+              <td><span className={`ad-status${feature.enabled && feature.availability.state === "ready" ? "" : " not_loaded"}`}>
+                {feature.enabled ? (feature.availability.state === "ready" ? t("copilot.adminControls.ready") : feature.availability.state) : t("copilot.adminControls.off")}
+              </span></td>
+            </tr>;
+          })}</tbody>
         </table>
       </div>}
     </>}

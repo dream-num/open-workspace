@@ -1,6 +1,8 @@
 // Setting labels and descriptions in Simplified Chinese.
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
+export const coreDisplayZhCN = "核心";
+
 export default {
   "knowledge.expertise": {
     label: "根据贡献寻找同事",

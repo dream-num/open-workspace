@@ -98,8 +98,8 @@ if (process.platform === "win32" && !data) {
   for (const id of [
     "drive.file.trash", "drive.file.restore", "drive.source.mount", "drive.drive.member.add", "drive.admin.drive.member.add", "chat.conversation.join",
     "chat.reaction.add", "chat.reaction.remove", "nextcloud.account.connect", "notifications.device.register",
-    "organization.domain.add", "organization.group.add", "organization.group.remove", "organization.group.admin.add",
-    "organization.group.admin.remove", "automation.flow.turnon", "automation.connector.connect", "automation.connector.finish",
+    "organization.domain.add", "organization.group.add", "organization.group.remove", "organization.adminscope.assign",
+    "organization.adminscope.revoke", "automation.flow.turnon", "automation.connector.connect", "automation.connector.finish",
     "models.feature.enable", "copilot.skill.turnon", "copilot.skill.turnoff", "copilot.skill.publish",
   ]) assert.ok(actsOf(id).every(act => act.undo === undefined), id);
   assert.equal(actsOf("drive.file.read")[0].act, "read");

@@ -397,7 +397,7 @@ test("what is kept is forgotten on every change that moves who reads what, and w
   const check = async () => { const asked = world.asked.length; await world.audiences.readable(await world.now(call()), [file("figures")]); return world.asked.length > asked; };
   assert.equal(await check(), true);
   assert.equal(await check(), false, "kept");
-  for (const type of ["drive.drive.changed", "drive.drive.member.removed", "organization.member.changed", "organization.group.admin.added", "organization.group.admin.removed", "knowledge.indexing.changed"]) {
+  for (const type of ["drive.drive.changed", "drive.drive.member.removed", "organization.member.changed", "organization.adminscope.changed", "organization.department.moved", "knowledge.indexing.changed"]) {
     world.heard(type);
     assert.equal(await check(), true, type);
     assert.equal(await check(), false, type + ", then kept again");

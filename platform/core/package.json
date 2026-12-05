@@ -38,7 +38,6 @@
     "./files": "./src/files.ts",
     "./glossaries": "./src/glossaries.ts",
     "./html-text": "./src/html-text.ts",
-    "./group-administration": "./src/group-administration.ts",
     "./knowledge": "./src/knowledge.ts",
     "./language-packs": "./src/language-packs.ts",
     "./media-service": "./src/media-service.ts",

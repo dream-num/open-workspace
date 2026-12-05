@@ -136,14 +136,13 @@ test("a group shows one card wherever it is named, with its members only where t
     await call(hedy, "organization.group.add", { id: sales.id, kind: "user", member: id("Katherine Johnson") });
     await call(hedy, "organization.group.add", { id: east.id, kind: "user", member: id("Hedy Lamarr") });
     await call(hedy, "organization.group.add", { id: sales.id, kind: "group", member: east.id });
-    await call(hedy, "organization.group.admin.add", { groupId: sales.id, userId: id("Grace Hopper") });
 
     // Ada's plan, shared with Sales, with Katherine and, to edit, with Grace.
     const folder = await make(ada, "folder", `Deals ${stamp}`);
     const plan = `Plan ${stamp}`;
     const file = await make(ada, "doc", plan, folder);
     files.push(file, folder);
-    for (const [subject, role] of [[{ kind: "group", id: sales.id }, "viewer"], [{ kind: "user", id: id("Katherine Johnson") }, "viewer"], [{ kind: "user", id: id("Grace Hopper") }, "editor"]] as const) {
+    for (const [subject, role] of [[{ kind: "group", id: sales.id }, "viewer"], [{ kind: "user", id: id("Katherine Johnson") }, "viewer"], [{ kind: "user", id: id("Grace Hopper") }, "editor"], [{ kind: "user", id: id("Hedy Lamarr") }, "viewer"]] as const) {
       await call(ada, "drive.access.grant", { id: file, subject, role });
     }
 
@@ -159,7 +158,6 @@ test("a group shows one card wherever it is named, with its members only where t
     const members = card.getByRole("list", { name: "Members", exact: true });
     await expect(members).toContainText("Katherine Johnson");
     await expect(members.getByRole("list", { name: `Members of East ${stamp}` })).toContainText("Hedy Lamarr");
-    await expect(card).toContainText("Administered by Grace Hopper");
     await expect(card.getByRole("link")).toHaveCount(0);
     await expect(card.getByRole("button")).toHaveCount(0);
     await ada.mouse.move(1, 1);
@@ -201,19 +199,19 @@ test("a group shows one card wherever it is named, with its members only where t
     await expect(katherine).not.toContainText(salesName);
     await ada.mouse.move(1, 1);
 
-    // Grace administers Sales: she sees its members, and her card links to the group's page in Admin.
-    await visit(grace, "#/shared");
-    await grace.getByRole("radio", { name: "List layout" }).click();
-    const graces = await shareDialog(grace, plan);
-    await graces.getByText(salesName, { exact: true }).hover();
-    const graceCard = grace.getByRole("dialog", { name: salesName });
-    await expect(graceCard.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
-    const manage = graceCard.getByRole("link", { name: "Manage in Admin" });
+    // Hedy administers the organization: she sees its members, and her card links to the group's page in Admin.
+    await visit(hedy, "#/shared");
+    await hedy.getByRole("radio", { name: "List layout" }).click();
+    const hedys = await shareDialog(hedy, plan);
+    await hedys.getByText(salesName, { exact: true }).hover();
+    const hedyCard = hedy.getByRole("dialog", { name: salesName });
+    await expect(hedyCard.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
+    const manage = hedyCard.getByRole("link", { name: "Manage in Admin" });
     await expect(manage).toHaveAttribute("href", `#/admin/p/organization.groups/${encodeURIComponent(sales.id)}`);
-    await expect(graceCard.getByRole("button")).toHaveCount(0);
+    await expect(hedyCard.getByRole("button")).toHaveCount(0);
     await manage.click();
-    await expect(grace.getByRole("heading", { name: salesName })).toBeVisible();
-    await expect(grace.getByRole("table", { name: "Group administrators" })).toContainText("Grace Hopper");
+    await expect(hedy.getByRole("heading", { name: salesName })).toBeVisible();
+    void grace;
   } finally {
     await call(hedy, "organization.organization.update", { groupMembers: "organization" }).catch(() => undefined);
     if (files.length) await remove(ada, ...files).catch(() => undefined);

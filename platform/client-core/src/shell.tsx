@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDr
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { sessionScope, useSession } from "./account";
-import { useAdministeredGroups } from "./group-administration";
+import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useBrand, type BrandLink } from "./brand";
@@ -121,7 +121,7 @@ function LauncherApps({ current }: { current: string }) {
   const principal = who?.principal;
   const fullAdmin = principal?.scopes.includes("admin") || administers(principal?.workspace?.role);
   const organization = principal?.workspace;
-  const delegated = useAdministeredGroups(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
+  const delegated = useDelegatedAdminScopes(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
     ? sessionScope(who) : undefined);
   // An app that is there for some people and not for others says so itself, as the launcher opens.
   const [offered, setOffered] = useState<ReadonlySet<string>>(new Set());
@@ -133,7 +133,7 @@ function LauncherApps({ current }: { current: string }) {
     return () => { live = false; };
   }, []);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
-    || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
+    || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.scopes.length)))));
   // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();
   const links = brand?.navigation ?? [];

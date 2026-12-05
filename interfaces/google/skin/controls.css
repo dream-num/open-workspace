@@ -338,6 +338,8 @@
 @media (prefers-reduced-motion: reduce) {
   :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), textarea:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *), select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *)),
   :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::before,
-  :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after,
-  :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::picker-icon { transition: none; }
+  :where(input:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::after { transition: none; }
+  @supports (appearance: base-select) {
+    :where(select:not(.univer-mount *):not([class*="univer-"]):not([class*="univer-"] *))::picker-icon { transition: none; }
+  }
 }

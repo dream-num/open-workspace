@@ -256,7 +256,7 @@
 .mp-pick { max-height: 200px; overflow-y: auto; }
 .mp-pick li { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-40); }
 .mp-problem { color: var(--ow-color-error); }
-.mm { display: flex; flex: 1; min-height: 100%; flex-direction: column; }
+.mm { display: flex; flex: 1 0 auto; flex-direction: column; }
 .mm-note { margin: 0 0 16px !important; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .mm-workspace { display: inline-flex; align-items: center; align-self: flex-start; min-height: var(--ow-control-height-40); color: var(--ow-color-primary); }
 .mm-list { flex: 1; margin: 0; padding: 0; list-style: none; }

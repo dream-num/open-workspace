@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { BlockList, isIP } from "node:net";
 import type { IceServer } from "@open-workspace/core/call";
 
 /*
@@ -30,7 +31,132 @@ export interface IceAddress {
   relay: boolean;
 }
 
+export interface IceRelaySummary {
+  total: number;
+  stunCount: number;
+  relayCount: number;
+  hasUdpRelay: boolean;
+  hasTcpRelay: boolean;
+  hasTlsRelay: boolean;
+  hasTls443Relay: boolean;
+}
+
 const URL_PATTERN = /^(stun|stuns|turn|turns):(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$/i;
+const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "metadata.azure.com", "instance-data", "instance-data.ec2.internal"]);
+
+const buildBlockList = (entries: [string, number, "ipv4" | "ipv6"][]) => {
+  const list = new BlockList();
+  for (const [network, prefix, family] of entries) list.addSubnet(network, prefix, family);
+  return list;
+};
+
+const LOOPBACK_RANGES = buildBlockList([
+  ["127.0.0.0", 8, "ipv4"],
+  ["::1", 128, "ipv6"],
+]);
+
+/** Unspecified, link-local, cloud-metadata (IPv4 & IPv6 AWS IMDS), and multicast ranges. */
+const BLOCKED_RELAY_RANGES = buildBlockList([
+  ["0.0.0.0", 8, "ipv4"],
+  ["169.254.0.0", 16, "ipv4"],
+  ["100.100.100.200", 32, "ipv4"],
+  ["224.0.0.0", 4, "ipv4"],
+  ["::", 128, "ipv6"],
+  ["fe80::", 10, "ipv6"],
+  ["ff00::", 8, "ipv6"],
+  ["fd00:ec2::254", 128, "ipv6"],
+]);
+
+/** Parses any canonical, compressed, or mixed IPv6 address into 16 bytes (mirroring server-core webhooks). */
+function ipv6Bytes(address: string): number[] | undefined {
+  let text = address.split("%")[0];
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const octets = dotted.slice(1).map(Number);
+    if (octets.some((octet) => octet < 0 || octet > 255)) return undefined;
+    const [a, b, c, d] = octets;
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const groupsOf = (part: string | undefined) => (part ? part.split(":") : []);
+  const head = groupsOf(halves[0]);
+  const tail = halves.length === 2 ? groupsOf(halves[1]) : undefined;
+  const groups = tail === undefined
+    ? head
+    : [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail];
+  if (groups.length !== 8) return undefined;
+  const bytes: number[] = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(group)) return undefined;
+    const value = parseInt(group, 16);
+    bytes.push(value >> 8, value & 0xff);
+  }
+  return bytes;
+}
+
+/** Extracts an embedded IPv4 address from IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96` except `::`/`::1`), or NAT64 (`64:ff9b::/96`). */
+function embeddedIpv4(address: string): string | undefined {
+  const bytes = ipv6Bytes(address);
+  if (!bytes) return undefined;
+  const zero = (from: number, to: number) => bytes.slice(from, to).every((value) => value === 0);
+  const mapped = zero(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff;
+  const nat64 = bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && zero(4, 12);
+  const compatible = zero(0, 12) && !(bytes[12] === 0 && bytes[13] === 0 && bytes[14] === 0 && bytes[15] <= 1);
+  return mapped || nat64 || compatible ? bytes.slice(12).join(".") : undefined;
+}
+
+export interface RelaySafetyOptions {
+  /** Permits loopback targets (`127.0.0.0/8`, `::1`, `localhost`) for tests; defaults to `false`. */
+  allowLoopback?: boolean;
+}
+
+/** Rejects unspecified, link-local, cloud-metadata, multicast, and (by default) loopback IPs, including IPv6 embedded IPv4 encodings. */
+export function isBlockedRelayIp(ip: string, options: RelaySafetyOptions = {}): boolean {
+  const normalized = ip.trim().replace(/^\[|\]$/g, "").split("%")[0];
+  const version = isIP(normalized);
+  if (version === 0) return true;
+  if (version === 6) {
+    const embedded = embeddedIpv4(normalized);
+    if (embedded) return isBlockedRelayIp(embedded, options);
+  }
+  const family = version === 6 ? "ipv6" : "ipv4";
+  if (BLOCKED_RELAY_RANGES.check(normalized, family)) return true;
+  if (!options.allowLoopback && LOOPBACK_RANGES.check(normalized, family)) return true;
+  return false;
+}
+
+/** Rejects non-STUN/TURN URLs and known metadata, link-local, multicast, unspecified, or (by default) loopback host targets. */
+export function iceUrlSafetyProblem(url: string, options: RelaySafetyOptions = {}): string | undefined {
+  const parsed = parseIceUrl(url);
+  if (!parsed) return "Use a valid RFC 7064/7065 STUN or TURN URL (stun:, stuns:, turn:, or turns:).";
+  const host = parsed.host.toLowerCase().replace(/\.+$/, "");
+  if (!host || BLOCKED_METADATA_HOSTS.has(host)) {
+    return "Relay addresses cannot target link-local, cloud metadata, or unspecified addresses.";
+  }
+  if (!options.allowLoopback && (host === "localhost" || host.endsWith(".localhost"))) {
+    return "Relay addresses cannot target loopback hosts.";
+  }
+  if (isIP(host) !== 0 && isBlockedRelayIp(host, options)) {
+    return "Relay addresses cannot target link-local, cloud metadata, unspecified, or loopback addresses.";
+  }
+  return undefined;
+}
+
+/** Summarizes configured STUN and TURN transports, including whether a TLS/443 firewall relay is present. */
+export function summarizeIceUrls(urls: string[]): IceRelaySummary {
+  const parsed = urls.map(parseIceUrl).filter((address): address is IceAddress => !!address);
+  const relays = parsed.filter((address) => address.relay);
+  return {
+    total: parsed.length,
+    stunCount: parsed.length - relays.length,
+    relayCount: relays.length,
+    hasUdpRelay: relays.some((address) => address.transport === "udp"),
+    hasTcpRelay: relays.some((address) => address.transport === "tcp"),
+    hasTlsRelay: relays.some((address) => address.transport === "tls"),
+    hasTls443Relay: relays.some((address) => address.transport === "tls" && address.port === 443),
+  };
+}
 
 /** An address of `rtc.turnUrls` as RFC 7064 and RFC 7065 write it, or nothing when it is not one. */
 export function parseIceUrl(url: string): IceAddress | undefined {

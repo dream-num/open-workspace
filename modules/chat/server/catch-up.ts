@@ -4,9 +4,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Documents, EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 import type { SpaceAgents } from "./space-agent.ts";
+import { readableAttachedFiles } from "./summary.ts";
 
 /*
  * A reader's catch-up on their unread messages (CA5; requirements-agent-host, AGH-240, AGH-306; HAT-88). In a space
@@ -55,6 +57,9 @@ export interface CatchUpDeps {
   repository: Pick<ChatRepository, "spaceAgent">;
   agents?: Pick<SpaceAgents, "standing">;
   models(): ModelService | undefined;
+  documents?: Documents;
+  editorSnapshots?(): EditorSnapshots | undefined;
+  openFile?(key: string): Promise<AsyncIterable<Uint8Array>>;
   /** Whether Chat itself serves the organization: a message server is set. */
   served(context: ExecutionContext): Promise<Availability>;
 }
@@ -116,11 +121,18 @@ export function catchUp(deps: CatchUpDeps) {
     if (!models) throw new WorkspaceError("not_configured", "A catch-up needs the AI models service, which this server does not have.");
     const authorize = () => same(context, conversation.id, member.firstPosition);
     const language = context.localization?.uiLocale ?? "en-US";
+    const { included: attachedFiles } = deps.documents
+      ? await readableAttachedFiles(context, messages, { documents: deps.documents, editorSnapshots: deps.editorSnapshots, openFile: deps.openFile })
+      : { included: [] };
     const answer = await models.generate({
       use: CHAT_CATCH_UP_USE, output, signal, authorize,
       messages: [
         { role: "system", content: instructions },
-        { role: "user", content: JSON.stringify({ language, messages: material(messages) }) },
+        { role: "user", content: JSON.stringify({
+          language,
+          messages: material(messages),
+          ...(attachedFiles.length ? { attachedFiles: attachedFiles.map(({ name, kind, excerpt }) => ({ name, kind, excerpt })) } : {}),
+        }) },
       ],
     }, context);
     await authorize();

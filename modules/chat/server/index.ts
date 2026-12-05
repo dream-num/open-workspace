@@ -41,6 +41,7 @@ import {
   type StandupRoundTask, type StandupStartTask,
 } from "./standups.ts";
 import { catchUp } from "./catch-up.ts";
+import { conversationSummary } from "./summary.ts";
 import { DECISION_TASK, decisionEvents, decisionLog, type DecisionTask } from "./decision-log.ts";
 import { managementEvents, managementMessages, spaceManagement, WELCOME_TASK, type WelcomeTask } from "./management.ts";
 import { DOCUMENT_REVIEW } from "@open-workspace/server-core/document-review";
@@ -74,6 +75,7 @@ import { PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-cor
 import { spaceAgentHome, spaceQuestions } from "./space-questions.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -110,7 +112,7 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -167,6 +169,7 @@ export const chat: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
+    const time = services.find(TIME) ?? createTimeService();
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
@@ -189,11 +192,14 @@ export const chat: ServerModule = {
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
       get connectors() { return services.find(MENTION_TASKS) ? services.find(MENTIONABLE) : undefined; },
-      repository, provider, settings, memberships: services.find(MEMBERSHIPS), trustedDomains: services.find(TRUSTED_DOMAINS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
+      repository, provider, settings, memberships: services.find(MEMBERSHIPS), trustedDomains: services.find(TRUSTED_DOMAINS),
+      get retention() { return services.find(RETENTION_PORT); },
+      documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
       // Turned off for the organization, a conversation offers its call disabled with the reason (R8, RAT-01).
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
+      now: () => Date.parse(time.now()),
     });
     // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
     async function admit(input: ChatPostTarget) {
@@ -299,7 +305,6 @@ export const chat: ServerModule = {
       async handle(event) { if (queue && await isOn(event.workspace)) await managed.created(event); },
     });
     // Summaries (CA5): the digest at its time, and a thread's conclusion when it is resolved or goes quiet.
-    const time = services.find(TIME) ?? createTimeService();
     const localization = async (workspace: string) => await services.find(LOCALIZATION)?.resolve({ workspace }) ?? { uiLocale: "en-US", timeZone: "UTC" };
     const scheduleTask = async (kind: string, task: object, runAfter: number, key: string, workspace: string) => {
       await queue?.enqueue(kind, task, systemContext(workspace), { runAfter, idempotencyKey: key });
@@ -622,8 +627,9 @@ export const chat: ServerModule = {
         void repository.workspaces().then(async (workspaces) => {
           for (const workspace of workspaces) {
             await service.retain(workspace).catch(log);
-            const { spaceDays } = await settings.retention(workspace).catch(() => ({ spaceDays: 0 }));
-            const before = spaceDays > 0 ? Date.now() - spaceDays * 24 * 60 * 60 * 1000 : undefined;
+            const { spaceDays, messageExpiryDays } = await settings.retention(workspace).catch(() => ({ spaceDays: 0, messageExpiryDays: 0 }));
+            const effectiveSpaceDays = spaceDays > 0 ? spaceDays : messageExpiryDays;
+            const before = effectiveSpaceDays > 0 ? Date.parse(time.now()) - effectiveSpaceDays * 24 * 60 * 60 * 1000 : undefined;
             await services.find(PLACE_MEMORY)?.purge(workspace, "space", undefined, before).catch(log);
           }
         }).catch(log);
@@ -704,12 +710,13 @@ export const chat: ServerModule = {
       },
     });
     return {
-      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, configuration, events, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },
-        // A space agent's summaries (CA5): a reader's private catch-up on their unread messages.
-        catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), served: chatAvailability(settings) }).capability as Capability,
+        // A space agent's summaries (CA5) and conversation+attached-file summary (BP33): permission-checked via Drive.
+        catchUp({ chat: service, repository, agents: spaceAgent, models: () => services.find(MODELS), documents: services.find(DOCUMENTS), editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), served: chatAvailability(settings) }).capability as Capability,
+        conversationSummary({ chat: service, models: () => services.find(MODELS), documents: services.find(DOCUMENTS), editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), served: chatAvailability(settings) }).capability as Capability,
         ...summaries.capabilities(chatAvailability(settings)) as Capability[], decisions.capability(chatAvailability(settings)) as Capability,
         ...spaceTodos.capabilities(chatAvailability(settings)) as Capability[],
         ...meetings.capabilities(chatAvailability(settings)) as Capability[],

@@ -27,6 +27,8 @@ export interface DataExportWriter {
 /** Input passed to each module exporter during a background worker run. */
 export interface DataExportRequest {
   workspace: string;
+  /** Whether this export is organization-wide or a member's own personal Takeout. */
+  scope?: DataExportScope;
   /** Optional list of member user ids to restrict the export to; undefined exports the entire organization. */
   users?: readonly string[];
   signal?: AbortSignal;
@@ -156,7 +158,13 @@ export function memoryDataExports(): DataExportRepository {
 }
 
 /** Transitions expired ready exports to `expired` and deletes their archives from BLOB_STORAGE. */
-export async function purgeExpiredExports(repository: DataExportRepository, blobs: BlobStorage | undefined, now: number, limit = 100): Promise<number> {
+export async function purgeExpiredExports(
+  repository: DataExportRepository,
+  blobs: BlobStorage | undefined,
+  now: number,
+  limit = 100,
+  onExpired?: (entry: StoredDataExport) => Promise<void>,
+): Promise<number> {
   const due = await repository.expired(now, limit);
   let purged = 0;
   for (const entry of due) {
@@ -169,6 +177,9 @@ export async function purgeExpiredExports(repository: DataExportRepository, blob
     if (!transitioned) continue;
     if (entry.archiveKey && blobs) {
       await blobs.remove(entry.archiveKey).catch(() => undefined);
+    }
+    if (onExpired) {
+      await onExpired(entry).catch(() => undefined);
     }
     purged++;
   }

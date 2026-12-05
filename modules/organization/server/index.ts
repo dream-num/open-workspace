@@ -970,19 +970,20 @@ export const organization: ServerModule = {
       description: "Organization profile, members directory, groups, verified domains, trusted partner domains and invitations (excluding invitation link tokens).",
       moduleId: "organization",
       async export(request, writer) {
+        const isPersonal = request.scope === "personal";
         const userFilter = request.users ? new Set(request.users) : undefined;
         const [org, allMembers, allGroups, allDomains, allTrusted, allInvitations] = await Promise.all([
           repository.organization(request.workspace),
           repository.members(request.workspace),
           repository.groups(request.workspace),
-          repository.domains(request.workspace),
-          repository.trustedDomains(request.workspace),
+          isPersonal ? Promise.resolve([]) : repository.domains(request.workspace),
+          isPersonal ? Promise.resolve([]) : repository.trustedDomains(request.workspace),
           repository.invitations(request.workspace),
         ]);
         if (org) {
-          writer.addJson("organization.json", {
-            id: org.id, name: org.name, joinPolicy: org.joinPolicy, groupMembers: org.groupMembers, createdAt: org.createdAt,
-          });
+          writer.addJson("organization.json", isPersonal
+            ? { id: org.id, name: org.name, createdAt: org.createdAt }
+            : { id: org.id, name: org.name, joinPolicy: org.joinPolicy, groupMembers: org.groupMembers, createdAt: org.createdAt });
         }
         const members = allMembers
           .filter((entry) => !userFilter || userFilter.has(entry.userId))
@@ -995,10 +996,13 @@ export const organization: ServerModule = {
 
         const groups = await Promise.all(allGroups.map(async (group) => {
           const groupMembers = await repository.groupMembers(request.workspace, group.id);
+          const scopedMembers = isPersonal && userFilter
+            ? groupMembers.filter((entry) => entry.kind === "user" && userFilter.has(entry.id))
+            : groupMembers;
           return {
             id: group.id, name: group.name, ...(group.email ? { email: group.email } : {}),
             ...(group.description ? { description: group.description } : {}), createdAt: group.createdAt,
-            members: groupMembers.map((entry) => ({ kind: entry.kind, id: entry.id, name: entry.name, ...(entry.email ? { email: entry.email } : {}) })),
+            members: scopedMembers.map((entry) => ({ kind: entry.kind, id: entry.id, name: entry.name, ...(entry.email ? { email: entry.email } : {}) })),
           };
         }));
         const filteredGroups = userFilter
@@ -1006,27 +1010,31 @@ export const organization: ServerModule = {
           : groups;
         writer.addJson("groups.json", { workspace: request.workspace, count: filteredGroups.length, groups: filteredGroups });
 
-        writer.addJson("domains.json", {
-          workspace: request.workspace,
-          domains: allDomains.map((entry) => ({
-            domain: entry.domain,
-            verified: entry.verifiedAt !== undefined,
-            ...(entry.verifiedAt !== undefined ? { verifiedAt: entry.verifiedAt } : {}),
-            addedAt: entry.addedAt,
-          })),
-        });
-        writer.addJson("trusted-domains.json", {
-          workspace: request.workspace,
-          domains: allTrusted.map((entry) => ({
-            domain: entry.domain, ...(entry.note ? { note: entry.note } : {}), addedBy: entry.addedBy, addedAt: entry.addedAt,
-          })),
-        });
+        if (!isPersonal) {
+          writer.addJson("domains.json", {
+            workspace: request.workspace,
+            domains: allDomains.map((entry) => ({
+              domain: entry.domain,
+              verified: entry.verifiedAt !== undefined,
+              ...(entry.verifiedAt !== undefined ? { verifiedAt: entry.verifiedAt } : {}),
+              addedAt: entry.addedAt,
+            })),
+          });
+          writer.addJson("trusted-domains.json", {
+            workspace: request.workspace,
+            domains: allTrusted.map((entry) => ({
+              domain: entry.domain, ...(entry.note ? { note: entry.note } : {}), addedBy: entry.addedBy, addedAt: entry.addedAt,
+            })),
+          });
+        }
         const scopedEmails = userFilter
           ? new Set(members.map((entry) => entry.email?.toLowerCase()).filter((email): email is string => Boolean(email)))
           : undefined;
-        const filteredInvitations = userFilter
-          ? allInvitations.filter((entry) => userFilter.has(entry.invitedBy) || scopedEmails!.has(entry.email.toLowerCase()))
-          : allInvitations;
+        const filteredInvitations = isPersonal
+          ? allInvitations.filter((entry) => scopedEmails!.has(entry.email.toLowerCase()))
+          : userFilter
+            ? allInvitations.filter((entry) => userFilter.has(entry.invitedBy) || scopedEmails!.has(entry.email.toLowerCase()))
+            : allInvitations;
         writer.addJson("invitations.json", {
           workspace: request.workspace,
           invitations: filteredInvitations.map((entry) => ({

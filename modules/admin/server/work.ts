@@ -199,7 +199,7 @@ function auditSummaryOf(record: AuditRecord): string | undefined {
  */
 function csvField(value: string | number | undefined) {
   let text = value === undefined ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[ \t\r\n]*[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 export function auditCsv(records: AuditRecord[]) {

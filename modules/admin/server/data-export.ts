@@ -302,6 +302,7 @@ export function dataExportService(options: DataExportServiceOptions) {
 
         await exporter.export({
           workspace,
+          scope,
           ...(job.users ? { users: job.users } : {}),
           signal,
         }, writer);
@@ -924,6 +925,12 @@ export function dataExportService(options: DataExportServiceOptions) {
       if (agentCall(execContext)) {
         return reply.code(403).send({ code: "forbidden", message: "Personal Takeout archives can only be downloaded by a signed-in organization member in person." });
       }
+      if (configuration) {
+        const allowed = await configuration.value<boolean>(dataExportSettingKeys.memberTakeoutAllowed, { organization: workspace });
+        if (allowed === false) {
+          return reply.code(403).send({ code: "forbidden", message: "Personal data exports (Takeout) are disabled by your organization administrator." });
+        }
+      }
       if (!repository || !blobs) {
         return reply.code(503).send({ code: "not_configured", message: "Data export storage is not configured on this server." });
       }
@@ -970,7 +977,15 @@ export function dataExportService(options: DataExportServiceOptions) {
             },
           },
         };
-        await audit.add(record).catch(() => undefined);
+        const written = audit.add(record);
+        if (recordedFirst(execContext)) {
+          try { await written; } catch {
+            const refusal = new Unrecorded();
+            return reply.code(503).send(refusal.toBody());
+          }
+        } else {
+          await written.catch(() => undefined);
+        }
       }
       await events?.publish(execContext, dataExportEvents.downloaded.type, {
         id,

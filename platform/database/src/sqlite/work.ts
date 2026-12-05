@@ -151,7 +151,8 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
         const prefixes = auditFamilyPrefixes[family];
         const parts = prefixes.map(() => "substr(capability, 1, length(?)) = ?");
         for (const prefix of prefixes) values.push(prefix, prefix);
-        parts.push(`(operation IS NOT NULL AND json_extract(operation, '$.${familyJsonKey[family]}') IS NOT NULL)`);
+        const jsonKey = familyJsonKey[family];
+        if (jsonKey) parts.push(`(operation IS NOT NULL AND json_extract(operation, '$.${jsonKey}') IS NOT NULL)`);
         where.push(`(${parts.join(" OR ")})`);
       }
       if (sender?.trim()) {

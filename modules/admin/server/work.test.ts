@@ -110,7 +110,16 @@ test("BP37 structured audit family filters and OWASP-safe CSV details work acros
   assert.deepEqual(((await run("admin.audit.list", { family: "rules", ruleId: "rule-42" })) as AuditRecord[]).map((r) => r.id), ["r1"]);
   assert.deepEqual(((await run("admin.audit.list", { family: "takeout", exportStage: "downloaded", exportScope: "personal" })) as AuditRecord[]).map((r) => r.id), ["t1"]);
 
-  // CSV details column neutralizes formula-like previews safely.
+  // CSV details column neutralizes formula-like previews safely, including after leading whitespace.
+  await audit.add(record("s2", {
+    capability: "knowledge.search",
+    actor: { id: "u2", kind: "person", name: "  =HYPERLINK(\"http://evil\")" },
+    operation: {
+      service: "knowledge",
+      search: { queryPreview: "\n+1+1", queryHash: "eeee1234eeee1234", scope: ["drive"], resultCount: 1 },
+    },
+  }));
   const csv = (await run("admin.audit.export", { format: "csv", family: "search" })) as { content: string };
   assert.match(csv.content, /scope=drive results=4/);
+  assert.match(csv.content, /'  =HYPERLINK/);
 });

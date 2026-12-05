@@ -172,9 +172,10 @@ const SEARCH_PREVIEW_MAX = 120;
 
 const SENSITIVE_QUERY_PATTERNS: readonly RegExp[] = [
   /\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   /\b(password|passwd|pwd|secret|token|apikey|api_key|access_key|private_key)\s*[:=]\s*\S+/gi,
   /\b(sk-[A-Za-z0-9_-]{12,}|owscim_[A-Za-z0-9._-]{8,}|ghp_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g,
-  /\b(?:\d[ -]*?){13,19}\b/g,
+  /\b(?:\d[ -]?){12,18}\d\b/g,
 ];
 
 /**

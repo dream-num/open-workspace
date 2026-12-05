@@ -205,7 +205,8 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
           values.push(prefix);
           parts.push(`left(capability, char_length($${values.length}::text)) = $${values.length}::text`);
         }
-        parts.push(`(operation IS NOT NULL AND (operation::jsonb -> '${familyJsonKey[family]}') IS NOT NULL)`);
+        const jsonKey = familyJsonKey[family];
+        if (jsonKey) parts.push(`(operation IS NOT NULL AND (operation::jsonb -> '${jsonKey}') IS NOT NULL)`);
         where.push(`(${parts.join(" OR ")})`);
       }
       if (sender?.trim()) {

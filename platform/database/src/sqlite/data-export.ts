@@ -8,8 +8,6 @@ import type { SqliteDatabase } from "./database.ts";
 export function sqliteDataExports(database: SqliteDatabase): DataExportRepository {
   const insert = database.prepare(insertDataExport);
   const selectOne = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND id = ?");
-  const selectAll = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? ORDER BY created_at DESC, id ASC LIMIT ?");
-  const selectByStatus = database.prepare("SELECT * FROM data_exports WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC, id ASC LIMIT ?");
   const remove = database.prepare("DELETE FROM data_exports WHERE workspace_id = ? AND id = ?");
   const selectExpired = database.prepare("SELECT * FROM data_exports WHERE status = 'ready' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at ASC, id ASC LIMIT ?");
 

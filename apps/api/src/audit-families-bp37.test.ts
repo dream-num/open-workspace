@@ -73,7 +73,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         WORKSPACE_TESTING: "1",
         WORKSPACE_WORKER: "embedded",
         WORKSPACE_WORKER_INTERVAL: "50",
-        WORKSPACE_MODULES: "files,drive,organization,authorization,admin,mail,knowledge,automation,notifications",
+        WORKSPACE_MODULES: "files,drive,organization,authorization,admin,mail,chat,knowledge,automation,notifications",
         ...(engine === "postgres" ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pgServer!.database() } : {}),
       },
       undefined,
@@ -84,6 +84,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const grace = await server.person("grace", "member");
     const linus = await server.person("linus", "member");
     const deptAdmin = await server.person("helen", "member");
+    const guest = await server.person("gavin", "guest");
 
     await server.organization("beta", "Beta Corp");
     const betaAdmin = await server.person("bob", "owner", "beta");
@@ -275,6 +276,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const nb = await ok<{ id: string }>("knowledge.notebook.create", { title: "Audit Research NB" }, grace);
     await ok("knowledge.notebook.source.add", { notebookId: nb.id, kind: "note", title: "Source 1", content: "Quarterly revenue notes" }, grace);
 
+    // Also verify knowledge.expertise.search records structured search audit metadata (AUD-BP-003)
+    await ok("knowledge.expertise.search", { query: "quarterly revenue sk-live_expertiseSecret99999" }, grace);
+
     const searchAudit = await ok<AuditRecord[]>("admin.audit.list", { family: "search", limit: 100 }, ada);
     const searchRec = searchAudit.find((r) => r.capability === "knowledge.search" && r.actor.id === graceId);
     assert.ok(searchRec, "knowledge.search must be audited under search family");
@@ -282,6 +286,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(searchRec.operation?.search?.scope.includes("drive"));
     assert.equal(typeof searchRec.operation?.search?.resultCount, "number");
     assert.ok(searchRec.operation?.search?.queryHash);
+    const expertiseSearchRec = searchAudit.find((r) => r.capability === "knowledge.expertise.search" && r.actor.id === graceId);
+    assert.ok(expertiseSearchRec, "knowledge.expertise.search must record structured search audit metadata");
+    assert.equal(expertiseSearchRec?.operation?.search?.redacted, true);
+    assert.deepEqual(expertiseSearchRec?.operation?.search?.scope, ["expertise"]);
+    assert.ok(expertiseSearchRec?.operation?.search?.queryHash);
+    assert.doesNotMatch(expertiseSearchRec?.operation?.search?.queryPreview ?? "", /sk-live_expertiseSecret99999/);
     assert.doesNotMatch(JSON.stringify(searchAudit), new RegExp(SECRET_TOKEN_IN_QUERY));
     assert.doesNotMatch(JSON.stringify(searchAudit), /tok_abcdef1234567890/);
     assert.doesNotMatch(JSON.stringify(searchAudit), new RegExp(SECRET_FILE_TEXT));
@@ -350,7 +360,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Non-admin member cannot download org archive
     assert.equal((await server.server.app.inject({ method: "GET", url: orgReady.downloadUrl!, headers: grace })).statusCode, 403);
 
-    // 6b. Member personal self-service Takeout!
+    // 6b. Member personal self-service Takeout — including Chat & Organization isolation regressions!
+    // Seed Chat conversations directly:
+    //  - conv-active: Grace is active with firstPosition = 2 (msg at pos 1 MUST NOT leak; pos 2 MUST export)
+    //  - conv-removed: Grace was removed (state = "removed") — MUST NOT export
+    //  - conv-deleted: conversation is deleted (deletedAt set) — MUST NOT export
+    const defaultSettings = { membersMayAdd: true, everyone: "members" as const };
+    const chatBaseConv = { workspace: "default", kind: "space" as const, allowsGuests: false, discoverable: false, settings: defaultSettings, createdBy: linusId, createdAt: nowMs, changedAt: nowMs, lastPosition: 2, lastActivityAt: nowMs, version: 1 };
+    const chatBaseMem = { workspace: "default", role: "member" as const, history: { mode: "all" as const }, addedBy: linusId, addedAt: nowMs, notify: "all" as const, muted: false, starred: false, changedAt: nowMs };
+    const chatBaseMsg = { workspace: "default", thread: "", sender: linusId, sentAt: nowMs, mentions: [], everyone: false, files: [] };
+    await server.database.chat.putConversation({ ...chatBaseConv, id: "conv-active", name: "Active Space" });
+    await server.database.chat.putMember({ ...chatBaseMem, conversation: "conv-active", user: graceId, state: "active", firstPosition: 2 });
+    await server.database.chat.putMessage({ ...chatBaseMsg, conversation: "conv-active", id: "msg-pre-join", eventId: "notice:pre", position: 1 });
+    await server.database.chat.putMessage({ ...chatBaseMsg, conversation: "conv-active", id: "msg-post-join", eventId: "notice:post", position: 2 });
+    await server.database.chat.putConversation({ ...chatBaseConv, id: "conv-removed", name: "Confidential Removed Space" });
+    await server.database.chat.putMember({ ...chatBaseMem, conversation: "conv-removed", user: graceId, state: "removed", firstPosition: 1 });
+    await server.database.chat.putMessage({ ...chatBaseMsg, conversation: "conv-removed", id: "msg-after-removal", eventId: "notice:rem", position: 1 });
+    await server.database.chat.putConversation({ ...chatBaseConv, id: "conv-deleted", name: "Deleted Space", deletedAt: nowMs });
+    await server.database.chat.putMember({ ...chatBaseMem, conversation: "conv-deleted", user: graceId, state: "active", firstPosition: 1 });
+    await server.database.chat.putMessage({ ...chatBaseMsg, conversation: "conv-deleted", id: "msg-deleted", eventId: "notice:del", position: 1 });
+
+    // Seed Organization domain, trusted domain, and invitations for Grace + an outside email to verify personal isolation.
+    await ok("organization.domain.add", { domain: "acme-bp37.example" }, ada);
+    await ok("organization.trusteddomain.add", { domain: "partner-bp37.example", note: "Partner" }, ada);
+    await ok("organization.invitation.create", { email: "outsider-bp37@example.com", role: "member", link: true }, ada);
+    await ok("organization.invitation.create", { email: "grace@example.com", role: "member", link: true }, ada);
+
+    // Guest is refused on ALL admin.export.personal.* capabilities
+    assert.equal((await server.capability("admin.export.personal.sources", {}, guest)).status, 403);
+    assert.equal((await server.capability("admin.export.personal.create", { apps: ["drive"] }, guest)).status, 403);
+    assert.equal((await server.capability("admin.export.personal.list", {}, guest)).status, 403);
+
     const personalSources = await ok<DataExportSource[]>("admin.export.personal.sources", {}, grace);
     assert.equal(personalSources.some((s) => s.id === "admin"), false, "Personal Takeout must never expose admin source");
     assert.ok(personalSources.some((s) => s.id === "mail"));
@@ -358,7 +398,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const forbiddenAdminApp = await server.capability("admin.export.personal.create", { apps: ["admin"] }, grace);
     assert.equal(forbiddenAdminApp.status, 403);
 
-    const personalExport = await ok<DataExportJob>("admin.export.personal.create", { apps: ["drive", "mail"], retentionDays: 1 }, grace);
+    const personalExport = await ok<DataExportJob>("admin.export.personal.create", { apps: ["drive", "mail", "chat", "organization"], retentionDays: 1 }, grace);
     assert.equal(personalExport.scope, "personal");
     const personalReady = await eventually(
       () => ok<DataExportJob>("admin.export.personal.get", { id: personalExport.id }, grace),
@@ -367,8 +407,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.match(personalReady.downloadUrl!, /^\/workspace-api\/takeout\//);
 
-    // Another member cannot access or download Grace's personal Takeout!
+    // Guest & another member cannot access, cancel, or download Grace's personal Takeout!
+    assert.equal((await server.capability("admin.export.personal.get", { id: personalExport.id }, guest)).status, 403);
+    assert.equal((await server.capability("admin.export.personal.cancel", { id: personalExport.id }, guest)).status, 403);
+    assert.equal((await server.server.app.inject({ method: "GET", url: personalReady.downloadUrl!, headers: guest })).statusCode, 403);
     assert.equal((await server.capability("admin.export.personal.get", { id: personalExport.id }, linus)).status, 404);
+    assert.equal((await server.capability("admin.export.personal.cancel", { id: personalExport.id }, linus)).status, 404);
     assert.equal((await server.server.app.inject({ method: "GET", url: personalReady.downloadUrl!, headers: linus })).statusCode, 404);
 
     // Grace downloads her own personal Takeout archive
@@ -378,17 +422,49 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const mailJson = JSON.parse(personalEntries.get("mail/mailboxes.json")!.toString("utf8")) as { bindings: { user: string }[] };
     assert.ok(mailJson.bindings.every((b) => b.user === graceId), "Personal Takeout mail export must only include the caller's mailbox");
 
-    // 6c. Expiry transition emits `admin.export.expire` audit record!
-    await server.database.dataExports.update("default", orgExport.id, { expiresAt: Date.now() - 1000 });
-    const expiredView = await ok<DataExportJob>("admin.export.get", { id: orgExport.id }, ada);
-    assert.equal(expiredView.status, "expired");
+    // Verify Chat Personal Takeout strictly enforces active membership, non-deleted conversations, and firstPosition!
+    const chatConvs = JSON.parse(personalEntries.get("chat/conversations.json")!.toString("utf8")) as { conversations: { id: string }[] };
+    const chatMsgs = JSON.parse(personalEntries.get("chat/messages.json")!.toString("utf8")) as { messages: { id: string; conversation: string; position: number }[] };
+    assert.deepEqual(chatConvs.conversations.map((c) => c.id), ["conv-active"], "Personal Chat Takeout must omit removed/deleted conversations");
+    assert.deepEqual(chatMsgs.messages.map((m) => m.id), ["msg-post-join"], "Personal Chat Takeout must omit pre-firstPosition and removed/deleted messages");
+
+    // Verify Organization Personal Takeout omits admin domains/settings, co-members in groups, and other users' invitations!
+    assert.equal(personalEntries.has("organization/domains.json"), false, "Personal Takeout must omit organization/domains.json");
+    assert.equal(personalEntries.has("organization/trusted-domains.json"), false, "Personal Takeout must omit organization/trusted-domains.json");
+    const personalOrg = JSON.parse(personalEntries.get("organization/organization.json")!.toString("utf8")) as Record<string, unknown>;
+    assert.equal("joinPolicy" in personalOrg, false, "Personal Takeout must omit admin joinPolicy");
+    assert.equal("groupMembers" in personalOrg, false, "Personal Takeout must omit admin groupMembers");
+    const personalGroups = JSON.parse(personalEntries.get("organization/groups.json")!.toString("utf8")) as { groups: { members: { id: string }[] }[] };
+    assert.ok(personalGroups.groups.length >= 1);
+    for (const grp of personalGroups.groups) {
+      assert.ok(grp.members.every((m) => m.id === graceId), "Personal Takeout groups.json must never leak co-members");
+    }
+    const personalInvites = JSON.parse(personalEntries.get("organization/invitations.json")!.toString("utf8")) as { invitations: { email: string }[] };
+    assert.equal(personalInvites.invitations.some((inv) => inv.email === "outsider-bp37@example.com"), false, "Personal Takeout must omit invitations addressed to others");
+
+    // 6c. Background worker purgeExpiredExports transitions ready export to `expired` AND emits `admin.export.expire` audit record!
+    await server.database.dataExports.update("default", orgExport.id, { expiresAt: nowMs - 1000 });
+    nowMs += 2 * 3_600_000;
+    const expiredByWorker = await eventually(
+      async () => (await server.database.dataExports.get("default", orgExport.id))?.status,
+      (status) => status === "expired",
+      "background worker purgeExpiredExports expires org export",
+    );
+    assert.equal(expiredByWorker, "expired");
+    const expiredAuditRecords = await eventually(
+      () => ok<AuditRecord[]>("admin.audit.list", { family: "takeout", exportStage: "expired", limit: 50 }, ada),
+      (rows) => rows.some((r) => r.capability === "admin.export.expire" && r.operation?.takeout?.exportId === orgExport.id),
+      "background worker purgeExpiredExports records admin.export.expire audit entry",
+    );
+    assert.ok(expiredAuditRecords.length >= 1);
     await ok("admin.export.delete", { id: orgExport.id }, ada);
 
-    // 6d. Verify disabling `admin.memberTakeoutAllowed` blocks new personal Takeout requests
+    // 6d. Verify disabling `admin.memberTakeoutAllowed` blocks BOTH new personal Takeout requests AND downloads of existing archives!
     const afterSettings = await ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, ada);
     const takeoutToggleVer = afterSettings.find((s) => s.key === "admin.memberTakeoutAllowed")?.own?.version ?? 0;
     await ok("admin.setting.change", { key: "admin.memberTakeoutAllowed", value: false, expectedVersion: takeoutToggleVer }, ada);
     assert.equal((await server.capability("admin.export.personal.create", { apps: ["drive"] }, grace)).status, 403);
+    assert.equal((await server.server.app.inject({ method: "GET", url: personalReady.downloadUrl!, headers: grace })).statusCode, 403);
 
     // Verify Takeout family covers BOTH scopes and lifecycle stages!
     const takeoutAudit = await ok<AuditRecord[]>("admin.audit.list", { family: "takeout", limit: 200 }, ada);

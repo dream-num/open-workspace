@@ -40,25 +40,27 @@ async function startJmapStandIn() {
 
 test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 audit families, filters, exports CSV, checks mobile overflow and zh-CN", async ({ browser }) => {
   test.setTimeout(180_000);
-  const jmap = await startJmapStandIn();
-  const server = await freshServer(
-    `${CORE},localization,files,drive,mail,knowledge,automation,notifications`,
-    "embedded",
-    { WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50" },
-  );
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const page = await ctx.newPage();
-
-  const post = async <T = any>(id: string, data: object = {}): Promise<T> => {
-    const res = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, {
-      data,
-      headers: { origin: server.origin },
-    });
-    expect(res.ok(), `${id}: ${await res.text()}`).toBe(true);
-    return (await res.json()) as T;
-  };
-
+  let jmap: Awaited<ReturnType<typeof startJmapStandIn>> | undefined;
+  let server: Awaited<ReturnType<typeof freshServer>> | undefined;
+  let ctx: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   try {
+    jmap = await startJmapStandIn();
+    server = await freshServer(
+      `${CORE},localization,files,drive,mail,knowledge,automation,notifications`,
+      "embedded",
+      { WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50" },
+    );
+    ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+
+    const post = async <T = any>(id: string, data: object = {}): Promise<T> => {
+      const res = await page.request.post(`${server!.origin}/workspace-api/capabilities/${id}`, {
+        data,
+        headers: { origin: server!.origin },
+      });
+      expect(res.ok(), `${id}: ${await res.text()}`).toBe(true);
+      return (await res.json()) as T;
+    };
     // 1. Bootstrap first administrator (Ada Lovelace, ada@example.com) on isolated server.
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -245,8 +247,8 @@ test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 a
       await expect(zhTablist.getByRole("tab", { name: label, exact: true })).toBeVisible();
     }
   } finally {
-    await ctx.close();
-    await server.stop();
-    await jmap.stop();
+    await ctx?.close();
+    await server?.stop();
+    await jmap?.stop();
   }
 });

@@ -15,6 +15,15 @@ test("redactSearchQuery strips control chars, redacts secrets/tokens/cards, and 
   assert.equal(withCard.redacted, true);
   assert.doesNotMatch(withCard.queryPreview, /4532-1111/);
 
+  const withJwt = redactSearchQuery("debug eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c done");
+  assert.equal(withJwt.redacted, true);
+  assert.doesNotMatch(withJwt.queryPreview, /eyJhbGci|SflKxwRJS/);
+  assert.equal(withJwt.queryPreview, "debug [REDACTED] done");
+
+  const withShortNumbers = redactSearchQuery("ticket 2026-04-12 ref 12345678");
+  assert.equal(withShortNumbers.redacted, false);
+  assert.equal(withShortNumbers.queryPreview, "ticket 2026-04-12 ref 12345678");
+
   const long = redactSearchQuery("a".repeat(200));
   assert.equal(long.queryPreview.length, 120);
   assert.ok(long.queryPreview.endsWith("…"));

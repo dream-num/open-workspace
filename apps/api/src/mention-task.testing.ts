@@ -341,6 +341,19 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.equal(restricted.answer, undefined);
       assert.equal(restricted.read, undefined);
       assert.equal(sends().filter(row => row.params.message?.parts.some(part => part.data?.task === entry.task)).length, 2);
+      // The task appears in its author's My agents with the outside agent's reviewed name and place (AGP-087, AGP-042).
+      const myAgents = await ok("identity.agent.list", {}) as { agents: { kind: string; id: string; name: string; items: unknown[] }[] };
+      const listedAgent = myAgents.agents.find(entry => entry.kind === "app" && entry.id === connector);
+      assert.equal(listedAgent?.name, "Analyst");
+      assert.ok((listedAgent?.items.length ?? 0) >= 3);
+      const activity = await ok("identity.activity.list", { task: entry.task }) as { tasks: { id: string; agent: { kind: string; id: string; name: string }; from: { kind: string }; steps: { capability?: string }[] }[] };
+      assert.equal(activity.tasks.length, 1);
+      assert.deepEqual([activity.tasks[0].id, activity.tasks[0].agent, activity.tasks[0].from],
+        [entry.task, { kind: "app", id: connector, name: "Analyst" }, { kind: "mention" }]);
+      const stepCapabilities = activity.tasks[0].steps.map(step => step.capability);
+      assert.ok(stepCapabilities.includes("automation.mentiontask.dispatch"), "My agents activity includes dispatch");
+      assert.ok(stepCapabilities.includes("drive.file.read"), "My agents activity includes the agent's file read");
+      assert.equal((await call("identity.activity.list", { task: entry.task }, bob)).failed, true);
     });
     await t.test("the agent reads its own thread through Chat's acts and its answer is posted there (AGP-085, AGP-087)", async () => {
       stub.finish(false);

@@ -114,23 +114,25 @@ export function startMentionTasks(deps: Dependencies) {
     const task: StoredMentionTask = existing ?? { id: randomUUID(), workspace, conversation, thread, message, author: requester, connector, files,
       reach: mentionReach(workspace, thread, files), operations, state: "queued", sequence: 0, createdAt, grantExpiresAt: createdAt + await deps.grantDays(workspace) * 86_400_000 };
     if (task.author !== requester || task.conversation !== conversation || task.thread !== thread) return;
-    let caller = context;
+    // Share the mention task id as correlationId so dispatch and task-bearer calls group into one task in audit and My agents (AGP-044, AGP-087).
+    const taskContext: ExecutionContext = { ...context, correlationId: task.id };
+    let caller = taskContext;
     if (admitted.kind === "agent") {
       if (!existing && !await repository.addMentionTask(task)) return;
       try {
-        const grant = await admitting.run(task.id, () => dispatch.grant(task, context));
+        const grant = await admitting.run(task.id, () => dispatch.grant(task, taskContext));
         if (grant) {
           task.grant = grant.id;
           task.reach.items = grant.items;
           if (grant.replyAudience !== undefined) task.replyAudience = grant.replyAudience;
           task.endpoint = (await repository.connector(workspace, connector))?.address;
-          caller = await dispatch.admittedContext(task, context, grant.id);
+          caller = await dispatch.admittedContext(task, taskContext, grant.id);
         }
       } catch (error) {
         if (!(error instanceof WorkspaceError)) throw error;
         const failed: StoredMentionTask = { ...task, sequence: task.sequence + 1, state: "failed", reason: refusalReason(error) };
         await repository.atomically(async store => {
-          if (await store.updateMentionTask(failed, task.sequence)) await announce(failed, context);
+          if (await store.updateMentionTask(failed, task.sequence)) await announce(failed, taskContext);
         });
         return;
       }
@@ -141,7 +143,7 @@ export function startMentionTasks(deps: Dependencies) {
         if (!await store.updateMentionTask(task, task.sequence - 1)) return;
       } else if (!await store.addMentionTask(task)) return;
       await tasks.enqueue(RUN, {}, caller, { id: task.id, priority: "interactive" });
-      await announce(task, context);
+      await announce(task, taskContext);
     });
   }
 

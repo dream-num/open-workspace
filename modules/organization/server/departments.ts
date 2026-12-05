@@ -4,22 +4,34 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   ancestorIdsOf, DEFAULT_DEPARTMENT_DEPTH_LIMIT, departmentCapabilities, departmentDepth, departmentEvents,
   departmentIdPath, departmentSettingKeys, directoryVisibilities, formatDepartmentPath, isDescendantPath,
-  MAX_DEPARTMENT_DEPTH_LIMIT, MIN_DEPARTMENT_DEPTH_LIMIT, normalizeDepartmentCode, normalizeDepartmentName,
-  PROFILE_FIELD_MAX, type Department, type DepartmentHead, type DepartmentMember, type DirectoryVisibility,
-  type MemberDepartments, type MemberProfileFields,
+  mapScimDepartmentPath, mapScimEnterpriseUser, MAX_DEPARTMENT_DEPTH_LIMIT, MIN_DEPARTMENT_DEPTH_LIMIT,
+  normalizeDepartmentCode, normalizeDepartmentName, parseDepartmentPath, PROFILE_FIELD_MAX,
+  type CsvDepartmentImportResult, type Department, type DepartmentHead, type DepartmentMember,
+  type DirectoryVisibility, type MemberDepartments, type MemberProfileFields, type OrgChartDepartmentRef,
+  type OrgChartPerson, type OrgChartView, type ScimEnterpriseUserInput,
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import {
   activeAdminScopesFor, coveredDepartmentIds, isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin,
   privilegesOnDepartment, requireOrgOrDepartmentAdmin, requireOrgOrMemberAdmin,
 } from "./admin-scopes.ts";
+import { applyScimEnterpriseUser as applyScimEnterpriseUserImpl, runCsvDepartmentImport } from "./department-import.ts";
+import {
+  activeDepartmentMemberIds, departmentDirectGroupId, departmentSubtreeGroupId, syncDepartmentGroups,
+  syncLinkedChatSpaces,
+} from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
+
+export { parseDepartmentPath, mapScimDepartmentPath, mapScimEnterpriseUser };
+export { syncDepartmentGroups, syncLinkedChatSpaces, departmentSubtreeGroupId, departmentDirectGroupId };
+export { applyScimEnterpriseUserImpl as applyScimEnterpriseUser };
 
 /*
  * Departments (BP51 Step A & Step B; decision 0074; DEP-001 to DEP-021, DEP-025, DEP-028, DEP-029):
@@ -129,6 +141,10 @@ function enrichDepartments(all: readonly Department[], subset: readonly Departme
     ...department,
     displayPath: displayPaths.get(department.id),
     heads: headsByDepartment.get(department.id) ?? [],
+    ...(department.state === "active" ? {
+      groupId: departmentSubtreeGroupId(department.id),
+      directGroupId: departmentDirectGroupId(department.id),
+    } : {}),
   }));
 }
 
@@ -203,9 +219,18 @@ export function createDepartments(options: {
   configuration?: ConfigurationService;
   events?: Events;
   memberNews?: MemberNews;
+  chatSpaces?: () => DepartmentChatSpaces | undefined;
+  log?: (error: unknown) => void;
   now?: () => number;
-}): { capabilities: Capability[] } {
-  const { repository, configuration, events, memberNews } = options;
+}): {
+  capabilities: Capability[];
+  applyScimEnterpriseUser: (
+    context: ExecutionContext,
+    userId: string,
+    input: ScimEnterpriseUserInput | Record<string, unknown>,
+  ) => Promise<{ primaryDepartmentId: string | null; managerId: string | null; title?: string; employeeId?: string; costCenter?: string }>;
+} {
+  const { repository, configuration, events, memberNews, chatSpaces, log } = options;
   const clock = options.now ?? Date.now;
 
   async function depthLimit(workspace: string): Promise<number> {
@@ -321,6 +346,7 @@ export function createDepartments(options: {
             sortOrder, path, state: "active", createdAt: now, updatedAt: now, version: 1,
           });
           if (heads.length) await store.setDepartmentHeads(context.workspace, id, heads);
+          await syncDepartmentGroups(store, context.workspace, [id], now);
           await events?.publish(context, departmentEvents.created.type, {
             departmentId: id, parentId, name: cleanName, ...(cleanCode ? { code: cleanCode } : {}),
             path, sortOrder, version: 1,
@@ -335,7 +361,7 @@ export function createDepartments(options: {
         const input = rawInput as { id: string; name?: string; code?: string | null; sortOrder?: number; headIds?: string[]; expectedVersion?: number };
         const now = clock();
 
-        return repository.atomically(async (store) => {
+        const updated = await repository.atomically(async (store) => {
           await requireOrgOrDepartmentAdmin(
             store, context, input.id, "departments.manage",
             "Only organization administrators or department administrators with departments.manage over this department can update it.",
@@ -404,6 +430,10 @@ export function createDepartments(options: {
             if (fields.includes("heads") && nextHeadIds) {
               await store.setDepartmentHeads(context.workspace, target.id, nextHeadIds);
             }
+            if (fields.includes("name")) {
+              const subtree = await store.departmentSubtree(context.workspace, target.path);
+              await syncDepartmentGroups(store, context.workspace, subtree.map((entry) => entry.id), now);
+            }
             await events?.publish(context, departmentEvents.changed.type, {
               departmentId: target.id,
               fields,
@@ -415,8 +445,12 @@ export function createDepartments(options: {
             }, { subject: target.id });
           }
 
-          return hydrateOne(store, context.workspace, target.id);
+          return { department: await hydrateOne(store, context.workspace, target.id), syncSpace: fields.includes("name") || fields.includes("heads") };
         });
+        if (updated.syncSpace) {
+          await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: [input.id], log });
+        }
+        return updated.department;
       },
     },
     {
@@ -426,6 +460,7 @@ export function createDepartments(options: {
         const limit = await depthLimit(context.workspace);
         const now = clock();
         let notifyKeys: string[] = [];
+        let touchedForSpaces: string[] = [];
 
         const moved = await repository.atomically(async (store) => {
           const all = await store.departments(context.workspace, { includeArchived: true });
@@ -488,6 +523,9 @@ export function createDepartments(options: {
             affectedIds = await store.moveDepartmentSubtree(
               context.workspace, target.id, input.parentId, nextSortOrder, target.path, newPath, now,
             );
+            const syncIds = [...new Set([...affectedIds, ...ancestorIdsOf(target.path), ...ancestorIdsOf(newPath)])];
+            touchedForSpaces = syncIds;
+            await syncDepartmentGroups(store, context.workspace, syncIds, now);
           }
           await events?.publish(context, departmentEvents.moved.type, {
             departmentId: target.id,
@@ -518,6 +556,9 @@ export function createDepartments(options: {
           return hydrateOne(store, context.workspace, target.id);
         });
         if (notifyKeys.length) configuration?.notifyChanged(context.workspace, notifyKeys);
+        if (touchedForSpaces.length) {
+          await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: touchedForSpaces, log });
+        }
         return moved;
       },
     },
@@ -553,6 +594,7 @@ export function createDepartments(options: {
           await store.updateDepartment(context.workspace, target.id, {
             name: target.name, code: target.code, sortOrder: target.sortOrder, state: "archived", updatedAt: now, version: nextVersion,
           });
+          await syncDepartmentGroups(store, context.workspace, [target.id], now);
           await events?.publish(context, departmentEvents.archived.type, {
             departmentId: target.id, parentId: target.parentId, path: target.path, version: nextVersion,
           }, { subject: target.id });
@@ -605,6 +647,7 @@ export function createDepartments(options: {
         }
         const now = clock();
         let notifyKeys: string[] = [];
+        let touchedForSpaces: string[] = [];
 
         const result = await repository.atomically(async (store) => {
           const member = await store.member(context.workspace, input.userId);
@@ -679,6 +722,16 @@ export function createDepartments(options: {
 
           const before = await store.memberDepartments(context.workspace, input.userId);
           await store.setMemberDepartments(context.workspace, input.userId, primaryDepartmentId, secondary, now);
+          const touched = [...new Set([
+            ...(before.primaryDepartmentId ? [before.primaryDepartmentId] : []),
+            ...before.secondaryDepartmentIds,
+            ...(primaryDepartmentId ? [primaryDepartmentId] : []),
+            ...secondary,
+          ])];
+          touchedForSpaces = touched;
+          if (touched.length) {
+            await syncDepartmentGroups(store, context.workspace, touched, now);
+          }
           await memberNews?.(context, "organization.member.changed", {
             userId: input.userId,
             primaryDepartmentId,
@@ -712,6 +765,9 @@ export function createDepartments(options: {
           return { userId: input.userId, primaryDepartmentId, secondaryDepartmentIds: secondary };
         });
         if (notifyKeys.length) configuration?.notifyChanged(context.workspace, notifyKeys);
+        if (touchedForSpaces.length) {
+          await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: touchedForSpaces, log });
+        }
         return result;
       },
     },
@@ -833,7 +889,270 @@ export function createDepartments(options: {
         return { csv, columns, includeDepartments, rowCount: activeMembers.length };
       },
     },
+    {
+      definition: departmentCapabilities.orgChart,
+      async run(rawInput, context): Promise<OrgChartView> {
+        requireMember(context);
+        const input = rawInput as { userId?: string; departmentId?: string };
+        const [allDepts, allHeads, allMembers, memberDeptMap] = await Promise.all([
+          repository.departments(context.workspace, { includeArchived: true }),
+          repository.departmentHeads(context.workspace),
+          repository.members(context.workspace),
+          repository.allMemberDepartments(context.workspace),
+        ]);
+        const visible = await visibleDepartmentIdsFor(repository, configuration, context, allDepts);
+        const displayPaths = displayPathsOf(allDepts);
+        const deptById = new Map(allDepts.map((dept) => [dept.id, dept]));
+
+        if (input.departmentId) {
+          const targetDept = deptById.get(input.departmentId);
+          if (!targetDept || targetDept.state !== "active" || (visible && !visible.has(targetDept.id))) {
+            throw new WorkspaceError("not_found", "There is no such department in this organization.");
+          }
+        }
+
+        const activeMembers = allMembers.filter((member) => member.state === "active" && member.role !== "guest");
+        const memberById = new Map(activeMembers.map((member) => [member.userId, member]));
+
+        // Compute direct reports map across active members of this workspace.
+        const directReportsByManager = new Map<string, Member[]>();
+        for (const member of activeMembers) {
+          if (member.managerId && memberById.has(member.managerId)) {
+            const list = directReportsByManager.get(member.managerId);
+            if (list) list.push(member);
+            else directReportsByManager.set(member.managerId, [member]);
+          }
+        }
+        for (const list of directReportsByManager.values()) {
+          list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.userId.localeCompare(b.userId));
+        }
+
+        const headUserIds = new Set<string>();
+        const headsByDept = new Map<string, DepartmentHead[]>();
+        for (const head of allHeads) {
+          if (visible && !visible.has(head.departmentId)) continue;
+          headUserIds.add(head.memberId);
+          const list = headsByDept.get(head.departmentId);
+          if (list) list.push(head);
+          else headsByDept.set(head.departmentId, [head]);
+        }
+
+        const deptRef = (deptId: string): OrgChartDepartmentRef | undefined => {
+          if (visible && !visible.has(deptId)) return undefined;
+          const dept = deptById.get(deptId);
+          if (!dept || dept.state !== "active") return undefined;
+          return {
+            id: dept.id,
+            name: dept.name,
+            ...(displayPaths.has(dept.id) ? { displayPath: displayPaths.get(dept.id) } : {}),
+          };
+        };
+
+        const toOrgPerson = (member: Member): OrgChartPerson => {
+          const dm = memberDeptMap.get(member.userId);
+          const primary = dm?.primaryDepartmentId ? deptRef(dm.primaryDepartmentId) : undefined;
+          const secondary = (dm?.secondaryDepartmentIds ?? [])
+            .map(deptRef)
+            .filter((entry): entry is OrgChartDepartmentRef => Boolean(entry));
+          return {
+            userId: member.userId,
+            name: member.name,
+            ...(member.email ? { email: member.email } : {}),
+            ...(member.picture ? { picture: member.picture } : {}),
+            ...(member.title ? { title: member.title } : {}),
+            managerId: member.managerId && memberById.has(member.managerId) ? member.managerId : null,
+            ...(member.employeeId ? { employeeId: member.employeeId } : {}),
+            ...(member.costCenter ? { costCenter: member.costCenter } : {}),
+            directReportCount: directReportsByManager.get(member.userId)?.length ?? 0,
+            ...(primary ? { primaryDepartment: primary } : {}),
+            ...(secondary.length ? { secondaryDepartments: secondary } : {}),
+            ...(headUserIds.has(member.userId) ? { isDepartmentHead: true } : {}),
+          };
+        };
+
+        let scopedMemberIds: Set<string> | undefined;
+        if (input.departmentId) {
+          const deptMembers = (await repository.departmentMembers(context.workspace, input.departmentId, true))
+            .filter((entry) => !visible || visible.has(entry.departmentId));
+          scopedMemberIds = new Set(deptMembers.map((entry) => entry.memberId));
+        }
+
+        // Determine focus person: explicit userId, or department's first head / root member, or caller.
+        let focusMember: Member | undefined;
+        if (input.userId) {
+          focusMember = memberById.get(input.userId);
+          if (!focusMember) throw new WorkspaceError("not_found", "That person is not an active member of this organization.");
+        } else if (input.departmentId) {
+          const deptHeads = (headsByDept.get(input.departmentId) ?? [])
+            .map((h) => memberById.get(h.memberId))
+            .filter((m): m is Member => Boolean(m));
+          focusMember = deptHeads[0]
+            ?? activeMembers.find((m) => scopedMemberIds!.has(m.userId) && (!m.managerId || !scopedMemberIds!.has(m.managerId)))
+            ?? activeMembers.find((m) => scopedMemberIds!.has(m.userId));
+        } else {
+          focusMember = memberById.get(context.actor.id) ?? activeMembers[0];
+        }
+
+        const managers: OrgChartPerson[] = [];
+        if (focusMember) {
+          const seen = new Set<string>([focusMember.userId]);
+          let cursor = focusMember.managerId;
+          while (cursor && !seen.has(cursor)) {
+            seen.add(cursor);
+            const mgr = memberById.get(cursor);
+            if (!mgr) break;
+            managers.unshift(toOrgPerson(mgr));
+            cursor = mgr.managerId;
+          }
+        }
+
+        const peers: OrgChartPerson[] = focusMember && focusMember.managerId && memberById.has(focusMember.managerId)
+          ? (directReportsByManager.get(focusMember.managerId) ?? [])
+              .filter((m) => m.userId !== focusMember!.userId)
+              .map(toOrgPerson)
+          : [];
+
+        const directReports: OrgChartPerson[] = focusMember
+          ? (directReportsByManager.get(focusMember.userId) ?? []).map(toOrgPerson)
+          : [];
+
+        const roots = activeMembers
+          .filter((member) => {
+            if (scopedMemberIds) {
+              return scopedMemberIds.has(member.userId) && (!member.managerId || !scopedMemberIds.has(member.managerId));
+            }
+            return !member.managerId || !memberById.has(member.managerId);
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.userId.localeCompare(b.userId))
+          .map(toOrgPerson);
+
+        const activeDeptId = input.departmentId
+          ?? (focusMember ? memberDeptMap.get(focusMember.userId)?.primaryDepartmentId ?? undefined : undefined);
+        const visibleDeptRef = activeDeptId ? deptRef(activeDeptId) : undefined;
+        const department = visibleDeptRef ? {
+          ...visibleDeptRef,
+          heads: (headsByDept.get(visibleDeptRef.id) ?? [])
+            .map((h) => memberById.get(h.memberId))
+            .filter((m): m is Member => Boolean(m))
+            .map(toOrgPerson),
+        } : undefined;
+
+        return {
+          ...(focusMember ? { focus: toOrgPerson(focusMember) } : {}),
+          managers,
+          peers,
+          directReports,
+          roots,
+          ...(department ? { department } : {}),
+        };
+      },
+    },
+    {
+      definition: departmentCapabilities.setChatSpace,
+      async run(rawInput, context): Promise<Department> {
+        const input = rawInput as { id: string; enabled: boolean; includeDescendants?: boolean; name?: string };
+        const includeDescendants = input.includeDescendants ?? true;
+        const now = clock();
+
+        const target = await repository.department(context.workspace, input.id);
+        if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
+        await requireOrgOrDepartmentAdmin(
+          repository, context, input.id, "groups.department",
+          "Only organization administrators or department administrators with groups.department over this department can manage its Chat space.",
+        );
+        if (target.state !== "active") {
+          throw new WorkspaceError("conflict", "Archived departments cannot have an active Chat space.");
+        }
+
+        if (!input.enabled) {
+          return repository.atomically(async (store) => {
+            const current = await store.department(context.workspace, input.id);
+            if (!current) throw new WorkspaceError("not_found", "There is no such department in this organization.");
+            const nextVersion = current.version + 1;
+            await store.setDepartmentChatSpace(context.workspace, current.id, null, includeDescendants, now, nextVersion);
+            await events?.publish(context, departmentEvents.changed.type, {
+              departmentId: current.id, fields: ["chatSpace"], chatSpaceId: null, version: nextVersion,
+            }, { subject: current.id });
+            return hydrateOne(store, context.workspace, current.id);
+          });
+        }
+
+        const port = chatSpaces?.();
+        if (!port || !await port.available(context.workspace).catch(() => false)) {
+          throw new WorkspaceError("precondition_failed", "Chat is not configured for this organization. Configure a Chat homeserver before enabling department Chat spaces.");
+        }
+
+        const [memberIds, heads] = await Promise.all([
+          activeDepartmentMemberIds(repository, context.workspace, target.id, includeDescendants),
+          repository.departmentHeads(context.workspace, target.id),
+        ]);
+        const spaceName = input.name?.trim() || target.name;
+        const ensured = await port.ensureSpace(context, {
+          departmentId: target.id,
+          name: spaceName,
+          description: `Department space for ${target.name}`,
+          ...(target.chatSpaceId ? { existingSpaceId: target.chatSpaceId } : {}),
+          memberIds,
+          managerIds: heads.map((head) => head.memberId),
+        });
+
+        return repository.atomically(async (store) => {
+          const current = await store.department(context.workspace, input.id);
+          if (!current) throw new WorkspaceError("not_found", "There is no such department in this organization.");
+          const nextVersion = current.version + 1;
+          await store.setDepartmentChatSpace(context.workspace, current.id, ensured.spaceId, includeDescendants, now, nextVersion);
+          await events?.publish(context, departmentEvents.changed.type, {
+            departmentId: current.id, fields: ["chatSpace"], chatSpaceId: ensured.spaceId, version: nextVersion,
+          }, { subject: current.id });
+          return hydrateOne(store, context.workspace, current.id);
+        });
+      },
+    },
+    {
+      definition: departmentCapabilities.importCsv,
+      async run(rawInput, context): Promise<CsvDepartmentImportResult> {
+        const input = rawInput as { csv: string; dryRun?: boolean };
+        const dryRun = input.dryRun ?? true;
+        if (!isOrgAdmin(context)) {
+          const scopes = await activeAdminScopesFor(repository, context.workspace, context.actor.id);
+          if (!scopes.length) {
+            throw new WorkspaceError("forbidden", "Only organization administrators or delegated department administrators can import departments.");
+          }
+        }
+        return runCsvDepartmentImport({
+          repository,
+          configuration,
+          events,
+          memberNews,
+          chatSpaces,
+          depthLimit,
+          now: clock,
+          log,
+          context,
+          csv: input.csv,
+          dryRun,
+        });
+      },
+    },
   ];
 
-  return { capabilities };
+  const applyScim = (
+    context: ExecutionContext,
+    userId: string,
+    input: ScimEnterpriseUserInput | Record<string, unknown>,
+  ) => applyScimEnterpriseUserImpl({
+    repository,
+    configuration,
+    events,
+    memberNews,
+    chatSpaces,
+    depthLimit,
+    now: clock,
+    log,
+    context,
+    userId,
+    input,
+  });
+
+  return { capabilities, applyScimEnterpriseUser: applyScim };
 }

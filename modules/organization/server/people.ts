@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { ancestorIdsOf, formatDepartmentPath } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { administers, type Group, type Member } from "@open-workspace/core/organization";
@@ -69,6 +70,8 @@ export interface DirectorySources {
   news?: ReadingNews;
   /** Checks whether a delegated department administrator can manage `targetUserId`'s profile. */
   canManageMember?(context: ExecutionContext, targetUserId: string): Promise<boolean>;
+  /** Resolves department ids visible to `context` under `organization.directoryVisibility` (`undefined` = all visible). */
+  visibleDepartments?(context: ExecutionContext): Promise<Set<string> | undefined>;
   log?(error: unknown): void;
 }
 
@@ -175,7 +178,12 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const candidates: DirectoryEntry[] = [];
     const members = kinds.has("person") || kinds.has("agent") ? await people(context, seen) : [];
     if (kinds.has("person")) candidates.push(...members.map(personEntry));
-    if (kinds.has("group") && seen.organization) candidates.push(...(await repository.groups(context.workspace)).map(groupEntry));
+    if (kinds.has("group") && seen.organization) {
+      const visibleDepts = await sources.visibleDepartments?.(context);
+      const visibleGroups = (await repository.groups(context.workspace))
+        .filter((group) => group.kind !== "department" || !group.departmentId || !visibleDepts || visibleDepts.has(group.departmentId));
+      candidates.push(...visibleGroups.map(groupEntry));
+    }
     if (kinds.has("agent") && seen.organization) {
       const active = new Map(members.map((member) => [member.userId, member]));
       for (const agent of await agents(context, seen)) {
@@ -207,6 +215,11 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
   async function groupCard(group: Group, context: ExecutionContext, sees: GroupSight, active: Map<string, Member>, groups: Map<string, Group>): Promise<DirectoryCard> {
     const card: DirectoryCard = {
       ...groupEntry(group), ...(group.description ? { description: group.description } : {}),
+      ...(group.kind === "department" ? {
+        groupKind: "department" as const,
+        ...(group.departmentId ? { departmentGroupId: group.departmentId } : {}),
+        ...(group.includeDescendants !== undefined ? { includeDescendants: group.includeDescendants } : {}),
+      } : {}),
       administers: await sees.administers(group.id), membersVisible: await sees.members(group.id),
     };
     if (!card.membersVisible) return card;
@@ -247,10 +260,44 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const seen = await sight(context);
     const found = new Map<string, DirectoryCard>();
     const members = await people(context, seen, asked);
-    const groups = seen.organization ? await repository.groups(context.workspace) : [];
+    const visibleDepts = seen.organization ? await sources.visibleDepartments?.(context) : undefined;
+    const rawGroups = seen.organization ? await repository.groups(context.workspace) : [];
+    const groups = rawGroups.filter((group) => group.kind !== "department" || !group.departmentId || !visibleDepts || visibleDepts.has(group.departmentId));
     const groupNames = new Map(groups.map((group) => [group.id, group.name]));
     // Groups are the directory's: a guest sees none of them (decision 0020), and nobody asks what they may see of them.
     const sees = seen.organization ? await sightOfGroups(context) : undefined;
+
+    // Preload org-wide reporting & department data once when resolving person cards for non-guest callers (DEP-024).
+    let activeOrgMembers: Map<string, Member> | undefined;
+    let directReportCounts: Map<string, number> | undefined;
+    let memberDeptsMap: Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }> | undefined;
+    let deptDisplayPaths: Map<string, string> | undefined;
+    if (seen.organization && members.length > 0) {
+      const [allOrgMembers, allDepts, allMemberDepts] = await Promise.all([
+        repository.members(context.workspace),
+        repository.departments(context.workspace, { includeArchived: true }),
+        repository.allMemberDepartments(context.workspace, members.map((m) => m.userId)),
+      ]);
+      activeOrgMembers = new Map(
+        allOrgMembers.filter((m) => m.state === "active" && m.role !== "guest").map((m) => [m.userId, m]),
+      );
+      directReportCounts = new Map<string, number>();
+      for (const m of activeOrgMembers.values()) {
+        if (m.managerId && activeOrgMembers.has(m.managerId)) {
+          directReportCounts.set(m.managerId, (directReportCounts.get(m.managerId) ?? 0) + 1);
+        }
+      }
+      memberDeptsMap = allMemberDepts;
+      const byDeptId = new Map(allDepts.map((d) => [d.id, d]));
+      deptDisplayPaths = new Map();
+      for (const d of allDepts) {
+        if (d.state !== "active") continue;
+        if (visibleDepts && !visibleDepts.has(d.id)) continue;
+        const names = ancestorIdsOf(d.path).map((id) => byDeptId.get(id)?.name ?? id);
+        deptDisplayPaths.set(d.id, formatDepartmentPath(names));
+      }
+    }
+
     for (const member of members) {
       const card: DirectoryCard = personEntry(member);
       if (sees) {
@@ -259,6 +306,18 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         const shown: string[] = [];
         for (const id of of) if (await sees.members(id)) shown.push(id);
         card.groups = shown.map((id) => ({ id, name: groupNames.get(id)! })).sort((left, right) => left.name.localeCompare(right.name));
+      }
+      if (seen.organization) {
+        if (member.title) card.title = member.title;
+        const primaryDeptId = memberDeptsMap?.get(member.userId)?.primaryDepartmentId;
+        if (primaryDeptId && deptDisplayPaths?.has(primaryDeptId)) {
+          card.departmentId = primaryDeptId;
+          card.departmentPath = deptDisplayPaths.get(primaryDeptId);
+        }
+        const manager = member.managerId ? activeOrgMembers?.get(member.managerId) : undefined;
+        if (manager) card.manager = { id: manager.userId, name: manager.name };
+        const reports = directReportCounts?.get(member.userId) ?? 0;
+        if (reports > 0) card.directReportCount = reports;
       }
       const zone = await sources.timeZone?.(context.workspace, member.userId).catch(() => undefined);
       if (zone) card.timeZone = zone;

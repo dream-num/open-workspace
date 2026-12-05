@@ -212,6 +212,15 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroupMember: async (workspace, id, kind, memberId) => {
       if (state.groupMembers.get(key(id, kind, memberId))?.workspace === workspace) state.groupMembers.delete(key(id, kind, memberId));
     },
+    setGroupUserMembers: async (workspace, id, userIds) => {
+      if (state.groups.get(id)?.workspace !== workspace) return;
+      for (const [at, entry] of state.groupMembers) {
+        if (entry.workspace === workspace && entry.group === id) state.groupMembers.delete(at);
+      }
+      for (const userId of userIds) {
+        state.groupMembers.set(key(id, "user", userId), { workspace, group: id, kind: "user", id: userId });
+      }
+    },
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
     departments: async (workspace, options) => {
@@ -245,6 +254,14 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const next = { ...found, name: fields.name, sortOrder: fields.sortOrder, state: fields.state, updatedAt: fields.updatedAt, version: fields.version };
       if (fields.code === undefined) delete next.code;
       else next.code = fields.code;
+      state.departments.set(id, next);
+    },
+    setDepartmentChatSpace: async (workspace, id, chatSpaceId, includeDescendants, updatedAt, version) => {
+      const found = state.departments.get(id);
+      if (!found || found.workspaceId !== workspace) return;
+      const next = { ...found, chatSpaceId, updatedAt, version };
+      if (chatSpaceId) next.chatSpaceIncludeDescendants = includeDescendants;
+      else delete next.chatSpaceIncludeDescendants;
       state.departments.set(id, next);
     },
     moveDepartmentSubtree: async (workspace, id, newParentId, newSortOrder, oldPath, newPath, now) => {

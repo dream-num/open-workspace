@@ -2,12 +2,14 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { Modal } from "@open-workspace/client-core/shell";
 import {
-  Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, PenLine, Plus, ShieldCheck, Users as UsersIcon,
+  Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, GitBranch, MessageSquare, PenLine, Plus, RefreshCw, ShieldCheck, Upload, Users as UsersIcon,
 } from "@open-workspace/client-core/ui/icons";
 import {
   departmentCapabilities, isDescendantPath,
-  type AdminScope, type DelegatableAdminPrivilege, type Department, type DepartmentMember,
+  type AdminScope, type CsvDepartmentImportResult, type DelegatableAdminPrivilege, type Department, type DepartmentMember,
 } from "@open-workspace/core/departments";
 import type { Member } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useReader, useRefusal } from "./shared";
@@ -121,6 +123,9 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const [editingHeads, setEditingHeads] = useState<Department>();
   const [assigningMember, setAssigningMember] = useState<{ member?: Member; defaultPrimary?: string }>();
   const [editingProfile, setEditingProfile] = useState<Member>();
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [spaceBusy, setSpaceBusy] = useState(false);
+  const [spaceFailure, setSpaceFailure] = useState("");
 
   const loadTree = useCallback(async () => {
     const [deptRes, memberRes] = await Promise.all([
@@ -184,6 +189,26 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const canManageMembership = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
   const canManagePeople = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
   const canEditPolicies = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "settings.department");
+  const canManageDepartmentGroups = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "groups.department");
+  const canImportCsv = reader.administers || Boolean(delegatedScopes?.length);
+
+  const toggleChatSpace = async (enabled: boolean) => {
+    if (!selected) return;
+    setSpaceBusy(true);
+    setSpaceFailure("");
+    try {
+      await capability<Department>(departmentCapabilities.setChatSpace.id, {
+        id: selected.id,
+        enabled,
+        includeDescendants: true,
+      });
+      await reloadAll();
+    } catch (error) {
+      setSpaceFailure(refusalRef.current(error));
+    } finally {
+      setSpaceBusy(false);
+    }
+  };
 
   const toggleCollapse = (id: string) => {
     setCollapsed((current) => {
@@ -227,6 +252,12 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
 
   return <>
     <Heading title={t("organization.departments.title")} lead={t("organization.departments.lead")}>
+      <a className="ad-button" href="#/admin/p/organization.orgchart">
+        <GitBranch size={16}/>{t("organization.departments.openOrgChart")}
+      </a>
+      {canImportCsv && <button type="button" className="ad-button" onClick={() => setImportingCsv(true)}>
+        <Upload size={16}/>{t("organization.departments.importCsv")}
+      </button>}
       {reader.administers && <button type="button" className="ad-button primary" onClick={() => setCreatingParent(null)}>
         <Plus size={18}/>{t("organization.departments.create")}
       </button>}
@@ -295,6 +326,58 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     </div>}
                   </div>
 
+                  {selected.state === "active" && (selected.groupId || selected.directGroupId) && (
+                    <div className="og-dept-card">
+                      <div className="og-dept-subhead">
+                        <h3>{t("organization.departments.autoGroups")}</h3>
+                        <span className="og-dept-badge">{t("organization.departments.autoSyncedBadge")}</span>
+                      </div>
+                      <p className="og-hint">{t("organization.departments.autoGroupsLead")}</p>
+                      <div className="og-dept-group-links">
+                        {selected.groupId && (
+                          <a className="ad-button" href={`#/admin/p/organization.groups/${encodeURIComponent(selected.groupId)}`}>
+                            <UsersIcon size={16}/>{t("organization.departments.groupSubtree")}
+                          </a>
+                        )}
+                        {selected.directGroupId && (
+                          <a className="ad-button" href={`#/admin/p/organization.groups/${encodeURIComponent(selected.directGroupId)}`}>
+                            <UsersIcon size={16}/>{t("organization.departments.groupDirect")}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {selected.state === "active" && (
+                    <div className="og-dept-card">
+                      <div className="og-dept-subhead">
+                        <h3><MessageSquare size={16}/> {t("organization.departments.chatSpace")}</h3>
+                        {canManageDepartmentGroups && <div className="og-dept-actions">
+                          {selected.chatSpaceId ? <>
+                            <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
+                              <RefreshCw size={14}/>{t("organization.departments.chatSpaceSync")}
+                            </button>
+                            <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(false)}>
+                              {t("organization.departments.chatSpaceDisable")}
+                            </button>
+                          </> : (
+                            <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
+                              <MessageSquare size={14}/>{t("organization.departments.chatSpaceEnable")}
+                            </button>
+                          )}
+                        </div>}
+                      </div>
+                      <p className="og-hint">{t("organization.departments.chatSpaceLead")}</p>
+                      {selected.chatSpaceId
+                        ? <p className="og-dept-meta">
+                            <span className="og-dept-badge primary">{t("organization.departments.chatSpaceActive")}</span>
+                            {" · "}<code>{selected.chatSpaceId}</code>
+                          </p>
+                        : <p className="og-hint">{t("organization.departments.chatSpaceOff")}</p>}
+                      <Failure text={spaceFailure}/>
+                    </div>
+                  )}
+
                   <div className="og-dept-card">
                     <div className="og-dept-subhead">
                       <h3>{t("organization.departments.heads")}</h3>
@@ -346,7 +429,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                               <td><span className="og-person">
                                 <Avatar user={{ id: entry.memberId, name: entry.name, picture: entry.picture }} size={28}/>
                                 <span>
-                                  <span>{entry.name}</span>
+                                  <PersonName id={entry.memberId} entry={{ name: entry.name }}/>
                                   {entry.email && <small className="og-reading">{entry.email}</small>}
                                 </span>
                               </span></td>
@@ -357,7 +440,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                                 <small className="og-reading">{entry.departmentPath ?? entry.departmentName ?? ""}</small>
                               </td>
                               <td>{entry.title ?? "—"}</td>
-                              <td>{manager?.name ?? "—"}</td>
+                              <td>{manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/> : "—"}</td>
                               {(canManageMembership || canManagePeople) && <td className="og-row-actions">
                                 {fullMember && <>
                                   {canManageMembership && <button type="button" className="ad-button"
@@ -428,6 +511,11 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       members={members}
       onClose={() => setEditingProfile(undefined)}
       onSaved={reloadAll}
+    />}
+
+    {importingCsv && <ImportCsvDialog
+      onClose={() => setImportingCsv(false)}
+      onApplied={reloadAll}
     />}
   </>;
 }
@@ -717,4 +805,137 @@ function MemberProfileDialog({ member, members, onClose, onSaved }: {
       <input value={costCenter} onChange={(event) => setCostCenter(event.target.value)}/>
     </label>
   </FormDialog>;
+}
+
+function ImportCsvDialog({ onClose, onApplied }: { onClose: () => void; onApplied: () => Promise<void> }) {
+  const t = useT();
+  const refusal = useRefusal();
+  const [csv, setCsv] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [preview, setPreview] = useState<CsvDepartmentImportResult>();
+  const [applied, setApplied] = useState<CsvDepartmentImportResult>();
+
+  const runDryRun = async () => {
+    if (!csv.trim()) return;
+    setBusy(true);
+    setFailure("");
+    setApplied(undefined);
+    try {
+      const result = await capability<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, {
+        csv,
+        dryRun: true,
+      });
+      setPreview(result);
+    } catch (error) {
+      setFailure(refusal(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyImport = async () => {
+    if (!csv.trim()) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      const result = await capability<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, {
+        csv,
+        dryRun: false,
+      });
+      setApplied(result);
+      setPreview(result);
+      await onApplied();
+    } catch (error) {
+      setFailure(refusal(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFilePick = async (file: File | undefined) => {
+    if (!file) return;
+    setCsv(await file.text());
+    setPreview(undefined);
+    setApplied(undefined);
+    setFailure("");
+  };
+
+  return <Modal className="file-dialog og-dialog og-csv-dialog" labelledBy="og-csv-title" onClose={onClose}>
+    <div className="og-csv-body">
+      <h2 id="og-csv-title">{t("organization.departments.importTitle")}</h2>
+      <p>{t("organization.departments.importLead")}</p>
+      <label className="og-field">
+        {t("organization.departments.importFile")}
+        <input type="file" accept=".csv,text/csv" onChange={(event) => void onFilePick(event.target.files?.[0])}/>
+      </label>
+      <label className="og-field">
+        {t("organization.departments.importInput")}
+        <textarea
+          rows={6}
+          value={csv}
+          onChange={(event) => { setCsv(event.target.value); setPreview(undefined); setApplied(undefined); }}
+          placeholder={t("organization.departments.importPlaceholder")}/>
+      </label>
+      {failure && <p className="error" role="alert">{failure}</p>}
+
+      {preview && <div className="og-csv-preview" role="status">
+        <p className="og-csv-summary">
+          {applied
+            ? t("organization.departments.importApplied", {
+                created: applied.summary.departmentsCreated,
+                updated: applied.summary.departmentsUpdated,
+                moved: applied.summary.departmentsMoved,
+                members: applied.summary.membersUpdated,
+              })
+            : t("organization.departments.importSummary", {
+                created: preview.summary.departmentsCreated,
+                updated: preview.summary.departmentsUpdated,
+                moved: preview.summary.departmentsMoved,
+                unchanged: preview.summary.departmentsUnchanged,
+                members: preview.summary.membersUpdated,
+                errors: preview.summary.errorCount,
+                warnings: preview.summary.warningCount,
+              })}
+        </p>
+
+        {preview.errors.length > 0 && <div className="og-csv-issues" role="alert">
+          <strong>{t("organization.departments.importErrors")}</strong>
+          <ul>{preview.errors.map((issue, idx) => <li key={idx}>{issue.message}</li>)}</ul>
+        </div>}
+
+        {preview.warnings.length > 0 && <div className="og-csv-warnings">
+          <strong>{t("organization.departments.importWarnings")}</strong>
+          <ul>{preview.warnings.map((issue, idx) => <li key={idx}>{issue.message}</li>)}</ul>
+        </div>}
+
+        {preview.departments.length > 0 && <div className="ad-scroll og-csv-table-wrap">
+          <table className="ad-table og-table" aria-label={t("organization.departments.importChanges")}>
+            <thead><tr><th>{t("organization.departments.membership")}</th><th>{t("organization.actions")}</th><th>{t("organization.departments.code")}</th></tr></thead>
+            <tbody>{preview.departments.map((change, idx) => <tr key={idx}>
+              <td><code>{change.displayPath}</code></td>
+              <td><span className={`og-dept-badge${change.action === "create" ? " primary" : ""}`}>
+                {t(`organization.departments.importAction.${change.action}`)}
+              </span></td>
+              <td>{change.code ?? "—"}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </div>}
+
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={onClose}>{t("organization.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy || !csv.trim()} onClick={() => void runDryRun()}>
+          {t("organization.departments.importDryRun")}
+        </button>
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy || !preview || preview.summary.errorCount > 0 || Boolean(applied)}
+          onClick={() => void applyImport()}>
+          {t("organization.departments.importApply")}
+        </button>
+      </div>
+    </div>
+  </Modal>;
 }

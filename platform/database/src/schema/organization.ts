@@ -1,5 +1,5 @@
 import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
-import type { Group, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { Group, GroupKind, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
 
@@ -173,6 +173,15 @@ const adminScopesTable = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX workspace_admin_scopes_workspace_principal ON workspace_admin_scopes (workspace_id, principal_kind, principal_id);
 `;
 
+const departmentGroupsAndSpaces = `
+  ALTER TABLE workspace_groups ADD COLUMN kind TEXT NOT NULL DEFAULT 'standard';
+  ALTER TABLE workspace_groups ADD COLUMN department_id TEXT;
+  ALTER TABLE workspace_groups ADD COLUMN include_descendants INTEGER NOT NULL DEFAULT 1;
+  CREATE UNIQUE INDEX workspace_groups_department_kind ON workspace_groups (workspace_id, department_id, include_descendants) WHERE kind = 'department' AND department_id IS NOT NULL;
+  ALTER TABLE workspace_departments ADD COLUMN chat_space_id TEXT;
+  ALTER TABLE workspace_departments ADD COLUMN chat_space_include_descendants INTEGER NOT NULL DEFAULT 1;
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -191,7 +200,9 @@ export const organizationMigrations: Migration[] = [{
 // Department tree, primary/secondary memberships, heads and member profile fields (BP51 Step A, decision 0074).
 { id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER", ""), postgres: departmentsTables("BIGINT", ' COLLATE "C"') },
 // Delegated department admin scopes and removal of W16 group administrators (BP51 Step B, decision 0074).
-{ id: 476, name: "delegated department admin scopes and drop W16 group administrators", sqlite: adminScopesTable("INTEGER"), postgres: adminScopesTable("BIGINT"), removes: { since: "0.1.0" } }];
+{ id: 476, name: "delegated department admin scopes and drop W16 group administrators", sqlite: adminScopesTable("INTEGER"), postgres: adminScopesTable("BIGINT"), removes: { since: "0.1.0" } },
+// Automatic department groups and optional department Chat spaces (BP51 Step C, decision 0074; DEP-022, DEP-023).
+{ id: 480, name: "automatic department groups and department chat spaces", sqlite: departmentGroupsAndSpaces, postgres: departmentGroupsAndSpaces }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -248,22 +259,39 @@ export const adminScopeRow = (row: AdminScopeRow): AdminScope => ({
   createdAt: Number(row.created_at), createdBy: row.created_by, updatedAt: Number(row.updated_at), version: Number(row.version),
 });
 
-export interface GroupRow { id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number }
-export const groupRow = (row: GroupRow): Group => ({
-  id: row.id, workspace: row.workspace_id, name: row.name, ...(row.email ? { email: row.email } : {}),
-  ...(row.description ? { description: row.description } : {}), createdAt: Number(row.created_at), memberCount: Number(row.member_count),
-});
+export interface GroupRow {
+  id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number;
+  kind?: string | null; department_id?: string | null; include_descendants?: number | null;
+}
+export const groupRow = (row: GroupRow): Group => {
+  const kind: GroupKind = row.kind === "department" ? "department" : "standard";
+  return {
+    id: row.id, workspace: row.workspace_id, name: row.name, ...(row.email ? { email: row.email } : {}),
+    ...(row.description ? { description: row.description } : {}), createdAt: Number(row.created_at), memberCount: Number(row.member_count),
+    ...(kind === "department"
+      ? {
+          kind,
+          ...(row.department_id ? { departmentId: row.department_id } : {}),
+          includeDescendants: Number(row.include_descendants ?? 1) === 1,
+        }
+      : {}),
+  };
+};
 
 export interface DepartmentRow {
   id: string; workspace_id: string; parent_id: string | null; name: string; code: string | null;
   sort_order: number; path: string; state: string; created_at: number; updated_at: number; version: number;
   direct_member_count?: number;
+  chat_space_id?: string | null;
+  chat_space_include_descendants?: number | null;
 }
 export const departmentRow = (row: DepartmentRow): Department => ({
   id: row.id, workspaceId: row.workspace_id, parentId: row.parent_id, name: row.name,
   ...(row.code ? { code: row.code } : {}), sortOrder: Number(row.sort_order), path: row.path,
   state: row.state as DepartmentState, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), version: Number(row.version),
   ...(row.direct_member_count === undefined ? {} : { directMemberCount: Number(row.direct_member_count) }),
+  ...(row.chat_space_id !== undefined ? { chatSpaceId: row.chat_space_id } : {}),
+  ...(row.chat_space_id ? { chatSpaceIncludeDescendants: Number(row.chat_space_include_descendants ?? 1) === 1 } : {}),
 });
 
 export interface DepartmentHeadRow {

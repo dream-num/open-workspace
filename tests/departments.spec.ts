@@ -25,6 +25,7 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
   test.setTimeout(120_000);
   const pages = await prepareAccounts(browser);
   const [hedy] = pages;
+  const invitedIds: string[] = [];
   try {
     const stamp = Date.now();
     const org = await call<{ id: string }>(hedy, "organization.organization.create", {
@@ -33,6 +34,7 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
     await workIn(hedy, org.id);
 
     const grace = await inviteMember(browser, hedy, `grace.dept.${stamp}@example.com`, "Grace Hopper");
+    invitedIds.push(grace.id);
 
     // Open Admin › Directory › Departments
     await visit(hedy, "#/admin");
@@ -135,6 +137,10 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
     await expect(tree.getByRole("button", { name: /^Core\b/ })).toBeVisible();
     await expect(tree.getByRole("button", { name: /^Engineering\b/ })).toBeHidden();
   } finally {
+    await workIn(hedy, "default").catch(() => undefined);
+    for (const userId of invitedIds) {
+      await call(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
     await closeAccounts(pages);
   }
 });

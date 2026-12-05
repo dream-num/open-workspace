@@ -25,6 +25,7 @@ Open Workspace {{version}}. Use this when an administrator organizes members int
 - `capability:organization.member.list`: read organization members, their current primary/secondary departments, title, manager, employee id and cost center.
 - `capability:admin.setting.list` with scope `organization`, `department` or `group`: check `setting:organization.departmentDepthLimit` (defaults to 15), `setting:organization.directoryVisibility`, and `setting:organization.directoryVisibleDepartments`.
 - `capability:organization.adminscope.list`: inspect delegated department administrator scopes.
+- `capability:organization.orgchart.get`: inspect a person's reporting chain, peers, direct reports and department heads under directory visibility rules.
 - `capability:organization.directory.export`: export visible members as OWASP-safe CSV.
 
 ## Steps
@@ -38,6 +39,8 @@ Open Workspace {{version}}. Use this when an administrator organizes members int
 7. **Update a member's profile:** call `capability:organization.member.profile.update` with `userId` and any of `title`, `managerId`, `employeeId` and `costCenter` (`null` clears a field). Manager cycles are refused.
 8. **Configure directory visibility and department policies:** set `setting:organization.directoryVisibility` (`everyone`, `own_and_descendants`, or `selected_departments`) and `setting:organization.directoryVisibleDepartments` at the organization or department layer via `capability:admin.setting.change`.
 9. **Delegate department administration:** call `capability:organization.adminscope.assign` with `principalKind`, `principalId`, `scopes` (`{ departmentId, includeDescendants }`) and `privileges`; revoke immediately with `capability:organization.adminscope.revoke`.
+10. **Enable or sync a department Chat space:** call `capability:organization.department.space.set` with `id`, `enabled: true` (or `false` to disconnect) and optional `includeDescendants` (defaults to `true`). Requires Chat to be configured for the organization.
+11. **Import departments and member fields from CSV:** always preview first with `capability:organization.department.import.csv` (`dryRun: true`) to review planned creates, updates, moves, warnings and errors without writing to the database; confirm with the administrator and apply atomically with `dryRun: false`.
 
 ## Outside the workspace
 

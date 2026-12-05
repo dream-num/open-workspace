@@ -88,6 +88,8 @@ export interface OrganizationRepository {
   groupMembers(workspace: string, group: string): Promise<GroupMember[]>;
   addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
+  /** Atomically replaces all direct user members of a system-managed department group (DEP-022). */
+  setGroupUserMembers(workspace: string, group: string, userIds: string[]): Promise<void>;
   /** Every group a person is in, directly or through the groups that hold their groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Every group that holds a group, directly or further up: a group may not join one of these. */
@@ -103,6 +105,8 @@ export interface OrganizationRepository {
   createDepartment(department: Omit<Department, "displayPath" | "heads" | "directMemberCount">): Promise<void>;
   /** Updates a department's name, code, sortOrder, state, updatedAt and version. */
   updateDepartment(workspace: string, id: string, fields: { name: string; code?: string; sortOrder: number; state: DepartmentState; updatedAt: number; version: number }): Promise<void>;
+  /** Sets or clears a department's linked Chat space id and descendant tracking mode (DEP-023). */
+  setDepartmentChatSpace(workspace: string, id: string, chatSpaceId: string | null, includeDescendants: boolean, updatedAt: number, version: number): Promise<void>;
   /** Re-parents a department and atomically rewrites the ancestor-id path of its whole subtree. */
   moveDepartmentSubtree(workspace: string, id: string, newParentId: string | null, newSortOrder: number, oldPath: string, newPath: string, now: number): Promise<string[]>;
   /** Lists ordered heads of one department, or all departments in a workspace when departmentId is omitted. */

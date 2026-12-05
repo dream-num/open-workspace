@@ -3,7 +3,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { ArrowLeft, Lock, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Building, Lock, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
@@ -40,6 +40,9 @@ function GroupList() {
         <tbody>{groups.answer.map((group) => <tr key={group.id}>
           <td>
             <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
+            {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
+              <Building size={12}/>{t("organization.groups.departmentBadge")}
+            </span>}
             {group.membershipLocked && <span className="og-dept-badge og-it-lock" title={group.membershipLockSettings?.join(", ")}>
               <Lock size={12}/>{t("organization.groups.itLockedBadge")}
             </span>}
@@ -77,6 +80,7 @@ function GroupPage({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false);
   const [failure, setFailure] = useState("");
   const group = groups.answer?.find((each) => each.id === id);
+  const isDepartmentGroup = group?.kind === "department";
   const reload = () => { groups.reload(); members.reload(); };
   // The shared picker offers people and groups from the directory; those already in, and the group itself, are left out.
   const inside = [id, ...(members.answer ?? []).map((member) => member.id)];
@@ -89,29 +93,38 @@ function GroupPage({ id }: { id: string }) {
   return <>
     <a className="og-back" href={here}><ArrowLeft size={18}/>{t("organization.groups.title")}</a>
     <Heading title={group?.name ?? ""} lead={[group?.email, group?.description].filter(Boolean).join(" · ") || undefined}>
-      {reader.administers && group && <>
+      {isDepartmentGroup && group?.departmentId && (
+        <a className="ad-button" href={`#/admin/p/organization.units/${encodeURIComponent(group.departmentId)}`}>
+          <Building size={16}/>{t("organization.groups.openDepartment")}
+        </a>
+      )}
+      {reader.administers && group && !isDepartmentGroup && <>
         <button type="button" className="ad-button" onClick={() => setEditing(true)}>{t("organization.groups.edit")}</button>
         <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
       </>}
     </Heading>
     <Failure text={groups.failure || members.failure || failure}/>
+    {isDepartmentGroup && <div className="og-info-banner" role="status">
+      <Building size={16}/>
+      <span>{t("organization.groups.departmentManaged")}</span>
+    </div>}
     {group?.membershipLocked && <div className="og-lock-banner" role="status">
       <Lock size={16}/>
       <span>{t("organization.groups.membershipLocked", { settings: (group.membershipLockSettings ?? []).join(", ") })}</span>
     </div>}
-    {reader.administers && <div className="og-inline">
+    {reader.administers && !isDepartmentGroup && <div className="og-inline">
       <PeoplePicker label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
         onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
     </div>}
     {members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
       : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.members")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
-          {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
+          {reader.administers && !isDepartmentGroup && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
           <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
           <td>{member.email ?? "—"}</td>
           <td>{t(`organization.groups.kind.${member.kind}`)}</td>
-          {reader.administers && <td className="og-row-actions">
+          {reader.administers && !isDepartmentGroup && <td className="og-row-actions">
             <button type="button" className="ad-button og-icon" aria-label={t("organization.groups.removeName", { name: member.name })} title={t("organization.groups.remove")}
               onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={18}/></button>
           </td>}

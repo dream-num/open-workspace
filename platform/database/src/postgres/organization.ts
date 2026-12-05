@@ -151,10 +151,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async putGroup(on, entry) {
       await on.query(`
-        INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at) VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description
+        INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description,
+          kind = excluded.kind, department_id = excluded.department_id, include_descendants = excluded.include_descendants
         WHERE workspace_groups.workspace_id = excluded.workspace_id
-      `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt]);
+      `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt, entry.kind ?? "standard", entry.departmentId ?? null, entry.includeDescendants === false ? 0 : 1]);
     },
     async removeGroup(on, workspace, id) {
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
@@ -175,6 +176,15 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async removeGroupMember(on, workspace, id, kind, memberId) {
       await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2 AND member_kind = $3 AND member_id = $4", [workspace, id, kind, memberId]);
+    },
+    async setGroupUserMembers(on, workspace, id, userIds) {
+      await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2", [workspace, id]);
+      for (const userId of userIds) {
+        await on.query(
+          "INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id) VALUES ($1, $2, 'user', $3) ON CONFLICT (group_id, member_kind, member_id) DO NOTHING",
+          [workspace, id, userId],
+        );
+      }
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
@@ -201,6 +211,12 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       await on.query(
         `UPDATE workspace_departments SET name = $1, code = $2, sort_order = $3, state = $4, updated_at = $5, version = $6 WHERE workspace_id = $7 AND id = $8`,
         [fields.name, fields.code ?? null, fields.sortOrder, fields.state, fields.updatedAt, fields.version, workspace, id],
+      );
+    },
+    async setDepartmentChatSpace(on, workspace, id, chatSpaceId, includeDescendants, updatedAt, version) {
+      await on.query(
+        `UPDATE workspace_departments SET chat_space_id = $1, chat_space_include_descendants = $2, updated_at = $3, version = $4 WHERE workspace_id = $5 AND id = $6`,
+        [chatSpaceId, includeDescendants ? 1 : 0, updatedAt, version, workspace, id],
       );
     },
     async moveDepartmentSubtree(on, workspace, id, newParentId, newSortOrder, oldPath, newPath, now) {

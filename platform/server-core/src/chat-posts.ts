@@ -94,3 +94,36 @@ export interface MeetingConversationPosts {
 }
 export const MEETING_CONVERSATION_POSTS = token<MeetingConversationPosts>(
   "chat.meeting-conversation-posts", "post meeting minutes cards into linked Chat conversations as the hosting agent", "on-use");
+
+/**
+ * Optional department Chat spaces (BP51 Step C; DEP-023, DAT-11). Provided by `modules/chat` and looked up on-use by
+ * `modules/organization` so neither module imports the other. Enforces all organization `chat.*` policies.
+ */
+export interface DepartmentChatSpaces {
+  /** Whether Chat is enabled and configured with a homeserver for this workspace. */
+  available(workspace: string): Promise<boolean>;
+  /** Ensures a department Chat space exists (creating one when `existingSpaceId` is absent) and syncs its members. */
+  ensureSpace(
+    context: ExecutionContext,
+    input: {
+      departmentId: string;
+      name: string;
+      description?: string;
+      existingSpaceId?: string;
+      memberIds: string[];
+      managerIds?: string[];
+    },
+  ): Promise<{ spaceId: string; added: string[]; removed: string[]; invited: string[] }>;
+  /** Synchronizes an existing department Chat space's membership (and optional name) to match `memberIds`. */
+  syncMembers(
+    context: ExecutionContext,
+    input: {
+      spaceId: string;
+      name?: string;
+      memberIds: string[];
+      managerIds?: string[];
+    },
+  ): Promise<{ added: string[]; removed: string[]; invited: string[] }>;
+}
+export const DEPARTMENT_CHAT_SPACES = token<DepartmentChatSpaces>(
+  "chat.department-spaces", "create and synchronize optional Chat spaces linked to organization departments", "on-use");

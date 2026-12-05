@@ -130,8 +130,11 @@ async function seeded() {
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
   const organization = sqliteOrganization(database);
   await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.putGroup({ workspace: "default", id: "dept-group:dept-eng:subtree", name: "Engineering and below", createdAt: now, kind: "department", departmentId: "dept-eng", includeDescendants: true });
+  await organization.setGroupUserMembers("default", "dept-group:dept-eng:subtree", ["u-ada"]);
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
+  await organization.setDepartmentChatSpace("default", "dept-eng", "space-eng-1", true, now + 1, 2);
   await organization.createDepartment({ id: "dept-core", workspaceId: "default", parentId: "dept-eng", name: "Core", code: "ENG-CORE", sortOrder: 0, path: "/dept-eng/dept-core", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.setDepartmentHeads("default", "dept-eng", ["u-ada"]);
   await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
@@ -500,7 +503,7 @@ function expectedTables() {
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
-    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_groups", rows: 2 }, { table: "workspace_group_members", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },

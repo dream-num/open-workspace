@@ -81,6 +81,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | U4 | The brand's settings (`workspace.brand.*`, `config/brand.ts`): definitions, limits and defaults, the ramp a color gives and the contrast rule every interface pack is checked against; with `interfaces` and `modules/admin` | done |
 | FR1 | Set-up steps declared in manifests (`ModuleManifest.setup`, checked in `manifest.ts`), the `SETUP` port and `SETUP_PROBES` (`src/setup.ts`) | in progress |
 | BP21 | `RETENTION_PORT` and `RETENTION_REPOSITORY` (`src/retention/`): organization retention rules, legal holds (holds always override rules), `canDeleteByPolicy` and `recordPolicyDeletion` with `admin.retention.deleted` event and audit record (RET-001 to RET-005) | done: `src/retention/service.test.ts` |
+| BP26 | `STORAGE_QUOTA_PORT` and `STORAGE_QUOTA_REPOSITORY` (`src/storage-quota/`): organization pooled storage (5 TB per active licensed seat + expansion), cross-app usage contributors (Drive, Mail, Chat, Meet), per-user and per-shared-drive quota enforcement that always permits deletions, and threshold/limit events (STG-001 to STG-004) | done: `src/storage-quota/service.test.ts` |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

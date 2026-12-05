@@ -18,6 +18,7 @@ import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
+import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
@@ -141,15 +142,24 @@ function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => numbe
   return sections.filter((section) => section.files.length);
 }
 
-/** What the browser reports about this origin's storage, the nearest thing a local workspace has to a quota. */
-function useStorageEstimate(files: WorkspaceFile[]) {
+/** Live pooled storage summary from the server, falling back to browser estimate offline. */
+function useStorageSummary(files: WorkspaceFile[]) {
+  const [summary, setSummary] = useState<PersonalStorageSummary>();
   const [estimate, setEstimate] = useState<{ usage: number; quota: number }>();
   useEffect(() => {
     let live = true;
-    void navigator.storage?.estimate?.().then(({ usage = 0, quota = 0 }) => { if (live) setEstimate({ usage, quota }); }).catch(() => {});
+    if (sharingHere()) {
+      void callCapability<PersonalStorageSummary>(driveStorageSummaryCapability.id, {})
+        .then((data) => { if (live) setSummary(data); })
+        .catch(() => {
+          void navigator.storage?.estimate?.().then(({ usage = 0, quota = 0 }) => { if (live) setEstimate({ usage, quota }); }).catch(() => {});
+        });
+    } else {
+      void navigator.storage?.estimate?.().then(({ usage = 0, quota = 0 }) => { if (live) setEstimate({ usage, quota }); }).catch(() => {});
+    }
     return () => { live = false; };
   }, [files]);
-  return estimate;
+  return { summary, estimate };
 }
 
 
@@ -191,7 +201,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [showAll, setShowAll] = useState(false);
   const { phone, view, setView } = useFileLayout();
   const navButton = useRef<HTMLButtonElement>(null);
-  const estimate = useStorageEstimate(files);
+  const { summary: storageSummary, estimate } = useStorageSummary(files);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -727,7 +737,15 @@ export function Drive({ route, files }: AppPageProps) {
   const pageName = drivePages[page as keyof typeof drivePages];
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
   const missing = inside && !here;
-  const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
+  const usage = storageSummary
+    ? t("drive.storageUsed", { used: formatStorageBytes(storageSummary.usedBytes), quota: formatStorageBytes(storageSummary.effectiveQuotaBytes) })
+    : estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
+  const storageBarPct = storageSummary
+    ? Math.min(100, Math.max(storageSummary.usedBytes > 0 ? 1 : 0, storageSummary.percentUsed))
+    : estimate
+      ? Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, 1))
+      : 0;
+  const storageStatus = storageSummary?.status ?? "ok";
   const emptyText = !searching && page === "projects" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified || labelFilter ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
@@ -784,8 +802,8 @@ export function Drive({ route, files }: AppPageProps) {
           {group.map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>)}
         </div> : null)}
       </nav>
-      {estimate && <a className="dr-storage" href="#/storage">
-        <span className="dr-meter"><i style={{ width: `${Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, 1))}%` }}/></span>
+      {(storageSummary || estimate) && <a className={`dr-storage dr-storage-${storageStatus}`} href="#/storage">
+        <span className="dr-meter"><i className={storageStatus !== "ok" ? `dr-meter-${storageStatus}` : undefined} style={{ width: `${storageBarPct}%` }}/></span>
         <span>{usage}</span>
       </a>}
     </aside>;
@@ -840,6 +858,19 @@ export function Drive({ route, files }: AppPageProps) {
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 
+      {storageSummary && storageSummary.status !== "ok" && (
+        <div className={`dr-quota-banner dr-quota-${storageSummary.status}`} role="alert">
+          <div className="dr-quota-text">
+            <strong>{t(`drive.storage.alert.${storageSummary.status}`)}</strong>
+            <span>{storageSummary.remediation ?? t("drive.storage.alertRemediation")}</span>
+          </div>
+          <div className="dr-quota-links">
+            <a href="#/storage">{t("drive.storage.viewStorage")}</a>
+            <a href="#/trash">{t("drive.page.trash")}</a>
+          </div>
+        </div>
+      )}
+
       {error && <p className="dr-error" role="alert">{error}<button type="button" aria-label={t("drive.dismissError")} onClick={() => setError("")}><X size={18}/></button></p>}
 
       {!missing && (picked.length > 0 ? <div className="dr-selection" role="toolbar" aria-label={t("drive.actions")}>
@@ -875,11 +906,27 @@ export function Drive({ route, files }: AppPageProps) {
       </div>)}
 
       <div className="dr-content">
-        {page === "storage" && !searching && estimate && <div className="dr-usage">
+        {page === "storage" && !searching && (storageSummary ? <div className="dr-usage">
+          <p><strong>{formatStorageBytes(storageSummary.usedBytes)}</strong> {t("drive.ofQuotaUsed", { quota: formatStorageBytes(storageSummary.effectiveQuotaBytes) })}</p>
+          <span className="dr-meter"><i className={storageStatus !== "ok" ? `dr-meter-${storageStatus}` : undefined} style={{ width: `${Math.min(100, Math.max(storageSummary.usedBytes > 0 ? 1 : 0, storageSummary.percentUsed))}%` }}/></span>
+          <div className="dr-storage-apps">
+            <span>{t("drive.storage.appDrive", { size: formatStorageBytes(storageSummary.byApp.drive) })}</span>
+            <span>{t("drive.storage.appMail", { size: formatStorageBytes(storageSummary.byApp.mail) })}</span>
+            <span>{t("drive.storage.appChat", { size: formatStorageBytes(storageSummary.byApp.chat) })}</span>
+            <span>{t("drive.storage.appMeet", { size: formatStorageBytes(storageSummary.byApp.meet) })}</span>
+          </div>
+          <small>
+            {t("drive.storage.poolSummary", {
+              used: formatStorageBytes(storageSummary.orgPool.usedBytes),
+              total: formatStorageBytes(storageSummary.orgPool.totalBytes),
+              seats: String(storageSummary.orgPool.licensedSeats),
+            })}
+          </small>
+        </div> : estimate && <div className="dr-usage">
           <p><strong>{formatSize(estimate.usage)}</strong> {t("drive.ofQuotaUsed", { quota: formatSize(estimate.quota) })}</p>
           <span className="dr-meter"><i style={{ width: `${Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, .5))}%` }}/></span>
           <small>{t("drive.filesAreStoredInThisBrowser")}</small>
-        </div>}
+        </div>)}
         {trash && !missing && files.some((file) => file.trashedAt) && <div className="dr-banner">
           <span>{t("drive.itemsStayInTheTrashUntil")}</span>
           <button type="button" onClick={() => setAction({ type: "purge", files: files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) })}>{t("drive.emptyTrash")}</button>

@@ -39,6 +39,7 @@ import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } 
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { sanitizeExportPathSegment } from "@open-workspace/core/data-export";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
@@ -58,6 +59,7 @@ import { enrichViewsWithLabels, fileLabelSummarySchema, labelCapabilities, label
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
+import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
@@ -136,7 +138,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -156,6 +158,9 @@ export const files: ServerModule = {
       }
     };
     const repository = releasing(filesRepository, release);
+    const storageQuota = services.find(STORAGE_QUOTA_PORT);
+    storageQuota?.registerContributor(driveStorageContributor(repository));
+    const checkQuota = createDriveQuotaCheck(storageQuota, repository);
     const configuration = services.get(CONFIGURATION);
     const creationPolicyOf = async (caller: Caller): Promise<CreationPolicy> => {
       const places = placesOf(caller.workspace, caller.user);
@@ -264,7 +269,7 @@ export const files: ServerModule = {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
     const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
-      blobs, release, heldForReview, checkCreation,
+      blobs, release, heldForReview, checkCreation, checkQuota,
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     services.provide(DOCUMENTS, documentStore(repository));
@@ -281,7 +286,7 @@ export const files: ServerModule = {
     sweeping.unref?.();
     firstSweep.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
-    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation });
+    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -309,7 +314,7 @@ export const files: ServerModule = {
       if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
       for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
-        ? await prepareMove(repository, access, caller, id, fields, hold) : undefined;
+        ? await prepareMove(repository, access, caller, id, fields, hold, checkQuota) : undefined;
       if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
         await access.check(caller, id, "edit");
         required.push("edit");
@@ -356,6 +361,7 @@ export const files: ServerModule = {
     async function create(caller: Caller, input: NewFile) {
       if (input.kind !== "project") await checkCreation(caller, input.kind);
       if (input.parentId) await access.check(caller, input.parentId, "create_child");
+      if (input.size && input.size > 0) await checkQuota(caller, { parentId: input.parentId }, input.size, "upload");
       return repository.atomically(async (store) => {
         const entry = planCreate(await store.catalog(caller.workspace), input, Date.now());
         await putNewFile(store, caller, entry);
@@ -387,6 +393,10 @@ export const files: ServerModule = {
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
+      const copyBytes = stored?.kind === "bytes"
+        ? (stored.size ?? original.size ?? 0)
+        : stored?.kind === "snapshot" ? Buffer.byteLength(stored.body ?? "", "utf8") : (original.size ?? 0);
+      if (copyBytes > 0) await checkQuota(caller, { parentId }, copyBytes, "copy");
       const id = randomUUID();
       // The copy's bytes are its own, under a key of its own; their hash is the original's.
       let content: StoredContent | undefined = stored;
@@ -480,8 +490,14 @@ export const files: ServerModule = {
         const file = await allowed(caller, id, "edit");
         const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024;
         const limit = megabytes * 1024 * 1024;
-        if (Number(request.headers["content-length"] ?? 0) > limit) {
+        const announcedLength = Number(request.headers["content-length"] ?? 0);
+        if (announcedLength > limit) {
           return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
+        }
+        const existingContent = await repository.content(workspace, id);
+        const existingBytes = Math.max(file.size ?? 0, existingContent?.size ?? 0);
+        if (Number.isFinite(announcedLength) && announcedLength > 0) {
+          await checkQuota(caller, { fileId: id, ...(file.driveId ? { driveId: file.driveId } : {}) }, Math.max(0, announcedLength - existingBytes), "upload");
         }
         // The bytes land under a key of their own that no row names, and become the file's content only once they
         // are all here and verified, in the transaction that names them. A second try writes under another key.
@@ -499,6 +515,7 @@ export const files: ServerModule = {
           const announced = Number(request.headers["content-length"]);
           const facts = await pending.commit({ size: Number.isFinite(announced) ? announced : counted.bytes, sha256: counted.hash.digest("hex") });
           state = "committed";
+          await checkQuota(caller, { fileId: id, ...(file.driveId ? { driveId: file.driveId } : {}) }, Math.max(0, facts.size - existingBytes), "upload");
           await repository.atomically(async (store) => {
             await access.checkMove(store, caller, id, null, ["edit"]);
             const catalog = await store.catalog(workspace);
@@ -632,10 +649,15 @@ export const files: ServerModule = {
         const { id } = request.params;
         await access.check(caller, id, "edit");
         await heldForReview(caller, id);
+        const serialized = JSON.stringify(request.body.content);
+        const existingSnapshot = await repository.content(workspace, id);
+        const oldBytes = existingSnapshot?.kind === "bytes" ? (existingSnapshot.size ?? 0) : Buffer.byteLength(existingSnapshot?.body ?? "", "utf8");
+        const deltaBytes = Math.max(0, Buffer.byteLength(serialized, "utf8") - oldBytes);
+        if (deltaBytes > 0) await checkQuota(caller, { fileId: id }, deltaBytes, "write");
         const file = await repository.atomically(async (store) => {
           const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
-          await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
+          await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
           await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
           return entry;
         });
@@ -682,6 +704,35 @@ export const files: ServerModule = {
         for (const file of request.body.files) {
           if (file.kind !== "project") await checkCreation(caller, file.kind);
         }
+        // Enforce storage quota for imported catalog bytes before writing entries (BP26).
+        const byImportId = new Map(request.body.files.map((file) => [file.id, file]));
+        const inImportedProject = (file: WorkspaceFile): boolean => {
+          let cursor: WorkspaceFile | undefined = file;
+          const seen = new Set<string>();
+          while (cursor?.parentId && !seen.has(cursor.parentId)) {
+            seen.add(cursor.parentId);
+            const parent = byImportId.get(cursor.parentId);
+            if (!parent) break;
+            if (parent.kind === "project") return true;
+            cursor = parent;
+          }
+          return false;
+        };
+        let personalImportBytes = 0;
+        let projectImportBytes = 0;
+        for (const file of request.body.files) {
+          if (file.kind === "folder" || file.kind === "project" || file.source) continue;
+          const bytes = typeof file.size === "number" && Number.isFinite(file.size) && file.size > 0 ? Math.round(file.size) : 0;
+          if (bytes <= 0) continue;
+          if (inImportedProject(file)) projectImportBytes += bytes;
+          else personalImportBytes += bytes;
+        }
+        if (personalImportBytes > 0) {
+          await checkQuota(caller, { owner: caller.user }, personalImportBytes, "write");
+        }
+        if (projectImportBytes > 0) {
+          await checkQuota(caller, { driveId: "__catalog_import__" }, personalImportBytes + projectImportBytes, "write");
+        }
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
         const ids = new Map<string, string>();
@@ -706,7 +757,15 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const file = await allowed(caller, request.params.id, "edit");
-        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
+        const body = JSON.stringify(request.body);
+        const nextBytes = Buffer.byteLength(body, "utf8");
+        const prev = await repository.content(caller.workspace, file.id);
+        const prevBytes = Math.max(
+          file.size ?? 0,
+          prev ? (prev.kind === "snapshot" ? Buffer.byteLength(prev.body ?? "", "utf8") : (prev.size ?? 0)) : 0,
+        );
+        await checkQuota(caller, { fileId: file.id }, Math.max(0, nextBytes - prevBytes), "write");
+        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body });
         return reply.code(204).send();
       });
 
@@ -1030,6 +1089,7 @@ export const files: ServerModule = {
       }),
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
+    capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     // Effective document creation policy (DOCM-001) and organization classification labels (DOCM-002).
     capabilities.push(capability({
       ...query,
@@ -1053,7 +1113,7 @@ export const files: ServerModule = {
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
-    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation }).capabilities);
+    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

@@ -71,6 +71,8 @@ import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
 import { postgresRetention } from "../postgres/retention.ts";
+import { sqliteStorageQuota } from "../sqlite/storage-quota.ts";
+import { postgresStorageQuota } from "../postgres/storage-quota.ts";
 import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
@@ -459,6 +461,21 @@ async function seeded() {
     targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
     state: "active", createdBy: "u-ada", createdAt: now + 50,
   });
+  const storageQuota = sqliteStorageQuota(database);
+  await storageQuota.saveConfig({
+    workspace: "default", perSeatBytes: 5 * 1024 ** 4, extraPoolBytes: 1024 ** 4,
+    defaultUserLimitBytes: 500 * 1024 ** 3, warningPercent: 80, criticalPercent: 95,
+    enforceHardLimit: true, updatedBy: "u-ada", updatedAt: now,
+  });
+  await storageQuota.putUserLimit({
+    workspace: "default", userId: "u-ada", limitBytes: 250 * 1024 ** 3, note: "Admin cap", updatedBy: "u-ada", updatedAt: now + 10,
+  });
+  await storageQuota.putDriveLimit({
+    workspace: "default", driveId: "project", limitBytes: 100 * 1024 ** 3, note: "Team cap", updatedBy: "u-ada", updatedAt: now + 20,
+  });
+  await storageQuota.putUsageSnapshot({
+    workspace: "default", app: "mail", subjectKind: "user", subjectId: "u-ada", bytes: 8192, itemCount: 4, updatedAt: now + 30,
+  });
   await files.createLabelDefinition("default", {
     id: "lbl-move-1", name: "Classification", description: "Sensitivity label", color: "blue",
     fields: [{ id: "tier", name: "Tier", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }] }],
@@ -568,6 +585,10 @@ function expectedTables() {
     { table: "admin_security_alerts", rows: 1 },
     { table: "workspace_retention_rules", rows: 1 },
     { table: "workspace_legal_holds", rows: 1 },
+    { table: "workspace_storage_quotas", rows: 1 },
+    { table: "workspace_storage_user_limits", rows: 1 },
+    { table: "workspace_storage_drive_limits", rows: 1 },
+    { table: "workspace_storage_usage_snapshots", rows: 1 },
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
     { table: "office_org_templates", rows: 1 },
@@ -803,6 +824,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
   assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
+
+  const [quotaBefore, quotaMoved] = [sqliteStorageQuota(source), postgresStorageQuota(target)];
+  assert.deepEqual(await quotaMoved.getConfig("default"), await quotaBefore.getConfig("default"));
+  assert.deepEqual(await quotaMoved.listUserLimits("default"), await quotaBefore.listUserLimits("default"));
+  assert.deepEqual(await quotaMoved.listDriveLimits("default"), await quotaBefore.listDriveLimits("default"));
+  assert.deepEqual(await quotaMoved.listUsageSnapshots("default"), await quotaBefore.listUsageSnapshots("default"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {

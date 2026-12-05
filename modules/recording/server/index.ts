@@ -15,6 +15,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { recordingCapabilities } from "./capabilities.ts";
 import { originSchedules } from "./drive.ts";
@@ -46,7 +47,7 @@ const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unaut
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: translateSettings(recordingSettings, { "zh-CN": settingsZhCN }), events: recordingEvents,
     requires: [CAPABILITIES, RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY, { ...HOST_ACTS, lookup: "on-use" }], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY, STORAGE_QUOTA_PORT, { ...HOST_ACTS, lookup: "on-use" }], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
@@ -64,6 +65,30 @@ export const recording: ServerModule = {
     const residency = recordingResidency(configuration, region);
     region?.declareProviders("recording", async () => residency.placements(Boolean(await configuration.value<string>("recording.recorderUrl"))));
     const recordingRepo = services.get(RECORDING_REPOSITORY);
+    services.find(STORAGE_QUOTA_PORT)?.registerContributor({
+      app: "meet",
+      async measure(workspace, snapshots) {
+        const live = recordingRepo.inWorkspace ? await recordingRepo.inWorkspace(workspace) : [];
+        let totalBytes = 0;
+        const byUser: Record<string, number> = {};
+        for (const rec of live) {
+          const recBytes = rec.objects.reduce((sum, obj) => sum + Math.max(0, obj.size ?? 0), 0);
+          if (recBytes <= 0) continue;
+          const owner = rec.drive?.owner ?? rec.startedBy.id;
+          totalBytes += recBytes;
+          byUser[owner] = (byUser[owner] ?? 0) + recBytes;
+        }
+        for (const snap of snapshots) {
+          const bytes = Math.max(0, snap.bytes);
+          if (bytes <= 0) continue;
+          totalBytes += bytes;
+          if (snap.subjectKind === "user") {
+            byUser[snap.subjectId] = (byUser[snap.subjectId] ?? 0) + bytes;
+          }
+        }
+        return { totalBytes, byUser };
+      },
+    });
     const recordings = createRecordings({
       repository: recordingRepo, configuration, permissions, calls: services.find(CALLS), exits, authorization,
       events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording"), historicalWindows: stores.area("recording-speech") } : {}),

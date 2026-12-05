@@ -1,0 +1,225 @@
+/* Billing › Storage (BP26; STG-005): GM3 --ow-* tokens, logical spacing, zero overflow on desktop and mobile. */
+.stg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
+  max-width: 1040px;
+  margin-block-end: 20px;
+}
+
+.stg-card {
+  min-width: 0;
+  padding: 20px 24px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stg-card-full {
+  max-width: 1040px;
+  margin-block-end: 20px;
+}
+
+.stg-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stg-card-head h2 {
+  margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display);
+}
+
+.stg-big-stat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.stg-big-stat strong {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display);
+  color: var(--ow-color-on-surface);
+}
+
+.stg-muted {
+  font-size: var(--ow-font-size-13);
+  line-height: var(--ow-font-line-18);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.stg-meter {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-track);
+  overflow: hidden;
+}
+
+.stg-meter-fill {
+  height: 100%;
+  background: var(--ow-color-primary);
+  transition: width 160ms ease;
+}
+
+.stg-meter-fill.warning { background: var(--ow-color-warning); }
+.stg-meter-fill.critical,
+.stg-meter-fill.exceeded { background: var(--ow-color-error); }
+
+.stg-stack {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-track);
+  overflow: hidden;
+}
+
+.stg-seg-drive { background: var(--ow-color-primary); }
+.stg-seg-mail { background: var(--ow-color-error); }
+.stg-seg-chat { background: var(--ow-color-success); }
+.stg-seg-meet { background: var(--ow-color-tertiary); }
+
+.stg-app-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.stg-app-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container-low);
+  min-width: 0;
+}
+
+.stg-dot {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--ow-radius-circle);
+}
+
+.stg-app-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stg-app-meta strong {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
+}
+
+.stg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--ow-radius-pill);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display);
+  white-space: nowrap;
+}
+
+.stg-badge.ok {
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
+}
+
+.stg-badge.warning {
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
+}
+
+.stg-badge.critical,
+.stg-badge.exceeded {
+  background: var(--ow-color-error-container);
+  color: var(--ow-color-on-error-container);
+}
+
+.stg-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 14px;
+}
+
+.stg-amount {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.stg-amount input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stg-amount select {
+  flex: 0 0 80px;
+}
+
+.stg-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 4px;
+}
+
+.stg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.stg-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.stg-cleanup-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stg-kpi {
+  flex: 1 1 160px;
+  padding: 12px 14px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stg-kpi strong {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display);
+}
+
+.stg-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stg-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+:root[data-form-factor="mobile"] .stg-card {
+  padding: 16px;
+}

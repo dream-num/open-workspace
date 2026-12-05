@@ -57,6 +57,9 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
     workspaces() {
       return (database.prepare("SELECT DISTINCT workspace_id FROM recording_recordings WHERE deleted_at IS NULL").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
     },
+    inWorkspace(workspace) {
+      return many("SELECT * FROM recording_recordings WHERE workspace_id=? AND deleted_at IS NULL", workspace);
+    },
   }, { readJoins: ["get"] });
   return { ...regular, withSpeechChecks: work => regular.atomically(store => withTransactionReads(database, () => work(store))) };
 }

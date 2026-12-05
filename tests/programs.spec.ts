@@ -64,6 +64,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
+    // Personal pooled storage summary and effective quota (BP26).
+    "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).
     "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).

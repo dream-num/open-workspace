@@ -22,6 +22,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { mailKnowledge } from "./knowledge.ts";
 import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
@@ -58,7 +59,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT],
     models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
       description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
     aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
@@ -94,9 +95,25 @@ export const mail = {
     microsoft = microsoftProvider(accounts.credentials);
     const registry = services.find(CAPABILITIES);
     if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
+    const storageQuota = services.find(STORAGE_QUOTA_PORT);
+    storageQuota?.registerContributor({
+      app: "mail",
+      async measure(_workspace, snapshots) {
+        let totalBytes = 0;
+        const byUser: Record<string, number> = {};
+        for (const snap of snapshots) {
+          const bytes = Math.max(0, snap.bytes);
+          totalBytes += bytes;
+          if (snap.subjectKind === "user") {
+            byUser[snap.subjectId] = (byUser[snap.subjectId] ?? 0) + bytes;
+          }
+        }
+        return { totalBytes, byUser };
+      },
+    });
     const service = createMail({
       memberships, trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
-      settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
+      settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {
         activeMember: (workspace: string, user: string, committing: boolean) => {

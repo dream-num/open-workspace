@@ -268,7 +268,7 @@ export const isCodeConnectorSource = (value: unknown): value is CodeConnectorSou
 
 /**
  * Normalizes and validates a relative path inside an uploaded code folder.
- * Refuses absolute paths, backslashes, NUL bytes, control characters, and `..` traversal segments.
+ * Normalizes backslashes to forward slashes while refusing absolute paths, NUL bytes, control characters, and `..` traversal segments.
  */
 export function normalizeCodePath(raw: string): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -282,7 +282,15 @@ export function normalizeCodePath(raw: string): string | undefined {
   return parts.join("/");
 }
 
-/** Validates a GitHub `owner/repo` string. */
+/** Validates a GitHub `owner/repo` string, rejecting dot and path-traversal segments. */
 export function isValidGithubRepository(value: string): boolean {
-  return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(value.trim());
+  const trimmed = value.trim();
+  const parts = trimmed.split("/");
+  if (parts.length !== 2) return false;
+  const [owner, repo] = parts;
+  const segment = /^[A-Za-z0-9_.-]{1,100}$/;
+  if (!segment.test(owner) || !segment.test(repo)) return false;
+  if (owner === "." || owner === ".." || repo === "." || repo === "..") return false;
+  if (owner.includes("..") || repo.includes("..")) return false;
+  return true;
 }

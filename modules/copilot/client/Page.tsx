@@ -58,11 +58,11 @@ export default function Page({ app }: AppPageProps) {
       <main className="cp-main" aria-label={title}>
         <h1 className="cp-page-title">{title}</h1>
         <WorkspaceAppsCard/>
-        <nav className="cp-bp-modes" role="tablist" aria-label={t("copilot.bp29.modes.label")}>
+        <div className="cp-bp-modes" role="tablist" aria-label={t("copilot.bp29.modes.label")}>
           {modes.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={mode === entry.id} className="cp-bp-mode-tab" onClick={() => setMode(entry.id)}>
             {t(entry.label)}
           </button>)}
-        </nav>
+        </div>
         {mode === "chat" && <>
           <BackgroundWork/>
           <Conversation wide onAgent={() => setTab("agent")}/>

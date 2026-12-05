@@ -163,6 +163,9 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
         if (!file || !caps?.canRead) {
           throw new WorkspaceError("forbidden", `You do not have read access to file ${fileId}.`);
         }
+        if (file.protected) {
+          throw new WorkspaceError("forbidden", "Protected files cannot be sent to Copilot research reports.");
+        }
         const id = nextCiteId();
         const excerpt = (file.preview ?? file.name).slice(0, 400);
         citations.push({ id, source: "drive", title: file.name, excerpt, ref: { workspace: context.workspace, type: "drive.file", id: file.id } });

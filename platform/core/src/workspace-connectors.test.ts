@@ -40,10 +40,17 @@ test("normalizeCodePath cleans valid relative paths and refuses traversal or abs
   assert.equal(normalizeCodePath("   "), undefined);
 });
 
-test("isValidGithubRepository validates owner/repo format", () => {
+test("isValidGithubRepository validates owner/repo format and refuses traversal segments", () => {
   assert.equal(isValidGithubRepository("dream-num/open-workspace"), true);
   assert.equal(isValidGithubRepository("acme/app.v2"), true);
   assert.equal(isValidGithubRepository("not-a-repo"), false);
   assert.equal(isValidGithubRepository("https://github.com/a/b"), false);
   assert.equal(isValidGithubRepository("a/b/c"), false);
+  assert.equal(isValidGithubRepository("../user"), false);
+  assert.equal(isValidGithubRepository("owner/.."), false);
+  assert.equal(isValidGithubRepository("./.."), false);
+  assert.equal(isValidGithubRepository("./repo"), false);
+  assert.equal(isValidGithubRepository("owner/."), false);
+  assert.equal(isValidGithubRepository("a..b/repo"), false);
+  assert.equal(isValidGithubRepository("owner/a..b"), false);
 });

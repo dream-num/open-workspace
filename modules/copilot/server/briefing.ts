@@ -159,7 +159,7 @@ export function createBriefings(options: BriefingsOptions): { capabilities: Capa
       effect: "write",
       idempotent: false,
       channels: all,
-      requires: { scopes: ["read"] },
+      requires: { scopes: ["write"] },
       description: "Compiles the caller's daily workspace briefing from authorized Calendar, Tasks, Mail, Chat and Drive items and produces a spoken audio summary via the speech model, degrading gracefully to text when no speech model is configured.",
       input: {
         type: "object",

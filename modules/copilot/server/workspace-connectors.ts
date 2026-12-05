@@ -176,6 +176,37 @@ function normalizeLookupPath(path: string | undefined): string {
   return cleaned;
 }
 
+const RESERVED_AUTH_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "upgrade",
+  "te",
+  "proxy-authorization",
+  "cookie",
+]);
+
+function validateAuthHeader(raw: string | undefined): string | undefined {
+  const cleaned = trimClean(raw, 80);
+  if (!cleaned) return undefined;
+  if (!/^[A-Za-z0-9-]+$/.test(cleaned)) {
+    throw new WorkspaceError("invalid_input", "Connector authHeader must contain only ASCII letters, digits, and hyphens.");
+  }
+  if (RESERVED_AUTH_HEADERS.has(cleaned.toLowerCase())) {
+    throw new WorkspaceError("invalid_input", `Connector authHeader cannot override reserved HTTP header "${cleaned}".`);
+  }
+  return cleaned;
+}
+
+function parseJsonBody(raw: string, label: string): unknown {
+  try {
+    return raw.trim() ? JSON.parse(raw) : {};
+  } catch {
+    throw new WorkspaceError("unavailable", `${label} returned invalid JSON.`);
+  }
+}
+
 interface HttpResult {
   status: number;
   body: string;
@@ -192,6 +223,19 @@ async function guardedFetch(
   const url = addressForm(verified, rules);
   const payload = body ?? "";
   return new Promise<HttpResult>((resolve, reject) => {
+    let settled = false;
+    const finishResolve = (result: HttpResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(wallClock);
+      resolve(result);
+    };
+    const finishReject = (error: WorkspaceError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(wallClock);
+      reject(error);
+    };
     const reqHeaders: Record<string, string> = {
       accept: "application/json",
       "user-agent": "OpenWorkspace-Connector/1.0",
@@ -214,21 +258,27 @@ async function guardedFetch(
         total += chunk.length;
         if (total > MAX_RESPONSE_BYTES) {
           response.destroy();
-          reject(new WorkspaceError("unavailable", "The connector response exceeded the 256 KB safety limit."));
+          finishReject(new WorkspaceError("unavailable", "The connector response exceeded the 256 KB safety limit."));
           return;
         }
         chunks.push(chunk);
       });
       response.on("end", () => {
-        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+        finishResolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
       });
-      response.on("error", (err) => reject(new WorkspaceError("unavailable", `Connector network error: ${err.message}`)));
+      response.on("close", () => clearTimeout(wallClock));
+      response.on("error", (err) => finishReject(new WorkspaceError("unavailable", `Connector network error: ${err.message}`)));
     });
+    // Total wall-clock deadline so a slow-drip peer cannot hold a socket open indefinitely.
+    const wallClock = setTimeout(() => {
+      made.destroy();
+      finishReject(new WorkspaceError("unavailable", "The connector endpoint timed out."));
+    }, REQUEST_TIMEOUT_MS);
     made.on("timeout", () => {
       made.destroy();
-      reject(new WorkspaceError("unavailable", "The connector endpoint timed out."));
+      finishReject(new WorkspaceError("unavailable", "The connector endpoint timed out."));
     });
-    made.on("error", (err) => reject(new WorkspaceError("unavailable", `Connector request failed: ${err.message}`)));
+    made.on("error", (err) => finishReject(new WorkspaceError("unavailable", `Connector request failed: ${err.message}`)));
     if (method === "POST") made.write(payload);
     made.end();
   });
@@ -376,10 +426,22 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
     return fallbackSecrets.get(ref);
   }
 
+  async function clearSecret(ref: string | undefined): Promise<void> {
+    if (!ref) return;
+    if (options.secrets) {
+      await options.secrets.write("", ref);
+    } else {
+      fallbackSecrets.delete(ref);
+    }
+  }
+
   async function authHeadersFor(connector: StoredConnector, defaultPrefix = "Bearer "): Promise<Record<string, string>> {
     const secret = await readSecret(connector.secretRef);
     if (!secret) return {};
-    const headerName = connector.crm?.authHeader || "Authorization";
+    if (/[\r\n\u0000]/.test(secret)) {
+      throw new WorkspaceError("invalid_input", "Connector secret contains disallowed control characters.");
+    }
+    const headerName = validateAuthHeader(connector.crm?.authHeader) || "Authorization";
     const value = headerName.toLowerCase() === "authorization" && !/^(Bearer|Basic|Token)\s+/i.test(secret)
       ? `${defaultPrefix}${secret}`
       : secret;
@@ -455,7 +517,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub connector "${connector.name}" answered HTTP ${response.status} for ${safePath}.`);
       }
-      const data = asObject(JSON.parse(response.body));
+      const data = asObject(parseJsonBody(response.body, `GitHub connector "${connector.name}"`));
       const rawContent = str(data.content) ?? "";
       const decoded = data.encoding === "base64"
         ? Buffer.from(rawContent.replace(/\s+/g, ""), "base64").toString("utf8")
@@ -475,7 +537,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub code search answered HTTP ${response.status}.`);
       }
-      const data = asObject(JSON.parse(response.body));
+      const data = asObject(parseJsonBody(response.body, `GitHub connector "${connector.name}"`));
       const items = asArray(data.items);
       totalFiles = num(data.total_count) ?? items.length;
       for (const item of items.slice(0, input.limit)) {
@@ -495,7 +557,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub repository tree lookup answered HTTP ${response.status}.`);
       }
-      const data = asObject(JSON.parse(response.body));
+      const data = asObject(parseJsonBody(response.body, `GitHub connector "${connector.name}"`));
       const tree = asArray(data.tree).filter((entry) => entry.type !== "tree");
       totalFiles = tree.length;
       for (const entry of tree.slice(0, input.limit)) {
@@ -690,7 +752,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
           if (!rawUrl) throw new WorkspaceError("invalid_input", "A CRM connector requires a baseUrl.");
           const verifiedUrl = await checkAddress(rawUrl, addressRules);
           const lookupPath = normalizeLookupPath(input.lookupPath ?? existing?.crm?.lookupPath);
-          const authHeader = trimClean(input.authHeader ?? existing?.crm?.authHeader, 80) || undefined;
+          const authHeader = validateAuthHeader(input.authHeader ?? existing?.crm?.authHeader);
           const vendorLabel = trimClean(input.vendorLabel ?? existing?.crm?.vendorLabel, 80) || undefined;
           crm = {
             protocol,
@@ -722,7 +784,11 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
 
         let secretRef = existing?.secretRef;
         if (input.secret !== undefined) {
+          if (/[\r\n\u0000]/.test(input.secret)) {
+            throw new WorkspaceError("invalid_input", "Connector secret must not contain newline or NUL characters.");
+          }
           if (input.secret.trim() === "") {
+            await clearSecret(existing?.secretRef);
             secretRef = undefined;
           } else {
             secretRef = await saveSecret(input.secret.trim(), existing?.secretRef);
@@ -813,6 +879,9 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
           if (!safePath) {
             throw new WorkspaceError("invalid_input", `Refused unsafe code file path: ${item.path}`);
           }
+          if (item.content.includes("\u0000")) {
+            throw new WorkspaceError("invalid_input", `File ${safePath} contains binary NUL bytes and cannot be stored as UTF-8 source text.`);
+          }
           const size = Buffer.byteLength(item.content, "utf8");
           if (size > MAX_CODE_FILE_BYTES) {
             throw new WorkspaceError("invalid_input", `File ${safePath} exceeds the ${MAX_CODE_FILE_BYTES} byte per-file limit.`);
@@ -874,6 +943,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
         }
         const deleted = await repository.removeConnector(context.workspace, id);
         if (deleted) {
+          await clearSecret(found.secretRef);
           await events?.publish(context, "copilot.connector.deleted", {
             connectorId: found.id, kind: found.kind, scope: found.scope,
           }, { subject: found.id });

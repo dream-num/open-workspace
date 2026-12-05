@@ -144,6 +144,9 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
       if (!file || !caps?.canRead) {
         throw new WorkspaceError("forbidden", `You do not have read access to attached source file ${fileId}.`);
       }
+      if (file.protected) {
+        throw new WorkspaceError("forbidden", "Protected files cannot be attached to a Gem or sent to Copilot.");
+      }
       const rawText = file.preview ?? "";
       loaded.push({ id: file.id, name: file.name, excerpt: rawText.slice(0, 2_500) });
     }

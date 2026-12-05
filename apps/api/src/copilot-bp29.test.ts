@@ -490,6 +490,51 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal((await callHttp("copilot.connector.query", { connectorId: crmId, email: "dana@acme.example" }, cara)).status, 404);
   assert.equal((await callHttp("copilot.gem.get", { id: orgGemId }, cara)).status, 404);
 
+  // Security & authorization regressions (PR #1173 review):
+  // 1. GitHub repository dot/traversal segments are refused.
+  assert.equal((await adaCap("copilot.connector.save", {
+    kind: "code", name: "Traversal Repo", sourceType: "github", baseUrl: fakeGithub.url, repository: "../user",
+  })).status, 400, "GitHub traversal repository must be refused");
+  assert.equal((await adaCap("copilot.connector.save", {
+    kind: "code", name: "Dot Repo", sourceType: "github", baseUrl: fakeGithub.url, repository: "owner/..",
+  })).status, 400, "GitHub dot-dot repo segment must be refused");
+
+  // 2. Reserved/invalid authHeader and control characters in secret are refused.
+  assert.equal((await adaCap("copilot.connector.save", {
+    kind: "crm", name: "Bad Header", protocol: "rest", baseUrl: fakeCrm.url, authHeader: "Host", secret: "tok",
+  })).status, 400, "Reserved HTTP header Host must be refused");
+  assert.equal((await adaCap("copilot.connector.save", {
+    kind: "crm", name: "Bad Header Chars", protocol: "rest", baseUrl: fakeCrm.url, authHeader: "X-Bad: val", secret: "tok",
+  })).status, 400, "Invalid characters in authHeader must be refused");
+  assert.equal((await adaCap("copilot.connector.save", {
+    kind: "crm", name: "CRLF Secret", protocol: "rest", baseUrl: fakeCrm.url, secret: "tok\r\nX-Injected: 1",
+  })).status, 400, "CRLF characters in secret must be refused");
+
+  // 3. Binary NUL bytes in uploaded code files are refused.
+  assert.equal((await adaCap("copilot.connector.upload", {
+    connectorId: uploadId,
+    files: [{ path: "src/bin.ts", content: "const x = '\u0000';" }],
+  })).status, 400, "NUL bytes in code upload must be refused");
+
+  // 4. Read-only OAuth app token is refused on write capability `copilot.briefing.daily`.
+  const readOnlyMcp = (await app("reader-cli", ada, "read")).headers;
+  const readOnlyBriefing = await callHttp("copilot.briefing.daily", { day: "2026-12-05", refresh: true }, readOnlyMcp);
+  assert.equal(readOnlyBriefing.status, 403, "Read-only token must be refused on copilot.briefing.daily");
+
+  // 5. Regular member Bob cannot create/mutate/delete org connectors/Gems or Ada's personal connectors/Gems.
+  assert.equal((await callHttp("copilot.connector.save", {
+    kind: "code", scope: "organization", name: "Bob Org Conn", sourceType: "upload",
+  }, bob)).status, 403, "Regular member cannot create org connector");
+  assert.equal((await callHttp("copilot.connector.delete", { id: crmId }, bob)).status, 404, "Regular member cannot delete org connector");
+  assert.equal((await callHttp("copilot.connector.delete", { id: uploadId }, bob)).status, 404, "Regular member cannot delete Ada's personal connector");
+  assert.equal((await callHttp("copilot.gem.create", {
+    name: "Bob Org Gem", instructions: "Not allowed", scope: "organization",
+  }, bob)).status, 403, "Regular member cannot create org Gem");
+  assert.equal((await callHttp("copilot.gem.update", { id: orgGemId, name: "Hijacked" }, bob)).status, 404, "Regular member cannot update org Gem");
+  assert.equal((await callHttp("copilot.gem.delete", { id: orgGemId }, bob)).status, 404, "Regular member cannot delete org Gem");
+  assert.equal((await callHttp("copilot.gem.update", { id: personalGemId, name: "Hijacked" }, bob)).status, 404, "Regular member cannot update Ada's personal Gem");
+  assert.equal((await callHttp("copilot.gem.delete", { id: personalGemId }, bob)).status, 404, "Regular member cannot delete Ada's personal Gem");
+
   // --- COP-BP-AT-09: Update & delete + declared events ---
   assert.equal((await adaCap("copilot.gem.update", { id: personalGemId, description: "Updated specialist" })).status, 200);
   assert.equal((await adaCap("copilot.gem.delete", { id: personalGemId })).body.deleted, true);

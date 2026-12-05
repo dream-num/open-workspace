@@ -71,10 +71,13 @@ function parseImageDimensions(bytes: Uint8Array, mediaType: string): { width: nu
   if (bytes.byteLength < 24) throw new WorkspaceError("unavailable", "The image model returned an empty or truncated image.");
   // PNG signature + IHDR width/height
   if (
-    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    mediaType === "image/png"
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
     && bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52
   ) {
-    return { width: readUint32BE(bytes, 16), height: readUint32BE(bytes, 20) };
+    const width = readUint32BE(bytes, 16);
+    const height = readUint32BE(bytes, 20);
+    if (width > 0 && height > 0) return { width, height };
   }
   if (mediaType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8) {
     return { width: 1024, height: 1024 };

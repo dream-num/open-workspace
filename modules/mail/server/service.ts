@@ -878,14 +878,14 @@ export function createMail(deps: {
       direction: "outbound",
       ...(ruleEval.matched[0] ? { ruleId: ruleEval.matched[0].id } : {}),
     };
-    noteAudit(context, {
+    const noted = noteAudit(context, {
       service: "mail",
       ...(target.mailbox.kind !== "personal" ? { onBehalfOf: from } : {}),
       resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from },
       recipients: deliveredRecipients,
       mail: mailNote,
     });
-    if (target.mailbox.kind !== "personal") {
+    if (!noted && target.mailbox.kind !== "personal") {
       // MAIL-024, MAIL-062: who really sent as the shared or delegated address, and which one, without the message's content.
       await deps.audit?.add({
         id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
@@ -1084,20 +1084,22 @@ export function createMail(deps: {
         await deps.events?.publish(context, "mail.delivery.changed", {
           mailbox: send.mailbox, send: send.id, messageId: send.messageId, recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
         }, { subject: send.mailbox });
-        await auditSecurityEvent(
-          context,
-          "mail.delivery.status",
-          send.mailbox,
-          entry.status === "bounced" ? "unavailable" as never : "done",
-          {
-            sender: send.mailbox,
-            recipients: [recipient],
-            messageId: send.messageId,
-            deliveryStatus: entry.status,
-            direction: "outbound",
-            ...(entry.reason ? { reason: entry.reason.slice(0, 120) } : {}),
-          },
-        );
+        if (was) {
+          await auditSecurityEvent(
+            context,
+            "mail.delivery.status",
+            send.mailbox,
+            entry.status === "bounced" ? "unavailable" as never : "done",
+            {
+              sender: send.mailbox,
+              recipients: [recipient],
+              messageId: send.messageId,
+              deliveryStatus: entry.status,
+              direction: "outbound",
+              ...(entry.reason ? { reason: entry.reason.slice(0, 120) } : {}),
+            },
+          );
+        }
       }
     }
   }

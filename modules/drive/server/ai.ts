@@ -72,7 +72,6 @@ export const driveModelFeatures: readonly ModelFeatureDeclaration[] = [
     description: "Generate playable spoken audio summaries of PDF files in Drive.",
     uses: [DRIVE_SPEECH_USE],
     runs: "asked",
-    proposed: true,
   },
 ];
 

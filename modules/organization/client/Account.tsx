@@ -170,7 +170,7 @@ export default function Account() {
         {reader.administers && <div className="og-form-actions">
           <Failure text={seatFailure}/>
           {seatSaved && !seatChanged && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
-          <button type="submit" className="ad-button primary" disabled={!seatChanged || seatBusy}>{t("organization.save")}</button>
+          <button type="submit" className="ad-button primary" disabled={!seatChanged || seatBusy}>{t("organization.seats.save")}</button>
         </div>}
       </form>
     </section>}

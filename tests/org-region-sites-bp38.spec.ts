@@ -48,7 +48,7 @@ test("BP38 ORG-BP-AT-01: 1-300 licensed seat capacity, enforcement controls, des
     await page.getByLabel("Licensed seat limit (1–300)").fill("250");
     await page.getByLabel("Warning threshold (%)").fill("75");
     await page.getByRole("radio", { name: /Soft limit/ }).check();
-    await page.locator("section").filter({ hasText: "Licensed seat capacity (1–300 seats)" }).getByRole("button", { name: "Save", exact: true }).click();
+    await page.locator("section").filter({ hasText: "Licensed seat capacity (1–300 seats)" }).getByRole("button", { name: "Update seat settings", exact: true }).click();
     await expect(page.getByText(/of 250 licensed seats used/)).toBeVisible();
 
     // Reload to verify persisted seat configuration.

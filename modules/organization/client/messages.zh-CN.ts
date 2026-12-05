@@ -444,6 +444,7 @@ export default {
   "organization.seats.enforcement.soft.lead": "允许超出上限，同时显示容量告警并触发事件。",
   "organization.seats.warningLabel": "告警阈值（%）",
   "organization.seats.warningLead": "席位使用率达到该百分比（50–99）时进入告警状态。",
+  "organization.seats.save": "更新席位设置",
   "organization.users.directoryProfile": "通讯录资料",
   "organization.users.directoryProfileOf": "通讯录资料：{name}",
   "organization.users.hideFromDirectory": "在非管理员的通讯录搜索中隐藏此人",

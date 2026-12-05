@@ -432,6 +432,7 @@ export default {
   "organization.seats.enforcement.soft.lead": "Allow exceeding the limit while surfacing capacity warnings and events.",
   "organization.seats.warningLabel": "Warning threshold (%)",
   "organization.seats.warningLead": "Percentage of licensed seats used (50–99) before capacity enters warning state.",
+  "organization.seats.save": "Update seat settings",
   "organization.users.directoryProfile": "Directory profile",
   "organization.users.directoryProfileOf": "Directory profile: {name}",
   "organization.users.hideFromDirectory": "Hide this person from non-administrator directory search",

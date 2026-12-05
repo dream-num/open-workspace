@@ -426,6 +426,11 @@ export function dataExportService(options: DataExportServiceOptions) {
     });
   }
 
+  const personalAvailability = async (context: ExecutionContext) =>
+    context.role === "guest" || context.actor.kind !== "person"
+      ? { state: "not_enabled" as const, reason: "Personal Takeout exports are only available to active organization members." }
+      : { state: "ready" as const };
+
   const capabilities: Capability[] = [
     {
       definition: dataExportCapabilities.sources,
@@ -636,8 +641,9 @@ export function dataExportService(options: DataExportServiceOptions) {
     },
     {
       definition: dataExportCapabilities.personalSources,
+      availability: personalAvailability,
       async run(_input, context): Promise<DataExportSource[]> {
-        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot export personal organization data.");
+        if (context.role === "guest" || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only active organization members can export personal organization data.");
         const list = (exporters?.list() ?? []).filter((exporter) => exporter.id !== "admin");
         return Promise.all(list.map(async (exporter) => ({
           id: exporter.id,
@@ -650,6 +656,7 @@ export function dataExportService(options: DataExportServiceOptions) {
     },
     {
       definition: dataExportCapabilities.personalCreate,
+      availability: personalAvailability,
       async run(input, context): Promise<DataExportJob> {
         if (context.role === "guest" || context.actor.kind !== "person") {
           throw new WorkspaceError("forbidden", "Only active organization members can request a personal Takeout export.");
@@ -733,8 +740,9 @@ export function dataExportService(options: DataExportServiceOptions) {
     },
     {
       definition: dataExportCapabilities.personalList,
+      availability: personalAvailability,
       async run(input, context): Promise<DataExportJob[]> {
-        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot list personal Takeout exports.");
+        if (context.role === "guest" || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only active organization members can list personal Takeout exports.");
         const ready = requireConfigured();
         const { status, limit } = input as { status?: DataExportStatus; limit?: number };
         const entries = await ready.repository.list(context.workspace, {
@@ -750,8 +758,9 @@ export function dataExportService(options: DataExportServiceOptions) {
     },
     {
       definition: dataExportCapabilities.personalGet,
+      availability: personalAvailability,
       async run(input, context): Promise<DataExportJob> {
-        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot inspect personal Takeout exports.");
+        if (context.role === "guest" || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only active organization members can inspect personal Takeout exports.");
         const ready = requireConfigured();
         const { id } = input as { id: string };
         const found = await ready.repository.get(context.workspace, id);
@@ -763,8 +772,9 @@ export function dataExportService(options: DataExportServiceOptions) {
     },
     {
       definition: dataExportCapabilities.personalCancel,
+      availability: personalAvailability,
       async run(input, context): Promise<DataExportJob> {
-        if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot cancel personal Takeout exports.");
+        if (context.role === "guest" || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only active organization members can cancel personal Takeout exports.");
         const ready = requireConfigured();
         const { id } = input as { id: string };
         const found = await ready.repository.get(context.workspace, id);

@@ -181,9 +181,11 @@ export function withAuditNotes<Context extends ExecutionContext>(context: Contex
  * revision, whom it was sent to, the operation it undid. Identifiers only: content and credentials stay out. Outside
  * a call of the pipeline it does nothing.
  */
-export function noteAudit(context: ExecutionContext, note: Partial<NonNullable<AuditRecord["operation"]>>): void {
+export function noteAudit(context: ExecutionContext, note: Partial<NonNullable<AuditRecord["operation"]>>): boolean {
   const operation = (context as Noted)[notes];
-  if (operation) Object.assign(operation, note);
+  if (!operation) return false;
+  Object.assign(operation, note);
+  return true;
 }
 
 export interface AuditFilter {

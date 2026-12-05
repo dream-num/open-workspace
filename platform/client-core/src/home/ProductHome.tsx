@@ -4,7 +4,9 @@ import {
   X,
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { isOrgTemplateKind, type CreationPolicy, type OrgTemplateSummary } from "@open-workspace/core/document-management";
 import { AccountMenu } from "../AccountMenu";
+import { callCapability } from "../capabilities";
 import { AppPanels } from "../panels";
 import { appName, apps, describe, homeApp, templateText, type AppManifest, type AppPageProps } from "../apps";
 import { nounParams, useLocale, useT } from "../i18n";
@@ -13,7 +15,7 @@ import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
-import { createFile, filesPlace, updateFile } from "../storage";
+import { createFile, filesChanged, filesPlace, sharingHere, updateFile } from "../storage";
 import { byName, nameFilter } from "../names";
 import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
@@ -86,6 +88,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const [owner, setOwner] = useState<Owner>("anyone");
   const [drawer, setDrawer] = useState(false);
   const [gallery, setGallery] = useState(false);
+  const [templateTab, setTemplateTab] = useState<"general" | "org">("general");
+  const [orgTemplates, setOrgTemplates] = useState<OrgTemplateSummary[]>([]);
+  const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
   const [dialog, setDialog] = useState<"picker" | "settings" | "help">();
   const [renaming, setRenaming] = useState<WorkspaceFile>();
   const [notice, setNotice] = useState("");
@@ -97,6 +102,28 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const storedSort = usePreference("home-sort");
   const sort: Sort = storedSort && storedSort in sorts ? storedSort as Sort : "opened";
   const templatesHidden = usePreference("templates") === "hidden";
+  const supportsOrgTemplates = sharingHere() && isOrgTemplateKind(kind);
+
+  useEffect(() => {
+    if (!sharingHere()) return;
+    let active = true;
+    callCapability<CreationPolicy>("drive.policy.creation.get")
+      .then((policy) => { if (active) setCreationPolicy(policy); })
+      .catch(() => undefined);
+    if (isOrgTemplateKind(kind)) {
+      callCapability<OrgTemplateSummary[]>("office.template.org.list", { kind })
+        .then((list) => { if (active) setOrgTemplates(list); })
+        .catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [kind]);
+
+  const creationDisabledReason = creationPolicy
+    ? (!creationPolicy.allowFileCreation
+      ? (creationPolicy.reason ?? t("workspace.creationDisabled"))
+      : creationPolicy.disabledKinds[kind])
+    : undefined;
+  const mayCreateHere = !creationDisabledReason;
 
   useEffect(() => {
     function keys(event: KeyboardEvent) {
@@ -122,9 +149,24 @@ export default function ProductHome({ app, files }: AppPageProps) {
     try { await operation(); if (message) setNotice(message); } catch (error) { setError(errorText(error)); }
   }
   function create(templateId?: string) {
+    if (!mayCreateHere) {
+      setError(creationDisabledReason ?? t("workspace.creationDisabled"));
+      return Promise.resolve();
+    }
     const template = made!.templates?.find((entry) => entry.id === templateId);
     return perform(async () => {
       const file = await createFile(kind, null, { templateId, name: template ? templateText(kind, template, "name", locale) : describe(kind, locale).title });
+      window.location.hash = filePath(file);
+    });
+  }
+  function createFromOrgTemplate(template: OrgTemplateSummary) {
+    if (!mayCreateHere) {
+      setError(creationDisabledReason ?? t("workspace.creationDisabled"));
+      return Promise.resolve();
+    }
+    return perform(async () => {
+      const file = await callCapability<WorkspaceFile>("office.template.org.use", { id: template.id });
+      filesChanged();
       window.location.hash = filePath(file);
     });
   }
@@ -212,23 +254,43 @@ export default function ProductHome({ app, files }: AppPageProps) {
         <div className="ph-templates-inner">
           <div className="ph-templates-head">
             <h2 id="ph-templates-title">{t("workspace.startANewKind", nounParams(label))}</h2>
-            {productTemplates.length > 0 && <><button type="button" className="ph-gallery-button" aria-expanded={gallery}
+            {supportsOrgTemplates && <div className="ph-template-tabs" role="tablist" aria-label={t("workspace.templateGallery")}>
+              <button type="button" role="tab" className={`ph-template-tab ${templateTab === "general" ? "current" : ""}`}
+                aria-selected={templateTab === "general"} onClick={() => setTemplateTab("general")}>
+                {t("workspace.templates.general")}
+              </button>
+              <button type="button" role="tab" className={`ph-template-tab ${templateTab === "org" ? "current" : ""}`}
+                aria-selected={templateTab === "org"} onClick={() => setTemplateTab("org")}>
+                {t("workspace.templates.organization")}{orgTemplates.length > 0 ? <span className="ph-template-badge">{orgTemplates.length}</span> : null}
+              </button>
+            </div>}
+            {(productTemplates.length > 0 || orgTemplates.length > 0) && <><button type="button" className="ph-gallery-button" aria-expanded={gallery}
               onClick={() => setGallery(!gallery)}>{t("workspace.templateGallery")}{gallery ? <ChevronsDownUp size={18}/> : <ChevronsUpDown size={18}/>}</button>
               <span className="ph-separator" aria-hidden/></>}
             <Popover className="ph-menu" label={t("workspace.moreOptions")} icon={<EllipsisVertical size={20}/>}>
               <button type="button" onClick={() => writePreference("templates", "hidden")}>{t("workspace.hideAllTemplates")}</button>
             </Popover>
           </div>
-          <div className={`ph-template-row ${gallery ? "expanded" : ""}`}>
-            <button type="button" className="ph-template" onClick={() => void create()}>
+          {creationDisabledReason && <p className="ph-policy-note" role="status">{creationDisabledReason}</p>}
+          {templateTab === "org" && supportsOrgTemplates ? <div className={`ph-template-row ${gallery ? "expanded" : ""}`} role="tabpanel">
+            {orgTemplates.length === 0 && <p className="ph-template-empty">{t("workspace.templates.organizationEmpty")}</p>}
+            {orgTemplates.map((template) => <button type="button" className="ph-template" key={template.id}
+              disabled={!mayCreateHere} title={creationDisabledReason || template.description || template.title}
+              onClick={() => void createFromOrgTemplate(template)}>
+              <span className="ph-template-preview"><Miniature kind={kind} preview={template.preview}/></span>
+              <span className="ph-template-caption"><strong><UserText>{template.title}</UserText></strong><small>{template.category}</small></span>
+            </button>)}
+          </div> : <div className={`ph-template-row ${gallery ? "expanded" : ""}`} role="tabpanel">
+            <button type="button" className="ph-template" disabled={!mayCreateHere} title={creationDisabledReason} onClick={() => void create()}>
               <span className="ph-template-preview ph-template-blank"><NewMark size={72}/></span>
               <span className="ph-template-caption"><strong>{t("workspace.blankKind", nounParams(label))}</strong></span>
             </button>
-            {productTemplates.map((template) => <button type="button" className="ph-template" key={template.id} onClick={() => void create(template.id)}>
+            {productTemplates.map((template) => <button type="button" className="ph-template" key={template.id}
+              disabled={!mayCreateHere} title={creationDisabledReason} onClick={() => void create(template.id)}>
               <span className="ph-template-preview"><Miniature kind={kind} templateId={template.id}/></span>
               <span className="ph-template-caption"><strong>{templateText(kind, template, "name", locale)}</strong><small>{templateText(kind, template, "subtitle", locale)}</small></span>
             </button>)}
-          </div>
+          </div>}
         </div>
       </section>}
     recent={<section className="ph-recent" aria-labelledby="ph-recent-title">
@@ -285,8 +347,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
           </Fragment>)}
         </div>}
       </section>}
-    create={(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
-      title={t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
+    create={(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" disabled={!mayCreateHere}
+      aria-label={t("workspace.createNewKind", nounParams(label))}
+      title={creationDisabledReason ?? t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
     overlays={<>
       {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}

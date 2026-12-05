@@ -716,4 +716,8 @@ export default {
   "workspace.setup.administrator.wayIn": "你的账号 {email} 已创建。请选择登录方式以完成设置。",
   "workspace.sso.companySso": "使用公司单点登录",
   "workspace.sso.noneForDomain": "该域名未配置单点登录提供商。",
+  "workspace.templates.general": "通用模板",
+  "workspace.templates.organization": "组织模板",
+  "workspace.templates.organizationEmpty": "尚未为此产品发布任何组织模板。",
+  "workspace.creationDisabled": "你的组织已关闭新建文件功能。",
 } satisfies Record<string, string>;

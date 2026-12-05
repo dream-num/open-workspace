@@ -132,6 +132,8 @@ export interface CollaborationOptions {
   pipeline?: SessionPipeline;
   /** Active call presentations for temporary view-only access (MA4; AGH-131). */
   presentations?: () => CallPresentations | undefined;
+  /** Optional organization-branded initial snapshot builder for newly opened blank documents (BP30, DOCM-003). */
+  brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   log(error: unknown): void;
 }
 
@@ -445,14 +447,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
         // An upload opened with an editor is kept as it came until the page converts it and hands the result here.
         const stored = file.importName ? { snapshot: undefined } : await documents!.read(caller, id);
         const mayEdit = await documents!.allowed(caller, id, "edit");
-        const given = stored.snapshot ?? (mayEdit ? initial : undefined);
+        const branded = stored.snapshot === undefined && initial === undefined && !file.importName
+          ? await options.brandedBlank?.(caller.workspace, file.kind, id, file.name)
+          : undefined;
+        const given = stored.snapshot ?? (mayEdit ? initial : undefined) ?? branded;
         if (file.importName && given === undefined) throw new WorkspaceError("precondition_failed", `${file.name} has not been converted yet. Someone who may edit it opens it once.`);
         const made = given === undefined ? blank(file.kind, id, file.name)
           : { type: unitTypes[file.kind], data: { ...(given as object), id, rev: 1 } } as CreateUnitFromDataInput;
         const result = await service.createUnitFromData({ ...made, metadata: { file: true, workspace: caller.workspace, kind: file.kind } satisfies FileUnit },
           { userID: caller.user, customData: { trusted: true, context: caller.context } });
         // The first content of a file that had none is Drive's too.
-        if (stored.snapshot === undefined && given !== undefined) await documents!.mirror(caller, id, { snapshot: given, preview: "" });
+        if (stored.snapshot === undefined && given !== undefined) await documents!.mirror(caller, id, { snapshot: given, preview: previewOf(made.type, given) });
         return { type: made.type, revision: result.headRevision };
       })().finally(() => opening.delete(key));
       opening.set(key, pending);

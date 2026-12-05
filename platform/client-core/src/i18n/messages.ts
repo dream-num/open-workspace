@@ -714,4 +714,8 @@ export default {
   "workspace.setup.administrator.wayIn": "Your account, {email}, is made. Choose how you sign in to finish.",
   "workspace.sso.companySso": "Sign in with company SSO",
   "workspace.sso.noneForDomain": "No single sign-on provider is configured for that domain.",
+  "workspace.templates.general": "General",
+  "workspace.templates.organization": "Organization templates",
+  "workspace.templates.organizationEmpty": "No organization templates have been published for this product yet.",
+  "workspace.creationDisabled": "Creating new files is turned off by your organization.",
 } satisfies Record<string, string>;

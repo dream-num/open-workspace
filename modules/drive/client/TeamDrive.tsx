@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import type { SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
 import type { Member } from "@open-workspace/core/organization";
+import { formatStorageBytes } from "@open-workspace/core/storage-quota";
 import { teamDriveOperations, teamDriveRoles, teamDriveSettingKeys, type TeamDrive, type TeamDriveMember, type TeamDriveRole, type TeamDriveServiceAccount, type TeamDriveSetting } from "@open-workspace/core/team-drives";
 import { ArrowLeft, Settings } from "@open-workspace/client-core/ui/icons";
 import { useSession } from "@open-workspace/client-core/account";
@@ -47,6 +49,9 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
   const [person, setPerson] = useState("");
   const [role, setRole] = useState<TeamDriveRole>("viewer");
   const [reasons, setReasons] = useState<Partial<Record<TeamDriveSetting, string>>>({});
+  const [storageStatus, setStorageStatus] = useState<SharedDriveStorageStatus>();
+  const [limitAmount, setLimitAmount] = useState("");
+  const [limitUnit, setLimitUnit] = useState<"KB" | "MB" | "GB" | "TB">("GB");
   const edit = administration || drive?.role === "manager";
   const button = administration ? "ad-button" : "text-button";
   const Heading = administration ? "h2" : "h3";
@@ -59,6 +64,8 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
     readDrive(id, administration).then((answer) => { if (live) setDrive(answer); }, (error: unknown) => {
       if (live) report(error);
     });
+    callCapability<SharedDriveStorageStatus>("drive.drive.storage.get", { id })
+      .then((status) => { if (live) setStorageStatus(status); }, () => { if (live) setStorageStatus(undefined); });
     return () => { live = false; };
   }, [id, administration]);
 
@@ -122,6 +129,27 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
       if (!administration && userId === me) { onClose?.(); return; }
       accept(await readDrive(id, administration));
     }, "drive.teamDrives.memberRemoved");
+  }
+
+  async function saveStorageLimit(removeLimit = false) {
+    const multipliers: Record<"KB" | "MB" | "GB" | "TB", number> = {
+      KB: 1024,
+      MB: 1024 ** 2,
+      GB: 1024 ** 3,
+      TB: 1024 ** 4,
+    };
+    const parsed = Number(limitAmount);
+    if (!removeLimit && (!Number.isFinite(parsed) || parsed <= 0)) return;
+    const limitBytes = removeLimit ? null : Math.round(parsed * multipliers[limitUnit]);
+    await act(async () => {
+      await callCapability("admin.storage.limits.set", {
+        driveLimit: { driveId: id, limitBytes },
+      });
+      const refreshed = await callCapability<SharedDriveStorageStatus>("drive.drive.storage.get", { id });
+      setStorageStatus(refreshed);
+      if (removeLimit) setLimitAmount("");
+      filesChanged();
+    }, "drive.teamDrives.quotaSaved");
   }
 
   async function changeSetting(key: TeamDriveSetting, value: boolean, lock?: string | null) {
@@ -210,6 +238,50 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             onChange={(event) => setRole(event.target.value as TeamDriveRole)}>{options}</select>
           <button className={administration ? "ad-button primary" : button} type="submit"
             disabled={busy || !validChoice}>{t("drive.teamDrives.addMember")}</button>
+        </form>}
+      </section>}
+      {(administration || showSettings) && storageStatus && <section className="td-section" aria-label={t("drive.teamDrives.storageAndLimits")}>
+        <Heading>{t("drive.teamDrives.storageAndLimits")}</Heading>
+        <dl className="td-limits-grid">
+          <div className="td-limit-cell">
+            <dt>{t("drive.teamDrives.storageUsed")}</dt>
+            <dd>
+              {storageStatus.limitBytes !== null
+                ? t("drive.teamDrives.storageOfLimit", {
+                  used: formatStorageBytes(storageStatus.usedBytes),
+                  limit: formatStorageBytes(storageStatus.limitBytes),
+                })
+                : t("drive.teamDrives.storageUnlimited", { used: formatStorageBytes(storageStatus.usedBytes) })}
+            </dd>
+          </div>
+          <div className="td-limit-cell">
+            <dt>{t("drive.teamDrives.itemsLimit")}</dt>
+            <dd>{storageStatus.itemCount.toLocaleString()} / {storageStatus.maxItems.toLocaleString()}</dd>
+          </div>
+          <div className="td-limit-cell">
+            <dt>{t("drive.teamDrives.depthLimit")}</dt>
+            <dd>{storageStatus.currentMaxDepth} / {storageStatus.maxDepth}</dd>
+          </div>
+          <div className="td-limit-cell">
+            <dt>{t("drive.teamDrives.membersLimit")}</dt>
+            <dd>{storageStatus.memberCount} / {storageStatus.maxMembers}</dd>
+          </div>
+        </dl>
+        {storageStatus.remediation && <p className="td-error" role="status">{storageStatus.remediation}</p>}
+        {administration && <form className="ad-filters td-form" onSubmit={(event) => { event.preventDefault(); void saveStorageLimit(false); }}>
+          <input className="ad-input" type="number" min="1" step="any" aria-label={t("drive.teamDrives.quotaInput")}
+            placeholder={t("drive.teamDrives.quotaPlaceholder")} value={limitAmount}
+            onChange={(event) => setLimitAmount(event.target.value)}/>
+          <select className="ad-input" aria-label={t("drive.teamDrives.quotaUnit")} value={limitUnit}
+            onChange={(event) => setLimitUnit(event.target.value as "KB" | "MB" | "GB" | "TB")}>
+            <option value="KB">KB</option>
+            <option value="MB">MB</option>
+            <option value="GB">GB</option>
+            <option value="TB">TB</option>
+          </select>
+          <button className="ad-button primary" type="submit" disabled={busy || !limitAmount.trim()}>{t("drive.teamDrives.saveQuota")}</button>
+          {storageStatus.limitBytes !== null && <button className="ad-button" type="button" disabled={busy}
+            onClick={() => void saveStorageLimit(true)}>{t("drive.teamDrives.clearQuota")}</button>}
         </form>}
       </section>}
       {(administration || showSettings) && <section className="td-section">

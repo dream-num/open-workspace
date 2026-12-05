@@ -14,6 +14,8 @@ import { capability, useAvailability, useOffered } from "./availability";
 import { DocCondense } from "./DocCondense";
 import { DocDraft, type OpenDoc } from "./DocDraft";
 import { DocProofread } from "./DocProofread";
+import { DriveOrganizePanel, type OrganizeTarget } from "./DriveOrganizePanel";
+import { DrivePdfPanel, type SelectedPdf } from "./DrivePdfPanel";
 import { IllustrationDraft } from "./IllustrationDraft";
 import { ImageIsolate } from "./ImageIsolate";
 import { PresentationPlan, type OpenDeck } from "./PresentationPlan";
@@ -93,6 +95,9 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const text = !resolved ? t("copilot.sight.none")
     : resolved.providerId === providerId("drive", "documents") ? t("copilot.sight.chooseDocuments")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
+    : resolved.providerId === providerId("drive", "pdf") ? t("copilot.sight.drivePdf", { name: (resolved.viewState as { pdf?: { name?: string } } | undefined)?.pdf?.name ?? name })
+    : resolved.providerId === providerId("drive", "folder") ? t("copilot.sight.driveFolder", { name: (resolved.viewState as { folder?: { name?: string } } | undefined)?.folder?.name ?? name })
+    : resolved.providerId === providerId("drive", "file") ? t("copilot.sight.driveDocument", { name: (resolved.viewState as { file?: { name?: string } } | undefined)?.file?.name ?? name })
     : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
@@ -299,6 +304,8 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     | { form: "deck" | "slide" | "narrate" | "slideImage" | "slideIsolate"; deck: OpenDeck }
     | { form: "doc" | "speak" | "docImage" | "proofread" | "condense" | "docIsolate"; doc: OpenDoc }
     | { form: "sheetGenerate" | "sheetRevise" | "sheetAiCell" | "sheetCanvas"; sheet: OpenSheet }
+    | { form: "drivePdfAsk" | "drivePdfSpoken"; pdf: SelectedPdf }
+    | { form: "driveOrganize"; target: OrganizeTarget }
   >();
   const inSlides = !setupStore && !privateThread && active.resolved?.moduleId === "office" && active.resolved.providerId === providerId("office", "slide");
   const deck = inSlides ? openPresentation(active.resolved) : undefined;
@@ -352,6 +359,36 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const sheetAiReason = sheetAiOffered !== true
     ? sheetAiOffered || t("copilot.sheetAi.unavailable")
     : blockedSheet ? t(`copilot.sheetAi.blocked.${blockedSheet}`) : undefined;
+  // Drive AI side panel actions (BP32; DRV-BP-001 to DRV-BP-004): PDF Q&A, spoken PDF summary, and AI Drive organization.
+  const inDrive = !setupStore && !privateThread && active.resolved?.moduleId === "drive";
+  const driveViewState = inDrive ? (active.resolved?.viewState as {
+    pdf?: { id?: string; name?: string };
+    folder?: { id?: string; name?: string };
+    folderId?: string | null;
+    folderName?: string;
+    fileIds?: string[];
+  } | undefined) : undefined;
+  const selectedPdf: SelectedPdf | undefined = inDrive && active.resolved?.providerId === providerId("drive", "pdf") && driveViewState?.pdf?.id
+    ? { id: driveViewState.pdf.id, name: driveViewState.pdf.name || active.resolved.resources[0]?.name || driveViewState.pdf.id }
+    : undefined;
+  const protectedDrivePdf = Boolean(selectedPdf && active.resolved?.resources[0]?.protected === true);
+  const drivePdfAskOffered = useOffered(capability("drive.pdf.ask"));
+  const drivePdfAskReason = drivePdfAskOffered !== true
+    ? drivePdfAskOffered || t("copilot.drivePdf.unavailable")
+    : protectedDrivePdf ? t("copilot.drivePdf.protected") : undefined;
+  const drivePdfSpokenOffered = useOffered(capability("drive.pdf.spoken"));
+  const drivePdfSpokenReason = drivePdfSpokenOffered !== true
+    ? drivePdfSpokenOffered || t("copilot.drivePdf.spokenUnavailable")
+    : protectedDrivePdf ? t("copilot.drivePdf.protected") : undefined;
+  const driveOrganizeOffered = useOffered(capability("drive.ai.organize.preview"));
+  const driveOrganizeReason = driveOrganizeOffered !== true
+    ? driveOrganizeOffered || t("copilot.driveOrganize.unavailable")
+    : undefined;
+  const driveOrganizeTarget: OrganizeTarget | undefined = inDrive ? {
+    folderId: driveViewState?.folder?.id ?? driveViewState?.folderId ?? null,
+    folderName: driveViewState?.folder?.name ?? driveViewState?.folderName,
+    ...(driveViewState?.fileIds?.length ? { fileIds: driveViewState.fileIds } : {}),
+  } : undefined;
   const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
   const documents = sources?.generation === active.generation ? sources.ids : [];
   const editor = active.resolved;
@@ -535,7 +572,12 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     </article> });
     entries.sort((left, right) => left.at - right.at);
   }
-  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>{"sheet" in planning
+  if (planning) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>{"pdf" in planning
+    ? <DrivePdfPanel file={planning.pdf} initialMode={planning.form === "drivePdfSpoken" ? "spoken" : "ask"}
+        askReason={drivePdfAskReason} spokenReason={drivePdfSpokenReason} onClose={() => setPlanning(undefined)}/>
+    : "target" in planning
+      ? <DriveOrganizePanel target={planning.target} unavailableReason={driveOrganizeReason} onClose={() => setPlanning(undefined)}/>
+    : "sheet" in planning
     ? planning.form === "sheetAiCell"
       ? <SheetAiCell sheet={planning.sheet} onClose={() => setPlanning(undefined)}/>
       : planning.form === "sheetGenerate"
@@ -631,6 +673,23 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
           <button type="button" className="cp-chip" disabled={Boolean(sheetAiReason) || !currentSheet}
             onClick={() => currentSheet && setPlanning({ form: "sheetCanvas", sheet: currentSheet })}>{t("copilot.sheetAi.canvas.start")}</button>
           {sheetAiReason && <p className="cp-plan-note">{sheetAiReason}</p>}
+        </div>}
+        {inDrive && (selectedPdf || driveOrganizeOffered !== null) && <div className="cp-suggestions" aria-label={t("copilot.driveAi.panel")}>
+          {selectedPdf && drivePdfAskOffered !== null && <>
+            <button type="button" className="cp-chip" disabled={Boolean(drivePdfAskReason)}
+              onClick={() => setPlanning({ form: "drivePdfAsk", pdf: selectedPdf })}>{t("copilot.drivePdf.askStart")}</button>
+            {drivePdfAskReason && <p className="cp-plan-note">{drivePdfAskReason}</p>}
+          </>}
+          {selectedPdf && drivePdfSpokenOffered !== null && <>
+            <button type="button" className="cp-chip" disabled={Boolean(drivePdfSpokenReason)}
+              onClick={() => setPlanning({ form: "drivePdfSpoken", pdf: selectedPdf })}>{t("copilot.drivePdf.spokenStart")}</button>
+            {drivePdfSpokenReason && drivePdfSpokenReason !== drivePdfAskReason && <p className="cp-plan-note">{drivePdfSpokenReason}</p>}
+          </>}
+          {driveOrganizeTarget && driveOrganizeOffered !== null && !driveSelection && <>
+            <button type="button" className="cp-chip" disabled={Boolean(driveOrganizeReason)}
+              onClick={() => setPlanning({ form: "driveOrganize", target: driveOrganizeTarget })}>{t("copilot.driveOrganize.start")}</button>
+            {driveOrganizeReason && driveOrganizeReason !== drivePdfAskReason && <p className="cp-plan-note">{driveOrganizeReason}</p>}
+          </>}
         </div>}
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
           {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>

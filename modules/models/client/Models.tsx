@@ -668,6 +668,8 @@ const allowanceFields = [
   ["presentationGeneration", "models.policies.allowance.presentationGeneration"],
   ["sheetGeneration", "models.policies.allowance.sheetGeneration"],
   ["sheetCanvas", "models.policies.allowance.sheetCanvas"],
+  ["pdfSpokenSummary", "models.policies.allowance.pdfSpokenSummary"],
+  ["driveOrganize", "models.policies.allowance.driveOrganize"],
 ] as const;
 
 /**

@@ -33,6 +33,7 @@
     "./departments": "./src/departments.ts",
     "./developer": "./src/developer.ts",
     "./document-management": "./src/document-management.ts",
+    "./drive-ai": "./src/drive-ai.ts",
     "./embedding": "./src/embedding.ts",
     "./errors": "./src/errors.ts",
     "./event": "./src/event.ts",

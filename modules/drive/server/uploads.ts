@@ -16,6 +16,7 @@ import {
 import type { FilesAccess } from "./access.ts";
 import { newBlobKey, UPLOAD_LIFETIME } from "./blobs.ts";
 import type { Announce } from "./documents.ts";
+import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository, StoredUpload, UploadEntry } from "./repository.ts";
 
@@ -70,6 +71,8 @@ export interface UploadOptions {
   checkCreation?: (caller: Caller, kind: string) => Promise<void>;
   /** Enforces pooled/user/shared-drive storage quotas before starting or finishing an upload. */
   checkQuota?: (caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "upload") => Promise<void>;
+  /** Reads the organization's shared-drive item and folder nesting depth limits (BP32). */
+  readSharedDriveLimits?: (workspace: string) => Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
   now?: () => number;
 }
 
@@ -142,6 +145,10 @@ export function uploadsOf(options: UploadOptions) {
       await options.checkCreation?.(caller, kind);
       const parentId = input.folder ?? null;
       if (parentId) await access.check(caller, parentId, "create_child");
+      if (parentId && options.readSharedDriveLimits) {
+        const limits = await options.readSharedDriveLimits(workspace);
+        assertSharedDrivePlacementLimits(await repository.catalog(workspace), parentId, { items: 1, folderDepth: 0 }, limits);
+      }
       await options.checkQuota?.(caller, { parentId }, size, "upload");
       fileId = randomUUID();
       entry = {
@@ -219,11 +226,15 @@ export function uploadsOf(options: UploadOptions) {
         );
         await options.checkQuota?.(caller, { fileId }, Math.max(0, facts.size - existingBytes), "upload");
       }
+      const finishLimits = entry?.parentId && options.readSharedDriveLimits ? await options.readSharedDriveLimits(workspace) : undefined;
       await repository.atomically(async (store) => {
         if (!await store.finishUpload(workspace, id, writer, now())) throw new WorkspaceError("conflict", "The upload was given up while it was finishing.");
         const catalog = await store.catalog(workspace);
         if (entry) {
           await access.checkMove(store, caller, fileId, entry.parentId, []);
+          if (finishLimits) {
+            assertSharedDrivePlacementLimits(catalog, entry.parentId, { items: 1, folderDepth: 0 }, finishLimits);
+          }
           const planned = planCreate(catalog, { id: fileId, kind: entry.kind, name: entry.name, parentId: entry.parentId, mediaType: entry.mediaType,
             size: facts.size, importName: entry.importName, preview: entry.preview }, now());
           const made = planned.kind === "upload" ? { ...planned, savedAt: planned.modifiedAt } : planned;

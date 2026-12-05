@@ -7,6 +7,7 @@ import {
   teamDriveEvents, teamDriveOperations, teamDriveRoles, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
   type TeamDriveMember, type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
 } from "@open-workspace/core/team-drives";
+import { SHARED_DRIVE_DEFAULT_MAX_MEMBERS } from "@open-workspace/core/drive-ai";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -22,6 +23,8 @@ interface TeamDriveOptions {
   /** Which ids are service accounts of the organization (decision 0056), which a shared drive takes as members too. */
   serviceAccounts?: ServiceAccounts;
   trustedDomains?: TrustedDomains;
+  /** Maximum active members permitted per shared drive (BP32; defaults to 600). */
+  maxMembers?: (workspace: string) => Promise<number>;
   create(caller: Caller, name: string): Promise<WorkspaceFile>;
 }
 
@@ -84,7 +87,7 @@ function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRol
 }
 
 /** Root membership and policy changes use the catalog transaction and never pass through a file-content operation. */
-export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, trustedDomains, create }: TeamDriveOptions): Capability[] {
+export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, trustedDomains, maxMembers, create }: TeamDriveOptions): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
     definition, run,
     availability: () => definition.kind === "command" && repository.readOnly
@@ -238,15 +241,26 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     if (fromAdmin && userId === context.actor.id) throw new WorkspaceError("forbidden", "An administrator cannot grant themselves access from Admin.");
     const standing = await standingOf(context.workspace, userId);
     if (standing?.role === "guest" && !standing.service) await trustedDomains?.checkUser(context.workspace, userId, "share");
+    const memberLimit = action === "add"
+      ? (maxMembers ? await maxMembers(context.workspace) : SHARED_DRIVE_DEFAULT_MAX_MEMBERS)
+      : undefined;
     const drive = await repository.atomically(async (store) => {
       const current = await findDrive(store, context, id, { fromAdmin });
       if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
       if (!standing) throw new WorkspaceError("invalid_input", "Choose an active member or an active service account of this organization.");
       if (standing.role === "guest" && !standing.service && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
-      const previous = (await store.teamDriveMembers(context.workspace, id)).find((entry) => entry.userId === userId);
+      const existingMembers = await store.teamDriveMembers(context.workspace, id);
+      const previous = existingMembers.find((entry) => entry.userId === userId);
       if (previous?.role === role) return current;
       if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member. Change their role instead.");
       if (!previous && action === "update") throw new WorkspaceError("not_found", "That person is not on the member list.");
+      if (!previous && action === "add" && memberLimit !== undefined && existingMembers.length >= memberLimit) {
+        throw new WorkspaceError(
+          "invalid_input",
+          `This shared drive has reached its limit of ${memberLimit.toLocaleString("en-US")} members.`,
+          { detail: { reason: "SHARED_DRIVE_MEMBER_LIMIT", driveId: id, limit: memberLimit, current: existingMembers.length } },
+        );
+      }
       await store.putTeamDriveMember(context.workspace, id, userId, role);
       if (previous) {
         await notifyChange(context, id, ["members"]);

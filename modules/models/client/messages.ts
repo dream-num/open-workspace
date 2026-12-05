@@ -235,6 +235,8 @@ export default {
   "models.policies.allowance.presentationGeneration": "Generate presentations (per day)",
   "models.policies.allowance.sheetGeneration": "Generate and revise spreadsheets (per month)",
   "models.policies.allowance.sheetCanvas": "Create a spreadsheet canvas (per month)",
+  "models.policies.allowance.pdfSpokenSummary": "Spoken summary of a PDF (per day)",
+  "models.policies.allowance.driveOrganize": "Organize Drive files with a model (per month)",
   "models.policies.diagnosis": "Prompts and answers are kept nowhere. Keeping them for a limited time for diagnosis is not available yet.",
   "models.setup.connection.title": "A model that works",
   "models.setup.connection.description": "Choose a provider and enter its key. It's kept only once a model answers through it, and the answer is your agent's first words. It can wait: without a model the workspace works without AI.",

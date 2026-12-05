@@ -32,6 +32,8 @@ export const allowanceKeys = {
   presentationGeneration: "models.allowance.presentationGeneration",
   sheetGeneration: "models.allowance.sheetGeneration",
   sheetCanvas: "models.allowance.sheetCanvas",
+  pdfSpokenSummary: "models.allowance.pdfSpokenSummary",
+  driveOrganize: "models.allowance.driveOrganize",
 } as const satisfies Record<ModelAllowance, string>;
 
 export const allowanceDefinitions: readonly AllowanceDefinition[] = [{
@@ -74,6 +76,22 @@ export const allowanceDefinitions: readonly AllowanceDefinition[] = [{
   default: 60,
   label: "AI allowances: create a spreadsheet canvas (per month)",
   description: "How many times each person may generate or refine a spreadsheet canvas with a model in a calendar month (UTC). 60 by default, Google Workspace Business Plus's published monthly allowance. Set to 0 to pause.",
+}, {
+  id: "pdfSpokenSummary",
+  key: allowanceKeys.pdfSpokenSummary,
+  name: "Spoken summary of a PDF",
+  period: "day",
+  default: 20,
+  label: "AI allowances: spoken summary of a PDF (per day)",
+  description: "How many spoken audio summaries of PDF files each person may generate in a calendar day (UTC). 20 by default, Google Workspace Business Plus's published daily allowance. Set to 0 to pause.",
+}, {
+  id: "driveOrganize",
+  key: allowanceKeys.driveOrganize,
+  name: "Organize Drive files with a model",
+  period: "month",
+  default: 30,
+  label: "AI allowances: organize Drive files with a model (per month)",
+  description: "How many times each person may preview an AI-assisted organization plan for Drive files in a calendar month (UTC). 30 by default, Google Workspace Business Plus's published monthly allowance. Set to 0 to pause.",
 }];
 
 const byId = new Map<ModelAllowance, AllowanceDefinition>(allowanceDefinitions.map((entry) => [entry.id, entry]));

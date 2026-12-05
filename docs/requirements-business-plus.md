@@ -236,7 +236,6 @@ Each scenario runs on both SQLite and PostgreSQL; scenarios for visible behavior
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0074](decisions/0074-departments.md)
 
-
 ## Chat policies (BP33)
 
 Organization-wide governance, history, automatic expiry through the platform retention port (`RETENTION_PORT`, BP21), invitation acceptance, external messaging and external space policies, file-sharing restrictions, third-party Chat app controls, offline reliability, and permission-checked conversation-plus-file summaries across all 12 parity rows of groups S6 and S7 ([decision 0026](decisions/0026-chat-files-and-guests.md), [decision 0073](decisions/0073-business-plus-scope.md)).
@@ -276,3 +275,20 @@ Each scenario passes on SQLite and PostgreSQL over HTTP and MCP, and visible beh
 | CHT-BP-AT-12 | Calling `chat.summary.create` (and clicking Summarize in Chat) summarizes conversation messages together with a readable attached Drive file while excluding an unreadable attached file (never leaking its title or content, counting it in `skippedFiles`); when no model is configured or the AI feature is off, the Summarize action is shown disabled with the exact reason. |
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0026](decisions/0026-chat-files-and-guests.md) · [Decision 0073](decisions/0073-business-plus-scope.md)
+
+## Desktop browser compatibility (BP39)
+
+Supported desktop browsers and automated cross-browser qualification feeding G10 release acceptance.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| BRW-001 | P0 | **Supported desktop browsers.** Open Workspace supports current desktop releases of Google Chrome, Microsoft Edge, Mozilla Firefox, and Apple Safari (WebKit). Core workspace journeys — Drive home and interface design tokens (`--ow-*`, light and dark themes), Drive folder/file creation, navigation, preview and search, Office spreadsheet/document editing with Univer, Calendar, Chat, Admin, native GM3 form controls (`<select>`, checkboxes, switches, radios, dialogs), keyboard `focus-visible` traversal, and RTL (`dir="rtl"`) logical layouts without horizontal overflow — work across all four desktop browser engines with zero uncaught page errors, console errors, or unhandled promise rejections. |
+| BRW-002 | P0 | **Cross-browser E2E harness and CI matrix.** The Playwright test configuration (`playwright.config.ts`) exposes named desktop browser projects (`chrome`, `chromium`, `msedge`, `firefox`, `webkit`) selectable by `--project=<browser>` or `WORKSPACE_E2E_BROWSER`, while keeping the default `pnpm test:e2e` run unchanged on single-browser desktop Chrome. A dedicated GitHub Actions workflow (`.github/workflows/browser-compat.yml`) qualifies Chrome, Microsoft Edge, Firefox (Linux) and Safari/WebKit (macOS) against the production build on client pull requests and manual dispatches. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| BRW-AT-01 | Running `tests/browser-compat.spec.ts` against the production build on Google Chrome, Microsoft Edge, Mozilla Firefox, and Safari/WebKit passes every check with zero uncaught page errors, zero `console.error` messages, and zero unhandled promise rejections: (1) Drive home resolves `--ow-*` tokens and switches light/dark surfaces cleanly; (2) Drive creates a folder, uploads and previews a file, toggles grid/list layouts, and finds the file via search; (3) Sheets creates, edits, saves, and reloads a Univer spreadsheet with persisted cell content; (4) Admin switches, radios, checkboxes, keyboard focus visibility, Calendar native `<select>` view switching and event dialogs, and Chat render and respond consistently; and (5) Arabic RTL (`dir="rtl"`) places the Drive side column at logical `inline-start` on the right with zero horizontal overflow at desktop and narrow viewports. |
+
+[Supported browsers for Google Workspace](https://knowledge.workspace.google.com/admin/support/troubleshooting/supported-browsers-for-google-workspace)

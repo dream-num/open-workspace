@@ -89,9 +89,24 @@ async function connectStalwart(admin: Page) {
 }
 
 async function resetMailSettings(admin: Page) {
+  for (const binding of (await call<{ bindings?: { user?: string; serviceAccount?: string; address: string }[] }>(admin, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+    const target = binding.serviceAccount ? { serviceAccount: binding.serviceAccount } : binding.user ? { user: binding.user } : undefined;
+    if (target) await call(admin, "mail.admin.binding.set", { ...target, address: binding.address, bound: false }).catch(() => undefined);
+  }
+  for (const alias of (await call<{ aliases?: { alias: string }[] }>(admin, "mail.alias.list", {}).catch(() => ({ aliases: [] }))).aliases ?? []) {
+    await call(admin, "mail.alias.remove", { alias: alias.alias }).catch(() => undefined);
+  }
+  for (const rule of (await call<{ rules?: { id: string }[] }>(admin, "mail.org.rule.list").catch(() => ({ rules: [] }))).rules ?? []) {
+    await call(admin, "mail.org.rule.delete", { id: rule.id }).catch(() => undefined);
+  }
+  for (const blocked of (await call<{ senders?: { sender: string }[] }>(admin, "mail.sender.list").catch(() => ({ senders: [] }))).senders ?? []) {
+    await call(admin, "mail.sender.unblock", { sender: blocked.sender }).catch(() => undefined);
+  }
   for (const key of [
     "mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret",
     "mail.imapEnabled", "mail.popEnabled", "mail.legalSignature",
+    "mail.security.spamFilterEnabled", "mail.security.spamThreshold", "mail.security.spamAction",
+    "mail.security.virusScanEnabled", "mail.security.blockExecutableAttachments",
     "mail.attachments.maxOutboundBytes", "mail.attachments.maxInboundBytes",
     "mail.gateway.enabled", "mail.gateway.host", "mail.gateway.port", "mail.gateway.security", "mail.gateway.user", "mail.gateway.secret",
   ]) {

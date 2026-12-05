@@ -836,14 +836,15 @@ export const files: ServerModule = {
     const capabilities: Capability[] = [
       { ...withdrawSamples(repository, access, (store, caller, id) => changeEntry(store, caller, id, { trashedAt: Date.now() }, [])),
         availability: () => repository.readOnly ? readOnly : { state: "ready" } },
-      capability<{ labelId?: string; labelField?: LabelFieldFilter }>({
+      capability<{ folder?: string; labelId?: string; labelField?: LabelFieldFilter }>({
         ...query, id: "drive.file.list",
         acts: [{ act: "reach", resource: "drive.file" }],
-        description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Optionally filters by an organization classification label (labelId) and field value (labelField). Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, their role on it, and attached labels when present. Files in Trash are left out.",
+        description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Optionally filters by folder id (folder) or by an organization classification label (labelId) and field value (labelField). Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, their role on it, and attached labels when present. Files in Trash are left out.",
         input: {
           type: "object",
           additionalProperties: false,
           properties: {
+            folder: { type: "string", minLength: 1, description: "Filter to files directly inside this folder id." },
             labelId: { type: "string", minLength: 1, description: "Filter to files carrying this classification label id." },
             labelField: labelFieldFilterSchema,
           },
@@ -866,7 +867,7 @@ export const files: ServerModule = {
         const caller = callerOf(context);
         const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
         return views
-          .filter((file) => !isTrashed(views, file) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
+          .filter((file) => !isTrashed(views, file) && (!input?.folder || file.parentId === input.folder) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
           .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample, labels }) => ({
             id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role,
             ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }),

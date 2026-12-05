@@ -528,21 +528,19 @@ export function Drive({ route, files }: AppPageProps) {
   }
   const creationRefusal = (kind: string) => {
     if (!creationPolicy) return undefined;
-    if (kind === "project") return creationPolicy.allowSharedDriveCreation ? undefined : creationPolicy.disabledKinds.project;
     if (!creationPolicy.allowFileCreation) return creationPolicy.reason ?? t("drive.creationDisabled");
     return creationPolicy.disabledKinds[kind];
   };
   const newEntries = (): Entry[] => {
     const folderReason = creationRefusal("folder");
     const uploadReason = creationRefusal("upload");
-    const projectReason = creationRefusal("project");
     const orgTemplateReason = creationPolicy && !creationPolicy.allowFileCreation ? (creationPolicy.reason ?? t("drive.creationDisabled")) : undefined;
     const offered: (NavigationEntry & { item: Item })[] = [
       { id: "action:folder", type: "action", item: { id: "folder", label: t("drive.newFolder"), icon: <FolderPlus size={20}/>, ...(folderReason ? { disabled: true, title: folderReason } : {}), run: () => setAction({ type: "folder" }) } },
       { id: "action:upload", type: "action", item: { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, ...(uploadReason ? { disabled: true, title: uploadReason } : {}), run: () => fileInput.current?.click() } },
       { id: "action:upload-folder", type: "action", item: { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, ...(uploadReason || folderReason ? { disabled: true, title: uploadReason || folderReason } : {}), run: () => folderInput.current?.click() } },
       ...(sharingHere() ? [{ id: "action:org-templates", type: "action" as const, item: { id: "org-templates", label: t("drive.orgTemplates.fromTemplate"), icon: <LayoutGrid size={20}/>, ...(orgTemplateReason ? { disabled: true, title: orgTemplateReason } : {}), run: () => setOrgTemplatesOpen(true) } }] : []),
-      ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, ...(projectReason ? { disabled: true, title: projectReason } : {}), run: () => setAction({ type: "project" }) } }] : []),
+      ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) } }] : []),
       ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }) => {
         const reason = creationRefusal(id);
         return {

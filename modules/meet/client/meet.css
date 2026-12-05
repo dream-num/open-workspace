@@ -78,7 +78,7 @@
 .mh-list-time { display: flex; width: 88px; flex-direction: column; color: var(--ow-color-on-surface-variant); }
 /* A meeting planned in another zone names its own time under the reader's, as Google Calendar names an event's zone (G7). */
 .mh-list-zone { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
-.mh-list-what { display: flex; flex: 1; flex-direction: column; }
+.mh-list-what { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow-wrap: anywhere; }
 .mh-list-what span, .mh-history small, .mh-people small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .mh-calls { max-width: 720px; }
 .mh-calls-search { display: flex; align-items: center; gap: 16px; }
@@ -291,6 +291,8 @@
 .meet-phone .mh-body { flex-direction: column-reverse; }
 .meet-phone .mh-rail { flex-direction: row; justify-content: space-around; width: 100%; padding: 0; border-top: 1px solid #e3e3e3; }
 .meet-phone .mh-main { padding: 8px 16px; }
+.meet-phone .mh-list li { flex-wrap: wrap; gap: 8px 12px; }
+.meet-phone .mh-week { flex-wrap: wrap; }
 .meet-phone .mg { flex-direction: column; gap: 24px; padding: 16px; }
 .meet-phone .mg-video { aspect-ratio: 3 / 4; }
 .meet-phone .mc-stage { padding: 8px 8px 0; }

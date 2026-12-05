@@ -102,7 +102,15 @@ export function productPage(context: ExecutionContext, type: string, input: Know
     const hits = selected.slice(0, limit).map(entry => entry.hit);
     return { hits, ...(selected.length > limit && { nextCursor: encodeCursor(order, [selected[limit - 1].position]) }) };
   }
-  return { add, matches, finish };
+  /** True when `resourceId` (and every lexicographically later id) cannot enter the current page or lookahead. */
+  function isPastPage(resourceId: string) {
+    return selected.length > limit && JSON.stringify([resourceId, ""]) >= selected[limit].position;
+  }
+  /** True when `resourceId` (with every possible key) precedes the active cursor. */
+  function isBeforeCursor(resourceId: string) {
+    return Boolean(after) && JSON.stringify([resourceId, "\uffff"]) <= after;
+  }
+  return { add, matches, finish, isPastPage, isBeforeCursor };
 }
 
 function* fragments(value?: string) {

@@ -122,6 +122,44 @@ export function isTrashed(files: WorkspaceFile[], file: WorkspaceFile) {
   return Boolean(file.trashedAt || ancestry(files, file).some((parent) => parent.trashedAt));
 }
 
+/** Ids of every entry in `files` that is trashed directly or under a trashed ancestor, in O(N) time. */
+export function trashedIds(files: readonly WorkspaceFile[]): Set<string> {
+  const byId = new Map<string, WorkspaceFile>();
+  for (const file of files) byId.set(file.id, file);
+  const cache = new Map<string, boolean>();
+  const trashed = new Set<string>();
+  for (const file of files) {
+    let result = cache.get(file.id);
+    if (result === undefined) {
+      if (file.trashedAt) {
+        result = true;
+      } else {
+        result = false;
+        const seen = new Set([file.id]);
+        let parentId = file.parentId;
+        while (parentId !== null && !seen.has(parentId)) {
+          const parent = byId.get(parentId);
+          if (!parent) break;
+          const known = cache.get(parent.id);
+          if (known !== undefined) {
+            result = known;
+            break;
+          }
+          if (parent.trashedAt) {
+            result = true;
+            break;
+          }
+          seen.add(parent.id);
+          parentId = parent.parentId;
+        }
+      }
+      cache.set(file.id, result);
+    }
+    if (result) trashed.add(file.id);
+  }
+  return trashed;
+}
+
 /**
  * A file as a server shows it to one person (W5): their own star and opening, whose it is, their role and what
  * they may do with it. A workspace kept in the browser alone has no one else, and shows plain entries.

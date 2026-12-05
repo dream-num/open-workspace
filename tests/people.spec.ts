@@ -159,7 +159,7 @@ test("a group shows one card wherever it is named, with its members only where t
     await expect(members).toContainText("Katherine Johnson");
     await expect(members.getByRole("list", { name: `Members of East ${stamp}` })).toContainText("Hedy Lamarr");
     await expect(card.getByRole("link")).toHaveCount(0);
-    await expect(card.getByRole("button")).toHaveCount(0);
+    await expect(card.locator("button")).toHaveCount(0);
     await ada.mouse.move(1, 1);
     await expect(card).toBeHidden();
 
@@ -208,7 +208,7 @@ test("a group shows one card wherever it is named, with its members only where t
     await expect(hedyCard.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
     const manage = hedyCard.getByRole("link", { name: "Manage in Admin" });
     await expect(manage).toHaveAttribute("href", `#/admin/p/organization.groups/${encodeURIComponent(sales.id)}`);
-    await expect(hedyCard.getByRole("button")).toHaveCount(0);
+    await expect(hedyCard.locator("button")).toHaveCount(0);
     await manage.click();
     await expect(hedy.getByRole("heading", { name: salesName })).toBeVisible();
     void grace;

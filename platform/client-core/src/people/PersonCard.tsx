@@ -140,8 +140,11 @@ export function PersonName({ id, entry, className = "", children }: { id: string
   };
   const name = card?.name ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
   return <span className={`pc-holder ${className}`} onMouseEnter={() => later(true, OPEN_AFTER)} onMouseLeave={() => later(false, CLOSE_AFTER)}>
-    <span ref={trigger} className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
-      onFocus={() => later(true, 0)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => close(event)}>
+    <span ref={trigger} role="button" className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
+      onFocus={() => later(true, 0)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); clearTimeout(timer.current); setOpen((was) => !was); return; }
+        close(event);
+      }}>
       {children ?? name}
     </span>
     {/* Tabbing from the name into the card's actions keeps it open; leaving both closes it. */}

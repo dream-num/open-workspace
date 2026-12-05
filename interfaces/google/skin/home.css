@@ -269,3 +269,7 @@
 :root[data-form-factor="mobile"] .ph-list-more { flex-basis: 44px; padding: 0; }
 :root[data-form-factor="mobile"] .ph-file-menu > .popover-trigger { width: 44px; height: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ph-fab { inset-inline-end: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-drawer { transition: none; }
+}

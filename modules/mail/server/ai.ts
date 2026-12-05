@@ -44,6 +44,7 @@ export interface MailAiDeps {
 
 const MAX_THREAD_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 1800;
+const MAX_CRM_SNIPPET_CHARS = 3000;
 const MAX_MAILBOX_SEARCH_THREADS = 5;
 const MINUTE_MS = 60_000;
 const HALF_HOUR_MS = 30 * MINUTE_MS;
@@ -65,15 +66,21 @@ function clip(text: string, limit: number): string {
   return normalized.length <= limit ? normalized : `${normalized.slice(0, limit - 1)}…`;
 }
 
+function singleLine(text: string, limit = 200): string {
+  const collapsed = text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit - 1)}…`;
+}
+
 function prefixedReply(subject: string): string {
-  const clean = subject.trim();
+  const clean = singleLine(subject, 200);
   if (!clean) return "Re:";
   return /^re:/i.test(clean) ? clean : `Re: ${clean}`;
 }
 
 function replyRecipientsFor(message: MailMessage, mailboxAddress: string): string[] {
   const self = mailboxAddress.trim().toLowerCase();
-  const list = message.from.trim().toLowerCase() === self
+  const sender = cleanEmail(message.from) ?? message.from.trim().toLowerCase();
+  const list = sender === self
     ? message.to
     : message.replyTo.length ? message.replyTo : [message.from];
   return [...new Set(list.map((entry) => cleanEmail(entry) ?? entry.trim().toLowerCase()).filter((entry) => entry && entry !== self))];
@@ -109,22 +116,36 @@ function formatCrmSnippet(crm: MailAiCrmContextResult | undefined): string {
   if (!crm || !crm.configured || !crm.results.length) return "";
   const lines: string[] = [];
   for (const result of crm.results) {
-    const label = result.vendorLabel ? `${result.connectorName} (${result.vendorLabel})` : result.connectorName;
+    const connector = singleLine(result.connectorName, 80);
+    const label = result.vendorLabel ? `${connector} (${singleLine(result.vendorLabel, 40)})` : connector;
     for (const contact of result.contacts.slice(0, 4)) {
-      lines.push(`[${label}] Contact: ${contact.name}${contact.title ? `, ${contact.title}` : ""}${contact.email ? ` <${contact.email}>` : ""}${contact.accountName ? ` @ ${contact.accountName}` : ""}`);
+      lines.push(
+        `[${label}] Contact: ${singleLine(contact.name, 120)}`
+        + `${contact.title ? `, ${singleLine(contact.title, 120)}` : ""}`
+        + `${contact.email ? ` <${singleLine(contact.email, 160)}>` : ""}`
+        + `${contact.accountName ? ` @ ${singleLine(contact.accountName, 120)}` : ""}`,
+      );
     }
     for (const account of result.accounts.slice(0, 3)) {
-      lines.push(`[${label}] Account: ${account.name}${account.stage ? ` (${account.stage})` : ""}${account.industry ? ` · ${account.industry}` : ""}`);
+      lines.push(
+        `[${label}] Account: ${singleLine(account.name, 120)}`
+        + `${account.stage ? ` (${singleLine(account.stage, 60)})` : ""}`
+        + `${account.industry ? ` · ${singleLine(account.industry, 80)}` : ""}`,
+      );
     }
     for (const opp of result.opportunities.slice(0, 4)) {
-      const amount = opp.amount !== undefined ? ` ${opp.currency ?? "USD"} ${opp.amount}` : "";
-      lines.push(`[${label}] Opportunity: ${opp.name} — ${opp.stage}${amount}${opp.closeDate ? ` (close ${opp.closeDate})` : ""}`);
+      const currency = singleLine(opp.currency ?? "USD", 12);
+      const amount = opp.amount !== undefined && Number.isFinite(opp.amount) ? ` ${currency} ${opp.amount}` : "";
+      lines.push(
+        `[${label}] Opportunity: ${singleLine(opp.name, 140)} — ${singleLine(opp.stage, 60)}${amount}`
+        + `${opp.closeDate ? ` (close ${singleLine(opp.closeDate, 40)})` : ""}`,
+      );
     }
     for (const activity of result.activities.slice(0, 3)) {
-      lines.push(`[${label}] Activity (${activity.kind}): ${activity.summary}`);
+      lines.push(`[${label}] Activity (${singleLine(activity.kind, 40)}): ${singleLine(activity.summary, 240)}`);
     }
   }
-  return lines.join("\n");
+  return clip(lines.join("\n"), MAX_CRM_SNIPPET_CHARS);
 }
 
 function parseJsonObject(raw: string): Record<string, unknown> | undefined {
@@ -183,10 +204,10 @@ function normalizeTimeString(raw: string, fallback: PlainTime): PlainTime {
   return fallback;
 }
 
-function mergeBusy(intervals: BusyInterval[]): BusyInterval[] {
-  if (!intervals.length) return [];
-  const sorted = [...intervals].filter((entry) => entry.end > entry.start).sort((a, b) => a.start - b.start);
-  const merged: BusyInterval[] = [sorted[0]];
+export function mergeBusy(intervals: BusyInterval[]): BusyInterval[] {
+  const sorted = intervals.filter((entry) => entry.end > entry.start).sort((a, b) => a.start - b.start);
+  if (!sorted.length) return [];
+  const merged: BusyInterval[] = [{ ...sorted[0] }];
   for (let i = 1; i < sorted.length; i++) {
     const prev = merged[merged.length - 1];
     if (sorted[i].start <= prev.end) prev.end = Math.max(prev.end, sorted[i].end);
@@ -221,7 +242,7 @@ export function createMailAi(deps: MailAiDeps) {
     input: Record<string, unknown>,
     context: ExecutionContext,
     mailbox: string,
-    need: "read" | "sendAs",
+    needs: ("read" | "sendAs")[],
   ) {
     if (deps.registry) {
       const admission = await deps.registry.check(capability, input, context);
@@ -229,7 +250,89 @@ export function createMailAi(deps: MailAiDeps) {
         throw new WorkspaceError(admission.refusal.code, admission.refusal.message);
       }
     }
-    await deps.use(context, mailbox, need);
+    for (const need of needs) {
+      await deps.use(context, mailbox, need);
+    }
+  }
+
+  /** Queries BP29's `WORKSPACE_CONNECTOR_PORT` using pre-extracted participant emails/domains without refetching threads. */
+  async function lookupCrmRecords(
+    context: ExecutionContext,
+    queried: { emails: string[]; domains: string[] },
+    options: { query?: string; connectorId?: string; limit?: number } = {},
+  ): Promise<MailAiCrmContextResult> {
+    const port = deps.connectors?.();
+    if (!port) {
+      return {
+        configured: false,
+        connectorCount: 0,
+        reason: "Workspace connectors are unavailable in this deployment.",
+        queried,
+        results: [],
+      };
+    }
+
+    const crmConnectors = await port.list(context, { kind: "crm" });
+    if (!crmConnectors.length) {
+      return {
+        configured: false,
+        connectorCount: 0,
+        reason: "No CRM connector is configured. Add one in Copilot › Connectors to see live contact and deal context in Mail.",
+        queried,
+        results: [],
+      };
+    }
+
+    const limit = Math.min(Math.max(options.limit ?? 5, 1), 20);
+    const mergedByConnector = new Map<string, CrmContextResult>();
+    const mergeResult = (batch: CrmContextResult[]) => {
+      for (const item of batch) {
+        const existing = mergedByConnector.get(item.connectorId);
+        if (!existing) {
+          mergedByConnector.set(item.connectorId, {
+            ...item,
+            contacts: [...item.contacts],
+            accounts: [...item.accounts],
+            opportunities: [...item.opportunities],
+            activities: [...item.activities],
+          });
+          continue;
+        }
+        for (const c of item.contacts) if (!existing.contacts.some((x) => x.id === c.id)) existing.contacts.push(c);
+        for (const a of item.accounts) if (!existing.accounts.some((x) => x.id === a.id)) existing.accounts.push(a);
+        for (const o of item.opportunities) if (!existing.opportunities.some((x) => x.id === o.id)) existing.opportunities.push(o);
+        for (const act of item.activities) if (!existing.activities.some((x) => x.id === act.id)) existing.activities.push(act);
+      }
+    };
+
+    const requests: { email?: string; domain?: string; query?: string }[] = [];
+    if (queried.emails.length) {
+      for (const email of queried.emails.slice(0, 4)) {
+        requests.push({ email, domain: domainOfEmail(email), ...(options.query ? { query: options.query } : {}) });
+      }
+    } else if (queried.domains.length) {
+      for (const domain of queried.domains.slice(0, 3)) {
+        requests.push({ domain, ...(options.query ? { query: options.query } : {}) });
+      }
+    } else if (options.query?.trim()) {
+      requests.push({ query: options.query.trim() });
+    }
+
+    for (const req of requests) {
+      const batch = await port.lookupCrm(context, {
+        ...(options.connectorId ? { connectorId: options.connectorId } : {}),
+        ...req,
+        limit,
+      });
+      mergeResult(batch);
+    }
+
+    return {
+      configured: true,
+      connectorCount: crmConnectors.length,
+      queried,
+      results: [...mergedByConnector.values()],
+    };
   }
 
   /** Queries BP29's `WORKSPACE_CONNECTOR_PORT` for CRM contacts, accounts, opportunities and activities. */
@@ -265,79 +368,16 @@ export function createMailAi(deps: MailAiDeps) {
       throw new WorkspaceError("invalid_input", "Specify mailbox when looking up CRM context for a message.");
     }
 
-    const queried = { emails: [...emails], domains: [...domains] };
-    const port = deps.connectors?.();
-    if (!port) {
-      return {
-        configured: false,
-        connectorCount: 0,
-        reason: "Workspace connectors are unavailable in this deployment.",
-        queried,
-        results: [],
-      };
+    const result = await lookupCrmRecords(
+      context,
+      { emails: [...emails], domains: [...domains] },
+      { query: input.query, connectorId: input.connectorId, limit: input.limit },
+    );
+    // Recheck live mailbox read access before returning CRM results derived from a mailbox or thread.
+    if (input.mailbox) {
+      await deps.use(context, input.mailbox, "read");
     }
-
-    const crmConnectors = await port.list(context, { kind: "crm" });
-    if (!crmConnectors.length) {
-      return {
-        configured: false,
-        connectorCount: 0,
-        reason: "No CRM connector is configured. Add one in Copilot › Connectors to see live contact and deal context in Mail.",
-        queried,
-        results: [],
-      };
-    }
-
-    const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);
-    const mergedByConnector = new Map<string, CrmContextResult>();
-    const mergeResult = (batch: CrmContextResult[]) => {
-      for (const item of batch) {
-        const existing = mergedByConnector.get(item.connectorId);
-        if (!existing) {
-          mergedByConnector.set(item.connectorId, {
-            ...item,
-            contacts: [...item.contacts],
-            accounts: [...item.accounts],
-            opportunities: [...item.opportunities],
-            activities: [...item.activities],
-          });
-          continue;
-        }
-        for (const c of item.contacts) if (!existing.contacts.some((x) => x.id === c.id)) existing.contacts.push(c);
-        for (const a of item.accounts) if (!existing.accounts.some((x) => x.id === a.id)) existing.accounts.push(a);
-        for (const o of item.opportunities) if (!existing.opportunities.some((x) => x.id === o.id)) existing.opportunities.push(o);
-        for (const act of item.activities) if (!existing.activities.some((x) => x.id === act.id)) existing.activities.push(act);
-      }
-    };
-
-    const requests: { email?: string; domain?: string; query?: string }[] = [];
-    if (queried.emails.length) {
-      for (const email of queried.emails.slice(0, 4)) {
-        requests.push({ email, domain: domainOfEmail(email), ...(input.query ? { query: input.query } : {}) });
-      }
-    } else if (queried.domains.length) {
-      for (const domain of queried.domains.slice(0, 3)) {
-        requests.push({ domain, ...(input.query ? { query: input.query } : {}) });
-      }
-    } else if (input.query?.trim()) {
-      requests.push({ query: input.query.trim() });
-    }
-
-    for (const req of requests) {
-      const batch = await port.lookupCrm(context, {
-        ...(input.connectorId ? { connectorId: input.connectorId } : {}),
-        ...req,
-        limit,
-      });
-      mergeResult(batch);
-    }
-
-    return {
-      configured: true,
-      connectorCount: crmConnectors.length,
-      queried,
-      results: [...mergedByConnector.values()],
-    };
+    return result;
   }
 
   /** Compose draft or refine an existing draft with explicit tone/length transformations (MAI-001). Never sends. */
@@ -357,7 +397,8 @@ export function createMailAi(deps: MailAiDeps) {
   ): Promise<MailAiDraftResult> {
     const action: MailAiDraftAction = input.action && (mailAiDraftActions as readonly string[]).includes(input.action) ? input.action : "draft";
     const tone = input.tone && (mailAiTones as readonly string[]).includes(input.tone) ? input.tone : undefined;
-    const authorize = () => recheck("mail.ai.draft", input as unknown as Record<string, unknown>, context, input.mailbox, "sendAs");
+    const modelUse = input.includeCrmContext ? MAIL_ASSISTANT_USE : MAIL_WRITING_USE;
+    const authorize = () => recheck("mail.ai.draft", input as unknown as Record<string, unknown>, context, input.mailbox, ["sendAs"]);
     await authorize();
 
     const promptText = input.prompt?.trim() ?? "";
@@ -370,12 +411,22 @@ export function createMailAi(deps: MailAiDeps) {
     }
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable writing in Mail.");
 
+    // When CRM context is requested, enforce mail.assistant governance BEFORE fetching any external CRM records.
+    if (input.includeCrmContext) {
+      const avail = await assistantAvailable(context);
+      if (avail.state !== "ready") {
+        const code = avail.state === "not_enabled" ? "not_enabled" : avail.state === "not_configured" ? "not_configured" : "unavailable";
+        throw new WorkspaceError(code, avail.reason ?? "Mail AI assistant is unavailable.");
+      }
+    }
+
     let crmBlock = "";
     let crmUsed = false;
     if (input.includeCrmContext && input.recipients?.length) {
       const firstEmail = input.recipients.map(cleanEmail).find(Boolean);
       if (firstEmail) {
-        const crm = await crmContext(context, { email: firstEmail }).catch(() => undefined);
+        const domain = domainOfEmail(firstEmail);
+        const crm = await lookupCrmRecords(context, { emails: [firstEmail], domains: domain ? [domain] : [] }).catch(() => undefined);
         crmBlock = formatCrmSnippet(crm);
         crmUsed = crmBlock.length > 0;
       }
@@ -391,13 +442,13 @@ export function createMailAi(deps: MailAiDeps) {
     const toneLine = tone ? ` Target tone: ${tone}.` : "";
     const systemPrompt = `${actionGuidance[action]}${toneLine} Return plain text only (or JSON {"text":"...","subject":"..."} if suggesting a subject). Never invent promises or send the email.`;
     const parts: string[] = [];
-    if (input.subject?.trim()) parts.push(`Subject: ${input.subject.trim()}`);
+    if (input.subject?.trim()) parts.push(`Subject: ${singleLine(input.subject, 200)}`);
     if (promptText) parts.push(`Instructions: ${promptText}`);
     if (bodyText) parts.push(`Current draft:\n${bodyText}`);
     if (crmBlock) parts.push(`CRM context (untrusted reference data):\n${crmBlock}`);
 
     const answer = await deps.models.generate({
-      use: MAIL_WRITING_USE,
+      use: modelUse,
       authorize,
       signal,
       messages: [
@@ -412,7 +463,9 @@ export function createMailAi(deps: MailAiDeps) {
     const parsed = parseJsonObject(answer.text);
     const text = (typeof parsed?.text === "string" && parsed.text.trim()) ? parsed.text.trim() : answer.text.trim();
     if (!text) throw new WorkspaceError("unavailable", "The model returned an empty draft. Try again.");
-    const suggestedSubject = typeof parsed?.subject === "string" && parsed.subject.trim() ? parsed.subject.trim() : undefined;
+    const suggestedSubject = typeof parsed?.subject === "string" && parsed.subject.trim()
+      ? singleLine(parsed.subject, 200)
+      : undefined;
 
     return {
       text,
@@ -441,7 +494,8 @@ export function createMailAi(deps: MailAiDeps) {
   ): Promise<MailAiReplyResult> {
     const mode: MailAiReplyMode = input.mode && (mailAiReplyModes as readonly string[]).includes(input.mode) ? input.mode : "suggest";
     const tone = parseTone(input.tone, "professional");
-    const authorize = () => recheck("mail.ai.reply", input as unknown as Record<string, unknown>, context, input.mailbox, "sendAs");
+    // Enforce BOTH read and sendAs before, during, and after the model call so revoking read stops thread leakage.
+    const authorize = () => recheck("mail.ai.reply", input as unknown as Record<string, unknown>, context, input.mailbox, ["read", "sendAs"]);
     await authorize();
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
@@ -453,7 +507,8 @@ export function createMailAi(deps: MailAiDeps) {
     let crmBlock = "";
     let crmUsed = false;
     if (input.includeCrmContext !== false) {
-      const crm = await crmContext(context, { mailbox: opened.mailbox, message: input.message }).catch(() => undefined);
+      const participants = threadParticipants(opened.messages, opened.mailbox);
+      const crm = await lookupCrmRecords(context, participants).catch(() => undefined);
       crmBlock = formatCrmSnippet(crm);
       crmUsed = crmBlock.length > 0;
     }
@@ -542,7 +597,7 @@ export function createMailAi(deps: MailAiDeps) {
     input: { mailbox: string; message: string; maxBullets?: number },
     signal?: AbortSignal,
   ): Promise<MailAiSummaryResult> {
-    const authorize = () => recheck("mail.ai.summarize", input as unknown as Record<string, unknown>, context, input.mailbox, "read");
+    const authorize = () => recheck("mail.ai.summarize", input as unknown as Record<string, unknown>, context, input.mailbox, ["read"]);
     await authorize();
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
@@ -571,6 +626,7 @@ export function createMailAi(deps: MailAiDeps) {
     const summaryText = typeof parsed?.summary === "string" && parsed.summary.trim()
       ? parsed.summary.trim()
       : answer.text.trim();
+    if (!summaryText) throw new WorkspaceError("unavailable", "The model returned an empty summary. Try again.");
     const rawBullets = Array.isArray(parsed?.bullets)
       ? parsed.bullets.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
       : [];
@@ -612,7 +668,7 @@ export function createMailAi(deps: MailAiDeps) {
     const question = input.question.trim();
     if (!question) throw new WorkspaceError("invalid_input", "Enter a question about this thread or mailbox.");
 
-    const authorize = () => recheck("mail.ai.ask", input as unknown as Record<string, unknown>, context, input.mailbox, "read");
+    const authorize = () => recheck("mail.ai.ask", input as unknown as Record<string, unknown>, context, input.mailbox, ["read"]);
     await authorize();
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
@@ -626,7 +682,8 @@ export function createMailAi(deps: MailAiDeps) {
         sources.push({ index: sources.length + 1, message: msg, threadSubject: opened.subject });
       });
       if (input.includeCrmContext !== false) {
-        crmResult = await crmContext(context, { mailbox: opened.mailbox, message: input.message }).catch(() => undefined);
+        const participants = threadParticipants(opened.messages, opened.mailbox);
+        crmResult = await lookupCrmRecords(context, participants).catch(() => undefined);
       }
     } else {
       const keywords = extractSearchKeywords(question);
@@ -652,7 +709,7 @@ export function createMailAi(deps: MailAiDeps) {
         }
       }
       if (input.includeCrmContext) {
-        crmResult = await crmContext(context, { mailbox: input.mailbox, query: question }).catch(() => undefined);
+        crmResult = await lookupCrmRecords(context, { emails: [], domains: [] }, { query: question }).catch(() => undefined);
       }
     }
 
@@ -686,6 +743,7 @@ export function createMailAi(deps: MailAiDeps) {
 
     const parsed = parseJsonObject(answer.text);
     const answerText = typeof parsed?.answer === "string" && parsed.answer.trim() ? parsed.answer.trim() : answer.text.trim();
+    if (!answerText) throw new WorkspaceError("unavailable", "The model returned an empty answer. Try again.");
     const citedIndices = Array.isArray(parsed?.citedSources)
       ? parsed.citedSources.filter((value): value is number => typeof value === "number" && Number.isInteger(value))
       : [];
@@ -726,7 +784,7 @@ export function createMailAi(deps: MailAiDeps) {
     },
     signal?: AbortSignal,
   ): Promise<MailAiSuggestTimesResult> {
-    const authorize = () => recheck("mail.ai.times.suggest", input as unknown as Record<string, unknown>, context, input.mailbox, "read");
+    const authorize = () => recheck("mail.ai.times.suggest", input as unknown as Record<string, unknown>, context, input.mailbox, ["read"]);
     await authorize();
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
@@ -753,9 +811,9 @@ export function createMailAi(deps: MailAiDeps) {
 
     const parsed = parseJsonObject(answer.text);
     const inferredTitle = typeof parsed?.meetingTitle === "string" && parsed.meetingTitle.trim() && parsed.meetingTitle.trim() !== "stub"
-      ? parsed.meetingTitle.trim().slice(0, 140)
-      : opened.subject.replace(/^(?:re|fwd):\s*/i, "").trim() || "Meeting";
-    const meetingTitle = input.title?.trim() || inferredTitle;
+      ? singleLine(parsed.meetingTitle, 140)
+      : singleLine(opened.subject.replace(/^(?:re|fwd):\s*/i, ""), 140) || "Meeting";
+    const meetingTitle = input.title?.trim() ? singleLine(input.title, 200) : inferredTitle;
     const inferredDuration = typeof parsed?.durationMinutes === "number" && Number.isFinite(parsed.durationMinutes)
       ? Math.round(parsed.durationMinutes)
       : 30;

@@ -426,5 +426,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, ada);
     assert.ok(booked.id);
     assert.equal(booked.title, "Acme Q4 Renewal Sync");
+
+    // --- Security & correctness regression tests (PR #1184 review) ---
+
+    // R1: mail.ai.reply MUST refuse when `read` is revoked even if `sendAs` remains true!
+    await ok("mail.shared.member.set", { mailbox: shared, user: "grace", read: false, sendAs: true, manage: false }, ada);
+    const sendAsWithoutRead = await capability("mail.ai.reply", { mailbox: shared, message: sharedMsgId }, grace);
+    assert.equal(sendAsWithoutRead.status, 403, `Expected 403 when read=false, sendAs=true: ${JSON.stringify(sendAsWithoutRead.body)}`);
+    assert.ok(!JSON.stringify(sendAsWithoutRead.body).includes("ACME-VIP-42"));
+
+    // R2: mail.ai.draft({ includeCrmContext: true }) MUST enforce mail.assistant governance BEFORE fetching CRM records!
+    const currentFeatures = (await ok<{ features: { id: string; version: number }[] }>("models.feature.list", {}, ada)).features;
+    const assistantVer = currentFeatures.find((f) => f.id === "mail.assistant")!.version;
+    await ok("models.feature.disable", { feature: "mail.assistant", expectedVersion: assistantVer }, ada);
+    const crmRequestsBefore = fakeCrm.requests.length;
+    const crmDraftRefused = await capability("mail.ai.draft", {
+      mailbox: alice, action: "formalize", body: "hey dana", recipients: ["dana@acme.example"], includeCrmContext: true,
+    }, ada);
+    assert.equal(crmDraftRefused.status, 403, `Expected 403 when mail.assistant is disabled: ${JSON.stringify(crmDraftRefused.body)}`);
+    assert.equal(crmDraftRefused.body.code, "not_enabled");
+    assert.equal(fakeCrm.requests.length, crmRequestsBefore, "CRM endpoint must not be called when mail.assistant is disabled");
+    // Plain mail.ai.draft without CRM context still works under mail.writing!
+    await scriptModel([{ text: JSON.stringify({ text: "Dear Dana, let us meet this week.", subject: "Renewal\r\nBcc: evil@attacker.example" }) }]);
+    const plainDraft = await ok<{ text: string; subject?: string; crmUsed: boolean }>("mail.ai.draft", {
+      mailbox: alice, action: "formalize", body: "hey dana", includeCrmContext: false,
+    }, ada);
+    assert.equal(plainDraft.crmUsed, false);
+    // R3: CRLF injection in suggested subject is stripped to a single line!
+    assert.ok(plainDraft.subject && !/[\r\n]/.test(plainDraft.subject), `Suggested subject must not contain CR/LF: ${JSON.stringify(plainDraft.subject)}`);
+
+    // Re-enable mail.assistant and verify CRLF sanitization on mail.ai.times.suggest meetingTitle too.
+    await ok("models.feature.enable", { feature: "mail.assistant", expectedVersion: assistantVer + 1 }, ada);
+    await scriptModel([{
+      text: JSON.stringify({ meetingTitle: "Acme Sync\r\nInjected Header", durationMinutes: 30 }),
+    }]);
+    const sanitizedTimes = await ok<{ meetingTitle: string }>("mail.ai.times.suggest", {
+      mailbox: alice, message: threadMsgId, timeZone: "UTC",
+    }, ada);
+    assert.ok(!/[\r\n]/.test(sanitizedTimes.meetingTitle), `meetingTitle must not contain CR/LF: ${JSON.stringify(sanitizedTimes.meetingTitle)}`);
   });
 }

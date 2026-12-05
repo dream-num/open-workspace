@@ -1300,7 +1300,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         resources: (input: Input, context: ExecutionContext) => ({
           targets: [
             { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
-            { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
+            { workspace: context.workspace, type: "models.use", id: input.includeCrmContext ? MAIL_ASSISTANT_USE : MAIL_WRITING_USE },
           ],
           uses: [],
         }),

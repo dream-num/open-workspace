@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import { MAIL_AI_QUESTION_LIMIT, type MailAiAskResult, type MailAiCrmContextResult } from "@open-workspace/mail-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -40,6 +40,7 @@ export function MailAiPanel({
   const [crm, setCrm] = useState<MailAiCrmContextResult>();
   const [crmProblem, setCrmProblem] = useState("");
   const [crmSearch, setCrmSearch] = useState("");
+  const crmRequest = useRef(0);
 
   useEffect(() => {
     setScope(messageId ? "thread" : "mailbox");
@@ -48,7 +49,7 @@ export function MailAiPanel({
   }, [mailbox, messageId]);
 
   const loadCrm = useCallback((extraQuery?: string) => {
-    let active = true;
+    const request = ++crmRequest.current;
     setCrmLoading(true);
     setCrmProblem("");
     const queryText = extraQuery?.trim();
@@ -58,10 +59,10 @@ export function MailAiPanel({
       ...(messageId && !queryText ? { message: messageId } : {}),
       ...(looksLikeEmail ? { email: queryText } : queryText ? { query: queryText } : {}),
     }).then(
-      (result) => { if (active) setCrm(result); },
-      (failure) => { if (active) setCrmProblem(errorText(failure)); },
-    ).finally(() => { if (active) setCrmLoading(false); });
-    return () => { active = false; };
+      (result) => { if (request === crmRequest.current) setCrm(result); },
+      (failure) => { if (request === crmRequest.current) setCrmProblem(errorText(failure)); },
+    ).finally(() => { if (request === crmRequest.current) setCrmLoading(false); });
+    return () => { crmRequest.current++; };
   }, [mailbox, messageId]);
 
   useEffect(() => loadCrm(), [loadCrm]);

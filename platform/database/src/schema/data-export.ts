@@ -1,4 +1,4 @@
-import type { DataExportManifest, DataExportStatus } from "@open-workspace/core/data-export";
+import type { DataExportManifest, DataExportScope, DataExportStatus } from "@open-workspace/core/data-export";
 import type { DataExportPatch, DataExportUpdateOptions, StoredDataExport } from "@open-workspace/server-core/data-export";
 import type { Migration } from "./migration.ts";
 
@@ -43,6 +43,7 @@ export const dataExportTables = ["data_exports"] as const;
 export interface DataExportRow {
   workspace_id: string;
   id: string;
+  scope?: string;
   status: string;
   apps: string;
   users: string | null;
@@ -64,6 +65,7 @@ export function dataExportOf(row: DataExportRow): StoredDataExport {
   return {
     id: row.id,
     workspace: row.workspace_id,
+    scope: (row.scope === "personal" ? "personal" : "organization") as DataExportScope,
     status: row.status as DataExportStatus,
     apps: JSON.parse(row.apps) as string[],
     ...(row.users ? { users: JSON.parse(row.users) as string[] } : {}),
@@ -83,14 +85,14 @@ export function dataExportOf(row: DataExportRow): StoredDataExport {
 }
 
 export const insertDataExport = `INSERT INTO data_exports (
-  workspace_id, id, status, apps, users, requested_by, task_id, created_at,
+  workspace_id, id, scope, status, apps, users, requested_by, task_id, created_at,
   started_at, completed_at, expires_at, archive_key, archive_size, archive_sha256,
   file_count, manifest, error
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function insertDataExportValues(entry: StoredDataExport) {
   return [
-    entry.workspace, entry.id, entry.status, JSON.stringify(entry.apps),
+    entry.workspace, entry.id, entry.scope ?? "organization", entry.status, JSON.stringify(entry.apps),
     entry.users ? JSON.stringify(entry.users) : null, JSON.stringify(entry.requestedBy),
     entry.taskId ?? null, entry.createdAt, entry.startedAt ?? null, entry.completedAt ?? null,
     entry.expiresAt ?? null, entry.archiveKey ?? null, entry.archiveSize ?? null,

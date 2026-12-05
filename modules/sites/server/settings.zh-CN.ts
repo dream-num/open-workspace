@@ -26,4 +26,8 @@ export default {
     label: "允许程序发布网站",
     description: "允许 MCP 和命令行程序代表有发布权限的用户发布及恢复网站版本。",
   },
+  "sites.publicPublishing": {
+    label: "允许公开发布网站（匿名访问）",
+    description: "允许网站管理者将已发布网站设为公开，任何持有链接的外部访客无需登录即可查看静态内容（不含私有表格绑定数据）。",
+  },
 } satisfies Record<string, SettingTranslation>;

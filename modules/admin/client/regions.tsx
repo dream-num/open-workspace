@@ -25,6 +25,16 @@ interface Move {
   requestedAt: string; requestedBy: { name: string }; authorizedBy?: { name: string }; copied?: Record<string, number>; error?: { code: string; message: string };
   oldCopies?: { state: "kept" | "removed"; until: string }; history: { at: string; state: string; by?: { name: string }; note?: string }[];
 }
+interface ComplianceProvider { module: string; id: string; name: string; kind: string; region?: string; stores: boolean; processes: boolean; compliant: boolean }
+interface ComplianceService { service: string; label: string; covered: boolean; status: "compliant" | "non_compliant" | "not_installed"; providers: ComplianceProvider[] }
+interface DepartmentRegion { departmentId: string; name: string; displayPath: string; parentId: string | null; assignedRegionId: string | null; effectiveRegionId: string; inherited: boolean; compliant: boolean; assignedAt?: string; note?: string }
+interface ComplianceReport {
+  workspace: string; generatedAt: string;
+  summary: { totalServices: number; coveredServices: number; compliantServices: number; nonCompliantServices: number; departmentOverrides: number; status: "compliant" | "attention_needed" | "non_compliant" };
+  services: ComplianceService[];
+  departments: DepartmentRegion[];
+}
+interface ResidencyDecision { allowed: boolean; action: string; organizationRegion: string; region?: string; destination?: string; reason?: string }
 
 const ended = (state: string) => state === "completed" || state === "failed" || state === "cancelled";
 /** While a move can still be stopped: before nothing of the organization may be written. */
@@ -40,6 +50,7 @@ export default function Regions() {
   const [assignment, setAssignment] = useState<Assignment>();
   const [regions, setRegions] = useState<Region[]>();
   const [moves, setMoves] = useState<Move[]>();
+  const [compliance, setCompliance] = useState<ComplianceReport>();
   const [failure, setFailure] = useState("");
   // What an action was refused with stays until the next action; reading again does not take it away.
   const [refusal, setRefusal] = useState("");
@@ -47,11 +58,20 @@ export default function Regions() {
   const [target, setTarget] = useState("");
   const [note, setNote] = useState("");
   const [draft, setDraft] = useState({ id: "", name: "", place: "", storage: "database, objects", processing: "api, worker" });
+  const [deptId, setDeptId] = useState("");
+  const [deptRegion, setDeptRegion] = useState("");
+  const [deptNote, setDeptNote] = useState("");
+  const [checkAction, setCheckAction] = useState<"store" | "process" | "send">("store");
+  const [checkRegion, setCheckRegion] = useState("");
+  const [checkDestination, setCheckDestination] = useState("");
+  const [checkDept, setCheckDept] = useState("");
+  const [checkResult, setCheckResult] = useState<ResidencyDecision>();
 
   const load = useCallback(() => Promise.all([
     capability<Assignment>("region.assignment.get").then(setAssignment),
     capability<{ regions: Region[] }>("region.region.list").then((answer) => setRegions(answer.regions)),
     capability<Move[]>("region.migration.list", { limit: 5 }).then(setMoves),
+    capability<ComplianceReport>("region.compliance.report").then(setCompliance).catch(() => undefined),
   ]).then(() => setFailure(""), (error: unknown) => setFailure(errorText(error))), []);
   // The newest move is the one shown: the one under way, or the last that ended.
   const move = moves?.[0];
@@ -83,6 +103,26 @@ export default function Regions() {
     event.preventDefault();
     void act(() => capability("region.migration.plan", { target, ...(note.trim() ? { note: note.trim() } : {}) }).then(() => { setTarget(""); setNote(""); }));
   };
+  const assignDepartment = (event: FormEvent) => {
+    event.preventDefault();
+    void act(() => capability("region.department.set", {
+      departmentId: deptId,
+      region: deptRegion,
+      ...(deptNote.trim() ? { note: deptNote.trim() } : {}),
+    }).then(() => { setDeptId(""); setDeptRegion(""); setDeptNote(""); }));
+  };
+  const testResidency = (event: FormEvent) => {
+    event.preventDefault();
+    void act(async () => {
+      const decision = await capability<ResidencyDecision>("region.residency.check", {
+        action: checkAction,
+        ...(checkRegion.trim() ? { region: checkRegion.trim() } : {}),
+        ...(checkAction === "send" && checkDestination.trim() ? { destination: checkDestination.trim() } : {}),
+        ...(checkDept ? { departmentId: checkDept } : {}),
+      });
+      setCheckResult(decision);
+    });
+  };
 
   const allowed = (line: Line, own: string) => !line.limited ? t("admin.regions.noLimit")
     : line.permitted.filter((entry) => entry !== own).length ? t("admin.regions.ownAnd", { regions: line.permitted.filter((entry) => entry !== own).join(", ") }) : t("admin.regions.ownOnly");
@@ -113,6 +153,123 @@ export default function Regions() {
       </table>
       {assignment.unknown.length > 0 && <p className="rg-caution" role="status">{t("admin.regions.unknown", { regions: assignment.unknown.join(", ") })}</p>}
       <p className="ad-hint rg-note">{t("admin.regions.notLaw")}</p>
+    </section>}
+
+    {compliance && <section className="ad-section" aria-labelledby="rg-compliance">
+      <h2 id="rg-compliance">{t("admin.regions.compliance.title")}</h2>
+      <p className="ad-lead">{t("admin.regions.compliance.lead")}</p>
+      <div className="rg-compliance-bar" role="status">
+        <span className={`ad-status ${compliance.summary.status === "compliant" ? "rg-ok" : compliance.summary.status === "non_compliant" ? "rg-failed" : "rg-warning"}`}>
+          {t(`admin.regions.compliance.status.${compliance.summary.status}`)}
+        </span>
+        <span>{t("admin.regions.compliance.summary", {
+          compliant: compliance.summary.compliantServices,
+          total: compliance.summary.totalServices,
+          overrides: compliance.summary.departmentOverrides,
+        })}</span>
+      </div>
+      <table className="ad-table" aria-labelledby="rg-compliance">
+        <thead><tr>
+          <th>{t("admin.regions.compliance.service")}</th>
+          <th>{t("admin.regions.compliance.providers")}</th>
+          <th>{t("admin.regions.compliance.region")}</th>
+          <th>{t("admin.regions.result")}</th>
+        </tr></thead>
+        <tbody>{compliance.services.map((svc) => (
+          <tr key={svc.service}>
+            <td><strong>{svc.label}</strong></td>
+            <td>{svc.providers.length ? svc.providers.map((p) => p.name).join(", ") : t("admin.regions.compliance.none")}</td>
+            <td>{svc.providers.length ? [...new Set(svc.providers.map((p) => p.region ?? t("admin.regions.compliance.undeclared")))].join(", ") : "—"}</td>
+            <td><span className={`ad-status ${svc.status === "compliant" ? "rg-ok" : svc.status === "non_compliant" ? "rg-failed" : "rg-warning"}`}>
+              {t(`admin.regions.compliance.serviceStatus.${svc.status}`)}
+            </span></td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </section>}
+
+    {compliance && <section className="ad-section" aria-labelledby="rg-departments">
+      <h2 id="rg-departments">{t("admin.regions.departments.title")}</h2>
+      <p className="ad-lead">{t("admin.regions.departments.lead")}</p>
+      {compliance.departments.length === 0
+        ? <p className="ad-message">{t("admin.regions.departments.empty")}</p>
+        : <>
+          <table className="ad-table" aria-labelledby="rg-departments">
+            <thead><tr>
+              <th>{t("admin.regions.departments.department")}</th>
+              <th>{t("admin.regions.departments.effective")}</th>
+              <th>{t("admin.regions.departments.source")}</th>
+              <th><span className="ad-hidden">{t("admin.tasks.actions")}</span></th>
+            </tr></thead>
+            <tbody>{compliance.departments.map((dept) => (
+              <tr key={dept.departmentId}>
+                <td><strong>{dept.displayPath}</strong>{dept.note && <div className="ad-hint">{dept.note}</div>}</td>
+                <td><code className="ad-code">{dept.effectiveRegionId}</code></td>
+                <td><span className={`ad-status ${dept.inherited ? "rg-cancelled" : "rg-ok"}`}>
+                  {dept.inherited ? t("admin.regions.departments.inherited") : t("admin.regions.departments.override")}
+                </span></td>
+                <td className="ad-row-actions">
+                  {!dept.inherited && <button type="button" className="ad-button" disabled={busy}
+                    onClick={() => void act(() => capability("region.department.clear", { departmentId: dept.departmentId }))}>
+                    {t("admin.regions.departments.clear")}
+                  </button>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <form className="rg-form" aria-label={t("admin.regions.departments.assign")} onSubmit={assignDepartment}>
+            <h3>{t("admin.regions.departments.assign")}</h3>
+            <div className="rg-fields">
+              <label>{t("admin.regions.departments.department")}
+                <select className="ad-input" required value={deptId} onChange={(event) => setDeptId(event.target.value)}>
+                  <option value="">{t("admin.regions.departments.chooseDept")}</option>
+                  {compliance.departments.map((dept) => <option key={dept.departmentId} value={dept.departmentId}>{dept.displayPath}</option>)}
+                </select></label>
+              <label>{t("admin.regions.region")}
+                <select className="ad-input" required value={deptRegion} onChange={(event) => setDeptRegion(event.target.value)}>
+                  <option value="">{t("admin.regions.choose")}</option>
+                  {(regions ?? []).map((region) => <option key={region.id} value={region.id}>{region.name} ({region.id})</option>)}
+                </select></label>
+              <label>{t("admin.regions.note")}
+                <input className="ad-input" maxLength={500} value={deptNote} onChange={(event) => setDeptNote(event.target.value)}/></label>
+            </div>
+            <div className="ad-actions">
+              <button type="submit" className="ad-button primary" disabled={busy || !deptId || !deptRegion}>{t("admin.regions.departments.save")}</button>
+            </div>
+          </form>
+        </>}
+    </section>}
+
+    {assignment && <section className="ad-section" aria-labelledby="rg-tester">
+      <h2 id="rg-tester">{t("admin.regions.tester.title")}</h2>
+      <form className="rg-form" aria-labelledby="rg-tester" onSubmit={testResidency}>
+        <div className="rg-fields">
+          <label>{t("admin.regions.tester.action")}
+            <select className="ad-input" value={checkAction} onChange={(event) => setCheckAction(event.target.value as "store" | "process" | "send")}>
+              <option value="store">{t("admin.regions.tester.action.store")}</option>
+              <option value="process">{t("admin.regions.tester.action.process")}</option>
+              <option value="send">{t("admin.regions.tester.action.send")}</option>
+            </select></label>
+          <label>{t("admin.regions.tester.region")}
+            <input className="ad-input" value={checkRegion} placeholder={assignment.region.id} onChange={(event) => setCheckRegion(event.target.value)}/></label>
+          {checkAction === "send" && <label>{t("admin.regions.tester.destination")}
+            <input className="ad-input" value={checkDestination} placeholder={t("admin.regions.tester.destinationHint")} onChange={(event) => setCheckDestination(event.target.value)}/></label>}
+          {compliance && compliance.departments.length > 0 && <label>{t("admin.regions.departments.department")}
+            <select className="ad-input" value={checkDept} onChange={(event) => setCheckDept(event.target.value)}>
+              <option value="">{t("admin.regions.tester.orgWide")}</option>
+              {compliance.departments.map((dept) => <option key={dept.departmentId} value={dept.departmentId}>{dept.displayPath}</option>)}
+            </select></label>}
+        </div>
+        <div className="ad-actions">
+          <button type="submit" className="ad-button" disabled={busy}>{t("admin.regions.tester.run")}</button>
+        </div>
+        {checkResult && <p className={checkResult.allowed ? "rg-relay-summary" : "ad-error"} role="status">
+          <span className={`ad-status ${checkResult.allowed ? "rg-ok" : "rg-failed"}`}>
+            {checkResult.allowed ? t("admin.regions.tester.allowed") : t("admin.regions.tester.refused")}
+          </span>
+          <span>{checkResult.reason ?? t("admin.regions.tester.allowedDetail", { region: checkResult.region ?? checkResult.organizationRegion })}</span>
+        </p>}
+      </form>
     </section>}
 
     {regions && <section className="ad-section" aria-labelledby="rg-regions">

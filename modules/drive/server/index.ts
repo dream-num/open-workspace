@@ -1,6 +1,6 @@
 import { minutesDocuments } from "./minutes-documents.ts";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
-import { PASSAGE_SOURCES, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { PASSAGE_SOURCES, PDF_PASSAGES, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { fileReader } from "./audience.ts";
 import { drivePassages } from "./knowledge.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,7 +10,7 @@ import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "
 import type { Action } from "@open-workspace/core/access";
 import {
   CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, folderItemAdded, folderItemEdited, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, trashedIds,
-  type FilePatch, type NewFile, type WorkspaceFile,
+  type FilePatch, type FileView, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -20,13 +20,21 @@ import {
   CREATION_KIND_LABELS, CREATION_KINDS, driveLabelEvents, isCreationKind, normalizeCreationKinds,
   type CreationKind, type CreationPolicy,
 } from "@open-workspace/core/document-management";
+import {
+  MAX_BATCH_MOVE_ITEMS, SHARED_DRIVE_DEFAULT_MAX_DEPTH, SHARED_DRIVE_DEFAULT_MAX_ITEMS, SHARED_DRIVE_DEFAULT_MAX_MEMBERS,
+  driveAiEvents, type DriveBatchMoveInput, type DriveBatchMoveResult,
+} from "@open-workspace/core/drive-ai";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { CAPABILITIES, callOf, ConfirmedActChanged, confirmedActOf, contextFor, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -44,12 +52,15 @@ import { sanitizeExportPathSegment } from "@open-workspace/core/data-export";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
+import { driveAiCapabilities, driveModelFeatures, driveModelUses } from "./ai.ts";
 import { driveAccessRequests } from "./requests.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
 import { firstDayFiles, withdrawSamples } from "./first-day.ts";
 import { documentsOf, type Announce } from "./documents.ts";
+import featuresZhCN from "./features.zh-CN.ts";
+import { assertNoDriveLegalHold, assertSharedDrivePlacementLimits, readSharedDriveLimits, sharedDriveGovernanceCapabilities } from "./limits.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, fileWriter } from "./projects.ts";
 import { driveSources, isMounted, mountRefusal } from "./sources.ts";
@@ -119,8 +130,24 @@ export const DOWNLOAD = "drive.file.download";
 
 const settings: ServerConfigDefinition[] = [{
   key: "files.allowSharedDriveCreation", version: 1, type: "boolean", label: "Allow shared drive creation",
-  description: "Allow people in this organization to create shared drives. Existing drives keep their members and settings.",
-  default: true, scopes: ["organization"], effect: "live",
+  description: "Allow people in this organization, department or group to create shared drives. Existing drives keep their members and settings.",
+  default: true, scopes: ["organization", "department", "group"], effect: "live",
+}, {
+  key: "files.allowPersonalMoveToSharedDrive", version: 1, type: "boolean", label: "Allow moving personal files into shared drives",
+  description: "Allow people to move files and folders from My Drive into a shared drive (transferring ownership to the shared drive). When off, only copying is allowed unless a department or group exception applies.",
+  default: true, scopes: ["organization", "department", "group"], effect: "live",
+}, {
+  key: "files.sharedDriveMaxItems", version: 1, type: "integer", label: "Maximum items per shared drive",
+  description: "Hard ceiling on the number of files and folders inside a single shared drive (default 400,000, matching Google Workspace Business Plus).",
+  default: SHARED_DRIVE_DEFAULT_MAX_ITEMS, minimum: 1, maximum: SHARED_DRIVE_DEFAULT_MAX_ITEMS, scopes: ["organization"], effect: "live",
+}, {
+  key: "files.sharedDriveMaxDepth", version: 1, type: "integer", label: "Maximum folder depth in a shared drive",
+  description: "Hard ceiling on nested folder levels inside a shared drive (default 20, matching Google Workspace Business Plus).",
+  default: SHARED_DRIVE_DEFAULT_MAX_DEPTH, minimum: 1, maximum: SHARED_DRIVE_DEFAULT_MAX_DEPTH, scopes: ["organization"], effect: "live",
+}, {
+  key: "files.sharedDriveMaxMembers", version: 1, type: "integer", label: "Maximum members per shared drive",
+  description: "Hard ceiling on active members in a single shared drive (default 600, matching Google Workspace Business Plus).",
+  default: SHARED_DRIVE_DEFAULT_MAX_MEMBERS, minimum: 1, maximum: SHARED_DRIVE_DEFAULT_MAX_MEMBERS, scopes: ["organization"], effect: "live",
 }, {
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
@@ -138,7 +165,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -147,6 +174,16 @@ export const files: ServerModule = {
   },
   async start({ app, config, allow }, services) {
     const blobs = services.get(BLOB_STORAGE).area("blobs");
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("files", async () => [{
+      id: "files.storage",
+      name: "Drive catalog and object storage",
+      kind: "storage",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     // Bytes a change stops naming go once it has committed. One that cannot be removed now is left to the sweep.
     const filesRepository = services.get(FILES_REPOSITORY);
     const release = async (keys: string[]) => {
@@ -159,13 +196,20 @@ export const files: ServerModule = {
     };
     const repository = releasing(filesRepository, release);
     const storageQuota = services.find(STORAGE_QUOTA_PORT);
+    const retention = services.find(RETENTION_PORT);
+    const models = services.find(MODELS);
     storageQuota?.registerContributor(driveStorageContributor(repository));
     const checkQuota = createDriveQuotaCheck(storageQuota, repository);
     const configuration = services.get(CONFIGURATION);
+    const readLimits = (workspace: string) => readSharedDriveLimits(configuration, workspace);
+    const allowPersonalToSharedDrive = async (caller: Caller) =>
+      await configuration.value<boolean>("files.allowPersonalMoveToSharedDrive", placesOf(caller.workspace, caller.user)) !== false;
+    const checkRetention = async (caller: Caller, file: OwnedFile, sourceDriveId: string | undefined) =>
+      assertNoDriveLegalHold(retention, caller, file, sourceDriveId, "move_out");
     const creationPolicyOf = async (caller: Caller): Promise<CreationPolicy> => {
       const places = placesOf(caller.workspace, caller.user);
       const [allowSharedDriveCreation, allowFileCreation, rawAllowed] = await Promise.all([
-        configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(caller.workspace)),
+        configuration.value<boolean>("files.allowSharedDriveCreation", places),
         configuration.value<boolean>("files.allowFileCreation", places),
         configuration.value<string[]>("files.allowedCreationKinds", places),
       ]);
@@ -194,6 +238,12 @@ export const files: ServerModule = {
     };
     const checkCreation = async (caller: Caller, kind: string) => {
       const policy = await creationPolicyOf(caller);
+      if (kind === "project") {
+        if (!policy.allowSharedDriveCreation) {
+          throw new WorkspaceError("forbidden", "Your organization has turned off shared drive creation.");
+        }
+        return;
+      }
       if (!policy.allowFileCreation) {
         throw new WorkspaceError("forbidden", policy.reason ?? "Your organization has turned off creating and uploading new files.", {
           detail: { reason: "file_creation_disabled", kind },
@@ -205,9 +255,8 @@ export const files: ServerModule = {
         });
       }
     };
-    const putNewFile = fileWriter(
-      async ({ workspace }) => await configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(workspace)) === true,
-    );
+    // Shared-drive creation policy (including department & group exceptions) is checked outside `atomically` via `checkCreation`.
+    const putNewFile = fileWriter(async () => true);
     const events = services.find(EVENTS);
     const declaredDriveEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
@@ -272,10 +321,11 @@ export const files: ServerModule = {
       blobs, release, heldForReview, checkCreation,
       // Quota checks query storage_quotas and cross-app repositories, so they must run outside an active
       // Drive transaction (store !== repository); transactional publishers check quota before entering it.
-      ...(store === repository ? { checkQuota } : {}),
+      ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits } : {}),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
-    services.provide(DOCUMENTS, documentStore(repository));
+    const docsPort = documentStore(repository);
+    services.provide(DOCUMENTS, docsPort);
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
@@ -289,7 +339,7 @@ export const files: ServerModule = {
     sweeping.unref?.();
     firstSweep.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
-    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota });
+    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota, readSharedDriveLimits: readLimits });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -317,7 +367,12 @@ export const files: ServerModule = {
       if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
       for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
-        ? await prepareMove(repository, access, caller, id, fields, hold, checkQuota) : undefined;
+        ? await prepareMove(repository, access, caller, id, fields, hold, {
+          checkQuota,
+          allowPersonalToSharedDrive,
+          checkRetention,
+          readLimits,
+        }) : undefined;
       if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
         await access.check(caller, id, "edit");
         required.push("edit");
@@ -362,11 +417,16 @@ export const files: ServerModule = {
       if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
     }
     async function create(caller: Caller, input: NewFile) {
-      if (input.kind !== "project") await checkCreation(caller, input.kind);
+      await checkCreation(caller, input.kind);
       if (input.parentId) await access.check(caller, input.parentId, "create_child");
       if (input.size && input.size > 0) await checkQuota(caller, { parentId: input.parentId }, input.size, "upload");
+      const driveLimits = input.parentId ? await readLimits(caller.workspace) : undefined;
       return repository.atomically(async (store) => {
-        const entry = planCreate(await store.catalog(caller.workspace), input, Date.now());
+        const catalog = await store.catalog(caller.workspace);
+        if (driveLimits) {
+          assertSharedDrivePlacementLimits(catalog, input.parentId, { items: 1, folderDepth: input.kind === "folder" ? 1 : 0 }, driveLimits);
+        }
+        const entry = planCreate(catalog, input, Date.now());
         await putNewFile(store, caller, entry);
         if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id: entry.id }, entry.id);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
@@ -390,7 +450,7 @@ export const files: ServerModule = {
       const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
       const createdKind = targetKind ?? original.kind;
-      if (createdKind !== "project") await checkCreation(caller, createdKind);
+      await checkCreation(caller, createdKind);
       // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
       await access.guard(caller, source, "export");
       const parentId = await besides(caller, original);
@@ -400,6 +460,7 @@ export const files: ServerModule = {
         ? (stored.size ?? original.size ?? 0)
         : stored?.kind === "snapshot" ? Buffer.byteLength(stored.body ?? "", "utf8") : (original.size ?? 0);
       if (copyBytes > 0) await checkQuota(caller, { parentId }, copyBytes, "copy");
+      const driveLimits = parentId ? await readLimits(workspace) : undefined;
       const id = randomUUID();
       // The copy's bytes are its own, under a key of its own; their hash is the original's.
       let content: StoredContent | undefined = stored;
@@ -415,7 +476,11 @@ export const files: ServerModule = {
           if (!isDeepStrictEqual(await store.content(workspace, source), stored)) {
             throw new WorkspaceError("conflict", "The source content changed while it was being copied. Try again.");
           }
-          const entry = { ...plan(await store.catalog(workspace), id), parentId };
+          const catalog = await store.catalog(workspace);
+          if (driveLimits) {
+            assertSharedDrivePlacementLimits(catalog, parentId, { items: 1, folderDepth: 0 }, driveLimits);
+          }
+          const entry = { ...plan(catalog, id), parentId };
           if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a shared drive.");
           if (entry.kind !== createdKind) {
             throw new WorkspaceError("conflict", "The source file kind changed while it was being copied. Try again.");
@@ -580,6 +645,16 @@ export const files: ServerModule = {
         const caller = me(request);
         const { workspace } = caller;
         await access.check(caller, request.params.id, "delete");
+        if (retention) {
+          const catalog = await repository.catalog(workspace);
+          const idsToCheck = planRemoval(catalog, request.params.id);
+          for (const targetId of idsToCheck) {
+            const targetFile = catalog.find((item) => item.id === targetId);
+            if (targetFile) {
+              await assertNoDriveLegalHold(retention, caller, targetFile, driveIdOf(catalog, targetFile.id), "delete");
+            }
+          }
+        }
         const removed = await repository.atomically(async (store) => {
           const ids = planRemoval(await store.catalog(workspace), request.params.id);
           await store.remove(workspace, ids);
@@ -742,6 +817,9 @@ export const files: ServerModule = {
         }
         if (projectImportBytes > 0) {
           await checkQuota(caller, { driveId: "__catalog_import__" }, personalImportBytes + projectImportBytes, "write");
+        }
+        if (request.body.files.some((file) => file.kind === "project")) {
+          await checkCreation(caller, "project");
         }
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
@@ -1101,6 +1179,84 @@ export const files: ServerModule = {
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
+    capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));
+    // Batch cross-drive / folder move capability (BP32; DRV-BP-005).
+    capabilities.push({
+      definition: {
+        ...command,
+        id: "drive.file.move.batch",
+        idempotent: true,
+        audited: true,
+        acts: [{ act: "move", resource: "drive.file" }],
+        description: "Moves up to 100 files or folders into a destination folder or shared drive, enforcing permissions, personal-to-shared-drive policies, active legal holds, shared-drive storage quotas and hard item/depth limits on every item.",
+        input: {
+          type: "object",
+          required: ["ids", "folder"],
+          additionalProperties: false,
+          properties: {
+            ids: { type: "array", minItems: 1, maxItems: MAX_BATCH_MOVE_ITEMS, uniqueItems: true, items: { type: "string", minLength: 1 } },
+            folder: { type: ["string", "null"], description: "Destination folder or shared drive id, or null for My files root." },
+          },
+        },
+        output: {
+          type: "object",
+          required: ["moved", "failed"],
+          additionalProperties: false,
+          properties: {
+            moved: { type: "array", items: fileEntrySchema },
+            failed: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["id", "code", "message"],
+                additionalProperties: false,
+                properties: { id: { type: "string" }, code: { type: "string" }, message: { type: "string" } },
+              },
+            },
+          },
+        },
+      },
+      availability: () => repository.readOnly ? readOnly : { state: "ready" },
+      async run(input: DriveBatchMoveInput, context: ExecutionContext): Promise<DriveBatchMoveResult> {
+        const caller = callerOf(context);
+        const moved: FileView[] = [];
+        const failed: DriveBatchMoveResult["failed"] = [];
+        for (const itemId of input.ids) {
+          try {
+            const updated = await change(caller, itemId, { parentId: input.folder });
+            moved.push(described(updated) as FileView);
+          } catch (error) {
+            failed.push({
+              id: itemId,
+              code: isWorkspaceError(error) ? error.code : "conflict",
+              message: error instanceof Error ? error.message : "Could not move item.",
+            });
+          }
+        }
+        return { moved, failed };
+      },
+    } as unknown as Capability);
+    // Drive AI: PDF reading, PDF Q&A/summary, spoken PDF summary, and preview-before-apply AI organization (BP32).
+    capabilities.push(...driveAiCapabilities({
+      repository,
+      access,
+      blobs,
+      announce,
+      models,
+      pdfPassages: () => services.find(PDF_PASSAGES),
+      saveAudioFile: async (caller, sourceId, name, parentId, mediaType, bytes) => {
+        const made = await docsPort.upload(caller, sourceId, { name, parentId, mediaType }, bytes, {
+          previous: async () => undefined,
+          created: async () => {},
+        });
+        const view = await access.view(caller, made.id);
+        return described(view ?? (made as FileView)) as FileView;
+      },
+      createFolder: (caller, name, parentId) => create(caller, { id: randomUUID(), kind: "folder", name: named(name), parentId }),
+      moveFile: async (caller, id, parentId) => described(await change(caller, id, { parentId })) as FileView,
+      allowPersonalToSharedDrive,
+      taken,
+    }));
     // Effective document creation policy (DOCM-001) and organization classification labels (DOCM-002).
     capabilities.push(capability({
       ...query,
@@ -1127,7 +1283,10 @@ export const files: ServerModule = {
     capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
-      capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
+      capabilities.push(...accessCapabilities(authorization, {
+        addressBook: () => services.find(ADDRESS_BOOK),
+        directory: () => services.find(ADDRESS_BOOK_DIRECTORY),
+      }), ...adminFileCapabilities({
         repository, authorization, announce, audit, handovers: handing,
         nameOf: async (workspace, userId) => (await memberships?.people(workspace, [userId]).catch(() => []))?.[0]?.name ?? userId,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
@@ -1232,13 +1391,16 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS],
-    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents)],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS, CONFIGURATION],
+    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents)],
+    models: [...driveModelUses],
+    aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
   },
   start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("drive", new URL("../skills/", import.meta.url));
     const events = services.find(EVENTS);
+    const configuration = services.find(CONFIGURATION);
     return {
       capabilities: teamDriveCapabilities({
         repository: services.get(FILES_REPOSITORY),
@@ -1246,6 +1408,7 @@ export const teamDrives: ServerModule = {
         memberships: services.find(MEMBERSHIPS),
         serviceAccounts: services.find(SERVICE_ACCOUNTS),
         trustedDomains: services.find(TRUSTED_DOMAINS),
+        maxMembers: async (workspace) => (await readSharedDriveLimits(configuration, workspace)).maxMembers,
         announce: async (caller, type, data, subject) => {
           if (events && caller.context) await events.publish(caller.context, type, data, { subject });
         },

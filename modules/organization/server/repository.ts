@@ -1,4 +1,5 @@
 import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
+import type { DirectoryAttributeDefinition, DirectoryAttributeValue } from "@open-workspace/core/directory-admin";
 import type { GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
@@ -151,6 +152,25 @@ export interface OrganizationRepository {
   setMemberDepartments(workspace: string, userId: string, primaryDepartmentId: string | null, secondaryDepartmentIds: string[], now: number): Promise<void>;
   /** Updates a member's profile fields (title, managerId, employeeId, costCenter). Returns whether the member exists. */
   updateMemberProfile(workspace: string, userId: string, profile: MemberProfileFields): Promise<boolean>;
+  /** Updates directory administration fields on a member (phone, location, hiddenFromDirectory, customAttributes; BP38). */
+  updateDirectoryProfile(
+    workspace: string,
+    userId: string,
+    profile: {
+      phone?: string | null;
+      location?: string | null;
+      hiddenFromDirectory?: boolean;
+      customAttributes?: Record<string, DirectoryAttributeValue> | null;
+    },
+  ): Promise<boolean>;
+  /** Lists custom directory attribute definitions for an organization (BP38). */
+  directoryAttributes(workspace: string): Promise<DirectoryAttributeDefinition[]>;
+  /** Returns one custom directory attribute definition by key within an organization (BP38). */
+  directoryAttribute(workspace: string, key: string): Promise<DirectoryAttributeDefinition | undefined>;
+  /** Creates or updates a custom directory attribute definition (BP38). */
+  putDirectoryAttribute(attribute: DirectoryAttributeDefinition): Promise<void>;
+  /** Deletes a custom directory attribute definition by key (BP38). Returns whether a row was deleted. */
+  removeDirectoryAttribute(workspace: string, key: string): Promise<boolean>;
 
   /** Lists all delegated department admin scopes in an organization. */
   adminScopes(workspace: string): Promise<AdminScope[]>;

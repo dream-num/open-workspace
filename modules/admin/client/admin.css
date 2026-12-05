@@ -74,6 +74,11 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-hint { margin: 0; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ad-error { display: flex; align-items: center; gap: 12px; color: var(--ow-color-error); font-size: var(--ow-font-size-13); }
 /* Reporting: the audit log and the tasks, as tables with filters above them. */
+.ad-family-tabs { display: flex; flex-wrap: nowrap; gap: 8px; max-width: 1040px; overflow-x: auto; margin-bottom: 12px; padding-bottom: 4px; scrollbar-width: thin; }
+.ad-family-tab { flex: none; display: inline-flex; align-items: center; height: var(--ow-control-height-36); padding: 0 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; cursor: pointer; }
+.ad-family-tab:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.ad-family-tab.active { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-audit-meta { margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ad-filters { display: flex; flex-wrap: wrap; gap: 10px; max-width: 1040px; }
 .ad-filters .ad-input { flex: 1; max-width: 320px; }
 /* The audit's filters (ENT-015): labelled fields that wrap, after Reporting › Audit and investigation's search row. */

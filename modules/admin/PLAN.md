@@ -78,6 +78,14 @@ Account › Cluster for the deployment's administrators, on the host's capabilit
 
 Proves: ADP-050 and ADT-09 in `apps/api/src/data-export.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/data-export.spec.ts`.
 
+## BP37: Audit families and Takeout parity
+
+1. Shared family contracts, redaction helpers, and personal Takeout contracts in `platform/core/src/audit-families.ts` and `platform/core/src/data-export.ts`, plus structured `AuditFilter` / `AuditOperation` in `platform/server-core/src/audit.ts` and migration `560` (`data_exports.scope` and `audit_log_workspace_cap`).
+2. Structured instrumentation across Mail, Organization (BP25 groups, BP51C department auto-groups, BP51 profiles/departments/CSV), Identity (SCIM), Knowledge (search & notebooks with query redaction), Automation (flow execution), Retention, Security alerts, and Takeout (organization & personal self-service, Mail exporter, expiry/download/failure lifecycle).
+3. Admin › Reporting › Audit and investigation family tabs, per-family filter controls, structured Inspect dialog, OWASP-safe CSV/JSON export, and Data export Takeout audit link with EN and zh-CN catalogs.
+
+Proves: AUD-BP-001 to AUD-BP-006 and AUD-BP-AT-01 to AUD-BP-AT-06 in `apps/api/src/audit-families-bp37.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/audit-families-bp37.spec.ts` (Chrome 1440×900 and 390×844).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { AddressBookCard } from "@open-workspace/core/address-book";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
+import { callCapability } from "../capabilities";
 import { useLocale, useT } from "../i18n";
-import { CalendarDays, Copy } from "../ui/icons";
+import { CalendarDays, Copy, UserPlus } from "../ui/icons";
 import { personActions } from "./actions";
-import { readCard } from "./directory";
+import { forgetCards, readCard } from "./directory";
 import { GroupCard } from "./GroupCard";
 import { Avatar } from "./PeoplePicker";
 import { loadSkinPart } from "../interface";
@@ -12,34 +14,47 @@ void loadSkinPart("people");
 
 export { personActions, registerPersonAction, type PersonAction } from "./actions";
 
-/*
- * The person card (PEO-002, PAT-03): wherever a person, group or agent is named, in a list, a message, a comment, a
- * to-do or an invitation, hovering or focusing the name shows the same card. It shows what the directory lets the
- * reader see of them (organization.people.get): picture, name, its reading, address, groups, their local time; an
- * agent names its person, a group says its size. The actions are the installed apps': each registers its own here
- * (message, mail, meet, schedule, files shared with me), so an app that is not installed or not allowed adds none.
- * Copying the address is the card's own.
- *
- * Free and busy come from the calendar with the reader's access (COM-07, PEO-051). The calendar offers no port for it
- * yet, so the card says so instead of guessing.
- */
+export type RichPersonCard = DirectoryCard | AddressBookCard;
 
-/** The card's content, for a card already read. */
-export function PersonCard({ card }: { card: DirectoryCard }) {
+/** The card's content, for a directory or address-book card already read. */
+export function PersonCard({ card }: { card: RichPersonCard }) {
   const t = useT();
   const locale = useLocale();
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   const time = card.timeZone ? (() => {
     try { return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: card.timeZone }).format(now); } catch { return undefined; }
   })() : undefined;
-  const offered = personActions(card);
+  const source = "source" in card ? card.source : undefined;
+  const company = "company" in card ? card.company : undefined;
+  const phone = "phone" in card ? card.phone : ("phones" in card && card.phones?.[0]?.value ? card.phones[0].value : undefined);
+  const contactId = "contactId" in card ? card.contactId : undefined;
+  const inPersonalContacts = "inPersonalContacts" in card ? card.inPersonalContacts : undefined;
+  const offered = card.kind === "label" ? [] : personActions(card as DirectoryCard);
+
+  async function promoteOther() {
+    if (!contactId || adding || added) return;
+    setAdding(true);
+    try {
+      await callCapability("contacts.other.promote", { id: contactId });
+      forgetCards();
+      setAdded(true);
+    } catch {
+      /* Leave button available on transient error. */
+    } finally {
+      setAdding(false);
+    }
+  }
+
   return <div className="pc-card">
     <div className="pc-head">
       <Avatar entry={card} size={64}/>
       <div className="pc-names">
         <strong className="pc-name">{card.name}</strong>
+        {source && <span className={`pp-badge source-${source}`}>{t(`workspace.people.source.${source}`)}</span>}
         {card.kind === "person" && card.title && <span className="pc-line pc-title">{card.title}</span>}
         {card.reading && <span className="pc-line">{card.reading}</span>}
         {card.kind === "agent" && <span className="pc-line">{t("workspace.people.agentOf", { name: card.ofName ?? "" })}</span>}
@@ -48,19 +63,24 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
       </div>
     </div>
     {card.kind === "group" && <p className="pc-line">{[card.description, t("workspace.people.members", { count: card.memberCount ?? 0 })].filter(Boolean).join(" · ")}</p>}
+    {card.kind === "label" && <p className="pc-line">{t("workspace.people.labelContacts", { count: card.memberCount ?? 0 })}</p>}
     {card.kind === "person" && <ul className="pc-facts">
+      {company && <li>{t("workspace.people.company", { company })}</li>}
+      {phone && <li>{t("workspace.people.phone", { phone })}</li>}
       {card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
       {card.manager && <li><ReportsTo manager={card.manager}/></li>}
       {card.directReportCount !== undefined && card.directReportCount > 0 && <li>{t("workspace.people.directReports", { count: card.directReportCount })}</li>}
       {time && <li>{t("workspace.people.localTime", { time })}</li>}
-      <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>
+      {(!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
       {card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
     </ul>}
-    {(offered.length > 0 || card.email) && <div className="pc-actions">
+    {(offered.length > 0 || card.email || (source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
       {offered.map((action) => {
         const Icon = action.icon;
-        return <button key={action.id} type="button" className="pc-action" onClick={() => action.run(card)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
+        return <button key={action.id} type="button" className="pc-action" onClick={() => action.run(card as DirectoryCard)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
       })}
+      {source === "other" && contactId && !inPersonalContacts && <button type="button" className="pc-action" disabled={adding || added} onClick={() => void promoteOther()}>
+        <UserPlus size={18}/>{added ? t("workspace.people.addedToContacts") : t("workspace.people.addToContacts")}</button>}
       {card.email && <button type="button" className="pc-action" onClick={() => { void navigator.clipboard?.writeText(card.email!).then(() => setCopied(true), () => undefined); }}>
         <Copy size={18}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
     </div>}
@@ -82,22 +102,16 @@ function InGroups({ groups }: { groups: { id: string; name: string }[] }) {
 }
 
 /** A card read for a name: the group card for a group, the person card for everyone else; names in it show their own. */
-function CardOf({ card }: { card: DirectoryCard }) {
-  return card.kind === "group" ? <GroupCard card={card} name={(member) => <PersonName id={member.id} entry={member}/>}/> : <PersonCard card={card}/>;
+function CardOf({ card }: { card: RichPersonCard }) {
+  return card.kind === "group" ? <GroupCard card={card as DirectoryCard} name={(member) => <PersonName id={member.id} entry={member}/>}/> : <PersonCard card={card}/>;
 }
 
 const OPEN_AFTER = 400;
 const CARD_WIDTH = 320;
 
-/**
- * Where a card goes: under its name, inside the window. It is placed as `position: fixed`, so that a list that scrolls
- * or a cell that clips its text (a share dialog's people, a table) does not cut it off. An ancestor with a transform,
- * as a dialog centred with `translate` has, holds fixed descendants itself: the card is then placed within that one.
- */
 function placeUnder(trigger: HTMLElement): CSSProperties {
   const name = trigger.getBoundingClientRect();
   const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
-  // The card starts where the name starts: its left edge, or its right one in a right-to-left page.
   const start = getComputedStyle(trigger).direction === "rtl" ? name.right - width : name.left;
   let left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
   let top = name.bottom + 4;
@@ -121,7 +135,7 @@ const CLOSE_AFTER = 200;
 export function PersonName({ id, entry, className = "", children }: { id: string; entry?: Pick<DirectoryEntry, "name">; className?: string; children?: ReactNode }) {
   const t = useT();
   const popup = useId();
-  const [card, setCard] = useState<DirectoryCard | null | undefined>();
+  const [card, setCard] = useState<RichPersonCard | null | undefined>();
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const trigger = useRef<HTMLSpanElement>(null);
@@ -131,7 +145,6 @@ export function PersonName({ id, entry, className = "", children }: { id: string
     if (!shown || !trigger.current) return;
     const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current)); };
     measure();
-    // The name moves when what holds it scrolls or the window changes size; the card follows it.
     window.addEventListener("scroll", measure, true);
     window.addEventListener("resize", measure);
     return () => { window.removeEventListener("scroll", measure, true); window.removeEventListener("resize", measure); };
@@ -142,7 +155,6 @@ export function PersonName({ id, entry, className = "", children }: { id: string
     return () => { live = false; clearTimeout(timer.current); };
   }, [id]);
   const later = (next: boolean, wait: number) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(next), wait); };
-  // A card opened from a name inside another card closes alone: Escape stops at the innermost open one.
   const close = (event: { key: string; stopPropagation(): void }) => {
     if (event.key !== "Escape" || !open) return;
     event.stopPropagation();
@@ -158,7 +170,6 @@ export function PersonName({ id, entry, className = "", children }: { id: string
       }}>
       {children ?? name}
     </span>
-    {/* Tabbing from the name into the card's actions keeps it open; leaving both closes it. */}
     {open && card && <span id={popup} role="dialog" aria-label={card.name} className={`pc-popup${place ? " placed" : ""}`} style={place} onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => later(false, CLOSE_AFTER)}
       onFocus={() => clearTimeout(timer.current)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => close(event)}>
       <CardOf card={card}/>
@@ -172,7 +183,7 @@ export function PersonName({ id, entry, className = "", children }: { id: string
  */
 export function MentionChip({ id, me }: { id: string; me?: boolean }) {
   const t = useT();
-  const [card, setCard] = useState<DirectoryCard | null | undefined>();
+  const [card, setCard] = useState<RichPersonCard | null | undefined>();
   useEffect(() => { let live = true; void readCard(id).then((found) => { if (live) setCard(found ?? null); }); return () => { live = false; }; }, [id]);
   const name = card?.name ?? (card === null ? t("workspace.people.unknown") : "…");
   return <PersonName id={id} className={`pc-mention${me ? " me" : ""}`}>@{name}</PersonName>;

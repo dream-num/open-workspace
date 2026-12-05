@@ -5,7 +5,7 @@ import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
   invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
@@ -27,7 +27,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -199,6 +199,24 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE workspace_target_audiences.workspace_id = excluded.workspace_id
   `);
   const removeTargetAudience = sql("DELETE FROM workspace_target_audiences WHERE workspace_id = ? AND id = ?");
+  const updateDirectoryProfile = sql(`
+    UPDATE memberships SET
+      phone = CASE WHEN ? = 1 THEN ? ELSE phone END,
+      location = CASE WHEN ? = 1 THEN ? ELSE location END,
+      directory_hidden = CASE WHEN ? = 1 THEN ? ELSE directory_hidden END,
+      custom_attributes = CASE WHEN ? = 1 THEN ? ELSE custom_attributes END
+    WHERE workspace_id = ? AND user_id = ?
+  `);
+  const listDirectoryAttributes = sql("SELECT * FROM workspace_directory_attributes WHERE workspace_id = ? ORDER BY key");
+  const getDirectoryAttribute = sql("SELECT * FROM workspace_directory_attributes WHERE workspace_id = ? AND key = ?");
+  const putDirectoryAttribute = sql(`
+    INSERT INTO workspace_directory_attributes (id, workspace_id, key, label, value_type, visibility, self_editable, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, key) DO UPDATE SET
+      label = excluded.label, value_type = excluded.value_type, visibility = excluded.visibility,
+      self_editable = excluded.self_editable, updated_at = excluded.updated_at
+  `);
+  const removeDirectoryAttribute = sql("DELETE FROM workspace_directory_attributes WHERE workspace_id = ? AND key = ?");
   // UNION, not UNION ALL: a circle of groups ends instead of going round.
   const groupsOf = sql(`
     WITH RECURSIVE holding(id) AS (
@@ -535,6 +553,24 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
       workspace, userId,
     ).changes > 0,
+    updateDirectoryProfile: (workspace, userId, profile) => updateDirectoryProfile.run(
+      "phone" in profile ? 1 : 0, profile.phone ?? null,
+      "location" in profile ? 1 : 0, profile.location ?? null,
+      "hiddenFromDirectory" in profile ? 1 : 0, profile.hiddenFromDirectory ? 1 : 0,
+      "customAttributes" in profile ? 1 : 0,
+      profile.customAttributes && Object.keys(profile.customAttributes).length > 0 ? JSON.stringify(profile.customAttributes) : null,
+      workspace, userId,
+    ).changes > 0,
+    directoryAttributes: (workspace) => (listDirectoryAttributes.all(workspace) as DirectoryAttributeRow[]).map(directoryAttributeRow),
+    directoryAttribute: (workspace, attrKey) => {
+      const row = getDirectoryAttribute.get(workspace, attrKey) as DirectoryAttributeRow | undefined;
+      return row && directoryAttributeRow(row);
+    },
+    putDirectoryAttribute: (attribute) => void putDirectoryAttribute.run(
+      attribute.id, attribute.workspaceId, attribute.key, attribute.label, attribute.valueType, attribute.visibility,
+      attribute.selfEditable ? 1 : 0, attribute.createdAt, attribute.updatedAt,
+    ),
+    removeDirectoryAttribute: (workspace, attrKey) => removeDirectoryAttribute.run(workspace, attrKey).changes > 0,
     adminScopes: (workspace) => (listAdminScopes.all(workspace) as AdminScopeRow[]).map(adminScopeRow),
     adminScope: (workspace, id) => {
       const row = getAdminScope.get(workspace, id) as AdminScopeRow | undefined;
@@ -545,6 +581,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.scopes), JSON.stringify(entry.privileges), entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
     ),
     removeAdminScope: (workspace, id) => removeAdminScope.run(workspace, id).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -5,6 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ProviderPlacement, RegionPolicyService, ResidencyAction, ResidencyDecision, ResidencyTarget } from "@open-workspace/server-core/region";
 import { migrationFreezes, type MigrationRecord, type RegionRepository } from "./repository.ts";
 
@@ -52,6 +53,10 @@ const hostAllowed = (host: string, entries: string[]) => entries.some((entry) =>
   entry.startsWith("*.") ? host.endsWith(entry.slice(1)) && host.length > entry.length - 1 : entry === host);
 
 export interface Residency extends RegionPolicyService {
+  /** The deployment's own home region id. */
+  homeRegion(): string;
+  /** The effective region for a workspace or a specific department/OU inside it (walking ancestors to org root). */
+  effectiveRegionOf(workspace: string, target?: { departmentId?: string; userId?: string }): Promise<string>;
   /** The policy in effect for an organization. */
   policyOf(workspace: string): Promise<ResidencyPolicy>;
   /** Every provider the modules declared, for one organization. A source that fails is said to have failed. */
@@ -64,11 +69,13 @@ export function createResidency(options: {
   audit?: AuditRepository;
   /** The deployment's own region. */
   home: string;
+  /** Optional memberships port to resolve department/OU ancestor chains for department-level residency (BP38). */
+  memberships?: () => Memberships | undefined;
   /** Puts right a move whose task ended without it, and answers it as it is then. */
   settle?(migration: MigrationRecord): Promise<MigrationRecord>;
   now?(): number;
 }): Residency {
-  const { repository, configuration, audit, home } = options;
+  const { repository, configuration, audit, home, memberships } = options;
   const now = options.now ?? Date.now;
   const sources = new Map<string, (workspace: string) => Promise<ProviderPlacement[]>>();
   // A refusal is recorded whatever becomes of the caller's own change: made here, outside every transaction, the
@@ -84,10 +91,24 @@ export function createResidency(options: {
     return { store: await line("store"), process: await line("process"), send: await line("send") };
   }
 
+  async function effectiveRegionOf(workspace: string, target?: { departmentId?: string; userId?: string }): Promise<string> {
+    if (target?.departmentId || target?.userId) {
+      const chain = await memberships?.()?.departmentChain?.(workspace, {
+        ...(target.departmentId ? { department: target.departmentId } : {}),
+        ...(target.userId ? { user: target.userId } : {}),
+      }).catch(() => undefined);
+      const ids = chain?.length ? [...chain].reverse() : (target.departmentId ? [target.departmentId] : []);
+      for (const deptId of ids) {
+        const override = await repository.departmentAssignment(workspace, deptId);
+        if (override) return override.region;
+      }
+    }
+    return (await repository.assignment(workspace))?.region ?? home;
+  }
+
   async function decided(context: ExecutionContext, action: ResidencyAction, target: ResidencyTarget): Promise<ResidencyDecision> {
     const workspace = context.workspace;
-    const assignment = await repository.assignment(workspace);
-    const organizationRegion = assignment?.region ?? home;
+    const organizationRegion = await effectiveRegionOf(workspace, target.departmentId ? { departmentId: target.departmentId } : undefined);
     const destination = target.destination?.trim() ? hostOf(target.destination) : undefined;
     // Without a region of its own, what stores or processes is this deployment.
     const region = target.region?.trim().toLowerCase() || (action === "send" ? undefined : home);
@@ -162,6 +183,8 @@ export function createResidency(options: {
   }
 
   return {
+    homeRegion: () => home,
+    effectiveRegionOf,
     policyOf,
     decide,
     async check(context, action, target) {

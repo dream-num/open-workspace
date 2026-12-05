@@ -1,0 +1,9 @@
+import { lazy } from "react";
+import type { AdminPage } from "@open-workspace/client-core/admin";
+import { registerMessages } from "@open-workspace/client-core/i18n";
+
+registerMessages("contacts", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+export const contactsAdminPages: AdminPage[] = [
+  { id: "contacts.external", section: "apps", name: "Contacts", messages: "contacts", order: 65, Page: lazy(() => import("./AdminContacts")) },
+];

@@ -18,6 +18,7 @@ import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
+import { isPdfFile, type SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
 import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
@@ -241,6 +242,18 @@ export function Drive({ route, files }: AppPageProps) {
     return count === undefined ? undefined : t("drive.teamDrives.peopleCount", { count });
   }
   const rootMembers = driveRoot && memberLabel(driveRoot);
+  const [driveStorage, setDriveStorage] = useState<SharedDriveStorageStatus>();
+  const activeDriveId = project?.id;
+  useEffect(() => {
+    if (!activeDriveId || !sharingHere()) {
+      setDriveStorage(undefined);
+      return;
+    }
+    let live = true;
+    callCapability<SharedDriveStorageStatus>("drive.drive.storage.get", { id: activeDriveId })
+      .then((status) => { if (live) setDriveStorage(status); }, () => { if (live) setDriveStorage(undefined); });
+    return () => { live = false; };
+  }, [activeDriveId, files, scope, rosterVersion]);
 
   useEffect(() => {
     if (page === "shared" && sharingHere()) filesChanged();
@@ -321,15 +334,63 @@ export function Drive({ route, files }: AppPageProps) {
     selection.length <= CONTEXT_MAX_RESOURCES && picked.every(file => file.kind === "doc" || file.kind === "smartdoc");
   const documentIds = nativeSelection ? selection : undefined;
   const multipleDocuments = !trash && selection.length > 1;
+  const singlePicked = !trash && selection.length === 1 && picked.length === 1 ? picked[0] : undefined;
+  const singlePdf = singlePicked && isPdfFile(singlePicked) ? singlePicked : undefined;
+  const singleFolder = singlePicked && (singlePicked.kind === "folder" || singlePicked.kind === "project") ? singlePicked : undefined;
+  const singleOtherFile = singlePicked && !nativeSelection && !singlePdf && !singleFolder ? singlePicked : undefined;
   const workspace = principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   useEffect(() => {
-    if (!documentIds && !multipleDocuments) return;
-    const resources = (documentIds ?? []).map(id => ({ workspace, type: FILE_RESOURCE, id }));
+    if (trash) return;
+    if (documentIds || multipleDocuments) {
+      const resources = (documentIds ?? []).map(id => ({ workspace, type: FILE_RESOURCE, id }));
+      return provideSurface(() => ({
+        moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", multipleDocuments ? "documents" : "document"), resources,
+        contentRefs: resources.map(resource => ({ resource, ...capability("office.doc.read", { id: resource.id }, "the selected document") })),
+        viewState: { folderId: parentId, folderName: here?.name ?? "", fileIds: picked.filter((f) => f.kind !== "project").map((f) => f.id) },
+      }), "editor");
+    }
+    if (singlePdf) {
+      const resource = { workspace, type: FILE_RESOURCE, id: singlePdf.id };
+      return provideSurface(() => ({
+        moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", "pdf"), resources: [resource],
+        contentRefs: [{ resource, ...capability("drive.pdf.read", { id: singlePdf.id }, "the selected PDF") }],
+        viewState: {
+          pdf: { id: singlePdf.id, name: singlePdf.name, kind: singlePdf.kind, mediaType: singlePdf.mediaType },
+          folderId: parentId, folderName: here?.name ?? "", fileIds: [singlePdf.id],
+        },
+      }), "editor");
+    }
+    if (singleFolder) {
+      const resource = { workspace, type: FILE_RESOURCE, id: singleFolder.id };
+      return provideSurface(() => ({
+        moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", "folder"), resources: [resource],
+        contentRefs: [],
+        viewState: { folder: { id: singleFolder.id, name: singleFolder.name }, folderId: singleFolder.id, folderName: singleFolder.name },
+      }), "editor");
+    }
+    if (singleOtherFile) {
+      const resource = { workspace, type: FILE_RESOURCE, id: singleOtherFile.id };
+      const contentRef = singleOtherFile.kind === "sheet"
+        ? capability("office.sheet.read", { id: singleOtherFile.id }, "the selected file")
+        : singleOtherFile.kind === "slide"
+          ? capability("office.slide.read", { id: singleOtherFile.id }, "the selected file")
+          : capability("drive.file.read", { id: singleOtherFile.id }, "the selected file");
+      return provideSurface(() => ({
+        moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", "file"), resources: [resource],
+        contentRefs: [{ resource, ...contentRef }],
+        viewState: {
+          file: { id: singleOtherFile.id, name: singleOtherFile.name, kind: singleOtherFile.kind },
+          folderId: parentId, folderName: here?.name ?? "", fileIds: [singleOtherFile.id],
+        },
+      }), "editor");
+    }
+    const resources = here ? [{ workspace, type: FILE_RESOURCE, id: here.id }] : [];
     return provideSurface(() => ({
-      moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", multipleDocuments ? "documents" : "document"), resources,
-      contentRefs: resources.map(resource => ({ resource, ...capability("office.doc.read", { id: resource.id }, "the selected document") })),
+      moduleId: "drive", surfaceId: "drive:workspace", providerId: providerId("drive", "workspace"), resources,
+      contentRefs: [],
+      viewState: { folderId: parentId, folderName: here?.name ?? "" },
     }), "editor");
-  }, [documentIds, multipleDocuments, workspace]);
+  }, [trash, documentIds, multipleDocuments, singlePdf, singleFolder, singleOtherFile, workspace, parentId, here?.id, here?.name]);
   const mayCreateDrive = session === null ? !sharingHere()
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
@@ -845,7 +906,21 @@ export function Drive({ route, files }: AppPageProps) {
           <div className="dr-drive-title">
             <h1><button type="button" aria-haspopup="menu" onClick={event => below(event, driveTitleMenu(driveRoot), driveRoot.name)}>
               <span><UserText>{driveRoot.name}</UserText></span><ChevronDown size={18}/></button></h1>
-            {rootMembers && <button type="button" className="dr-member-link" onClick={() => setManagedDrive(driveRoot)}>{rootMembers}</button>}
+            <div className="dr-drive-meta">
+              {rootMembers && <button type="button" className="dr-member-link" onClick={() => setManagedDrive(driveRoot)}>{rootMembers}</button>}
+              {driveStorage && driveStorage.driveId === driveRoot.id && <span className={`dr-drive-quota dr-drive-quota-${driveStorage.status}`} role="status">
+                {driveStorage.limitBytes !== null
+                  ? t("drive.teamDrives.storageWithLimit", {
+                    used: formatStorageBytes(driveStorage.usedBytes),
+                    limit: formatStorageBytes(driveStorage.limitBytes),
+                    items: String(driveStorage.itemCount),
+                  })
+                  : t("drive.teamDrives.storageSummary", {
+                    used: formatStorageBytes(driveStorage.usedBytes),
+                    items: String(driveStorage.itemCount),
+                  })}
+              </span>}
+            </div>
           </div>
           {mayManageDrive(driveRoot) && <button type="button" className="dr-manage-members" onClick={() => setManagedDrive(driveRoot)}>
             {t("drive.teamDrives.manageMembers")}</button>}
@@ -859,7 +934,19 @@ export function Drive({ route, files }: AppPageProps) {
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 
-      {storageSummary && storageSummary.status !== "ok" && (
+      {driveStorage && driveStorage.driveId === project?.id && driveStorage.status !== "ok" && (
+        <div className={`dr-quota-banner dr-quota-${driveStorage.status}`} role="alert">
+          <div className="dr-quota-text">
+            <strong>{t(`drive.teamDrives.quotaAlert.${driveStorage.status}`)}</strong>
+            <span>{driveStorage.remediation ?? t("drive.storage.alertRemediation")}</span>
+          </div>
+          <div className="dr-quota-links">
+            <a href="#/trash">{t("drive.page.trash")}</a>
+          </div>
+        </div>
+      )}
+
+      {storageSummary && storageSummary.status !== "ok" && !(driveStorage && driveStorage.driveId === project?.id && driveStorage.status !== "ok") && (
         <div className={`dr-quota-banner dr-quota-${storageSummary.status}`} role="alert">
           <div className="dr-quota-text">
             <strong>{t(`drive.storage.alert.${storageSummary.status}`)}</strong>

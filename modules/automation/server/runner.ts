@@ -26,6 +26,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { requestPage, type RequestRef } from "@open-workspace/core/request";
 import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { organizationTaskReviewReason } from "@open-workspace/server-core/service-accounts";
@@ -167,6 +168,7 @@ export interface RunnerOptions {
   events: Events;
   tasks: Tasks;
   registry: CapabilityRegistry;
+  audit?: AuditRepository;
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   /** Recheck the selected Chat and its message as the account that enabled the flow. */
@@ -344,6 +346,33 @@ export function startRunner(options: RunnerOptions) {
       }
     });
     await settle(ended);
+    if (["done", "failed", "cancelled"].includes(state)) {
+      await options.audit?.add({
+        id: randomUUID(),
+        workspace: ended.workspace,
+        at: ended.endedAt ?? now(),
+        actor: { id: ended.actor.id, name: ended.actor.name, kind: ended.actor.kind === "service" ? "service" : "person" },
+        channel: "automation",
+        capability: "automation.flow.execute",
+        outcome: state === "done" ? "done" : (error?.code ?? "internal"),
+        requestId: ended.id,
+        ...(ended.correlationId ? { correlationId: ended.correlationId } : {}),
+        ...(ended.task ? { taskId: ended.task } : {}),
+        operation: {
+          service: "automation",
+          resource: { workspace: ended.workspace, type: "automation.flow", id: ended.flow },
+          ruleExecution: {
+            engine: "automation_flow",
+            ruleId: ended.flow,
+            trigger: ended.event ? "flow.event" : `flow.${ended.mode}`,
+            targetType: "automation.run",
+            targetId: ended.id,
+            action: "flow_run",
+            outcome: state,
+          },
+        },
+      }).catch(() => undefined);
+    }
     if (ended.mode === "live" && ["done", "failed", "cancelled"].includes(state)) await options.ended?.(ended);
     return ended;
   }

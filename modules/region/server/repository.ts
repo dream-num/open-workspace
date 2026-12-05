@@ -92,6 +92,16 @@ export interface MigrationRecord {
   history: { at: number; state: MigrationState; by?: Person; note?: string }[];
 }
 
+/** Which region a specific department/OU is assigned to inside an organization (BP38; ORG-BP-003). */
+export interface DepartmentRegionRecord {
+  workspace: string;
+  departmentId: string;
+  region: string;
+  assignedAt: number;
+  assignedBy: Person;
+  note?: string;
+}
+
 export interface RegionRepository {
   /** The registered regions, by id. */
   regions(): Promise<RegionRecord[]>;
@@ -111,6 +121,14 @@ export interface RegionRepository {
   /** How many moves that have not ended start from or go to a region. */
   moving(region: string): Promise<number>;
   putMigration(migration: MigrationRecord): Promise<void>;
+  /** Lists all department/OU-level data region assignments in an organization (BP38). */
+  departmentAssignments(workspace: string): Promise<DepartmentRegionRecord[]>;
+  /** Returns one department/OU-level data region assignment (BP38). */
+  departmentAssignment(workspace: string, departmentId: string): Promise<DepartmentRegionRecord | undefined>;
+  /** Saves or updates a department/OU-level data region assignment (BP38). */
+  putDepartmentAssignment(entry: DepartmentRegionRecord): Promise<void>;
+  /** Clears a department/OU-level data region assignment so it inherits from its parent/organization (BP38). */
+  removeDepartmentAssignment(workspace: string, departmentId: string): Promise<boolean>;
   atomically<T>(change: (store: RegionRepository) => Promise<T>): Promise<T>;
 }
 

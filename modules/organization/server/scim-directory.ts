@@ -13,6 +13,7 @@ import type { ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-works
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
+import { consumesSeat, type SeatManagement } from "./seats.ts";
 
 /*
  * Organization-side implementation of the `SCIM_DIRECTORY` port (BP31).
@@ -140,10 +141,11 @@ export function createScimDirectory(options: {
   configuration?: ConfigurationService;
   events?: Events;
   memberNews: MemberNews;
+  seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
   log?: (error: unknown) => void;
 }): ScimDirectory {
-  const { repository, configuration, events, memberNews, chatSpaces, log } = options;
+  const { repository, configuration, events, memberNews, seats, chatSpaces, log } = options;
 
   const depthLimitOf = async (workspace: string) =>
     (await configuration?.value<number>(departmentSettingKeys.depthLimit, { organization: workspace }).catch(() => undefined))
@@ -229,6 +231,11 @@ export function createScimDirectory(options: {
         const nextState = input.state ?? current?.state ?? "active";
         if (current && nextState === "suspended") {
           await assertCanDeactivate(store, context.workspace, current);
+        }
+        const wasSeat = current ? consumesSeat(current.role, current.state) : false;
+        const willBeSeat = consumesSeat(nextRole, nextState);
+        if (!wasSeat && willBeSeat && seats) {
+          await seats.assertSeatAvailable(store, context.workspace, 1);
         }
         await store.putMember(context.workspace, input.userId, nextRole, nextState, current?.source ?? input.source, current?.joinedAt ?? now);
 

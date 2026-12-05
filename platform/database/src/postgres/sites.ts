@@ -28,18 +28,34 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
       const row = (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE workspace_id = $1 AND address = $2", [workspace, address])).rows[0];
       return row && projectRow(row);
     },
+    projectByDomain: async (on, domain) => {
+      const row = (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE lower(custom_domain) = lower($1) LIMIT 1", [domain.trim().toLowerCase()])).rows[0];
+      return row && projectRow(row);
+    },
+    publicProjectsByAddress: async (on, address) =>
+      (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE public_access = 1 AND release_id IS NOT NULL AND (address = $1 OR id = $1)", [address])).rows.map(projectRow),
+    async recordPageView(on, workspace, site, day, path) {
+      await on.query(`INSERT INTO site_page_views (workspace_id, site_id, day, path, views) VALUES ($1, $2, $3, $4, 1)
+        ON CONFLICT (workspace_id, site_id, day, path) DO UPDATE SET views = site_page_views.views + 1`, [workspace, site, day, path]);
+    },
+    pageViews: async (on, workspace, site, sinceDay) =>
+      (await on.query<{ day: string; path: string; views: number | string }>(
+        "SELECT day, path, views FROM site_page_views WHERE workspace_id = $1 AND site_id = $2 AND day >= $3 ORDER BY day, path", [workspace, site, sinceDay],
+      )).rows.map((row) => ({ day: row.day, path: row.path, views: Number(row.views) })),
     addProject: async (on, entry) => ((await on.query(`INSERT INTO site_projects (workspace_id, id, version, address, editors_publish, release_id,
-      created_at, created_by, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (workspace_id, id) DO NOTHING`,
+      created_at, created_by, updated_at, updated_by, public_access, custom_domain, search_indexing, analytics_id, announcement_banner, unpublished_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (workspace_id, id) DO NOTHING`,
     projectValues(entry))).rowCount ?? 0) > 0,
     putProject: async (on, entry, expected) => {
       const [workspace, id, ...rest] = projectValues(entry);
       return ((await on.query(`UPDATE site_projects SET version = $1, address = $2, editors_publish = $3, release_id = $4,
-        created_at = $5, created_by = $6, updated_at = $7, updated_by = $8 WHERE workspace_id = $9 AND id = $10 AND version = $11`,
+        created_at = $5, created_by = $6, updated_at = $7, updated_by = $8, public_access = $9, custom_domain = $10, search_indexing = $11,
+        analytics_id = $12, announcement_banner = $13, unpublished_at = $14 WHERE workspace_id = $15 AND id = $16 AND version = $17`,
       [...rest, workspace, id, expected])).rowCount ?? 0) > 0;
     },
     async removeProject(on, workspace, id) {
       await on.query("DELETE FROM site_projects WHERE workspace_id = $1 AND id = $2", [workspace, id]);
-      for (const table of ["site_versions", "site_releases", "site_proposals"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND site_id = $2`, [workspace, id]);
+      for (const table of ["site_versions", "site_releases", "site_proposals", "site_page_views"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND site_id = $2`, [workspace, id]);
     },
     version: async (on, workspace, site, number) => {
       const row = (await on.query<VersionRow>("SELECT * FROM site_versions WHERE workspace_id = $1 AND site_id = $2 AND version = $3", [workspace, site, number])).rows[0];

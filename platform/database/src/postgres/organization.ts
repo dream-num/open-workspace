@@ -4,7 +4,7 @@ import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
   invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
@@ -16,7 +16,7 @@ async function acceptedDestination(on: Queryable, workspace: string, userId: str
   return destinationOf(rows[0]?.invitation_destination ?? null);
 }
 
-const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center
+const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
   FROM memberships JOIN users ON users.id = memberships.user_id`;
 const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count
   FROM workspace_groups`;
@@ -553,6 +553,47 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         workspace, userId,
       ],
     )).rowCount ?? 0) > 0,
+    updateDirectoryProfile: async (on, workspace, userId, profile) => ((await on.query(
+      `UPDATE memberships SET
+         phone = CASE WHEN $1 = 1 THEN $2 ELSE phone END,
+         location = CASE WHEN $3 = 1 THEN $4 ELSE location END,
+         directory_hidden = CASE WHEN $5 = 1 THEN $6 ELSE directory_hidden END,
+         custom_attributes = CASE WHEN $7 = 1 THEN $8 ELSE custom_attributes END
+       WHERE workspace_id = $9 AND user_id = $10`,
+      [
+        "phone" in profile ? 1 : 0, profile.phone ?? null,
+        "location" in profile ? 1 : 0, profile.location ?? null,
+        "hiddenFromDirectory" in profile ? 1 : 0, profile.hiddenFromDirectory ? 1 : 0,
+        "customAttributes" in profile ? 1 : 0,
+        profile.customAttributes && Object.keys(profile.customAttributes).length > 0 ? JSON.stringify(profile.customAttributes) : null,
+        workspace, userId,
+      ],
+    )).rowCount ?? 0) > 0,
+    directoryAttributes: async (on, workspace) => (await on.query<DirectoryAttributeRow>(
+      "SELECT * FROM workspace_directory_attributes WHERE workspace_id = $1 ORDER BY key", [workspace],
+    )).rows.map(directoryAttributeRow),
+    async directoryAttribute(on, workspace, attrKey) {
+      const [row] = (await on.query<DirectoryAttributeRow>(
+        "SELECT * FROM workspace_directory_attributes WHERE workspace_id = $1 AND key = $2", [workspace, attrKey],
+      )).rows;
+      return row && directoryAttributeRow(row);
+    },
+    async putDirectoryAttribute(on, attribute) {
+      await on.query(
+        `INSERT INTO workspace_directory_attributes (id, workspace_id, key, label, value_type, visibility, self_editable, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (workspace_id, key) DO UPDATE SET
+           label = excluded.label, value_type = excluded.value_type, visibility = excluded.visibility,
+           self_editable = excluded.self_editable, updated_at = excluded.updated_at`,
+        [
+          attribute.id, attribute.workspaceId, attribute.key, attribute.label, attribute.valueType, attribute.visibility,
+          attribute.selfEditable ? 1 : 0, attribute.createdAt, attribute.updatedAt,
+        ],
+      );
+    },
+    removeDirectoryAttribute: async (on, workspace, attrKey) => ((await on.query(
+      "DELETE FROM workspace_directory_attributes WHERE workspace_id = $1 AND key = $2", [workspace, attrKey],
+    )).rowCount ?? 0) > 0,
     adminScopes: async (on, workspace) => (await on.query<AdminScopeRow>(
       `SELECT s.*,
          CASE WHEN s.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
@@ -593,6 +634,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     removeAdminScope: async (on, workspace, id) => ((await on.query(
       "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -1,11 +1,16 @@
 import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { appName, appOfKind, returnLabel, type FileViewProps } from "@open-workspace/client-core/apps";
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
+import { AppPanels } from "@open-workspace/client-core/panels";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { createFromUpload, readUpload, updateFile } from "@open-workspace/client-core/storage";
+import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
@@ -27,6 +32,8 @@ const productName = (kind: Kind) => { const app = appOfKind(kind); return app ? 
  */
 export default function Preview({ file, files, back, returnTo }: FileViewProps) {
   const t = useT();
+  const session = useSession();
+  const workspace = session?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   const [blob, setBlob] = useState<Blob>();
   const [url, setUrl] = useState<string>();
   const [text, setText] = useState<string>();
@@ -75,6 +82,19 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   }, [file.id, file.savedAt, viewer]);
 
   useEffect(() => {
+    if (viewer !== "pdf" || file.trashedAt) return;
+    const resource = { workspace, type: FILE_RESOURCE, id: file.id };
+    return provideSurface(() => ({
+      moduleId: "drive",
+      surfaceId: `drive:pdf:${file.id}`,
+      providerId: providerId("drive", "pdf"),
+      resources: [resource],
+      contentRefs: [{ resource, ...capability("drive.pdf.read", { id: file.id }, "the open PDF") }],
+      viewState: { pdf: { id: file.id, name: file.name, kind: file.kind, mediaType: file.mediaType } },
+    }), "editor");
+  }, [viewer, file.id, file.name, file.kind, file.mediaType, file.trashedAt, workspace]);
+
+  useEffect(() => {
     let live = true;
     void updateFile(file.id, { openedAt: Date.now() }).catch((error: unknown) => { if (live) setError(errorText(error)); });
     return () => { live = false; };
@@ -108,6 +128,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
         </button>)}
       </div>}
       <span className="dv-space"/>
+      {viewer === "pdf" && <AppPanels current="drive"/>}
       <button type="button" className="dv-button" aria-label={t("drive.download")} title={t("drive.download")} disabled={!blob}
         onClick={() => { if (blob) download(blob, file.name); }}><Download size={21}/></button>
       <Popover className="dv-menu" label={t("drive.moreActions")} icon={<EllipsisVertical size={21}/>}>

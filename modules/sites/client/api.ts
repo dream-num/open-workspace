@@ -1,5 +1,5 @@
 import { API } from "@open-workspace/core/api";
-import type { BindingState, DataBinding, SiteInfo, SiteProject, SiteProposal, SitePublicationReview, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
+import type { BindingState, DataBinding, SiteAnalyticsReport, SiteAnnouncementBanner, SiteInfo, SiteProject, SiteProposal, SitePublicationReview, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -18,6 +18,20 @@ export const updateDraft = (input: object) => callCapability<{ version: number; 
 export const reviewPublication = (site: string, version: number) => callCapability<{ version: number; publication: SitePublicationReview }>("sites.preview.create", { site, version, publication: true });
 export const publish = (input: { site: string; version?: number; address?: string; confirmRepair?: boolean; review?: string }) =>
   callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.publish", input);
+export const unpublish = (site: string) =>
+  callCapability<{ site: string; previousRelease: string; unpublishedAt: number }>("sites.release.unpublish", { site });
+export const updateProject = (input: {
+  site: string;
+  address?: string;
+  editorsPublish?: boolean;
+  publicAccess?: boolean;
+  customDomain?: string | null;
+  searchIndexing?: boolean;
+  analyticsId?: string | null;
+  announcementBanner?: SiteAnnouncementBanner | null;
+}) => callCapability<Project>("sites.project.update", input);
+export const getAnalytics = (site: string, days = 30) =>
+  callCapability<SiteAnalyticsReport>("sites.analytics.get", { site, days });
 export const restore = (site: string, release: string) => callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.restore", { site, release });
 
 /** What the server answers for a frame: its address on the Site's origin, until when, and what the page may learn of the Site. */
@@ -32,6 +46,8 @@ async function readFrame<T>(path: string, input: object): Promise<T> {
 
 export const openFrame = (input: { site: string; version?: number; page?: string; language?: string }) => readFrame<Frame>("frame", input);
 export const frameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("frame-info", { site, ticket });
+export const openPublicFrame = (input: { site?: string; domain?: string; page?: string; language?: string }) => readFrame<Frame>("public-frame", input);
+export const publicFrameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("public-frame-info", { site, ticket });
 
 /* Bound to sheets (S2): the draft's bindings as its editors see them, and what a spreadsheet offers to bind to. */
 export const listBindings = (site: string) => callCapability<{ version: number; bindings: DataBinding[] }>("sites.binding.list", { site });

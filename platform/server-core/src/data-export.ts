@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
-import type { DataExportJob, DataExportManifest, DataExportStatus } from "@open-workspace/core/data-export";
+import type { DataExportJob, DataExportManifest, DataExportScope, DataExportStatus } from "@open-workspace/core/data-export";
 import { token } from "./module.ts";
 import type { BlobStorage } from "./storage.ts";
 
@@ -27,6 +27,8 @@ export interface DataExportWriter {
 /** Input passed to each module exporter during a background worker run. */
 export interface DataExportRequest {
   workspace: string;
+  /** Whether this export is organization-wide or a member's own personal Takeout. */
+  scope?: DataExportScope;
   /** Optional list of member user ids to restrict the export to; undefined exports the entire organization. */
   users?: readonly string[];
   signal?: AbortSignal;
@@ -85,11 +87,11 @@ export interface DataExportUpdateOptions {
   expectedStatus?: DataExportStatus | readonly DataExportStatus[];
 }
 
-/** Database repository for organization data export jobs (migration 346). */
+/** Database repository for organization and personal data export jobs (migrations 346, 560). */
 export interface DataExportRepository {
   create(entry: StoredDataExport): Promise<void>;
   get(workspace: string, id: string): Promise<StoredDataExport | undefined>;
-  list(workspace: string, options?: { status?: DataExportStatus; limit?: number }): Promise<StoredDataExport[]>;
+  list(workspace: string, options?: { status?: DataExportStatus; scope?: DataExportScope; requestedBy?: string; limit?: number }): Promise<StoredDataExport[]>;
   update(workspace: string, id: string, patch: DataExportPatch, options?: DataExportUpdateOptions): Promise<StoredDataExport | undefined>;
   remove(workspace: string, id: string): Promise<boolean>;
   /** Finds ready export jobs across all workspaces whose expiresAt <= now, oldest expiry first. */
@@ -117,7 +119,10 @@ export function memoryDataExports(): DataExportRepository {
     async list(workspace, options = {}) {
       const limit = options.limit ?? 50;
       return [...rows.values()]
-        .filter((entry) => entry.workspace === workspace && (!options.status || entry.status === options.status))
+        .filter((entry) => entry.workspace === workspace
+          && (!options.status || entry.status === options.status)
+          && (!options.scope || (entry.scope ?? "organization") === options.scope)
+          && (!options.requestedBy || entry.requestedBy.id === options.requestedBy))
         .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id))
         .slice(0, limit)
         .map(clone);
@@ -153,7 +158,13 @@ export function memoryDataExports(): DataExportRepository {
 }
 
 /** Transitions expired ready exports to `expired` and deletes their archives from BLOB_STORAGE. */
-export async function purgeExpiredExports(repository: DataExportRepository, blobs: BlobStorage | undefined, now: number, limit = 100): Promise<number> {
+export async function purgeExpiredExports(
+  repository: DataExportRepository,
+  blobs: BlobStorage | undefined,
+  now: number,
+  limit = 100,
+  onExpired?: (entry: StoredDataExport) => Promise<void>,
+): Promise<number> {
   const due = await repository.expired(now, limit);
   let purged = 0;
   for (const entry of due) {
@@ -166,6 +177,9 @@ export async function purgeExpiredExports(repository: DataExportRepository, blob
     if (!transitioned) continue;
     if (entry.archiveKey && blobs) {
       await blobs.remove(entry.archiveKey).catch(() => undefined);
+    }
+    if (onExpired) {
+      await onExpired(entry).catch(() => undefined);
     }
     purged++;
   }

@@ -1,4 +1,5 @@
 import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
+import type { DirectoryAttributeDefinition, DirectoryAttributeType, DirectoryAttributeValue, DirectoryAttributeVisibility } from "@open-workspace/core/directory-admin";
 import type {
   GroupArchiveVisibility, GroupJoinPolicy, GroupJoinRequest, GroupJoinRequestState, GroupModerationPolicy, GroupModerationState,
   GroupPost, GroupPostPolicy, GroupRole, GroupSettings, GroupTopic, GroupTopicStatus, TargetAudience, TargetAudienceDepartmentTarget,
@@ -271,6 +272,26 @@ const groupsForBusinessTables = (time: "INTEGER" | "BIGINT") => `
   CREATE UNIQUE INDEX workspace_target_audiences_name ON workspace_target_audiences (workspace_id, lower(name));
 `;
 
+const directoryAdminTables = (time: "INTEGER" | "BIGINT") => `
+  ALTER TABLE memberships ADD COLUMN phone TEXT;
+  ALTER TABLE memberships ADD COLUMN location TEXT;
+  ALTER TABLE memberships ADD COLUMN directory_hidden INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE memberships ADD COLUMN custom_attributes TEXT;
+  CREATE TABLE workspace_directory_attributes (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    value_type TEXT NOT NULL DEFAULT 'text',
+    visibility TEXT NOT NULL DEFAULT 'organization',
+    self_editable INTEGER NOT NULL DEFAULT 0,
+    created_at ${time} NOT NULL,
+    updated_at ${time} NOT NULL,
+    UNIQUE (workspace_id, key)
+  );
+  CREATE INDEX workspace_directory_attributes_workspace ON workspace_directory_attributes (workspace_id, key);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -293,7 +314,9 @@ export const organizationMigrations: Migration[] = [{
 // Automatic department groups and optional department Chat spaces (BP51 Step C, decision 0074; DEP-022, DEP-023).
 { id: 480, name: "automatic department groups and department chat spaces", sqlite: departmentGroupsAndSpaces, postgres: departmentGroupsAndSpaces },
 // Groups for Business: group roles, settings, discussion topics & posts, collaborative inbox, join requests and target audiences (BP25).
-{ id: 495, name: "groups for business settings, discussions, collaborative inbox, join requests and target audiences", sqlite: groupsForBusinessTables("INTEGER"), postgres: groupsForBusinessTables("BIGINT") }];
+{ id: 495, name: "groups for business settings, discussions, collaborative inbox, join requests and target audiences", sqlite: groupsForBusinessTables("INTEGER"), postgres: groupsForBusinessTables("BIGINT") },
+// Employee directory administration: extended profile fields, hide-from-directory flag, and custom directory attribute definitions (BP38).
+{ id: 575, name: "employee directory administration attributes and extended member profile fields", sqlite: directoryAdminTables("INTEGER"), postgres: directoryAdminTables("BIGINT") }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -305,12 +328,34 @@ export const organizationRow = (row: OrganizationRow): Organization => ({
 export interface MemberRow {
   user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
   title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null;
+  phone?: string | null; location?: string | null; directory_hidden?: number | null; custom_attributes?: string | null;
 }
-export const memberRow = (row: MemberRow): Member => ({
-  userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
-  ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
-  ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
-  ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
+export const memberRow = (row: MemberRow): Member => {
+  const customAttributes = row.custom_attributes ? JSON.parse(row.custom_attributes) as Record<string, DirectoryAttributeValue> : undefined;
+  return {
+    userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
+    ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
+    ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
+    ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
+    ...(row.phone ? { phone: row.phone } : {}), ...(row.location ? { location: row.location } : {}),
+    ...(Number(row.directory_hidden ?? 0) === 1 ? { hiddenFromDirectory: true } : {}),
+    ...(customAttributes && Object.keys(customAttributes).length > 0 ? { customAttributes } : {}),
+  };
+};
+
+export interface DirectoryAttributeRow {
+  id: string; workspace_id: string; key: string; label: string; value_type: string; visibility: string; self_editable: number; created_at: number; updated_at: number;
+}
+export const directoryAttributeRow = (row: DirectoryAttributeRow): DirectoryAttributeDefinition => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  key: row.key,
+  label: row.label,
+  valueType: row.value_type as DirectoryAttributeType,
+  visibility: row.visibility as DirectoryAttributeVisibility,
+  selfEditable: Number(row.self_editable) === 1,
+  createdAt: Number(row.created_at),
+  updatedAt: Number(row.updated_at),
 });
 
 /** Only the two private references are kept. Public invitation and member views use explicit field lists. */

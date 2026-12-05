@@ -12,7 +12,7 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type Member } from "@open-workspace/core/organization";
-import { noteAudit } from "@open-workspace/server-core/audit";
+import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -23,8 +23,8 @@ import {
 } from "./admin-scopes.ts";
 import { applyScimEnterpriseUser as applyScimEnterpriseUserImpl, runCsvDepartmentImport } from "./department-import.ts";
 import {
-  activeDepartmentMemberIds, departmentDirectGroupId, departmentSubtreeGroupId, syncDepartmentGroups,
-  syncLinkedChatSpaces,
+  activeDepartmentMemberIds, auditDepartmentGroupSync, departmentDirectGroupId, departmentSubtreeGroupId, syncDepartmentGroups,
+  syncLinkedChatSpaces, type SyncedDepartmentGroup,
 } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -224,6 +224,7 @@ export function createDepartments(options: {
   repository: OrganizationRepository;
   configuration?: ConfigurationService;
   events?: Events;
+  audit?: AuditRepository;
   memberNews?: MemberNews;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
   log?: (error: unknown) => void;
@@ -236,7 +237,7 @@ export function createDepartments(options: {
     input: ScimEnterpriseUserInput | Record<string, unknown>,
   ) => Promise<{ primaryDepartmentId: string | null; managerId: string | null; title?: string; employeeId?: string; costCenter?: string }>;
 } {
-  const { repository, configuration, events, memberNews, chatSpaces, log } = options;
+  const { repository, configuration, events, audit, memberNews, chatSpaces, log } = options;
   const clock = options.now ?? Date.now;
 
   async function depthLimit(workspace: string): Promise<number> {
@@ -352,12 +353,21 @@ export function createDepartments(options: {
             sortOrder, path, state: "active", createdAt: now, updatedAt: now, version: 1,
           });
           if (heads.length) await store.setDepartmentHeads(context.workspace, id, heads);
-          await syncDepartmentGroups(store, context.workspace, [id], now);
+          const synced = await syncDepartmentGroups(store, context.workspace, [id], now);
           await events?.publish(context, departmentEvents.created.type, {
             departmentId: id, parentId, name: cleanName, ...(cleanCode ? { code: cleanCode } : {}),
             path, sortOrder, version: 1,
           }, { subject: id });
-          return hydrateOne(store, context.workspace, id);
+          noteAudit(context, {
+            service: "organization",
+            resource: { workspace: context.workspace, type: "organization.department", id },
+            profileChange: { departmentId: id, changeKind: "department_structure", fields: ["name", ...(cleanCode ? ["code"] : []), ...(heads.length ? ["heads"] : [])], source: "admin" },
+          });
+          const created = await hydrateOne(store, context.workspace, id);
+          return { created, synced };
+        }).then(async ({ created, synced }) => {
+          await auditDepartmentGroupSync(audit, context, synced, now);
+          return created;
         });
       },
     },
@@ -738,9 +748,21 @@ export function createDepartments(options: {
             ...secondary,
           ])];
           touchedForSpaces = touched;
+          let syncedGroups: SyncedDepartmentGroup[] = [];
           if (touched.length) {
-            await syncDepartmentGroups(store, context.workspace, touched, now);
+            syncedGroups = await syncDepartmentGroups(store, context.workspace, touched, now);
           }
+          noteAudit(context, {
+            service: "organization",
+            resource: { workspace: context.workspace, type: "organization.member", id: input.userId },
+            profileChange: {
+              targetUserId: input.userId,
+              ...(primaryDepartmentId ? { departmentId: primaryDepartmentId } : {}),
+              changeKind: "departments",
+              fields: ["primaryDepartmentId", "secondaryDepartmentIds"],
+              source: "admin",
+            },
+          });
           await memberNews?.(context, "organization.member.changed", {
             userId: input.userId,
             primaryDepartmentId,
@@ -771,13 +793,14 @@ export function createDepartments(options: {
             }
           }
 
-          return { userId: input.userId, primaryDepartmentId, secondaryDepartmentIds: secondary };
+          return { result: { userId: input.userId, primaryDepartmentId, secondaryDepartmentIds: secondary }, syncedGroups };
         });
         if (notifyKeys.length) configuration?.notifyChanged(context.workspace, notifyKeys);
+        await auditDepartmentGroupSync(audit, context, result.syncedGroups, now);
         if (touchedForSpaces.length) {
           await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: touchedForSpaces, log });
         }
-        return result;
+        return result.result;
       },
     },
     {
@@ -826,6 +849,17 @@ export function createDepartments(options: {
 
           if (Object.keys(patch).length > 0) {
             await store.updateMemberProfile(context.workspace, input.userId, patch);
+            const changedFields = Object.keys(patch);
+            noteAudit(context, {
+              service: "organization",
+              resource: { workspace: context.workspace, type: "organization.member", id: input.userId },
+              profileChange: {
+                targetUserId: input.userId,
+                changeKind: "managerId" in patch ? "manager" : "profile_fields",
+                fields: changedFields,
+                source: "admin",
+              },
+            });
             await memberNews?.(context, "organization.member.changed", {
               userId: input.userId,
               ...("title" in patch ? { title: patch.title } : {}),
@@ -895,6 +929,16 @@ export function createDepartments(options: {
         });
 
         const csv = [columns.join(","), ...rows].join("\r\n") + "\r\n";
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.directory", id: input.departmentId ?? "all" },
+          profileChange: {
+            ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+            changeKind: "directory_export",
+            source: "admin",
+            affectedCount: activeMembers.length,
+          },
+        });
         return { csv, columns, includeDepartments, rowCount: activeMembers.length };
       },
     },
@@ -1151,7 +1195,7 @@ export function createDepartments(options: {
             throw new WorkspaceError("forbidden", "Only organization administrators or delegated department administrators can import departments.");
           }
         }
-        return runCsvDepartmentImport({
+        const imported = await runCsvDepartmentImport({
           repository,
           configuration,
           events,
@@ -1164,6 +1208,16 @@ export function createDepartments(options: {
           csv: input.csv,
           dryRun,
         });
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.department", id: "csv-import" },
+          profileChange: {
+            changeKind: "csv_import",
+            source: "csv",
+            affectedCount: imported.summary.departmentsCreated + imported.summary.departmentsUpdated + imported.summary.membersUpdated,
+          },
+        });
+        return imported;
       },
     },
   ];

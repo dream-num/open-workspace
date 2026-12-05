@@ -372,3 +372,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-org-templates-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; max-height: 360px; overflow: auto; }
 .dr-org-template-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); }
 .dr-org-template-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dr-drive-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dr-drive-quota { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
+.dr-drive-quota-warning, .dr-drive-quota-critical { color: var(--ow-color-warning); font-weight: var(--ow-font-weight-medium); }
+.dr-drive-quota-exceeded { color: var(--ow-color-error); font-weight: var(--ow-font-weight-medium); }

@@ -7,6 +7,7 @@ import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { MailPlus, PenLine, UserMinus } from "@open-workspace/client-core/ui/icons";
 import { peopleCapabilities } from "@open-workspace/core/people";
+import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 
@@ -22,10 +23,13 @@ export default function Users() {
   const reader = useReader();
   const refusal = useRefusal();
   const members = useAnswer<Member[]>("organization.member.list");
+  const seats = useAnswer<SeatOverview>("organization.seats.get");
+  const customAttrs = useAnswer<DirectoryAttributeDefinition[]>("organization.directory.attribute.list");
   const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<Member>();
   const [reading, setReading] = useState<Member>();
+  const [profiling, setProfiling] = useState<Member>();
   const [failure, setFailure] = useState("");
   // A link shown once: an invitation's, or a recovery link for a member who lost their way in (K7).
   const [shown, setShown] = useState<{ title: string; lead: string; link: string }>();
@@ -59,6 +63,13 @@ export default function Users() {
       </>}
     </Heading>
     <Failure text={members.failure || failure}/>
+    {seats.answer && <div className="og-seat-banner" role="region" aria-label={t("organization.seats.title")}>
+      <div className="og-seat-bar-head">
+        <span>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</span>
+        <span className={`ad-status og-seat-${seats.answer.status}`}>{t(`organization.seats.status.${seats.answer.status}`)}</span>
+        {reader.administers && <a href="#/admin/p/organization.account" className="ad-button">{t("organization.seats.manage")}</a>}
+      </div>
+    </div>}
     {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
     {members.answer && <table className="ad-table og-table" aria-label={t("organization.users.title")}>
       <thead><tr>
@@ -72,6 +83,7 @@ export default function Users() {
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
+              {member.hiddenFromDirectory && <span className="ad-status og-suspended">{t("organization.users.hiddenBadge")}</span>}
               {member.reading && <small className="og-reading">{member.reading}</small>}</span>
             {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
@@ -84,7 +96,9 @@ export default function Users() {
             : roleName(member.role)}</td>
           <td><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
           <td>{date(member.joinedAt)}</td>
-          {reader.administers && <td className="og-row-actions">{!locked && !self && <>
+          {reader.administers && <td className="og-row-actions">
+            <button type="button" className="ad-button" onClick={() => setProfiling(member)}>{t("organization.users.directoryProfile")}</button>
+            {!locked && !self && <>
             <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
             {own && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
@@ -120,7 +134,8 @@ export default function Users() {
       <button type="button" className="text-button" onClick={() => void navigator.clipboard?.writeText(shown.link)}>{t("organization.users.copyLink")}</button>
     </FormDialog>}
     {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
-    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={members.reload}/>}
+    {profiling && <DirectoryProfileDialog member={profiling} attributes={customAttrs.answer ?? []} onClose={() => setProfiling(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
+    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); }}/>}
   </>;
 }
 
@@ -192,5 +207,72 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
       {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}
         {handed.more > 0 && ` ${t("organization.users.transferredMore", { count: handed.more })}`}</p>}
     </fieldset>
+  </FormDialog>;
+}
+
+/** Directory profile editor: phone, location, hide-from-directory toggle and custom attributes (BP38; ORG-BP-002). */
+function DirectoryProfileDialog({ member, attributes, onClose, onDone }: {
+  member: Member; attributes: DirectoryAttributeDefinition[]; onClose: () => void; onDone: () => void;
+}) {
+  const t = useT();
+  const [phone, setPhone] = useState(member.phone ?? "");
+  const [location, setLocation] = useState(member.location ?? "");
+  const [hidden, setHidden] = useState(Boolean(member.hiddenFromDirectory));
+  const [custom, setCustom] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const attr of attributes) {
+      const val = member.customAttributes?.[attr.key];
+      out[attr.key] = val === undefined ? "" : String(val);
+    }
+    return out;
+  });
+
+  const submit = async () => {
+    const customPayload: Record<string, DirectoryAttributeValue | null> = {};
+    for (const attr of attributes) {
+      const raw = (custom[attr.key] ?? "").trim();
+      if (!raw) {
+        if (member.customAttributes && attr.key in member.customAttributes) customPayload[attr.key] = null;
+        continue;
+      }
+      if (attr.valueType === "number") customPayload[attr.key] = Number(raw);
+      else if (attr.valueType === "boolean") customPayload[attr.key] = raw === "true";
+      else customPayload[attr.key] = raw;
+    }
+    await capability("organization.directory.profile.update", {
+      userId: member.userId,
+      phone: phone.trim() || null,
+      location: location.trim() || null,
+      hiddenFromDirectory: hidden,
+      ...(Object.keys(customPayload).length > 0 ? { customAttributes: customPayload } : {}),
+    });
+    onDone();
+  };
+
+  return <FormDialog title={t("organization.users.directoryProfileOf", { name: member.name })} action={t("organization.save")} onClose={onClose} onSubmit={submit}>
+    <label className="og-field">{t("organization.dirAdmin.field.phone")}
+      <input value={phone} maxLength={60} onChange={(event) => setPhone(event.target.value)}/></label>
+    <label className="og-field">{t("organization.dirAdmin.field.location")}
+      <input value={location} maxLength={120} onChange={(event) => setLocation(event.target.value)}/></label>
+    <label className="og-check">
+      <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)}/>
+      <span>{t("organization.users.hideFromDirectory")}</span>
+    </label>
+    {attributes.map((attr) => (
+      <label key={attr.key} className="og-field">
+        {attr.label}
+        {attr.valueType === "boolean"
+          ? <select value={custom[attr.key] ?? ""} onChange={(event) => setCustom((prev) => ({ ...prev, [attr.key]: event.target.value }))}>
+            <option value="">—</option>
+            <option value="true">{t("organization.dirAdmin.yes")}</option>
+            <option value="false">{t("organization.dirAdmin.no")}</option>
+          </select>
+          : <input
+            type={attr.valueType === "number" ? "number" : attr.valueType === "date" ? "date" : "text"}
+            value={custom[attr.key] ?? ""}
+            onChange={(event) => setCustom((prev) => ({ ...prev, [attr.key]: event.target.value }))}
+          />}
+      </label>
+    ))}
   </FormDialog>;
 }

@@ -282,7 +282,7 @@ export default function SiteEditor({ file }: FileViewProps) {
     </div>
 
     {dialog === "share" && <ShareSiteDialog file={file} project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
-    {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
+    {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }} onUnpublished={() => { setDialog(undefined); void load(); setNotice(t("sites.unpublishedNotice")); }}/>}
     {(dialog === "image" || dialog === "driveVideo") && <DriveMediaDialog kind={dialog === "image" ? "image" : "video"} onClose={() => setDialog(undefined)} onSelect={(id, extension, label) => {
       setDialog(undefined);
       const path = project?.files.find((file) => file.driveFile === id)?.path ?? `assets/${crypto.randomUUID()}${extension}`;
@@ -296,7 +296,7 @@ export default function SiteEditor({ file }: FileViewProps) {
       setDialog(undefined);
       void save({ put: [{ path, content: newPage(title) }], settings: { navigation: [...navigation, { label: title, target: { page: path } }] } }).then((done) => { if (done) setPage(path); });
     }}/>}
-    {dialog === "settings" && <SettingsDialog project={project} onClose={() => setDialog(undefined)} onSave={async (settings) => { if (await save({ settings })) setDialog(undefined); }}/>}
+    {dialog === "settings" && <SettingsDialog project={project} onClose={() => setDialog(undefined)} onProjectChanged={() => void load()} onSave={async (settings) => { if (await save({ settings })) setDialog(undefined); }}/>}
     {dialog === "history" && <HistoryPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
     {dialog === "proposals" && <ProposalsPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
     {dialog === "bind" && <BindingDialog project={project} onClose={() => setDialog(undefined)} onBound={(piece, made) => {

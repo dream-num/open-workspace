@@ -68,6 +68,8 @@ import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
+import { sqliteRetention } from "../sqlite/retention.ts";
+import { postgresRetention } from "../postgres/retention.ts";
 import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
@@ -411,6 +413,17 @@ async function seeded() {
     firstSeenAt: now, lastSeenAt: now + 200, assignee: "u-ada", resolutionNote: "Reviewing certificate.",
     updatedBy: "u-ada", updatedAt: now + 300, auditFilter: { kind: "identity.saml.", resource: "idp-move" },
   });
+  const retention = sqliteRetention(database);
+  await retention.saveRule({
+    id: "rule-move-1", workspace: "default", app: "chat", name: "Chat 30d expiry",
+    retentionDays: 30, action: "expire", enabled: true, scope: "studio",
+    createdBy: "u-ada", createdAt: now, updatedBy: "u-ada", updatedAt: now,
+  });
+  await retention.createHold({
+    id: "hold-move-1", workspace: "default", name: "Audit hold 2026", app: "chat",
+    targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
+    state: "active", createdBy: "u-ada", createdAt: now + 50,
+  });
   const todos = sqliteTodos(database);
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
@@ -501,6 +514,8 @@ function expectedTables() {
     { table: "setup_steps", rows: 0 },
     { table: "data_exports", rows: 1 },
     { table: "admin_security_alerts", rows: 1 },
+    { table: "workspace_retention_rules", rows: 1 },
+    { table: "workspace_legal_holds", rows: 1 },
   ];
 }
 
@@ -585,6 +600,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
+  assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
+  assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
   const [todosBefore, todosMoved] = [sqliteTodos(source), postgresTodos(target)];
   assert.deepEqual(await todosMoved.todo("default", "todo-starred"), await todosBefore.todo("default", "todo-starred"));
   assert.equal((await todosMoved.todo("default", "todo-starred"))?.starred, true);

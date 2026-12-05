@@ -59,6 +59,7 @@
     "./recipient": "./src/recipient.ts",
     "./request": "./src/request.ts",
     "./resource": "./src/resource.ts",
+    "./retention": "./src/retention.ts",
     "./service-account": "./src/service-account.ts",
     "./session-control": "./src/session-control.ts",
     "./skills": "./src/skills.ts",

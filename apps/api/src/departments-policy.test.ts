@@ -299,3 +299,139 @@ for (const engine of engines) test(`${engine}: department policy inheritance, lo
   const otherOrder = await ok<{ groupIds: string[] }>("admin.setting.exception.order.get", { key: "copilot.agentDailyBudget" }, otherOwner);
   assert.deepEqual(otherOrder.groupIds, []);
 });
+
+for (const engine of engines) test(`${engine}: delegated admin security boundaries prevent privilege escalation, subtree theft, archived writes, unauthorized revokes and guest disclosure`, { timeout: 180_000 }, async (t) => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const server = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,admin,authorization,models,copilot",
+    WORKSPACE_DATABASE: engine,
+    ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  });
+  const { capability, person } = server;
+  const ok = async <T>(id: string, input: object, who: Headers) => {
+    const answer = await capability(id, input, who);
+    assert.equal(answer.status, 200, `${id}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+
+  const ada = await person("ada", "owner");
+  const dAdmin = await person("dadmin", "member");
+  const targetUser = await person("target", "member");
+  const guest = await person("gus", "guest");
+
+  // Tree: DeptA -> ChildA, DeptA -> DestA; DeptB -> ChildB; Sales -> SubSales & ArchivedSub; Engineering
+  const deptA = await ok<Department>("organization.department.create", { name: "DeptA" }, ada);
+  const childA = await ok<Department>("organization.department.create", { name: "ChildA", parentId: deptA.id }, ada);
+  const destA = await ok<Department>("organization.department.create", { name: "DestA", parentId: deptA.id }, ada);
+  const deptB = await ok<Department>("organization.department.create", { name: "DeptB" }, ada);
+  const sales = await ok<Department>("organization.department.create", { name: "Sales" }, ada);
+  const subSales = await ok<Department>("organization.department.create", { name: "SubSales", parentId: sales.id }, ada);
+  const archivedSub = await ok<Department>("organization.department.create", { name: "ArchivedSub", parentId: sales.id }, ada);
+  const engineering = await ok<Department>("organization.department.create", { name: "Engineering" }, ada);
+  await ok("organization.department.archive", { id: archivedSub.id }, ada);
+
+  // Finding #1a: includeDescendants: false scope cannot create sub-departments under its department.
+  const shallowScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "dadmin", role: "shallow_admin",
+    scopes: [{ departmentId: deptA.id, includeDescendants: false }],
+    privileges: ["departments.manage"],
+  }, ada);
+  assert.equal((await capability("organization.department.create", { name: "BlockedChild", parentId: deptA.id }, dAdmin)).status, 403);
+  await ok("organization.adminscope.revoke", { id: shallowScope.id }, ada);
+
+  // Finding #1b & #1c: Two separate scopes (narrow on DeptA, broader on DeptB) cannot re-parent root DeptA or move ChildA under DeptB (privilege escalation / subtree theft).
+  const scopeA = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "dadmin", role: "scope_a",
+    scopes: [{ departmentId: deptA.id, includeDescendants: true }],
+    privileges: ["departments.manage", "departments.membership"],
+  }, ada);
+  const scopeB = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "dadmin", role: "scope_b",
+    scopes: [{ departmentId: deptB.id, includeDescendants: true }],
+    privileges: ["departments.manage", "departments.membership", "people.manage", "settings.department"],
+  }, ada);
+  assert.equal((await capability("organization.department.move", { id: deptA.id, parentId: deptB.id }, dAdmin)).status, 403, "cannot re-parent top-level root department");
+  assert.equal((await capability("organization.department.move", { id: childA.id, parentId: deptB.id }, dAdmin)).status, 403, "cannot move subtree across separate scopes or into broader-privilege parent");
+  // Moving within the same single descending scope (ChildA -> DestA under DeptA) succeeds.
+  const movedInside = await ok<Department>("organization.department.move", { id: childA.id, parentId: destA.id }, dAdmin);
+  assert.equal(movedInside.parentId, destA.id);
+
+  // Finding #2a: Cannot move a member's primary department from DeptA to DeptB where caller holds broader privileges (people.manage).
+  await ok("organization.member.departments.set", { userId: "target", primaryDepartmentId: childA.id, secondaryDepartmentIds: [engineering.id] }, ada);
+  assert.equal((await capability("organization.member.departments.set", {
+    userId: "target", primaryDepartmentId: deptB.id, secondaryDepartmentIds: [engineering.id],
+  }, dAdmin)).status, 403, "cannot escalate privileges by moving member across scopes");
+
+  // Finding #2b: Cannot remove out-of-scope secondary department (Engineering) when updating member inside DeptA.
+  assert.equal((await capability("organization.member.departments.set", {
+    userId: "target", primaryDepartmentId: destA.id, secondaryDepartmentIds: [],
+  }, dAdmin)).status, 403, "cannot strip out-of-scope secondary department");
+  // Keeping out-of-scope secondary department intact while moving primary within DeptA succeeds.
+  const keptSecondary = await ok<{ primaryDepartmentId: string; secondaryDepartmentIds: string[] }>("organization.member.departments.set", {
+    userId: "target", primaryDepartmentId: destA.id, secondaryDepartmentIds: [engineering.id],
+  }, dAdmin);
+  assert.deepEqual(keptSecondary.secondaryDepartmentIds, [engineering.id]);
+
+  await ok("organization.adminscope.revoke", { id: scopeA.id }, ada);
+  await ok("organization.adminscope.revoke", { id: scopeB.id }, ada);
+
+  // Finding #3: Low-privilege delegated admin cannot revoke a higher-privilege scope, and no delegated admin can modify/revoke an org admin's scope.
+  const lowAdminScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "dadmin", role: "delegator_only",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+    privileges: ["adminscopes.manage"],
+  }, ada);
+  const highScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "target", role: "subsales_full",
+    scopes: [{ departmentId: subSales.id, includeDescendants: true }],
+    privileges: ["people.manage", "settings.department"],
+  }, ada);
+  assert.equal((await capability("organization.adminscope.revoke", { id: highScope.id }, dAdmin)).status, 403, "low-privilege admin cannot revoke higher-privilege scope");
+  await ok("organization.adminscope.revoke", { id: lowAdminScope.id }, ada);
+
+  const fullSalesScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "dadmin", role: "sales_full",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+    privileges: ["people.manage", "departments.manage", "departments.membership", "settings.department", "reports.read", "groups.department", "adminscopes.manage"],
+  }, ada);
+  const ownerScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user", principalId: "ada", role: "owner_tag",
+    scopes: [{ departmentId: subSales.id, includeDescendants: true }],
+    privileges: ["people.manage"],
+  }, ada);
+  assert.equal((await capability("organization.adminscope.assign", {
+    id: ownerScope.id, principalKind: "user", principalId: "target",
+    scopes: [{ departmentId: subSales.id, includeDescendants: true }], privileges: ["people.manage"],
+  }, dAdmin)).status, 403, "delegated admin cannot modify an org admin's existing scope");
+  assert.equal((await capability("organization.adminscope.revoke", { id: ownerScope.id }, dAdmin)).status, 403, "delegated admin cannot revoke an org admin's scope");
+
+  // Finding #4: Delegated admin cannot read or write settings on an archived sub-department.
+  assert.equal((await capability("admin.setting.list", { scope: "department", departmentId: archivedSub.id }, dAdmin)).status, 403);
+  assert.equal((await capability("admin.setting.change", { departmentId: archivedSub.id, key: "copilot.agentDailyBudget", value: 50, expectedVersion: 0 }, dAdmin)).status, 403);
+  await ok("organization.adminscope.revoke", { id: fullSalesScope.id }, ada);
+
+  // Finding #5 & transitive IT group locks: guest receives generic guest refusal without group/setting disclosure, and nested child group inherits parent's IT lock.
+  const parentGroup = await ok<Group>("organization.group.save", { name: "LockedParent" }, ada);
+  const childGroup = await ok<Group>("organization.group.save", { name: "NestedChild" }, ada);
+  await ok("organization.group.add", { id: parentGroup.id, kind: "group", member: childGroup.id }, ada);
+  await ok("admin.setting.change", { groupId: parentGroup.id, key: "copilot.agentDailyBudget", value: 42, expectedVersion: 0 }, ada);
+
+  const listed = await ok<Group[]>("organization.group.list", {}, ada);
+  const childListed = listed.find((g) => g.id === childGroup.id)!;
+  assert.equal(childListed.membershipLocked, true, "nested group inherits transitive IT lock");
+  assert.deepEqual(childListed.membershipLockSettings, ["copilot.agentDailyBudget"]);
+
+  // Non-IT member sees transitive lock reason on NestedChild.
+  const memberBlocked = await capability("organization.group.add", { id: childGroup.id, kind: "user", member: "target" }, dAdmin);
+  assert.equal(memberBlocked.status, 403);
+  assert.match(String((memberBlocked.body as { message?: string }).message ?? ""), /copilot\.agentDailyBudget/);
+
+  // Guest gets generic guest refusal with zero disclosure of group existence or setting key.
+  const guestAdd = await capability("organization.group.add", { id: parentGroup.id, kind: "user", member: "target" }, guest);
+  assert.equal(guestAdd.status, 403);
+  assert.equal(String((guestAdd.body as { message?: string }).message ?? "").includes("copilot.agentDailyBudget"), false);
+  const guestRemove = await capability("organization.group.remove", { id: parentGroup.id, kind: "user", member: "target" }, guest);
+  assert.equal(guestRemove.status, 403);
+  assert.equal(String((guestRemove.body as { message?: string }).message ?? "").includes("copilot.agentDailyBudget"), false);
+});

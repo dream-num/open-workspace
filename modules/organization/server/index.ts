@@ -392,9 +392,18 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
     return found;
   };
+  const transitiveGroupExceptions = async (workspace: string, id: string, store = repository): Promise<string[]> => {
+    if (!options.configuration) return [];
+    const groupIds = [id, ...(await store.groupsHolding(workspace, id))];
+    const keys = new Set<string>();
+    for (const gid of groupIds) {
+      for (const settingKey of await options.configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
+    }
+    return [...keys].sort();
+  };
   const enrichGroup = async (workspace: string, entry: Awaited<ReturnType<OrganizationRepository["group"]>>) => {
     if (!entry) return entry;
-    const locks = await options.configuration?.groupExceptions(workspace, entry.id) ?? [];
+    const locks = await transitiveGroupExceptions(workspace, entry.id);
     return locks.length ? { ...entry, membershipLocked: true, membershipLockSettings: locks } : { ...entry, membershipLocked: false };
   };
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
@@ -728,10 +737,14 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string", description: "The user id or the group id." } } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
-      const locks = await options.configuration?.groupExceptions(context.workspace, id) ?? [];
+      check.member(context);
       if (!isOrgAdmin(context)) {
-        if (locks.length > 0) {
-          throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+        const existing = await repository.group(context.workspace, id);
+        if (existing) {
+          const locks = await transitiveGroupExceptions(context.workspace, id);
+          if (locks.length > 0) {
+            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+          }
         }
         check.administering(context);
       }
@@ -753,10 +766,14 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
-      const locks = await options.configuration?.groupExceptions(context.workspace, id) ?? [];
+      check.member(context);
       if (!isOrgAdmin(context)) {
-        if (locks.length > 0) {
-          throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+        const existing = await repository.group(context.workspace, id);
+        if (existing) {
+          const locks = await transitiveGroupExceptions(context.workspace, id);
+          if (locks.length > 0) {
+            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+          }
         }
         check.administering(context);
       }

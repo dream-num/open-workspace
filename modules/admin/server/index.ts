@@ -239,6 +239,7 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
       if (!role || role === "guest") throw new WorkspaceError("forbidden", "You may administer settings only for your assigned departments.");
       const matched = await memberships.checkDepartmentAdmin?.(context.workspace, context.actor.id, id, "settings.department");
       if (!matched) throw new WorkspaceError("forbidden", "You may administer settings only for your assigned departments.");
+      if (!await memberships.departmentExists?.(context.workspace, id)) throw new WorkspaceError("not_found", "This department is unavailable.");
       return matched;
     };
     return transaction && memberships?.withTransactionReads ? memberships.withTransactionReads(check) : check();

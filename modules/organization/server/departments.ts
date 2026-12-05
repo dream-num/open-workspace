@@ -15,8 +15,8 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import {
-  activeAdminScopesFor, coveredDepartmentIds, isOrgAdmin, matchDepartmentAdmin, requireOrgOrDepartmentAdmin,
-  requireOrgOrMemberAdmin,
+  activeAdminScopesFor, coveredDepartmentIds, isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin,
+  privilegesOnDepartment, requireOrgOrDepartmentAdmin, requireOrgOrMemberAdmin,
 } from "./admin-scopes.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -284,10 +284,15 @@ export function createDepartments(options: {
         const now = clock();
 
         return repository.atomically(async (store) => {
-          await requireOrgOrDepartmentAdmin(
-            store, context, parentId, "departments.manage",
-            "Only organization administrators or department administrators with departments.manage over the parent department can create sub-departments.",
-          );
+          if (!isOrgAdmin(context)) {
+            const matched = parentId
+              ? await matchDepartmentAdmin(store, context.workspace, context.actor.id, parentId, "departments.manage", { requireDescendants: true })
+              : undefined;
+            if (!matched) {
+              throw new WorkspaceError("forbidden", "Only organization administrators or department administrators with descending departments.manage over the parent department can create sub-departments.");
+            }
+            noteAudit(context, { adminScope: matched });
+          }
           const all = await store.departments(context.workspace, { includeArchived: true });
           const parent = parentId ? all.find((entry) => entry.id === parentId) : undefined;
           if (parentId !== null) {
@@ -423,19 +428,17 @@ export function createDepartments(options: {
         let notifyKeys: string[] = [];
 
         const moved = await repository.atomically(async (store) => {
-          if (!isOrgAdmin(context)) {
-            const srcMatch = await matchDepartmentAdmin(store, context.workspace, context.actor.id, input.id, "departments.manage");
-            const dstMatch = input.parentId
-              ? await matchDepartmentAdmin(store, context.workspace, context.actor.id, input.parentId, "departments.manage")
-              : undefined;
-            if (!srcMatch || !dstMatch) {
-              throw new WorkspaceError("forbidden", "Department administrators can only move departments between locations inside their own scope.");
-            }
-            noteAudit(context, { adminScope: srcMatch });
-          }
-
           const all = await store.departments(context.workspace, { includeArchived: true });
           const target = all.find((entry) => entry.id === input.id);
+          if (!isOrgAdmin(context)) {
+            const matched = target
+              ? await matchDepartmentMoveAdmin(store, context.workspace, context.actor.id, target, input.parentId)
+              : undefined;
+            if (!matched) {
+              throw new WorkspaceError("forbidden", "Department administrators can only move sub-departments between locations covered by a single descending scope without widening privileges.");
+            }
+            noteAudit(context, { adminScope: matched });
+          }
           if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
           if (target.state !== "active") throw new WorkspaceError("conflict", "Archived departments cannot be moved.");
           if (input.expectedVersion !== undefined && target.version !== input.expectedVersion) {
@@ -628,11 +631,39 @@ export function createDepartments(options: {
             if (!nextPrimaryMatch) {
               throw new WorkspaceError("forbidden", "You cannot move a member's primary department outside your department scope.");
             }
+            // Prevent cross-scope privilege escalation when moving a member to a different primary department.
+            if (beforeDepts.primaryDepartmentId && beforeDepts.primaryDepartmentId !== primaryDepartmentId) {
+              const [callerScopes, allDepts] = await Promise.all([
+                activeAdminScopesFor(store, context.workspace, context.actor.id),
+                store.departments(context.workspace, { includeArchived: true }),
+              ]);
+              const byId = new Map(allDepts.map((dept) => [dept.id, dept]));
+              const oldDept = byId.get(beforeDepts.primaryDepartmentId);
+              const newDept = byId.get(primaryDepartmentId);
+              if (!oldDept || !newDept) {
+                throw new WorkspaceError("forbidden", "You cannot move a member's primary department outside your department scope.");
+              }
+              const oldPrivs = privilegesOnDepartment(callerScopes, oldDept, byId);
+              const newPrivs = privilegesOnDepartment(callerScopes, newDept, byId);
+              for (const priv of newPrivs) {
+                if (!oldPrivs.has(priv)) {
+                  throw new WorkspaceError("forbidden", "You cannot move a member to a department where you hold broader administrative privileges than their current department.");
+                }
+              }
+            }
             for (const secId of secondary) {
               if (!beforeDepts.secondaryDepartmentIds.includes(secId)) {
                 const secMatch = await matchDepartmentAdmin(store, context.workspace, context.actor.id, secId, "departments.membership");
                 if (!secMatch) {
                   throw new WorkspaceError("forbidden", "You cannot add a member to a secondary department outside your department scope.");
+                }
+              }
+            }
+            for (const oldSecId of beforeDepts.secondaryDepartmentIds) {
+              if (!secondary.includes(oldSecId)) {
+                const secMatch = await matchDepartmentAdmin(store, context.workspace, context.actor.id, oldSecId, "departments.membership");
+                if (!secMatch) {
+                  throw new WorkspaceError("forbidden", "You cannot remove a member from a secondary department outside your department scope.");
                 }
               }
             }

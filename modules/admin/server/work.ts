@@ -92,6 +92,8 @@ const auditQuery = {
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;
+/** Cap on total audit records scanned when filtering for a delegated department admin (matches reports.ts SCAN_LIMIT). */
+const SCOPED_AUDIT_SCAN_LIMIT = 20_000;
 
 const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id"];
 /**
@@ -142,8 +144,10 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     if (!allowedActors) return audit.list({ workspace: context.workspace, ...input, limit: want });
     const records: AuditRecord[] = [];
     let before = input.before;
-    while (records.length < want) {
+    let scanned = 0;
+    while (records.length < want && scanned < SCOPED_AUDIT_SCAN_LIMIT) {
       const page = await audit.list({ workspace: context.workspace, ...input, ...(before ? { before } : {}), limit: 200 });
+      scanned += page.length;
       for (const entry of page) {
         if (allowedActors.has(entry.actor.id)) {
           records.push(entry);
@@ -177,10 +181,13 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     const records: AuditRecord[] = [];
     let before: string | undefined;
     let truncated = false;
+    let scanned = 0;
     if (!allowedActors || !filter.actor || allowedActors.has(filter.actor)) {
       // Page by page, so that a large export never asks the database for everything at once.
       while (records.length <= most) {
+        if (allowedActors && scanned >= SCOPED_AUDIT_SCAN_LIMIT) { truncated = true; break; }
         const page = await audit.list({ workspace: context.workspace, ...filter, ...(before ? { before } : {}), limit: 500 });
+        scanned += page.length;
         for (const entry of page) {
           if (!allowedActors || allowedActors.has(entry.actor.id)) records.push(entry);
         }

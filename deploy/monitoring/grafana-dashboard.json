@@ -1,0 +1,426 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "Prometheus data source scraping Open Workspace /metrics",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "description": "Single-machine operational dashboard for Open Workspace (BP48, MON-003). All queries match metrics emitted by the /metrics listener configured via WORKSPACE_METRICS.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Service Health",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "Not Ready" }, "1": { "color": "green", "text": "Ready" } }, "type": "value" }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 2,
+      "title": "Server Ready",
+      "type": "stat",
+      "targets": [
+        { "expr": "workspace_ready", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "Down" }, "1": { "color": "green", "text": "Up" } }, "type": "value" }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "id": 3,
+      "title": "Database",
+      "type": "stat",
+      "targets": [
+        { "expr": "workspace_database_up", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "Down" }, "1": { "color": "green", "text": "Up" } }, "type": "value" }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "id": 4,
+      "title": "File Storage",
+      "type": "stat",
+      "targets": [
+        { "expr": "workspace_storage_up", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "Down" }, "1": { "color": "green", "text": "Up" } }, "type": "value" }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "id": 5,
+      "title": "Event Bus",
+      "type": "stat",
+      "targets": [
+        { "expr": "workspace_bus_up", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit" },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "id": 6,
+      "title": "Disk Usage",
+      "type": "stat",
+      "targets": [
+        { "expr": "workspace_storage_disk_usage_ratio", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "d" },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "id": 7,
+      "title": "Min TLS Cert Days Left",
+      "type": "stat",
+      "targets": [
+        { "expr": "min(workspace_tls_certificate_expiry_seconds) / 86400", "refId": "A" }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 10,
+      "title": "HTTP & Capabilities",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 6 },
+      "id": 11,
+      "title": "HTTP Request Rate by Status",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(workspace_http_requests_total[5m]))",
+          "legendFormat": "HTTP {{status}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 6 },
+      "id": 12,
+      "title": "HTTP Request Latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(workspace_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(workspace_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(workspace_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 6 },
+      "id": 13,
+      "title": "Capability Calls by Outcome & In-Flight HTTP",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(workspace_capability_calls_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        },
+        {
+          "expr": "workspace_http_requests_in_flight",
+          "legendFormat": "in-flight HTTP",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 13 },
+      "id": 20,
+      "title": "WebSockets & Collaboration",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 14 },
+      "id": 21,
+      "title": "Open WebSocket Connections",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "workspace_websocket_connections",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 14 },
+      "id": 22,
+      "title": "Collaboration Rooms & Participants",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "workspace_collaboration_rooms",
+          "legendFormat": "rooms",
+          "refId": "A"
+        },
+        {
+          "expr": "workspace_collaboration_participants",
+          "legendFormat": "participants",
+          "refId": "B"
+        },
+        {
+          "expr": "workspace_collaboration_room_participants_max",
+          "legendFormat": "max in one room",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 14 },
+      "id": 23,
+      "title": "Collaboration Persist Latency (p95) & Changes/s",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(workspace_collaboration_persist_seconds_bucket[5m])))",
+          "legendFormat": "persist p95 (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (outcome) (rate(workspace_collaboration_changes_total[5m]))",
+          "legendFormat": "changes {{outcome}}/s",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 },
+      "id": 30,
+      "title": "Database, Task Queues & Outbox",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 22 },
+      "id": 31,
+      "title": "Task Queue Depth by Queue & State",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (queue, state) (workspace_tasks)",
+          "legendFormat": "{{queue}} ({{state}})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 22 },
+      "id": 32,
+      "title": "Task Completions & Run Duration (p95)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (queue, state) (rate(workspace_tasks_ended_total[5m]))",
+          "legendFormat": "{{queue}} {{state}}/s",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, queue) (rate(workspace_task_run_seconds_bucket[5m])))",
+          "legendFormat": "{{queue}} p95 (s)",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 22 },
+      "id": 33,
+      "title": "Outbox Lag, Undispatched & DB Ping / Pool",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "workspace_outbox_lag_seconds",
+          "legendFormat": "outbox lag (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "workspace_outbox_undispatched",
+          "legendFormat": "outbox undispatched",
+          "refId": "B"
+        },
+        {
+          "expr": "workspace_database_ping_seconds",
+          "legendFormat": "db ping (s)",
+          "refId": "C"
+        },
+        {
+          "expr": "workspace_database_pool_connections",
+          "legendFormat": "pg pool {{state}}",
+          "refId": "D"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 29 },
+      "id": 40,
+      "title": "Storage, TLS & Node.js Process",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 30 },
+      "id": 41,
+      "title": "Process Memory (RSS & V8 Heap)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "process_resident_memory_bytes",
+          "legendFormat": "RSS",
+          "refId": "A"
+        },
+        {
+          "expr": "nodejs_heap_used_bytes",
+          "legendFormat": "Heap used",
+          "refId": "B"
+        },
+        {
+          "expr": "nodejs_heap_total_bytes",
+          "legendFormat": "Heap total",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 30 },
+      "id": 42,
+      "title": "Event-Loop Lag & CPU Usage",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "nodejs_eventloop_lag_seconds",
+          "legendFormat": "event loop p{{quantile}}",
+          "refId": "A"
+        },
+        {
+          "expr": "rate(process_cpu_seconds_total[5m])",
+          "legendFormat": "CPU cores",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 30 },
+      "id": 43,
+      "title": "Data Filesystem Capacity & Active TLS Certs",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "workspace_storage_disk_used_bytes",
+          "legendFormat": "disk used",
+          "refId": "A"
+        },
+        {
+          "expr": "workspace_storage_disk_available_bytes",
+          "legendFormat": "disk available",
+          "refId": "B"
+        },
+        {
+          "expr": "workspace_storage_disk_total_bytes",
+          "legendFormat": "disk total",
+          "refId": "C"
+        },
+        {
+          "expr": "workspace_tls_certificates_active",
+          "legendFormat": "active TLS certs",
+          "refId": "D"
+        }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["open-workspace", "single-machine", "prometheus"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Open Workspace — Single-Machine Overview",
+  "uid": "open-workspace-single-machine",
+  "version": 1
+}

@@ -3,7 +3,10 @@ import type { PlaceMemoryCategory, PlaceMemoryKind, PlaceMemoryProvenance } from
 import type { RunState, RunStep, RunTarget, RunTime, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
 import type { UsedSkill } from "@open-workspace/core/skills";
-import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredPlaceMemory, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
+import type {
+  StoredActivity, StoredAgent, StoredConnector, StoredDailyBriefing, StoredFailure, StoredGem,
+  StoredInboxItem, StoredNote, StoredPlaceMemory, StoredResearchReport, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork,
+} from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
@@ -201,6 +204,55 @@ const placeMemories = (big: string) => `
   CREATE INDEX copilot_place_memories_expires ON copilot_place_memories (workspace_id, expires_at);
 `;
 
+/** The BP29 tables (connectors, Gems, research reports, daily briefings), in the order a move copies them (schema/index.ts). */
+export const copilotBp29Tables = ["copilot_connectors", "copilot_gems", "copilot_research_reports", "copilot_daily_briefings"] as const;
+
+const bp29Tables = (big: string) => `
+  CREATE TABLE copilot_connectors (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_connectors_kind ON copilot_connectors (workspace_id, kind, updated_at);
+  CREATE TABLE copilot_gems (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_gems_scope ON copilot_gems (workspace_id, scope, updated_at);
+  CREATE TABLE copilot_research_reports (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_research_reports_user ON copilot_research_reports (workspace_id, user_id, created_at);
+  CREATE TABLE copilot_daily_briefings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_daily_briefings_user_day ON copilot_daily_briefings (workspace_id, user_id, day, created_at);
+`;
+
 // Before renames shared a transaction, a rejected profile edit could still change its identity account's name.
 const reconcileAgentNames = `
   UPDATE agent_accounts AS account SET name = profile.name
@@ -231,6 +283,7 @@ export const copilotMigrations: Migration[] = [
     removes: { since: "0.1.0" },
   },
   { id: 405, name: "memory per meeting series and per space (AX3)", sqlite: placeMemories("INTEGER"), postgres: placeMemories("BIGINT") },
+  { id: 500, name: "workspace connectors, Gems, research reports and daily briefings (BP29)", sqlite: bp29Tables("INTEGER"), postgres: bp29Tables("BIGINT") },
 ];
 
 /** A row whose whole is its JSON body. */
@@ -243,6 +296,10 @@ export const skillValues = (entry: StoredSkill) => [entry.workspace, entry.id, e
 export interface SkillStateRow { workspace_id: string; person_id: string; skill_id: string; state: string; at: number | string }
 export const skillStateRow = (row: SkillStateRow): StoredSkillState => ({ workspace: row.workspace_id, person: row.person_id, skill: row.skill_id, state: row.state as StoredSkillState["state"], at: Number(row.at) });
 export const failureValues = (entry: StoredFailure) => [entry.workspace, entry.person, entry.key, entry.lastAt, entry.resolvedAt ?? null, JSON.stringify(entry)];
+export const connectorValues = (entry: StoredConnector) => [entry.workspace, entry.id, entry.kind, entry.scope, entry.ownerId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
+export const gemValues = (entry: StoredGem) => [entry.workspace, entry.id, entry.scope, entry.ownerId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
+export const researchReportValues = (entry: StoredResearchReport) => [entry.workspace, entry.id, entry.userId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
+export const dailyBriefingValues = (entry: StoredDailyBriefing) => [entry.workspace, entry.id, entry.userId, entry.day, entry.createdAt, JSON.stringify(entry)];
 
 export interface AgentRow { workspace_id: string; person_id: string; id: string; name: string; persona: string; face: string; version: number | string; created_at: number | string; updated_at: number | string }
 export const agentColumns = "workspace_id, person_id, id, name, persona, face, version, created_at, updated_at";

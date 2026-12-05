@@ -52,6 +52,8 @@ export interface DraftsOptions {
   besides(caller: Caller, source: OwnedFile): Promise<string | null>;
   /** Records that a copy of a file's content left the workspace (ENT-013). */
   taken(caller: Caller, file: string): Promise<void>;
+  /** Enforces organization/group document creation policy outside any write transaction (DOCM-001). */
+  checkCreation?(caller: Caller, kind: string): Promise<void>;
 }
 
 export function draftsOf(options: DraftsOptions) {
@@ -137,6 +139,7 @@ export function draftsOf(options: DraftsOptions) {
     const newId = randomUUID();
     const now = Date.now();
     const entry: WorkspaceFile = { id: newId, kind: original.kind, name: title, parentId, createdAt: now, modifiedAt: now, savedAt: now, preview: draft.preview };
+    if (entry.kind !== "project") await options.checkCreation?.(caller, entry.kind);
     await repository.atomically(async (inside) => {
       await access.checkMove(inside, caller, id, parentId, ["duplicate"]);
       const current = await inside.draft(caller.workspace, id, caller.user);

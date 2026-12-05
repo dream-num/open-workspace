@@ -134,22 +134,38 @@ export function processMetrics(metrics: Metrics) {
   const cpu = metrics.gauge("process_cpu_seconds_total", "Processor time the process used, user and system, in seconds.", [], "counter");
   const resident = metrics.gauge("process_resident_memory_bytes", "Memory the process holds, in bytes.");
   const heap = metrics.gauge("nodejs_heap_used_bytes", "Memory JavaScript's objects use, in bytes.");
+  const heapTotal = metrics.gauge("nodejs_heap_total_bytes", "Total V8 heap memory allocated by the process, in bytes.");
   metrics.gauge("process_start_time_seconds", "When the process started, in seconds since 1970.").set(undefined, Math.round((Date.now() - process.uptime() * 1000) / 1000));
   const lag = metrics.gauge("nodejs_eventloop_lag_seconds", "How late the event loop ran what was due, since the last scrape.", ["quantile"]);
+  const lastLag = { p50: 0, p90: 0, p99: 0 };
+  for (const quantile of [0.5, 0.9, 0.99]) lag.set({ quantile: String(quantile) }, 0);
   const delay = monitorEventLoopDelay({ resolution: 20 });
   delay.enable();
+  const sampleLag = () => {
+    if (delay.count) {
+      lastLag.p50 = delay.percentile(50) / 1e9;
+      lastLag.p90 = delay.percentile(90) / 1e9;
+      lastLag.p99 = delay.percentile(99) / 1e9;
+      lag.set({ quantile: "0.5" }, lastLag.p50);
+      lag.set({ quantile: "0.9" }, lastLag.p90);
+      lag.set({ quantile: "0.99" }, lastLag.p99);
+      delay.reset();
+    }
+    return { ...lastLag };
+  };
   metrics.collect(() => {
     const used = process.cpuUsage();
     cpu.set(undefined, (used.user + used.system) / 1e6);
     const memory = process.memoryUsage();
     resident.set(undefined, memory.rss);
     heap.set(undefined, memory.heapUsed);
-    if (delay.count) {
-      for (const quantile of [0.5, 0.9, 0.99]) lag.set({ quantile: String(quantile) }, delay.percentile(quantile * 100) / 1e9);
-      delay.reset();
-    }
+    heapTotal.set(undefined, memory.heapTotal);
+    sampleLag();
   });
-  return { stop: () => delay.disable() };
+  return {
+    lag: sampleLag,
+    stop: () => delay.disable(),
+  };
 }
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -201,6 +217,17 @@ export function workspaceMetrics(metrics: Metrics, about: { version: string; rol
     ended: metrics.counter("workspace_tasks_ended_total", "Tasks this process ended, by queue, kind and state: done, failed or cancelled.", ["queue", "kind", "state"]),
     taskSeconds: metrics.histogram("workspace_task_run_seconds", "How long tasks this process ended ran, from their last start to their end, by queue.", ["queue"], [0.05, 0.1, 0.5, 1, 5, 15, 60, 300, 900, 3600]),
     pool: metrics.gauge("workspace_database_pool_connections", "PostgreSQL connections of this process: open, idle, the calls waiting for one, and the most it keeps.", ["state"]),
+    databaseUp: metrics.gauge("workspace_database_up", "1 while the database answers ping, 0 otherwise."),
+    databasePingSeconds: metrics.gauge("workspace_database_ping_seconds", "Duration in seconds of the latest database connectivity ping."),
+    storageUp: metrics.gauge("workspace_storage_up", "1 while file storage answers ping, 0 otherwise."),
+    storageDiskTotalBytes: metrics.gauge("workspace_storage_disk_total_bytes", "Total capacity in bytes of the filesystem holding WORKSPACE_DATA."),
+    storageDiskUsedBytes: metrics.gauge("workspace_storage_disk_used_bytes", "Used bytes on the filesystem holding WORKSPACE_DATA."),
+    storageDiskAvailableBytes: metrics.gauge("workspace_storage_disk_available_bytes", "Available bytes on the filesystem holding WORKSPACE_DATA."),
+    storageDiskUsageRatio: metrics.gauge("workspace_storage_disk_usage_ratio", "Fraction of capacity used on the filesystem holding WORKSPACE_DATA, from 0 to 1."),
+    outboxUndispatched: metrics.gauge("workspace_outbox_undispatched", "Number of undispatched events currently waiting in the outbox."),
+    outboxLagSeconds: metrics.gauge("workspace_outbox_lag_seconds", "Age in seconds of the oldest undispatched event in the outbox; 0 when caught up."),
+    tlsCertificateExpirySeconds: metrics.gauge("workspace_tls_certificate_expiry_seconds", "Seconds remaining until an active TLS certificate expires, by source: public, lan or gateway.", ["source"]),
+    tlsCertificatesActive: metrics.gauge("workspace_tls_certificates_active", "Number of active TLS certificates monitored on this process."),
     bus: metrics.gauge("workspace_bus_up", "1 while the bus between machines answers; always 1 for the bus of one machine."),
     callAgentStage: metrics.histogram("workspace_call_agent_stage_seconds", "How long each stage of a call agent's turn took, in seconds, by stage.", ["stage"], [0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2.5, 5]),
   };
@@ -208,12 +235,18 @@ export function workspaceMetrics(metrics: Metrics, about: { version: string; rol
 
 /** Counts the WebSocket connections a process holds, by kind, as each opens and closes. */
 export function socketCounter(sockets: Gauge) {
-  for (const kind of ["live", "collaboration", "other"]) sockets.set({ kind }, 0);
+  const open = { live: 0, collaboration: 0, other: 0 };
+  for (const kind of ["live", "collaboration", "other"] as const) sockets.set({ kind }, 0);
   return {
     opened(kind: "live" | "collaboration" | "other", socket: NodeJS.EventEmitter) {
+      open[kind] += 1;
       sockets.inc({ kind });
-      socket.once("close", () => sockets.dec({ kind }));
+      socket.once("close", () => {
+        open[kind] = Math.max(0, open[kind] - 1);
+        sockets.dec({ kind });
+      });
     },
+    counts: () => ({ ...open }),
   };
 }
 

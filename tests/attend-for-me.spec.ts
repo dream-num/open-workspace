@@ -169,6 +169,8 @@ test("Calendar RSVP 'Send my agent', Meet attending badge & floor control, host 
 
     // Responsive check on phone viewport (390x844): no horizontal overflow.
     await gracePage.setViewportSize({ width: 390, height: 844 });
+    await expect(gracePage.locator("html")).toHaveAttribute("data-form-factor", "mobile");
+    await expect(gracePage.locator(".meet-phone")).toBeVisible();
     const overflow = await gracePage.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(overflow).toBe(false);
 

@@ -66,6 +66,7 @@ import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
 import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
+import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
@@ -334,6 +335,30 @@ async function seeded() {
     text: "Ship release 2.0 on Friday.", provenance: { sourceKind: "manual", writtenBy: "u-ada", writtenByKind: "person" },
     version: 1, createdAt: now, updatedAt: now + 1,
   });
+  await copilot.putConnector({
+    id: "conn-move", workspace: "default", kind: "code", scope: "personal", ownerId: "u-ada", name: "Local repo",
+    enabled: true, code: { sourceType: "upload", fileCount: 1, totalBytes: 18 },
+    codeFiles: [{ path: "src/app.ts", content: "export const v = 1;", size: 19 }],
+    createdAt: now, updatedAt: now + 1, version: 1,
+  });
+  await copilot.putGem({
+    id: "gem-move", workspace: "default", scope: "organization", ownerId: "u-ada", ownerName: "Ada",
+    name: "Launch Specialist", description: "Checks launch readiness", instructions: "Cite every claim.",
+    sourceFiles: ["sheet"], connectorIds: ["conn-move"], apps: ["drive", "office"],
+    createdAt: now, updatedAt: now + 1, version: 1,
+  });
+  await copilot.putResearchReport({
+    id: "rep-move", workspace: "default", userId: "u-ada", query: "Q4 budget", title: "Q4 Budget Report",
+    summary: "Budget totals 1300.", sections: [{ heading: "Overview", body: "Verified.", citationIds: ["c1"] }],
+    citations: [{ id: "c1", source: "drive", title: "Budget", excerpt: "Item Cost" }],
+    sourcesUsed: ["drive"], createdAt: now, updatedAt: now + 1,
+  });
+  await copilot.putDailyBriefing({
+    id: "brief-move", workspace: "default", userId: "u-ada", day: "2026-12-05",
+    summary: "One meeting and one task today.", script: "Good morning. You have one meeting and one task today.",
+    highlights: [{ app: "todos", title: "Prepare launch deck", detail: "Open task" }],
+    appsIncluded: ["todos"], spoken: false, speechUnavailableReason: "No speech model configured.", createdAt: now + 2,
+  });
   const knowledge = sqliteKnowledge(database);
   const resource = { workspace: "default", type: "drive.file", id: "sheet" };
   await knowledge.replace(resource, await knowledge.begin(resource), {
@@ -429,6 +454,19 @@ async function seeded() {
     targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
     state: "active", createdBy: "u-ada", createdAt: now + 50,
   });
+  await files.createLabelDefinition("default", {
+    id: "lbl-move-1", name: "Classification", description: "Sensitivity label", color: "blue",
+    fields: [{ id: "tier", name: "Tier", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }] }],
+    state: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  await files.putFileLabel("default", {
+    fileId: "sheet", labelId: "lbl-move-1", values: { tier: "internal" }, updatedAt: now, updatedBy: "u-ada",
+  });
+  await sqliteOffice(database).createOrgTemplate({
+    workspace: "default", id: "tpl-move-1", kind: "doc", title: "Company Memo", description: "Standard memo",
+    category: "Operations", sourceFileId: "sheet", snapshot: { id: "tpl-move-1", title: "Company Memo" },
+    preview: "Company Memo", status: "published", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
   const todos = sqliteTodos(database);
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
@@ -473,6 +511,7 @@ function expectedTables() {
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
+    { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
@@ -510,7 +549,7 @@ function expectedTables() {
     { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
+    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 3 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
@@ -522,6 +561,9 @@ function expectedTables() {
     { table: "admin_security_alerts", rows: 1 },
     { table: "workspace_retention_rules", rows: 1 },
     { table: "workspace_legal_holds", rows: 1 },
+    { table: "drive_label_definitions", rows: 1 },
+    { table: "drive_file_labels", rows: 1 },
+    { table: "office_org_templates", rows: 1 },
   ];
 }
 
@@ -643,6 +685,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   assert.deepEqual(await postgresCopilot(target).placeMemories("default", "meeting_series", "moved-meeting"), await sqliteCopilot(source).placeMemories("default", "meeting_series", "moved-meeting"));
+  assert.deepEqual(await postgresCopilot(target).connector("default", "conn-move"), await sqliteCopilot(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
+  assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
+  assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

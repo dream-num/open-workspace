@@ -64,6 +64,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
+    // Effective document creation policy and organization classification labels (BP30).
+    "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
@@ -78,6 +80,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
     "office_review_get", "office_review_update", "office_minutes_create",
+    // Default branded documents and organization template gallery (BP30).
+    "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
@@ -142,6 +146,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_vacation_get", "mail_vacation_update",
     // A member can manage their own imports through a program. Only their browser accepts the old mailbox login.
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
+    // Mail core policies, aliases, sender blocking, and personalized bulk email (BP22).
+    "mail_alias_list", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
@@ -207,6 +213,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
+    // Workspace connectors, Gems, research report history, daily briefings, and connected apps overview (BP29; model-gated tools appear once configured).
+    "copilot_connector_list", "copilot_connector_save", "copilot_connector_upload", "copilot_connector_delete", "copilot_connector_test", "copilot_connector_query",
+    "copilot_gem_list", "copilot_gem_get", "copilot_gem_create", "copilot_gem_update", "copilot_gem_delete",
+    "copilot_research_get", "copilot_research_list",
+    "copilot_briefing_daily", "copilot_briefing_list",
+    "copilot_apps_status",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_agent_voice_get", "copilot_agent_voice_send",

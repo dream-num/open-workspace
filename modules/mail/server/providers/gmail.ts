@@ -30,7 +30,7 @@ export const gmailReasons: Partial<Record<keyof MailAbilities, string>> = {
 /** Gmail's search has words for all of a message, not for its body alone (support.google.com/mail/answer/7190). */
 export const gmailUnsupported = { body: "Gmail's search has no condition on the text alone: use Has the words, which looks at the whole message." };
 
-const LABEL: Record<Exclude<MailFolder, "all">, string> = { inbox: "INBOX", sent: "SENT", drafts: "DRAFT", trash: "TRASH" };
+const LABEL: Record<Exclude<MailFolder, "all">, string> = { inbox: "INBOX", sent: "SENT", drafts: "DRAFT", spam: "SPAM", trash: "TRASH" };
 type Fetch = typeof fetch;
 /** A label of the person's own: Gmail names them Label_<n>, its system labels in capitals (developers.google.com/gmail/api/guides/labels). */
 const isUserLabel = (id: string) => /^Label_/.test(id);
@@ -244,8 +244,9 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     /** Archive takes INBOX off; Delete is Gmail's trash, which Move to Inbox undoes (users.messages.trash, untrash). */
     async move(workspace, access, messages, to) {
       if (to === "archive") return void await api(workspace, access, "/messages/batchModify", post({ ids: messages, removeLabelIds: ["INBOX"] }));
+      if (to === "spam") return void await api(workspace, access, "/messages/batchModify", post({ ids: messages, addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"] }));
       for (const id of messages) await api(workspace, access, `/messages/${encodeURIComponent(id)}/${to === "trash" ? "trash" : "untrash"}`, { method: "POST" });
-      if (to === "inbox") await api(workspace, access, "/messages/batchModify", post({ ids: messages, addLabelIds: ["INBOX"] }));
+      if (to === "inbox") await api(workspace, access, "/messages/batchModify", post({ ids: messages, addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"] }));
     },
     /** E2: a draft as Gmail keeps them (users.drafts.create, update): its files are read from the draft it replaces first. */
     async saveDraft(workspace, access, draft: OutgoingDraft, replaces) {

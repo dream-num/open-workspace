@@ -50,6 +50,7 @@ import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@o
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
+import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
@@ -215,6 +216,10 @@ export const exchange: ServerModule = {
       runtime, log: (error) => app.log.error(error),
       reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
+      brandedBlank: async (workspace, kind, id, name) => {
+        const defaults = await readBrandingDefaults(configuration, workspace);
+        return brandedBlankSnapshot(kind, id, name, defaults.effective);
+      },
     });
     // Fail-closed authorization for UniverFileService routes: UnitEmbedded assets follow the exact Drive, EN2
     // protected-file, call-presentation, agent-delegation pipeline and AP5 review-hold rules of collaboration.ts.

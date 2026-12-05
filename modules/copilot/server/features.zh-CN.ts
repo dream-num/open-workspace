@@ -18,4 +18,8 @@ export default {
     name: "Copilot 语音输入",
     description: "使用语音模型把用户说的话转成 Copilot 的提示；用户说话时音频会发送给模型。",
   },
+  "copilot.images": {
+    name: "Copilot 图像生成",
+    description: "使用组织的标准图像模型在 Copilot 中生成和编辑图像，会发送图像描述与风格要求。",
+  },
 } satisfies Record<string, FeatureTranslation>;

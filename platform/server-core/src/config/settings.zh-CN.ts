@@ -126,6 +126,10 @@ export default {
     label: "日志级别",
     description: "日志保留的最低重要程度：error、warn、info 或 debug。",
   },
+  "workspace.mailBackupDir": {
+    label: "邮件归档目录",
+    description: "可选的 Stalwart 邮件归档或备份目录，会在在线备份时一并纳入并在恢复时随工作区数据恢复。",
+  },
   "workspace.mcpAdministration": {
     label: "通过 MCP 管理",
     description: "被授予管理权限的应用能否通过 MCP 管理组织：更改组织的设置、成员以及应用可以做什么。关闭时，管理功能完全不向 MCP 客户端提供。",

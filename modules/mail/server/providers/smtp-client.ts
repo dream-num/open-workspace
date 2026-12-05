@@ -61,8 +61,8 @@ const expect = (reply: Reply, ok: (code: number) => boolean, what: string) => {
   return reply;
 };
 
-/** Connects, says hello, secures the connection where asked and signs in with a password or an OAuth token. */
-async function signedIn(server: ImapServer, user: string, secret: ImapSecret): Promise<SmtpConversation> {
+/** Connects, says hello, secures the connection where asked, and optionally signs in. */
+async function connected(server: ImapServer, credentials?: { user: string; secret: ImapSecret }): Promise<SmtpConversation> {
   let conversation: SmtpConversation | undefined;
   const hello = async () => expect(await conversation!.say(`EHLO ${helloName()}`), (code) => code === 250, "EHLO");
   const socket = await openSocket(server, async (plain) => {
@@ -76,6 +76,8 @@ async function signedIn(server: ImapServer, user: string, secret: ImapSecret): P
   });
   if (server.security === "starttls") conversation = new SmtpConversation(socket);
   const offered = await hello();
+  if (!credentials) return conversation!;
+  const { user, secret } = credentials;
   const auth = offered.lines.find((line) => /^250[- ]AUTH[ =]/i.test(line))?.toUpperCase() ?? "";
   let answer: Reply;
   if (typeof secret !== "string") {
@@ -100,12 +102,51 @@ async function signedIn(server: ImapServer, user: string, secret: ImapSecret): P
   return conversation!;
 }
 
+/** Connects, says hello, secures the connection where asked and signs in with a password or an OAuth token. */
+async function signedIn(server: ImapServer, user: string, secret: ImapSecret): Promise<SmtpConversation> {
+  return connected(server, { user, secret });
+}
+
 const helloName = () => "open-workspace.invalid";
 
 /** Signs in and leaves, to check a mailbox's sending side before it is kept. */
 export async function smtpCheck(server: ImapServer, user: string, secret: ImapSecret): Promise<void> {
   const conversation = await signedIn(server, user, secret);
   conversation.quit();
+}
+
+/** Tests connectivity and optional authentication against an organization outgoing SMTP gateway. */
+export async function smtpGatewayCheck(server: ImapServer, credentials?: { user: string; secret: ImapSecret }): Promise<void> {
+  const conversation = await connected(server, credentials);
+  conversation.quit();
+}
+
+/** Submits a message through an organization outgoing SMTP gateway, with optional authentication. */
+export async function smtpGatewaySend(
+  server: ImapServer,
+  credentials: { user: string; secret: ImapSecret } | undefined,
+  from: string,
+  recipients: string[],
+  message: Buffer,
+): Promise<RecipientOutcome[]> {
+  const conversation = await connected(server, credentials);
+  try {
+    expect(await conversation.say(`MAIL FROM:<${from}>`), (code) => code === 250, "the sender");
+    const outcomes: RecipientOutcome[] = [];
+    for (const recipient of recipients) {
+      const answer = await conversation.say(`RCPT TO:<${recipient}>`);
+      outcomes.push({ address: recipient, state: answer.code === 250 || answer.code === 251 ? "accepted" : "refused", reply: `${answer.code} ${answer.text}`, status: answer.code === 250 || answer.code === 251 ? "accepted" : "bounced" });
+    }
+    if (!outcomes.some((outcome) => outcome.state === "accepted")) { conversation.quit(); return outcomes; }
+    expect(await conversation.say("DATA"), (code) => code === 354, "DATA");
+    const taken = await conversation.say(dotted(message));
+    if (taken.code !== 250) return outcomes.map((outcome) => ({ ...outcome, state: "refused", reply: `${taken.code} ${taken.text}`, status: "bounced" }));
+    conversation.quit();
+    return outcomes;
+  } catch (error) {
+    conversation.destroy();
+    throw error;
+  }
 }
 
 /** Lines starting with a dot get another (RFC 5321, 4.5.2), and the message ends with a lone dot. */

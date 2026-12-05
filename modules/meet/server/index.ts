@@ -4,6 +4,7 @@ import { AFTER_MEETING_DEFAULTS, callAfterMeetingEvents } from "@open-workspace/
 import { AGENDA_DEFAULTS, callAgendaEvents } from "@open-workspace/core/call-agenda";
 import { PRESENTATION_DEFAULTS, presentationEvents } from "@open-workspace/core/call-presentation";
 import { interactionEvents } from "@open-workspace/core/call-interaction";
+import { callManagementEvents } from "@open-workspace/core/call-management";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
 import { callTranslationEvents } from "@open-workspace/core/call-translation";
 import { epochMilliseconds } from "@open-workspace/intl/time";
@@ -38,8 +39,11 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
+import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
+import { createMeetAssistant } from "./assistant.ts";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
+import { createMeetMediaApi } from "./media-api.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
@@ -63,6 +67,8 @@ const settings: ServerConfigDefinition[] = [
     description: "Who joins a new meeting without a host letting them in. Trusted, Google Meet's default for an organization: its members, and people invited; others ask." },
   { ...organization, key: "meet.guests", type: "boolean", default: true, narrows: true, label: "Guests in meetings",
     description: "Whether the organization's guests may ask to join its meetings. Turned off, no meeting lets them in." },
+  { ...organization, key: "meet.mediaApiAccess", type: "boolean", default: true, narrows: true, label: "Programmatic access to meeting media",
+    description: "Whether authorized programs may access meeting media metadata, recordings and transcripts over HTTP, MCP and CLI (still enforcing per-artifact permissions and auditing every read)." },
   { ...organization, key: "meet.presentationThrottleMs", type: "integer", default: PRESENTATION_DEFAULTS.throttleMs, minimum: 50, maximum: 5000, label: "Presentation view throttle (ms)",
     description: "Minimum interval in milliseconds between presenter view operations of the same type sent to followers (default 200 ms, matching Univer's SAME_OPERATION_SHARE_INTERVAL)." },
   { ...organization, key: "meet.agentHosting", type: "boolean", default: true, narrows: true, label: "Agents host meetings",
@@ -95,6 +101,7 @@ const events: EventDefinition[] = [
   // Per-listener live caption translation and spoken interpretation (MA11).
   ...callTranslationEvents,
   ...callAfterMeetingEvents,
+  ...callManagementEvents,
 ];
 
 export const meet: ServerModule = {
@@ -107,6 +114,7 @@ export const meet: ServerModule = {
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
       { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...MEETING_TODOS, lookup: "on-use" }, { ...MEETING_CONVERSATION_POSTS, lookup: "on-use" },
+      { ...TRUSTED_DOMAINS, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
     models: [
@@ -170,6 +178,7 @@ export const meet: ServerModule = {
     });
     const service = createMeetService({
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
+      trustedDomains: () => services.find(TRUSTED_DOMAINS),
       onMessagePosted: (caller, callId, message) => {
         answersService?.onMessagePosted(caller, callId, message);
         void agentService?.onMessagePosted(caller, callId, message);
@@ -457,9 +466,28 @@ export const meet: ServerModule = {
       log: (error, message) => context.app.log.error(error, message),
     });
     services.provide(CALL_OPEN_QUESTIONS, answersService.openQuestionsPort);
+    const mediaApi = createMeetMediaApi({
+      repository,
+      calls,
+      capabilities: () => services.find(CAPABILITIES),
+      mediaApiAllowed: async (workspace) => (await configuration.value<boolean>("meet.mediaApiAccess", placesOf(workspace))) ?? true,
+    });
+    const assistant = createMeetAssistant({
+      repository,
+      calls,
+      agents: () => services.find(CALL_AGENTS),
+      audiences: () => services.find(AUDIENCES),
+      documents: () => services.find(DOCUMENTS),
+      events: services.find(EVENTS),
+      inForce: (workspace, call) => agent.activeAppointment(workspace, call),
+      delegatePublicAsk: (ctx, input, signal) => answersService!.ask(ctx, { call: input.call, question: input.question, replyIn: "message", ...(input.files ? { files: input.files } : {}) }, signal),
+      now: timeService ? () => epochMilliseconds(timeService.now()) : Date.now,
+    });
     return {
       capabilities: [
         ...meetCapabilities(service, available),
+        ...mediaApi.capabilities,
+        ...assistant.capabilities,
         ...captionCapabilities(
           () => services.find(CALL_AGENTS),
           () => services.find(MODELS),

@@ -2,6 +2,7 @@ import type {
   AdmissionDecision, CallMode, CallOrigin, CallPolicy, CallView, InvitationView, JoinAnswer, ParticipantView,
 } from "@open-workspace/core/call";
 import type { CallLiveMessage } from "@open-workspace/core/call-agent";
+import type { MeetingAutoCapture } from "@open-workspace/core/call-management";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
@@ -130,6 +131,8 @@ export interface OriginSchedule {
   invitees: string[];
   /** The time it is scheduled at that `at` belongs to, in milliseconds since 1970, with the zone it was planned in; absent when it is not scheduled. */
   scheduled?: { start: number; end: number; timeZone?: string };
+  /** Per-meeting auto-capture preferences chosen by the host (BP27). */
+  autoCapture?: MeetingAutoCapture;
 }
 
 /** How one module's origins are read. */

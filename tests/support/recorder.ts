@@ -30,7 +30,7 @@ const sign = (text: string) => createHmac("sha256", secret).update(text).digest(
 
 type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "status-unavailable" | "forget";
 interface Track { trackId: string; prepareSpeech?: boolean; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
-interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; missedHeartbeats?: number; objects: Map<string, Buffer> }
+interface Session { recordingId: string; workspace: string; mode: string; quality?: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; missedHeartbeats?: number; objects: Map<string, Buffer> }
 
 // A speech consumer needs a real encoded object; the protocol-only fixtures keep their per-track bytes.
 const sample = process.argv.includes("--opus-sample") ? readFileSync(new URL("./silent-microphone.ogg", import.meta.url)) : undefined;
@@ -96,7 +96,7 @@ const methods: Record<string, (request: Record<string, unknown>) => unknown> = {
     sessions: sessions.size, tracks: [...sessions.values()].reduce((sum, session) => sum + session.tracks.size, 0), capacity: { sessions: 16, tracks: 256 } }),
   "session.open": (request) => {
     const id = String(request.recordingId);
-    if (!sessions.has(id)) sessions.set(id, { recordingId: id, workspace: String(request.workspace), mode: String(request.mode), openedAt: Date.now(), state: "open", tracks: new Map(), finalizeAsked: 0, objects: new Map() });
+    if (!sessions.has(id)) sessions.set(id, { recordingId: id, workspace: String(request.workspace), mode: String(request.mode), ...(typeof request.quality === "string" ? { quality: request.quality } : {}), openedAt: Date.now(), state: "open", tracks: new Map(), finalizeAsked: 0, objects: new Map() });
     return view(sessions.get(id)!);
   },
   "track.add": (request) => {
@@ -174,7 +174,7 @@ const server = createServer(async (request, response) => {
   if (url.startsWith("/test/")) {
     if (url === "/test/fault") { fault = (JSON.parse(body.toString() || "{}") as { fault?: Fault }).fault; return answer(response, 200, { fault: fault ?? null }); }
     if (url === "/test/forget") { sessions.clear(); return answer(response, 200, { forgotten: true }); }
-    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session), missedHeartbeats: session.missedHeartbeats,
+    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session), ...(session.quality ? { quality: session.quality } : {}), missedHeartbeats: session.missedHeartbeats,
       tracks: [...session.tracks.values()].map(({ trackId, state, rtpParameters, srtp, port: at }) => ({ trackId, state, rtpParameters, srtp, port: at })) })));
     return answer(response, 404, {});
   }

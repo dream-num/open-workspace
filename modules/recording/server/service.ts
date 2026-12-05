@@ -3,7 +3,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { setImmediate as yieldToMedia } from "node:timers/promises";
 import { atLeast, type Role } from "@open-workspace/core/access";
 import { hosts, mayRecord } from "@open-workspace/core/call";
-import type { CallRecordingStatus, RecordingMark, RecordingObject, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
+import type { CallRecordingStatus, RecordingMark, RecordingObject, RecordingQuality, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { exitAddressAllowed, loopbackAddress, type MediaRtpParameters, type MediaSrtpParameters } from "@open-workspace/core/media-service";
@@ -140,9 +140,10 @@ export function createRecordings(options: RecordingServiceOptions) {
       const row = await repository.get(context.workspace, id);
       if (!row || row.deletedAt !== undefined || row.transcription !== "follows" || context.actor.kind !== "person") return;
       if (filing && row.drive?.owner !== context.actor.id) return;
-      const setting = await transcriptionSetting(context.workspace);
-      if (!setting || setting === "off" || !(row.state === "ready" || (row.state === "partial" && setting === "ready-or-partial"))) return;
       const schedule = await options.schedule?.(context.workspace, row.origin, row.startedAt ?? row.requestedAt);
+      const setting = await transcriptionSetting(context.workspace);
+      const effective = schedule?.autoCapture?.transcript ? (setting === "ready-or-partial" ? "ready-or-partial" : "ready") : setting;
+      if (!effective || effective === "off" || !(row.state === "ready" || (row.state === "partial" && effective === "ready-or-partial"))) return;
       if (schedule?.organizer !== context.actor.id) return;
       const membership = await membershipOf(context.workspace, context.actor.id);
       if (!membership || membership.role === "guest") return;
@@ -198,7 +199,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     const blocked = may && !(shown && inProgress.includes(shown.state)) ? await unavailable(context.workspace, call) ?? await options.residency?.refusal(context, call, false) : undefined;
     return {
       call, encryption: "transport",
-      ...(shown ? { recording: { id: shown.id, state: shown.state, mode: shown.mode, ...(shown.startedAt ? { startedAt: shown.startedAt } : {}), startedBy: shown.startedBy, ...(shown.startedByAgent ? { startedByAgent: shown.startedByAgent } : {}) } } : {}),
+      ...(shown ? { recording: { id: shown.id, state: shown.state, mode: shown.mode, quality: shown.quality ?? "standard", ...(shown.startedAt ? { startedAt: shown.startedAt } : {}), startedBy: shown.startedBy, ...(shown.startedByAgent ? { startedByAgent: shown.startedByAgent } : {}) } } : {}),
       start: shown && inProgress.includes(shown.state) ? { allowed: false, reason: "This call is being recorded." }
         : blocked ? { allowed: false, reason: blocked.message } : may ? { allowed: true } : { allowed: false, reason: why! },
       stop: shown && inProgress.includes(shown.state) ? (may ? { allowed: true } : { allowed: false, reason: why ?? "Only the meeting's hosts can stop recording." })
@@ -218,7 +219,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     return true;
   }
 
-  async function start(context: ExecutionContext, input: { call: string; mode?: "audio" | "tracks"; operationId?: string; oncePerCall?: boolean }) {
+  async function start(context: ExecutionContext, input: { call: string; mode?: "audio" | "tracks"; quality?: RecordingQuality; operationId?: string; oncePerCall?: boolean }) {
     await permissions.record(context, input.call, "recording.start");
     const view = calls ? await calls.get(context, input.call) : undefined;
     if (!view) throw new WorkspaceError("not_found", "You are not in this call.");
@@ -235,6 +236,8 @@ export function createRecordings(options: RecordingServiceOptions) {
         return undefined;
       });
       const timeZone = schedule?.timeZone ?? schedule?.scheduled?.timeZone;
+      const defaultQuality = await configuration.value<RecordingQuality>("recording.quality", placesOf(context.workspace)) ?? "standard";
+      const quality: RecordingQuality = input.quality ?? schedule?.autoCapture?.quality ?? defaultQuality;
       const startedByAgent = context.actor.agent
         ? { id: context.actor.agent.id, name: context.actor.agent.name, ...(appointmentMark(context) ? { delegation: appointmentMark(context) } : {}) }
         : undefined;
@@ -242,7 +245,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       const record: RecordingRecord = {
         ...(timeZone && { originTimeZone: timeZone }),
         workspace: context.workspace, id: randomUUID(), call: input.call, origin: view.origin, ...(view.title ? { title: view.title } : {}),
-        mode: input.mode ?? "audio", state: "requested", startedBy: { id: context.actor.id, name: context.actor.name },
+        mode: input.mode ?? "audio", quality, state: "requested", startedBy: { id: context.actor.id, name: context.actor.name },
         ...(startedByAgent ? { startedByAgent } : {}),
         operationId: input.operationId ?? context.idempotencyKey ?? randomUUID(), requestedAt: at, revision: 1, updatedAt: at,
         tracks: [], marks: [], objects: [], gaps: [],
@@ -250,7 +253,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       let organizer: ExecutionContext | undefined;
       if (parkTranscription && context.actor.kind === "person" && schedule?.organizer) {
         const setting = await transcriptionSetting(context.workspace);
-        if (setting && setting !== "off") organizer = await organizerForTranscript(context, schedule.organizer);
+        if ((setting && setting !== "off") || schedule.autoCapture?.transcript) organizer = await organizerForTranscript(context, schedule.organizer);
       }
       let optionalRefusal: unknown;
       const add = (admission: NonNullable<RecordingRecord["transcription"]>, as?: ExecutionContext) => repository.atomically(async (store) => {
@@ -301,7 +304,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (recording.state === "requested") {
       if (!client) return fail(recording, "Recording needs a recorder service, and none is configured.");
       try {
-        const session = await client.call("session.open", { operationId: stableId("recorder.open", recording.id), recordingId: recording.id, workspace, mode: recording.mode });
+        const session = await client.call("session.open", { operationId: stableId("recorder.open", recording.id), recordingId: recording.id, workspace, mode: recording.mode, ...(recording.quality ? { quality: recording.quality } : {}) });
         // Every time the recorder gives counts from the moment it opened the session; that moment, by this clock, is the timeline's start.
         const startedAt = now() - Math.max(0, session.elapsedMs);
         const next: RecordingRecord = { ...recording, state: "starting", startedAt, revision: recording.revision + 1, updatedAt: now(),
@@ -630,7 +633,9 @@ export function createRecordings(options: RecordingServiceOptions) {
     const valid = tracks.flatMap((track) => track.segments.filter((segment) => segment.state === "valid"));
     const state: RecordingState = failure || !kept.some(object => !object.speech) ? "failed" : complete ? "ready" : "partial";
     const reason = failure ?? (state === "failed" ? "No valid media was recorded." : state === "partial" ? "Some of the recording could not be kept; its gaps are marked." : recording.reason);
-    const after = await transcriptionSetting(recording.workspace) ?? "off";
+    const schedule = await options.schedule?.(recording.workspace, recording.origin, recording.startedAt ?? recording.requestedAt).catch(() => undefined);
+    const orgAfter = await transcriptionSetting(recording.workspace) ?? "off";
+    const after = schedule?.autoCapture?.transcript ? (orgAfter === "ready-or-partial" ? "ready-or-partial" : "ready") : orgAfter;
     let transcription = recording.transcription ?? "not_requested";
     if (after === "off") transcription = "not_configured";
     else if (state === "partial" && after !== "ready-or-partial") transcription = "not_for_partial";
@@ -671,7 +676,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   }
   function viewOf(recording: RecordingRecord, you: Rights): RecordingView {
     return {
-      id: recording.id, callId: recording.call, mode: recording.mode, state: recording.state, revision: recording.revision, workspace: recording.workspace,
+      id: recording.id, callId: recording.call, mode: recording.mode, quality: recording.quality ?? "standard", state: recording.state, revision: recording.revision, workspace: recording.workspace,
       origin: recording.origin, ...(recording.title ? { title: recording.title } : {}), startedBy: recording.startedBy, ...(recording.startedByAgent ? { startedByAgent: recording.startedByAgent } : {}), requestedAt: recording.requestedAt,
       ...(recording.endedAt ? { endedAt: recording.endedAt } : {}), ...(recording.reason ? { reason: recording.reason } : {}),
       timeline: { startedAt: recording.startedAt ?? recording.requestedAt, ...(recording.durationMs !== undefined ? { durationMs: recording.durationMs } : {}), gaps: recording.gaps },

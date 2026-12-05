@@ -359,6 +359,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
       workspace, userId,
     ).changes > 0,
-  }, { readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -112,6 +112,11 @@ export const SESSION_ENDED_AUDIT = "identity.session.end";
 const INSTALLATION_ADMINISTRATOR = "local installation administrator";
 
 export { sessionSettings } from "./session-control.ts";
+export { OAUTH_CONSENT_AUDIT, OAUTH_TOKEN_AUDIT } from "./apps.ts";
+export {
+  PASSKEY_ADD_AUDIT, PASSKEY_SIGN_IN_AUDIT, PASSWORD_SET_AUDIT, PASSWORD_SIGN_IN_AUDIT,
+  SECOND_STEP_ENABLE_AUDIT, SECOND_STEP_SIGN_IN_AUDIT,
+} from "./own-accounts.ts";
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 

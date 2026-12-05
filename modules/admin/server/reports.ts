@@ -110,7 +110,8 @@ function isSucceededSignIn(record: AuditRecord): boolean {
   if (record.outcome !== "done") return false;
   return record.capability === "identity.account.signin"
     || record.capability === "identity.session.create"
-    || record.capability === "identity.passkey.verify";
+    || record.capability === "identity.passkey.verify"
+    || record.capability.startsWith("identity.signin.");
 }
 
 function isAiRun(record: AuditRecord): boolean {

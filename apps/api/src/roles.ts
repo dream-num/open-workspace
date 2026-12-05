@@ -14,7 +14,7 @@ import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
  */
 
 /** What every process answers whatever its roles: whether it runs, and whether it is ready. */
-const always = /^\/workspace-api\/health\//;
+const always = /^\/workspace-api\/health\/|^\/(?:healthz|readyz)(?:\?|$)/;
 
 export function keepToRoles(app: FastifyInstance, roles: readonly ProcessRole[]): void {
   const api = roles.includes("api");

@@ -77,6 +77,7 @@
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
+    "./monitoring": "./src/monitoring.ts",
     "./setup": "./src/setup.ts",
     "./setup-session": "./src/setup-session.ts",
     "./notifications": "./src/notifications.ts",

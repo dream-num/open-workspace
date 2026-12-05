@@ -130,6 +130,13 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       await on.query("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES ($1, $2, $3, $4, $5)", [event.id, event.workspace, event.type, JSON.stringify(event), at]);
     },
     undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
+    async stats(on) {
+      const row = (await on.query<{ undispatched: number; oldest: string | null }>(
+        "SELECT COUNT(*)::integer AS undispatched, MIN(created_at)::text AS oldest FROM outbox WHERE dispatched_at IS NULL",
+      )).rows[0];
+      const oldest = row?.oldest !== null && row?.oldest !== undefined ? Number(row.oldest) : undefined;
+      return { undispatched: row?.undispatched ?? 0, ...(oldest !== undefined && Number.isFinite(oldest) ? { oldestUndispatchedAt: oldest } : {}) };
+    },
     async dispatched(on, ids, at) {
       if (ids.length) await on.query("UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2)", [at, ids]);
     },

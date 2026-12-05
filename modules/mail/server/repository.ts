@@ -1,6 +1,8 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
-import type { DeliveryStatus, MailProviderKind, MailServerAddress, RetainedMailAccess, SendOutcome } from "@open-workspace/mail-contracts";
+import type {
+  DeliveryStatus, MailBlockedAction, MailOrgRuleAction, MailOrgRuleConditions, MailProviderKind, MailRuleDirection, MailServerAddress, RetainedMailAccess, SendOutcome,
+} from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -151,6 +153,39 @@ export interface MailStarOperation {
   origin: Pick<ExecutionContext, "actor" | "requestId" | "correlationId" | "causationId">;
 }
 
+/** BP22: an alias address pointing to a primary organization mailbox. */
+export interface MailAliasRecord {
+  workspace: string;
+  alias: string;
+  mailbox: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+/** BP22: an organization-wide mail filtering rule evaluated before send or delivery. */
+export interface MailOrgRuleRecord {
+  workspace: string;
+  id: string;
+  name: string;
+  direction: MailRuleDirection;
+  enabled: boolean;
+  priority: number;
+  conditions: MailOrgRuleConditions;
+  action: MailOrgRuleAction;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** BP22: a personally blocked sender address or @domain for one user. */
+export interface MailBlockedSenderRecord {
+  workspace: string;
+  user: string;
+  sender: string;
+  action: MailBlockedAction;
+  createdAt: number;
+}
+
 export interface MailRepository {
   starOperation(workspace: string, key: string): Promise<MailStarOperation | undefined>;
   /** Insert, replace or remove only the expected revision. */
@@ -200,6 +235,20 @@ export interface MailRepository {
   searchDeliveries(workspace: string, search: MailDeliverySearch): Promise<MailSendRecord[]>;
   /** E4: forgets the sends made before a time, with their delivery records; answers how many sends went. */
   pruneSends(workspace: string, before: number): Promise<number>;
+  /** BP22: alias addresses for a mailbox or the whole organization. */
+  aliases(workspace: string, mailbox?: string): Promise<MailAliasRecord[]>;
+  alias(workspace: string, aliasAddress: string): Promise<MailAliasRecord | undefined>;
+  addAlias(record: MailAliasRecord): Promise<boolean>;
+  removeAlias(workspace: string, aliasAddress: string): Promise<boolean>;
+  /** BP22: organization mail filtering rules, ordered by priority ascending then id. */
+  orgRules(workspace: string): Promise<MailOrgRuleRecord[]>;
+  orgRule(workspace: string, id: string): Promise<MailOrgRuleRecord | undefined>;
+  putOrgRule(rule: MailOrgRuleRecord): Promise<void>;
+  removeOrgRule(workspace: string, id: string): Promise<boolean>;
+  /** BP22: personal blocked senders list per user. */
+  blockedSenders(workspace: string, user: string): Promise<MailBlockedSenderRecord[]>;
+  putBlockedSender(record: MailBlockedSenderRecord): Promise<void>;
+  removeBlockedSender(workspace: string, user: string, sender: string): Promise<boolean>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

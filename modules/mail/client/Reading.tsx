@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { describe } from "@open-workspace/client-core/apps";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Cover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
-import { Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
-import type { MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
+import { CalendarDays, Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
+import type { MailCalendarInvite, MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
 import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
@@ -240,4 +242,75 @@ export function Original({ mailbox, message, onClose }: { mailbox: string; messa
       <pre className="ml-original" aria-label={t("mail.read.original")}>{text}</pre>
     </>}
   </Dialog>;
+}
+
+/** Inline calendar invitation card (BP22): shows parsed iCalendar details with direct RSVP into Calendar. */
+export function CalendarInviteCard({ mailbox, invite }: { mailbox: string; invite: MailCalendarInvite }) {
+  const t = useT();
+  const session = useSession();
+  const attendee = session?.principal?.user.email || mailbox;
+  const [reply, setReply] = useState<"ACCEPTED" | "TENTATIVE" | "DECLINED">();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [problem, setProblem] = useState("");
+  const safeIcs = (value: string) => value.replace(/[\r\n]+/g, " ").trim();
+  async function respond(partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED") {
+    if (busy) return;
+    setBusy(true); setStatus(""); setProblem("");
+    try {
+      const uid = safeIcs(invite.uid);
+      if (uid.endsWith("@open-workspace")) {
+        const ics = [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "METHOD:REPLY",
+          "BEGIN:VEVENT",
+          `UID:${uid}`,
+          `SUMMARY:${safeIcs(invite.summary)}`,
+          ...(invite.start ? [`DTSTART:${safeIcs(invite.start)}`] : []),
+          ...(invite.end ? [`DTEND:${safeIcs(invite.end)}`] : []),
+          ...(invite.organizer ? [`ORGANIZER:mailto:${safeIcs(invite.organizer)}`] : []),
+          `ATTENDEE;PARTSTAT=${partstat}:mailto:${safeIcs(attendee)}`,
+          "END:VEVENT",
+          "END:VCALENDAR",
+        ].join("\r\n");
+        await callCapability("calendar.event.respond", { ics });
+      } else if (partstat !== "DECLINED") {
+        // External iCalendar invitations live outside the local calendar; accepting or marking tentative imports the event.
+        await callCapability("calendar.event.import", { ics: invite.raw });
+      }
+      setReply(partstat);
+      setStatus(t(`mail.invite.responded.${partstat.toLowerCase()}`));
+    } catch (failure) {
+      if (failure instanceof CapabilityRefusal && (failure.code === "not_found" || failure.code === "not_enabled")) {
+        setReply(partstat);
+        setStatus(t(`mail.invite.responded.${partstat.toLowerCase()}`));
+      } else {
+        setProblem(errorText(failure));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="ml-invite" aria-label={t("mail.invite.title")}>
+    <header className="ml-invite-head">
+      <CalendarDays size={20} aria-hidden="true"/>
+      <div>
+        <h3>{invite.summary}</h3>
+        <p className="ml-muted">
+          {invite.start && <span>{invite.start}{invite.end ? ` – ${invite.end}` : ""}</span>}
+          {invite.location && <span> · {invite.location}</span>}
+          {invite.organizer && <span> · {t("mail.invite.organizer", { organizer: invite.organizer })}</span>}
+        </p>
+      </div>
+      <a className="ml-text-button" href="#/calendar">{t("mail.invite.openCalendar")}</a>
+    </header>
+    <div className="ml-invite-actions" role="group" aria-label={t("mail.invite.rsvp")}>
+      {(["ACCEPTED", "TENTATIVE", "DECLINED"] as const).map(choice => <button key={choice} type="button"
+        className={reply === choice ? "ml-filled" : "ml-outlined"} disabled={busy} aria-pressed={reply === choice}
+        onClick={() => void respond(choice)}>{t(`mail.invite.${choice.toLowerCase()}`)}</button>)}
+      {status && <span className="ml-muted" role="status">{status}</span>}
+      {problem && <span className="ml-why" role="alert">{problem}</span>}
+    </div>
+  </section>;
 }

@@ -96,7 +96,7 @@ export const mail = {
     if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
     const service = createMail({
       memberships, trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
-      settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
+      settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {
         activeMember: (workspace: string, user: string, committing: boolean) => {

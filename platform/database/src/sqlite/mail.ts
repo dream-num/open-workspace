@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailBindingRow, type MailDeliveryRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -47,6 +47,22 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const createStar = sql("INSERT INTO mail_star_operations(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
   const updateStar = sql("UPDATE mail_star_operations SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
   const deleteStar = sql("DELETE FROM mail_star_operations WHERE workspace_id=? AND id=? AND revision=?");
+  const allAliases = sql("SELECT * FROM mail_aliases WHERE workspace_id = ? ORDER BY alias_address");
+  const aliasesOf = sql("SELECT * FROM mail_aliases WHERE workspace_id = ? AND target_address = ? ORDER BY alias_address");
+  const oneAlias = sql("SELECT * FROM mail_aliases WHERE workspace_id = ? AND alias_address = ?");
+  const addAlias = sql("INSERT INTO mail_aliases (workspace_id, alias_address, target_address, created_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const removeAlias = sql("DELETE FROM mail_aliases WHERE workspace_id = ? AND alias_address = ?");
+  const allRules = sql("SELECT * FROM mail_org_rules WHERE workspace_id = ? ORDER BY priority, id");
+  const oneRule = sql("SELECT * FROM mail_org_rules WHERE workspace_id = ? AND id = ?");
+  const putRule = sql(`INSERT INTO mail_org_rules (workspace_id, id, name, direction, enabled, priority, conditions, action, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, direction = excluded.direction, enabled = excluded.enabled, priority = excluded.priority,
+      conditions = excluded.conditions, action = excluded.action, updated_at = excluded.updated_at`);
+  const removeRule = sql("DELETE FROM mail_org_rules WHERE workspace_id = ? AND id = ?");
+  const blockedOf = sql("SELECT * FROM mail_blocked_senders WHERE workspace_id = ? AND user_id = ? ORDER BY sender");
+  const putBlocked = sql(`INSERT INTO mail_blocked_senders (workspace_id, user_id, sender, action, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, sender) DO UPDATE SET action = excluded.action`);
+  const removeBlocked = sql("DELETE FROM mail_blocked_senders WHERE workspace_id = ? AND user_id = ? AND sender = ?");
   return repositoryOf<MailRepository>(database, {
     starOperation(workspace, key) {
       const row = star.get(workspace, key) as { record: string } | undefined;
@@ -91,5 +107,16 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
       return (database.prepare(text).all(...values as (string | number)[]) as MailSendRow[]).map(sendRow);
     },
     pruneSends: (workspace, before) => { pruneDeliveries.run(workspace, workspace, before); return pruneSends.run(workspace, before).changes; },
+    aliases: (workspace, mailbox) => ((mailbox === undefined ? allAliases.all(workspace) : aliasesOf.all(workspace, mailbox)) as MailAliasRow[]).map(aliasRow),
+    alias: (workspace, aliasAddress) => { const row = oneAlias.get(workspace, aliasAddress) as MailAliasRow | undefined; return row && aliasRow(row); },
+    addAlias: (record) => addAlias.run(...aliasValues(record)).changes > 0,
+    removeAlias: (workspace, aliasAddress) => removeAlias.run(workspace, aliasAddress).changes > 0,
+    orgRules: (workspace) => (allRules.all(workspace) as MailOrgRuleRow[]).map(orgRuleRow),
+    orgRule: (workspace, id) => { const row = oneRule.get(workspace, id) as MailOrgRuleRow | undefined; return row && orgRuleRow(row); },
+    putOrgRule: (rule) => void putRule.run(...orgRuleValues(rule)),
+    removeOrgRule: (workspace, id) => removeRule.run(workspace, id).changes > 0,
+    blockedSenders: (workspace, user) => (blockedOf.all(workspace, user) as MailBlockedSenderRow[]).map(blockedSenderRow),
+    putBlockedSender: (record) => void putBlocked.run(...blockedSenderValues(record)),
+    removeBlockedSender: (workspace, user, sender) => removeBlocked.run(workspace, user, sender).changes > 0,
   });
 }

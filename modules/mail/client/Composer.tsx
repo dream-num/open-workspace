@@ -6,8 +6,8 @@ import { describe } from "@open-workspace/client-core/apps";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
-import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, X } from "@open-workspace/client-core/ui/icons";
-import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, type Mailbox, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
+import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
 import type { Draft } from "./drafts";
@@ -64,9 +64,10 @@ export interface ComposerHandle {
   saveAndClose(): Promise<boolean>;
 }
 
-export function Composer({ draft, mailbox, visible, writing, ref, onChange, onClose, onSent, recipients }: {
-  draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability;
+export function Composer({ draft, mailbox, visible, writing, outboundLimit, legalSignature, ref, onChange, onClose, onSent, onBulkSent, recipients }: {
+  draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability; outboundLimit?: number; legalSignature?: string;
   ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
+  onBulkSent?: (outcome: MailBulkSendOutcome) => void;
   recipients: (text: string) => string[];
 }) {
   // E2: whether this mailbox's provider keeps drafts, and how the last save went.
@@ -129,6 +130,11 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
   const [choosing, setChoosing] = useState(false);
   const [checks, setChecks] = useState<Record<string, MailCardCheck | string>>({});
   const [sharing, setSharing] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] }>();
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeRows, setMergeRows] = useState<{ address: string; name: string; company: string }[]>([{ address: "", name: "", company: "" }]);
+  const [mergePreview, setMergePreview] = useState(0);
+  const [csvText, setCsvText] = useState("");
+  const effectiveLimit = outboundLimit && outboundLimit > 0 ? outboundLimit : MAIL_ATTACHMENTS_LIMIT;
   const cards = draft.cards ?? [];
   const everyone = [...recipients(draft.to), ...recipients(draft.cc), ...recipients(draft.bcc)];
   const asked = `${cards.map((card) => card.file).join(",")}|${everyone.join(",")}`;
@@ -193,16 +199,55 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
     let total = weight;
     for (const file of Array.from(files)) {
       total += file.size;
-      if (total > MAIL_ATTACHMENTS_LIMIT) { setProblem(t("mail.compose.tooLarge", { megabytes: MAIL_ATTACHMENTS_LIMIT / 1024 / 1024 })); break; }
+      if (total > effectiveLimit) { setProblem(t("mail.compose.tooLarge", { megabytes: Math.round(effectiveLimit / 1024 / 1024) })); break; }
       added.push({ name: file.name, type: file.type || "application/octet-stream", size: file.size, content: await base64Of(file) });
     }
     set({ attachments: [...draft.attachments, ...added] });
+  }
+
+  function importMergeCsv() {
+    const parsed = csvText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+      const [address = "", name = "", company = ""] = line.split(",").map(cell => cell.trim());
+      return { address, name, company };
+    }).filter(row => row.address.includes("@"));
+    if (parsed.length) {
+      setMergeRows(parsed);
+      setMergePreview(0);
+      setCsvText("");
+    }
   }
 
   async function send() {
     if (finishing.current || sending || done.current) return;
     setSending(true);
     setProblem("");
+    if (mergeMode) {
+      const batch: MailBulkRecipient[] = mergeRows
+        .map(row => ({
+          address: row.address.trim(),
+          fields: { ...(row.name.trim() ? { name: row.name.trim() } : {}), ...(row.company.trim() ? { company: row.company.trim() } : {}) },
+        }))
+        .filter(row => row.address.length > 0);
+      if (!batch.length) { setProblem(t("mail.merge.needRecipient")); setSending(false); return; }
+      done.current = true;
+      try {
+        const outcome = await mailApi.bulkSend({
+          mailbox: draft.from,
+          send: draft.send,
+          subject: draft.subject,
+          text: draft.text,
+          recipients: batch,
+          ...(draft.attachments.length ? { attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []) } : {}),
+        });
+        onBulkSent?.(outcome);
+      } catch (failure) {
+        done.current = false;
+        setProblem(errorText(failure));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
     const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
     // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
@@ -244,20 +289,60 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
       <button type="button" onClick={() => void finish(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output></div>
-      <label className="ml-field"><span>{t("mail.compose.to")}</span>
+      <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
+        {draft.mode === "new" && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
+          <Users size={16} aria-hidden="true"/> {t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
+        </button>}
+      </div>
+      {!mergeMode && <label className="ml-field"><span>{t("mail.compose.to")}</span>
         <input aria-label={t("mail.compose.to")} value={draft.to} onChange={(event) => set({ to: event.target.value })} autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
         {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
-      </label>
-      {copies && <>
+      </label>}
+      {!mergeMode && copies && <>
         <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} onChange={(event) => set({ cc: event.target.value })}/></label>
         <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} onChange={(event) => set({ bcc: event.target.value })}/></label>
       </>}
+      {mergeMode && <section className="ml-merge-box" aria-label={t("mail.merge.title")}>
+        <p className="ml-muted">{t("mail.merge.help")}</p>
+        <div className="ml-merge-rows">
+          {mergeRows.map((row, index) => <div key={index} className="ml-merge-row">
+            <input aria-label={t("mail.merge.emailColumn")} placeholder={t("mail.merge.emailPlaceholder")} value={row.address}
+              onChange={event => setMergeRows(rows => rows.map((entry, at) => at === index ? { ...entry, address: event.target.value } : entry))}/>
+            <input aria-label={t("mail.merge.nameColumn")} placeholder={t("mail.merge.namePlaceholder")} value={row.name}
+              onChange={event => setMergeRows(rows => rows.map((entry, at) => at === index ? { ...entry, name: event.target.value } : entry))}/>
+            <input aria-label={t("mail.merge.companyColumn")} placeholder={t("mail.merge.companyPlaceholder")} value={row.company}
+              onChange={event => setMergeRows(rows => rows.map((entry, at) => at === index ? { ...entry, company: event.target.value } : entry))}/>
+            {mergeRows.length > 1 && <button type="button" className="ml-round small" aria-label={t("mail.merge.removeRow")}
+              onClick={() => { setMergeRows(rows => rows.filter((_entry, at) => at !== index)); setMergePreview(0); }}><X size={14}/></button>}
+          </div>)}
+        </div>
+        <div className="ml-merge-controls">
+          <button type="button" className="ml-text-button" onClick={() => setMergeRows(rows => [...rows, { address: "", name: "", company: "" }])}>{t("mail.merge.addRecipient")}</button>
+          <details className="ml-merge-csv"><summary>{t("mail.merge.importCsv")}</summary>
+            <textarea rows={2} value={csvText} placeholder={t("mail.merge.csvPlaceholder")} onChange={event => setCsvText(event.target.value)}/>
+            <button type="button" className="ml-outlined" onClick={importMergeCsv}>{t("mail.merge.applyCsv")}</button>
+          </details>
+        </div>
+        {mergeRows[mergePreview]?.address && <div className="ml-merge-preview" aria-label={t("mail.merge.preview")}>
+          <header>
+            <strong>{t("mail.merge.preview")}</strong>
+            {mergeRows.length > 1 && <select aria-label={t("mail.merge.previewRecipient")} value={mergePreview} onChange={event => setMergePreview(Number(event.target.value))}>
+              {mergeRows.map((row, index) => <option key={index} value={index}>{row.address || `#${index + 1}`}</option>)}
+            </select>}
+          </header>
+          <p><strong>{t("mail.compose.subject")}:</strong> {renderMailMergeTemplate(draft.subject, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</p>
+          <pre>{renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</pre>
+        </div>}
+      </section>}
       <label className="ml-field"><span className="ml-visually-hidden">{t("mail.compose.subject")}</span>
         <input value={draft.subject} placeholder={t("mail.compose.subject")} onChange={(event) => set({ subject: event.target.value })}/></label>
       <textarea className="ml-compose-text" aria-label={t("mail.compose.body")} value={draft.text} onChange={(event) => set({ text: event.target.value })}
         autoFocus={draft.mode === "reply" || draft.mode === "replyAll"}/>
       {draft.mode !== "new" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
+      {legalSignature && <div className="ml-legal-preview" aria-label={t("mail.legal.noticeTitle")}>
+        <strong>{t("mail.legal.noticeTitle")}</strong>
+        <p>{legalSignature}</p>
+      </div>}
       {draft.attachments.length > 0 && <ul className="ml-attachments composing" aria-label={t("mail.web.attachments")}>
         {draft.attachments.map((file, index) => <li key={`${file.name}-${index}`}>
           <span className="ml-file-name">{file.name}</span><span className="ml-muted">{new Intl.NumberFormat(locale, { style: "unit", unit: "kilobyte", maximumFractionDigits: 0 }).format(Math.max(1, file.size / 1024))}</span>
@@ -291,7 +376,7 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
       </ul>}
       {problem && <p className="ml-problem" role="alert">{problem}</p>}
       <footer className="ml-composer-actions">
-        <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : "mail.compose.send")}</button>
+        <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
         <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
           availability={writing} mailbox={draft.from} body={draft.text}
           replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}

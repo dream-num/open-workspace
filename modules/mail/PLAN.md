@@ -109,6 +109,22 @@ Proves: MAT-11 to MAT-15 as the package is completed.
 
 E6 now keeps a suspended member's original Stalwart mailbox available read-only to a named successor through the avatar menu. An operator configures native access and verifies the old connections separately. The remaining MAT-20 and MAT-21 steps cover credential and connection revocation, receiving and sending policy controls, and bulk management. E7 brings end-to-end encrypted mail, password-protected mail, privacy aliases and encrypted file sharing (MAT-22), once its standard is chosen.
 
+## BP22: Mail core on Stalwart (D1 parity)
+
+Completed all 14 D1 Business Plus parity rows on the Stalwart path:
+1. Domain-bound Stalwart mailbox provisioning (`mail.admin.mailbox.create`) with verified-domain status in Admin › Apps › Mail, ad-free inbox (`adFree: true`), and inline iCalendar invitation RSVP cards (`CalendarInviteCard` calling `calendar.event.respond`).
+2. Mailbox aliases (`mail_aliases`, migration 455; `mail.alias.{list,add,remove}`, Stalwart JMAP routing, Admin & Mail settings UI).
+3. External POP/IMAP client setup & admin access controls (`mail.imapEnabled`, `mail.popEnabled`, `mail.access.policy.{get,set}`, enforced on IMAP/POP access checks and external IMAP additions).
+4. Spam and infected mail filtering (`mail.security.policy.{get,set}`, deterministic EICAR malware + executable attachment blocking, GTUBE spam scoring & Spam folder routing).
+5. Organization mail filtering rules (`mail_org_rules`, migration 455; `mail.org.rule.{list,create,update,delete}`, evaluated before send/delivery for reject, quarantine, route, tag).
+6. Organization-wide outgoing SMTP mail gateway (`mail.gateway.{get,set,test}` + external SMTP relay routing).
+7. Mandatory legal signatures in outgoing mail (`mail.legalSignature`, read-only preview in Composer, server-enforced idempotent text + HTML footer).
+8. Personal sender blocking (`mail_blocked_senders`, migration 455; `mail.sender.{list,block,unblock}`, message-header Block action and Blocked senders dialog).
+9. Personalized bulk email / mail merge (`mail.bulk.send`, Composer Mail merge mode with `{{field}}` templates, CSV import, live preview, isolated individual sends).
+10. 25 MB outbound / 50 MB inbound attachment limits (`ATTACHMENT_TOO_LARGE` enforcement on both paths).
+
+Verified on SQLite and PostgreSQL over HTTP and MCP (`apps/api/src/mail-core-bp22.test.ts`) and in production Chrome (`tests/mail-core.spec.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -1,8 +1,12 @@
-import type { MailBindingRecord, MailDeliveryRecord, MailImportRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
-  let state = { stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[], members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[] };
+  let state = {
+    stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
+    members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
+    aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
+  };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const store: MailRepository = {
@@ -116,8 +120,60 @@ export function memoryMail(): MailRepository {
       state.deliveries = state.deliveries.filter((entry) => !(entry.workspace === workspace && gone.some((send) => send.id === entry.send)));
       return gone.length;
     },
+    async aliases(workspace, mailbox) {
+      return copy(state.aliases.filter((entry) => entry.workspace === workspace && (mailbox === undefined || entry.mailbox === mailbox))
+        .sort((left, right) => left.alias.localeCompare(right.alias)));
+    },
+    async alias(workspace, aliasAddress) {
+      return copy(state.aliases.find((entry) => entry.workspace === workspace && entry.alias === aliasAddress));
+    },
+    async addAlias(record) {
+      if (state.aliases.some((entry) => entry.workspace === record.workspace && entry.alias === record.alias)) return false;
+      state.aliases.push(copy(record));
+      return true;
+    },
+    async removeAlias(workspace, aliasAddress) {
+      const before = state.aliases.length;
+      state.aliases = state.aliases.filter((entry) => !(entry.workspace === workspace && entry.alias === aliasAddress));
+      return state.aliases.length < before;
+    },
+    async orgRules(workspace) {
+      return copy(state.orgRules.filter((entry) => entry.workspace === workspace)
+        .sort((left, right) => left.priority - right.priority || left.id.localeCompare(right.id)));
+    },
+    async orgRule(workspace, id) {
+      return copy(state.orgRules.find((entry) => entry.workspace === workspace && entry.id === id));
+    },
+    async putOrgRule(rule) {
+      const there = state.orgRules.find((entry) => entry.workspace === rule.workspace && entry.id === rule.id);
+      if (there) Object.assign(there, copy(rule), { createdAt: there.createdAt, createdBy: there.createdBy });
+      else state.orgRules.push(copy(rule));
+    },
+    async removeOrgRule(workspace, id) {
+      const before = state.orgRules.length;
+      state.orgRules = state.orgRules.filter((entry) => !(entry.workspace === workspace && entry.id === id));
+      return state.orgRules.length < before;
+    },
+    async blockedSenders(workspace, user) {
+      return copy(state.blockedSenders.filter((entry) => entry.workspace === workspace && entry.user === user)
+        .sort((left, right) => left.sender.localeCompare(right.sender)));
+    },
+    async putBlockedSender(record) {
+      const there = state.blockedSenders.find((entry) => entry.workspace === record.workspace && entry.user === record.user && entry.sender === record.sender);
+      if (there) Object.assign(there, copy(record), { createdAt: there.createdAt });
+      else state.blockedSenders.push(copy(record));
+    },
+    async removeBlockedSender(workspace, user, sender) {
+      const before = state.blockedSenders.length;
+      state.blockedSenders = state.blockedSenders.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.sender === sender));
+      return state.blockedSenders.length < before;
+    },
     async atomically(change) {
-      const before = { stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared), members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries) };
+      const before = {
+        stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
+        members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
+        aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
+      };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },
   };

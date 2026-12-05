@@ -1,5 +1,7 @@
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
+export * from "./policies.ts";
 
 /*
  * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over
@@ -120,7 +122,7 @@ export interface MailConditionState { condition: MailCondition; available: boole
  * Where Web Mail looks: a folder by the role the provider gives it (RFC 8621, section 2), or the whole mailbox. `all`
  * is Gmail's All Mail: everything but the Trash and spam. `trash` holds what was deleted until it is restored.
  */
-export const mailFolders = ["inbox", "sent", "drafts", "all", "trash"] as const;
+export const mailFolders = ["inbox", "sent", "drafts", "all", "spam", "trash"] as const;
 export type MailFolder = (typeof mailFolders)[number];
 
 /**
@@ -200,6 +202,8 @@ export interface MailMessage extends MailSummary {
   protection?: MailProtection;
   /** G7: the languages its body declares (Content-Language), as written; absent where it declares none or the provider does not say. */
   language?: string[];
+  /** BP22: parsed iCalendar invitation carried by the message, for inline RSVP in Web Mail. */
+  calendarInvite?: MailCalendarInvite;
 }
 
 /**
@@ -310,6 +314,8 @@ export interface OutgoingMessage {
   bcc?: string[];
   subject: string;
   text: string;
+  /** Optional HTML body, used when appending mandatory organization legal signatures or formatting. */
+  html?: string;
   /** The Message-ID this answers and the conversation's before it (RFC 5322, section 3.6.4). */
   inReplyTo?: string;
   references?: string[];
@@ -458,8 +464,8 @@ export interface MailLabel { id: string; name: string; total?: number; unread?: 
 export interface MailFolderCount { folder: MailFolder; total: number; unread: number }
 /** What mail.folder.list answers: each folder and label with its counts, where the provider counts. */
 export interface MailFolderList { folders: MailFolderCount[]; labels: MailLabel[] }
-/** Where a message goes: back to the inbox (also out of the Trash), out of it (archived), or to the Trash. */
-export const mailMoves = ["inbox", "archive", "trash"] as const;
+/** Where a message goes: back to the inbox (also out of the Trash/Spam), out of it (archived), to Spam, or to the Trash. */
+export const mailMoves = ["inbox", "archive", "spam", "trash"] as const;
 export type MailMove = (typeof mailMoves)[number];
 
 /**
@@ -615,6 +621,12 @@ export interface MailStatus {
   abilities: MailAbilityState[];
   /** Where the caller may connect a mailbox of their own (E3): Gmail, Microsoft 365, IMAP with SMTP. */
   connect?: MailConnectOption[];
+  /** Whether the inbox is strictly advertising-free (no ads or ad trackers). */
+  adFree?: boolean;
+  /** Effective attachment byte limits and mandatory legal signature indicator. */
+  limits?: { outboundAttachmentBytes: number; inboundAttachmentBytes: number };
+  /** Active mandatory organization legal signature notice, if configured. */
+  legalSignature?: string;
 }
 
 /** What `mail.admin.overview.get` answers, for the organization's administrators (MAIL-010). */
@@ -622,6 +634,8 @@ export interface MailOverview extends MailStatus {
   /** Where the instance is reached from the workspace's server. Never its credentials. */
   address?: string;
   domains: string[];
+  /** Verified company domains registered in Admin › Account › Domains. */
+  verifiedDomains?: { domain: string; verified: boolean; onMailServer: boolean }[];
   accounts: number;
   /** In test mode, the demonstration mailboxes (MAIL-011). */
   testMailboxes: { address: string; name: string }[];
@@ -821,4 +835,4 @@ export const mailEvents: EventDefinition[] = [{
   type: "mail.shared.removed", version: 1, resource: "mail.mailbox",
   description: "An administrator removed a shared mailbox from the workspace: nobody opens it here any longer. Its mail stays on the mail server.",
   data: { type: "object", required: ["address"], properties: { address: string("The shared mailbox's address.") } },
-}];
+}, ...mailCoreEvents];

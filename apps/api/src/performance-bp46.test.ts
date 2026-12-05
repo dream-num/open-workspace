@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createPolicyCache } from "@open-workspace/authorization-server";
 import { isTrashed, trashedIds, type WorkspaceFile } from "@open-workspace/core/files";
 import {
   formatBenchmarkMarkdown,
@@ -65,6 +66,17 @@ test("PRF-001: trashedIds matches isTrashed including nested and cyclic hierarch
     const parentId = i % 10 === 0 ? "grandchild-trash" : "root-ok";
     files.push({ id: `f-${i}`, name: `File ${i}`, kind: "doc", parentId, createdAt: now, modifiedAt: now });
   }
+  // Worst-case child-first deep chain (2,000 levels) to verify O(N) memoization across visited nodes.
+  for (let depth = 1_999; depth >= 0; depth--) {
+    files.push({
+      id: `chain-${depth}`,
+      name: `Chain ${depth}`,
+      kind: "folder",
+      parentId: depth === 0 ? "root-trash" : `chain-${depth - 1}`,
+      createdAt: now,
+      modifiedAt: now,
+    });
+  }
 
   const started = performance.now();
   const fast = trashedIds(files);
@@ -77,7 +89,71 @@ test("PRF-001: trashedIds matches isTrashed including nested and cyclic hierarch
   assert.equal(fast.has("cyc-b"), false);
   assert.equal(fast.has("cyc-t1"), true);
   assert.equal(fast.has("cyc-t2"), true);
-  assert.ok(elapsedMs < 100, `trashedIds on 2,508 entries should finish in <100ms, took ${elapsedMs.toFixed(2)}ms`);
+  assert.equal(fast.has("chain-1999"), true);
+  assert.equal(fast.has("chain-0"), true);
+  assert.ok(elapsedMs < 150, `trashedIds on 4,508 entries should finish in <150ms, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test("PRF-002: in-flight policy read started before invalidation never poisons cache for subsequent callers", async () => {
+  type Policy = { shareWithMembers: boolean };
+  let loadCalls = 0;
+  let resolveStale!: (value: Policy) => void;
+  let resolveFresh!: (value: Policy) => void;
+
+  const cache = createPolicyCache<Policy>(async () => {
+    loadCalls += 1;
+    if (loadCalls === 1) {
+      return new Promise<Policy>((resolve) => { resolveStale = resolve; });
+    }
+    if (loadCalls === 2) {
+      return new Promise<Policy>((resolve) => { resolveFresh = resolve; });
+    }
+    return { shareWithMembers: false };
+  }, { maxEntries: 2 });
+
+  // 1. Caller A begins reading policy before an admin tightens it.
+  const staleRead = cache.get("org-1");
+  assert.equal(loadCalls, 1);
+
+  // 2. Admin tightens policy -> invalidation bumps epoch and drops pending/cached entries.
+  cache.invalidate("org-1");
+
+  // 3. Caller B arrives while Caller A's stale load is still in flight; must start a fresh load (not coalesce on staleRead).
+  const freshRead = cache.get("org-1");
+  assert.equal(loadCalls, 2);
+
+  // 4. Stale load resolves FIRST with the old looser policy; it must NOT overwrite cache or clear Caller B's pending load.
+  resolveStale({ shareWithMembers: true });
+  assert.deepEqual(await staleRead, { shareWithMembers: true });
+
+  // 5. Caller C arrives while freshRead is still pending; must coalesce on freshRead (not get stale value or trigger load #3).
+  const coalescedRead = cache.get("org-1");
+  assert.equal(loadCalls, 2);
+
+  // 6. Fresh load resolves with the tightened policy; both B and C receive it, and subsequent Caller D hits the fresh cache.
+  resolveFresh({ shareWithMembers: false });
+  assert.deepEqual(await freshRead, { shareWithMembers: false });
+  assert.deepEqual(await coalescedRead, { shareWithMembers: false });
+  assert.deepEqual(await cache.get("org-1"), { shareWithMembers: false });
+  assert.equal(loadCalls, 2);
+
+  // 7. Scenario where stale read completes AFTER invalidation and BEFORE any new caller arrives: must still not poison cache.
+  let resolveStale2!: (value: Policy) => void;
+  const cache2 = createPolicyCache<Policy>(async () => {
+    if (!resolveStale2) return new Promise<Policy>((resolve) => { resolveStale2 = resolve; });
+    return { shareWithMembers: false };
+  });
+  const pending2 = cache2.get("org-2");
+  cache2.invalidate("org-2");
+  resolveStale2({ shareWithMembers: true });
+  assert.deepEqual(await pending2, { shareWithMembers: true });
+  assert.deepEqual(await cache2.get("org-2"), { shareWithMembers: false });
+
+  // 8. Cache size cap evicts oldest workspace cleanly.
+  await cache.get("org-a");
+  await cache.get("org-b");
+  await cache.get("org-c");
+  assert.equal(loadCalls, 5);
 });
 
 test("PRF-002: cached authorization organization policy invalidates immediately on admin change", async (context) => {

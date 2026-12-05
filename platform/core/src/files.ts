@@ -133,6 +133,7 @@ export function trashedIds(files: readonly WorkspaceFile[]): Set<string> {
     if (result === undefined) {
       if (file.trashedAt) {
         result = true;
+        cache.set(file.id, true);
       } else {
         result = false;
         const seen = new Set([file.id]);
@@ -152,8 +153,8 @@ export function trashedIds(files: readonly WorkspaceFile[]): Set<string> {
           seen.add(parent.id);
           parentId = parent.parentId;
         }
+        for (const id of seen) cache.set(id, result);
       }
-      cache.set(file.id, result);
     }
     if (result) trashed.add(file.id);
   }

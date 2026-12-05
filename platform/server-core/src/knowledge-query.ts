@@ -81,10 +81,15 @@ export function productPage(context: ExecutionContext, type: string, input: Know
   const matches = productMatcher(input);
   const coordinate = (hit: NativeKnowledgeHit) => JSON.stringify([hit.resource.id, hit.key]);
   let after = "";
+  let afterIdJson: string | undefined;
   if (input.cursor) {
     const parts = decodeCursor(order, input.cursor);
     if (parts.length !== 1 || typeof parts[0] !== "string") throw new WorkspaceError("invalid_input", "Use the cursor returned by this product search.");
     after = parts[0];
+    try {
+      const parsed: unknown = JSON.parse(after);
+      if (Array.isArray(parsed) && typeof parsed[0] === "string") afterIdJson = JSON.stringify(parsed[0]);
+    } catch { /* Non-JSON cursor keeps full scan fallback. */ }
   }
   // A broad query can match hundreds of published pages or speech segments. Keep only this page and its lookahead.
   const selected: { position: string; hit: NativeKnowledgeHit }[] = [];
@@ -102,13 +107,13 @@ export function productPage(context: ExecutionContext, type: string, input: Know
     const hits = selected.slice(0, limit).map(entry => entry.hit);
     return { hits, ...(selected.length > limit && { nextCursor: encodeCursor(order, [selected[limit - 1].position]) }) };
   }
-  /** True when `resourceId` (and every lexicographically later id) cannot enter the current page or lookahead. */
+  /** True when `resourceId` (and every id sorting after it by `JSON.stringify(id)`) cannot enter the current page or lookahead. */
   function isPastPage(resourceId: string) {
-    return selected.length > limit && JSON.stringify([resourceId, ""]) >= selected[limit].position;
+    return selected.length > limit && JSON.stringify(resourceId) > JSON.stringify(selected[limit].hit.resource.id);
   }
-  /** True when `resourceId` (with every possible key) precedes the active cursor. */
+  /** True when `resourceId` (with every possible key) strictly precedes the active cursor's resource id. */
   function isBeforeCursor(resourceId: string) {
-    return Boolean(after) && JSON.stringify([resourceId, "\uffff"]) <= after;
+    return afterIdJson !== undefined && JSON.stringify(resourceId) < afterIdJson;
   }
   return { add, matches, finish, isPastPage, isBeforeCursor };
 }

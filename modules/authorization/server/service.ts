@@ -11,7 +11,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AgentLimit, AgentLimits } from "@open-workspace/server-core/agents";
 import type { AccessList, Authorization, Placement, Reach, ResourceResolver, SubjectProvider } from "@open-workspace/server-core/authorization";
-import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
+import { sameSubject, subjectKey, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
 
 /*
  * The decision (docs/design/permissions.md, section 6), for every module that registers a type of resource:
@@ -236,7 +236,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       }
       return map;
     };
-    const subjectKeys = new Set(subjects.map((subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`));
+    const subjectKeys = new Set(subjects.map(subjectKey));
     return { grants: byResource(grants), settings: byResource(settings), subjects, subjectKeys, ceilings, policy, removed: byResource(removed), type, agent };
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
@@ -276,8 +276,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (boundary?.role) sources.push({ via: "drive", on: boundary.id, role: boundary.role });
     for (const on of [id, ...placement.parents]) {
       for (const grant of grantsAt(on, placement, data)) {
-        const grantKey = grant.subject.kind === "members" ? "members" : `${grant.subject.kind}:${grant.subject.id}`;
-        if (!data.subjectKeys.has(grantKey)) continue;
+        if (!data.subjectKeys.has(subjectKey(grant.subject))) continue;
         const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" || isModuleSubject(grant.subject) ? "group" : "members";
         // A set a module keeps may give a person less than the grant says, as a conversation gives a guest (CHAT-065).
         const ceiling = isModuleSubject(grant.subject) ? data.ceilings.get(`${grant.subject.kind}:${grant.subject.id}`) : undefined;

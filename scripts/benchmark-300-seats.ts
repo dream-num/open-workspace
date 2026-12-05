@@ -15,7 +15,7 @@ import {
  * Examples:
  *   pnpm bench:300
  *   pnpm bench:300 --engine sqlite --concurrency 40 --rounds 25
- *   WORKSPACE_TEST_DATABASE_URL="postgres://lilin@127.0.0.1:5432/postgres" pnpm bench:300 --engine both --json reports/bench.json --markdown reports/bench.md
+ *   WORKSPACE_TEST_DATABASE_URL="postgres://workspace:workspace@127.0.0.1:5432/postgres" pnpm bench:300 --engine both --json reports/bench.json --markdown reports/bench.md
  */
 
 function argValue(args: string[], flag: string): string | undefined {

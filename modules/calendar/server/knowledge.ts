@@ -57,7 +57,10 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           // Calendar stores text on the series, including a new series for "this and following". An exception changes time or guests.
           return [row.title, row.description, row.location].some(matches);
         })
-        .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+        .sort((left, right) => {
+          const a = JSON.stringify(left.id), b = JSON.stringify(right.id);
+          return a < b ? -1 : a > b ? 1 : 0;
+        });
 
       // Precompute representative intervals for the bounded candidate prefix so nearby events share one `calendar.event.list` call.
       const wanted = input.person?.toLowerCase();
@@ -111,15 +114,17 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           }
         }
         for (const interval of starts) {
-          let listed: OccurrenceView[] | undefined;
+          let current: OccurrenceView | undefined;
           if (batchWindow && interval.from >= batchWindow.from && interval.to <= batchWindow.to) {
-            listed = batchWindow.occurrences;
-          } else {
-            const cacheKey = interval.from + "/" + interval.to;
-            listed = windows.get(cacheKey);
-            if (!listed) { listed = (await occurrences(context, interval.from, interval.to))?.occurrences ?? []; windows.set(cacheKey, listed); }
+            current = batchWindow.occurrences.find(occ => !occ.hidden && occ.event === row.id && occ.recurrenceId === interval.recurrenceId);
           }
-          const current = listed.find(occ => !occ.hidden && occ.event === row.id && occ.recurrenceId === interval.recurrenceId);
+          if (!current) {
+            // Wide batchWindow may hit calendar.event.list's per-series occurrence cap; fall back to the exact narrow interval on miss.
+            const cacheKey = interval.from + "/" + interval.to;
+            let listed = windows.get(cacheKey);
+            if (!listed) { listed = (await occurrences(context, interval.from, interval.to))?.occurrences ?? []; windows.set(cacheKey, listed); }
+            current = listed.find(occ => !occ.hidden && occ.event === row.id && occ.recurrenceId === interval.recurrenceId);
+          }
           if (current) { pageOut.add(passages(context, event, current)); break; }
         }
       }

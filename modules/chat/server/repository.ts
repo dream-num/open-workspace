@@ -641,6 +641,8 @@ export interface ChatRepository {
   atomically<T>(organization: string | readonly string[], change: (store: ChatRepository) => Promise<T>): Promise<T>;
 
   conversation(workspace: string, id: string): Promise<StoredConversation | undefined>;
+  /** Active non-deleted conversations a user belongs to, in one joined read (used by authorization subjects). */
+  activeConversations(workspace: string, user: string): Promise<StoredConversation[]>;
   /** The conversation a provider's room carries. */
   conversationByRoom(workspace: string, room: string): Promise<StoredConversation | undefined>;
   /** The direct message of two people, by its key. */

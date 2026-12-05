@@ -53,7 +53,10 @@ export default function Users() {
 
   return <>
     <Heading title={t("organization.users.title")} lead={t("organization.users.lead")}>
-      {reader.administers && <button type="button" className="ad-button primary" onClick={() => setInviting(true)}><MailPlus size={18}/>{t("organization.users.invite")}</button>}
+      {reader.administers && <>
+        <a href="#/admin/p/organization.csvImport" className="ad-button">{t("organization.csv.title")}</a>
+        <button type="button" className="ad-button primary" onClick={() => setInviting(true)}><MailPlus size={18}/>{t("organization.users.invite")}</button>
+      </>}
     </Heading>
     <Failure text={members.failure || failure}/>
     {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}

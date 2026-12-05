@@ -24,6 +24,7 @@ Open Workspace {{version}}. Use this when an administrator asks for organization
 - `capability:admin.report.apps`: organization-level app adoption across Drive, Office, Chat, Meet, Calendar, Contacts, Mail, Sites, Flows, Copilot and Admin.
 - `capability:admin.report.activity`: member and administrator activity report filterable by actor, role (`all`, `admins`, `members`), capability kind and period, with optional CSV export.
 - `capability:admin.alert.list` and `capability:admin.alert.get`: security alerts raised for the organization in Alert Center, with triage status, severity and pre-computed audit investigation filters.
+- `capability:admin.security.posture.get`: live security posture evaluation and 0–100 score across authentication, transport, sharing, mail, directory, and governance controls, with prioritized remediation links to Admin pages (Admin › Security › Security posture).
 - `capability:admin.audit.list`: the audit log, newest first, filtered by person, capability, outcome, resource, task, operation, grant, agent or free-text `query`.
 - `capability:admin.task.list` with `states` such as `failed` or `waiting`, and a `queue`: each task with where it stands, what it waits for, its attempts and its last error.
 - `capability:admin.event.list`: the organization's events, newest first, as subscribers receive them.

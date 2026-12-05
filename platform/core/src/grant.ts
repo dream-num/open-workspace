@@ -192,6 +192,7 @@ const resourceKindFlags = {
   "admin.alert": true, // Organization security alerts and administrator triage decisions.
   "admin.export": true, // An organization data export job and its downloadable archive.
   "admin.retention": true, // Organization retention rules, legal holds and policy deletion checks.
+  "admin.security.posture": true, // Organization and deployment security posture recommendations and score.
   "admin.storage": true, // Organization pooled storage overview, per-user and per-shared-drive quotas and cleanup recommendations.
   "admin.indexing": true, // An indexing control for one module or place.
   "identity.account": true, // A workspace sign-in account and its recovery options.
@@ -202,6 +203,7 @@ const resourceKindFlags = {
   "identity.app": true, // An app connected by a person or governed by an organization's trust policy.
   "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
   "identity.ssoprovider": true, // An external OIDC or SAML 2.0 identity provider configured for an organization.
+  "identity.scim.token": true, // An organization-scoped inbound SCIM 2.0 bearer token.
   "identity.serviceaccount": true, // A service account with its own identity and credentials.
   "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
   "identity.grant": true, // A person's delegation to a specific app in an organization.
@@ -214,6 +216,7 @@ const resourceKindFlags = {
   "organization.department": true, // A department node in an organization's tree, its heads and its members.
   "organization.adminscope": true, // A delegated department administrator scope binding.
   "organization.group": true, // A directory group and its members.
+  "organization.audience": true, // An administrator-managed preset sharing audience backed by groups or departments.
   "organization.invitation": true, // An invitation to become an organization member.
   "organization.domain": true, // A domain registered or verified by the organization.
   "organization.trusteddomain": true, // A partner domain trusted for external sharing, guest invitations and outside messaging.

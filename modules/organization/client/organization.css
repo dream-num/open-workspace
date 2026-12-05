@@ -98,4 +98,54 @@
 .og-dept-empty { margin-top: 20px; }
 .og-it-lock { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .og-lock-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.og-info-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.og-dept-group-badge { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.og-dept-group-links { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
 .og-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Directory › Bulk CSV import (BP31). */
+.og-csv-card { max-width: 1040px; margin-block-start: 16px; }
+.og-csv-card h2 { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-csv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-block-start: 8px; }
+.og-csv-scroll { max-width: 1040px; overflow-x: auto; }
+
+/* CSV Dry-Run Import dialog (BP51 Step C; DEP-026). */
+.app-dialog.og-csv-dialog { width: min(680px, calc(100vw - 32px)); }
+.og-csv-body { width: 100%; min-width: 0; }
+.og-csv-preview { margin-block: 12px; padding-block: 12px; padding-inline: 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
+.og-csv-summary { margin-block: 0 8px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
+.og-csv-issues { margin-block: 8px; padding-block: 8px; padding-inline: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
+.og-csv-issues ul, .og-csv-warnings ul { margin-block: 4px 0; padding-inline-start: 18px; }
+.og-csv-warnings { margin-block: 8px; padding-block: 8px; padding-inline: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); }
+.og-csv-table-wrap { max-height: 200px; overflow-y: auto; margin-block-start: 8px; }
+
+/* Interactive Org Chart (BP51 Step C; DEP-024). */
+.og-orgchart-controls { display: flex; flex-wrap: wrap; gap: 16px; max-width: 1040px; margin-block: 16px; }
+.og-orgchart-filter { display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); min-width: 220px; }
+.og-orgchart-canvas { display: grid; gap: 20px; max-width: 1040px; margin-block-start: 12px; }
+.og-orgchart-section { display: grid; gap: 10px; }
+.og-orgchart-heading { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-orgchart-chain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.og-orgchart-chain-item { position: relative; padding-inline-start: 12px; border-inline-start: 2px solid var(--ow-color-outline-variant); }
+.og-orgchart-chain-btn { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px; padding-inline: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); cursor: pointer; text-align: start; max-width: 100%; }
+.og-orgchart-chain-btn:hover { background: var(--ow-color-surface-tonal); }
+.og-orgchart-chain-btn:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.og-orgchart-chain-text { display: grid; gap: 2px; }
+.og-orgchart-chain-text small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
+.og-orgchart-focus { border: 2px solid var(--ow-color-primary); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); padding-block: 16px; padding-inline: 20px; display: grid; gap: 14px; }
+.og-orgchart-focus-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.og-orgchart-focus-info { display: grid; gap: 4px; min-width: 0; }
+.og-orgchart-focus-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-orgchart-title { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); }
+.og-orgchart-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0; padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.og-orgchart-meta dt { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); margin-block-end: 2px; }
+.og-orgchart-meta dd { margin: 0; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.og-orgchart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.og-orgchart-tile { display: grid; gap: 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); padding-block: 12px; padding-inline: 14px; background: var(--ow-color-surface); }
+.og-orgchart-tile-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.og-orgchart-tile-body { display: grid; gap: 2px; min-width: 0; }
+.og-orgchart-tile-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.og-orgchart-tile-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+@media (max-width: 600px) {
+  .og-orgchart-filter { min-width: 0; width: 100%; }
+  .og-orgchart-grid { grid-template-columns: 1fr; }
+}

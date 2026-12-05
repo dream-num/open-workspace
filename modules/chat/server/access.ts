@@ -77,11 +77,10 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
       const role = (await rolesOf(workspace, [user])).get(user);
       if (!role) return [];
       const ceiling = role === "guest" ? (await settings.guests(workspace)).fileRole : undefined;
+      const conversations = await repository.activeConversations(workspace, user);
       const out: { id: string; ceiling?: Role }[] = [];
-      for (const member of await repository.memberships(workspace, user)) {
-        if (member.state !== "active") continue;
-        const conversation = await repository.conversation(workspace, member.conversation);
-        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
+      for (const conversation of conversations) {
+        if (role === "guest" && !admitsGuests(conversation)) continue;
         out.push({ id: conversation.id, ...(ceiling && rank(ceiling) < rank(roles[roles.length - 1]) ? { ceiling } : {}) });
       }
       return out;

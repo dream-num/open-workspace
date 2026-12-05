@@ -40,6 +40,7 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
       <Avatar entry={card} size={64}/>
       <div className="pc-names">
         <strong className="pc-name">{card.name}</strong>
+        {card.kind === "person" && card.title && <span className="pc-line pc-title">{card.title}</span>}
         {card.reading && <span className="pc-line">{card.reading}</span>}
         {card.kind === "agent" && <span className="pc-line">{t("workspace.people.agentOf", { name: card.ofName ?? "" })}</span>}
         {card.guest && <span className="pc-mark">{t("workspace.people.guest")}</span>}
@@ -48,6 +49,9 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
     </div>
     {card.kind === "group" && <p className="pc-line">{[card.description, t("workspace.people.members", { count: card.memberCount ?? 0 })].filter(Boolean).join(" · ")}</p>}
     {card.kind === "person" && <ul className="pc-facts">
+      {card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
+      {card.manager && <li><ReportsTo manager={card.manager}/></li>}
+      {card.directReportCount !== undefined && card.directReportCount > 0 && <li>{t("workspace.people.directReports", { count: card.directReportCount })}</li>}
       {time && <li>{t("workspace.people.localTime", { time })}</li>}
       <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>
       {card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
@@ -61,6 +65,13 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
         <Copy size={18}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
     </div>}
   </div>;
+}
+
+/** "Reports to Ada Lovelace", with the manager's name showing their own person card (BP51; DEP-024). */
+function ReportsTo({ manager }: { manager: { id: string; name: string } }) {
+  const t = useT();
+  const [before, after = ""] = t("workspace.people.reportsTo", { manager: "\u0000" }).split("\u0000");
+  return <>{before}<PersonName id={manager.id} entry={manager}/>{after}</>;
 }
 
 /** "In Sales, Support", each group's name showing the group's card (PEO-009), placed where the language puts the list. */

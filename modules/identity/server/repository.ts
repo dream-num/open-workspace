@@ -1,6 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
 import type { BrowsersRepository } from "./browsers-repository.ts";
+import type { ScimRepository } from "./scim-repository.ts";
 import type { SsoProvidersRepository } from "./sso-repository.ts";
 
 /*
@@ -261,6 +262,8 @@ export interface AccountsRepository {
   browsers?: BrowsersRepository;
   /** Organization-managed external SSO providers (OIDC and SAML 2.0 SP) and assertion replay cache (BP18, ADP-060). */
   sso?: SsoProvidersRepository;
+  /** Organization-scoped inbound SCIM 2.0 bearer tokens and externalId mappings (BP31; migration 485). */
+  scim?: ScimRepository;
 }
 
 /** The store of accounts and sessions. The server entry binds the database layer's answer to it. */

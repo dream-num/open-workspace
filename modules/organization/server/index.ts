@@ -9,6 +9,7 @@ import {
   type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -28,10 +29,17 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
 import { ancestorIdsOf, departmentEvents } from "@open-workspace/core/departments";
+import { memberCsvImportedEvent } from "@open-workspace/core/csv-import";
+import { groupBusinessEvents, groupRoles } from "@open-workspace/core/groups";
+import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
+import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
-import { createDepartments, departmentSettings, visibleDepartmentIdsFor } from "./departments.ts";
+import { memberCsvImportCapabilities } from "./csv-import.ts";
+import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
+import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
+import { createScimDirectory } from "./scim-directory.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -95,13 +103,16 @@ const groupSchema: JsonSchema = {
   type: "object", required: ["id", "workspace", "name", "createdAt", "memberCount"],
   properties: {
     id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" }, description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" },
+    kind: { enum: ["standard", "department"], description: "Whether this is a standard group or an automatic read-only department group (DEP-022)." },
+    departmentId: { type: "string", description: "For department groups: the department id this group tracks." },
+    includeDescendants: { type: "boolean", description: "For department groups: true for 'this department and below', false for direct members only." },
     membershipLocked: { type: "boolean", description: "True when the group carries IT policy exceptions and its membership is locked to IT administrators (DEP-017)." },
     membershipLockSettings: { type: "array", items: { type: "string" }, description: "Setting keys currently locking membership on this group." },
   },
 };
 const groupMemberSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "name"],
-  properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" } },
+  properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, role: { enum: [...groupRoles] } },
 };
 const userId: JsonSchema = { type: "string", description: "The member's user id, as organization.member.list gives it." };
 const groupId: JsonSchema = { type: "string", description: "The group's id, as organization.group.list gives it." };
@@ -377,6 +388,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   entered?: (context: ExecutionContext, receipt: string) => Promise<void>;
   welcome?: ReturnType<typeof memberIntroduction>;
   trustedDomains?: TrustedDomains;
+  chatSpaces?: () => DepartmentChatSpaces | undefined;
+  log?: (error: unknown) => void;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
@@ -529,7 +542,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId, role, state: { enum: ["active", "suspended"] } } },
       output: memberSchema,
     }, async ({ userId: target, role: nextRole, state }, context) => {
-      return repository.atomically(async (store) => {
+      let touchedDepts: string[] = [];
+      const updated = await repository.atomically(async (store) => {
         if (!isOrgAdmin(context)) {
           if (nextRole !== undefined) {
             throw new WorkspaceError("forbidden", "Department administrators cannot change organization roles.");
@@ -541,9 +555,18 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         }
         const current = await check.change(store, context, target, { role: nextRole, state });
         await store.putMember(context.workspace, target, nextRole ?? current.role, state ?? current.state, current.source, current.joinedAt);
+        if ((state !== undefined && state !== current.state) || (nextRole !== undefined && nextRole !== current.role)) {
+          const depts = await store.memberDepartments(context.workspace, target);
+          touchedDepts = [...new Set([...(depts.primaryDepartmentId ? [depts.primaryDepartmentId] : []), ...depts.secondaryDepartmentIds])];
+          if (touchedDepts.length) await syncDepartmentGroups(store, context.workspace, touchedDepts);
+        }
         await news(context, "organization.member.changed", { userId: target, role: nextRole ?? current.role, state: state ?? current.state });
         return store.member(context.workspace, target);
       });
+      if (touchedDepts.length) {
+        await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
+      }
+      return updated;
     }),
     capability<{ userId: string }>({
       ...command, ...admin, id: "organization.member.remove", idempotent: true, effect: "destructive",
@@ -552,6 +575,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
     }, async ({ userId: target }, context) => {
+      let touchedDepts: string[] = [];
       await repository.atomically(async (store) => {
         if (!isOrgAdmin(context)) {
           await requireOrgOrMemberAdmin(
@@ -560,9 +584,15 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           );
         }
         await check.change(store, context, target, { remove: true });
+        const depts = await store.memberDepartments(context.workspace, target);
+        touchedDepts = [...new Set([...(depts.primaryDepartmentId ? [depts.primaryDepartmentId] : []), ...depts.secondaryDepartmentIds])];
         await store.removeMember(context.workspace, target);
+        if (touchedDepts.length) await syncDepartmentGroups(store, context.workspace, touchedDepts);
         await news(context, "organization.member.changed", { userId: target, removed: true });
       });
+      if (touchedDepts.length) {
+        await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
+      }
       return { removed: target };
     }),
 
@@ -685,21 +715,36 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: none, output: { type: "array", items: groupSchema },
     }, async (_input, context) => {
       check.member(context);
-      const list = await repository.groups(context.workspace);
-      return Promise.all(list.map((entry) => enrichGroup(context.workspace, entry)));
+      const [list, allDepartments] = await Promise.all([
+        repository.groups(context.workspace),
+        repository.departments(context.workspace, { includeArchived: true }),
+      ]);
+      const visible = await visibleDepartmentIdsFor(repository, options.configuration, context, allDepartments);
+      const filtered = list.filter((entry) => entry.kind !== "department" || !entry.departmentId || !visible || visible.has(entry.departmentId));
+      return Promise.all(filtered.map((entry) => enrichGroup(context.workspace, entry)));
     }),
     capability<{ id?: string; name: string; email?: string; description?: string }>({
       ...command, ...admin, id: "organization.group.save", acts: [{ act: "edit", resource: "organization.group" }], idempotent: true,
-      description: "Makes a group, or changes the name, address or description of one when its id is given.",
+      description: "Makes a group, or changes the name, address or description of one when its id is given. Automatic department groups cannot be edited manually.",
       input: { type: "object", required: ["name"], additionalProperties: false, properties: { id: groupId, name: { type: "string" }, email: { type: "string" }, description: { type: "string" } } },
       output: groupSchema,
     }, async ({ id, name, email, description }, context) => {
       check.administering(context);
       const existing = id ? await group(context, id) : undefined;
+      if (existing?.kind === "department") {
+        throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
+      }
       if (email && !EMAIL.test(email.trim())) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
+      const normalizedEmail = email?.trim().toLowerCase() || undefined;
+      if (normalizedEmail) {
+        const taken = await repository.groupByEmail(context.workspace, normalizedEmail);
+        if (taken && taken.id !== existing?.id) {
+          throw new WorkspaceError("conflict", "Another group in this organization already uses that email address.");
+        }
+      }
       const saved = {
         id: existing?.id ?? randomUUID(), workspace: context.workspace, name: named(name), createdAt: existing?.createdAt ?? Date.now(),
-        ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
+        ...(normalizedEmail ? { email: normalizedEmail } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
       };
       await repository.putGroup(saved);
       return enrichGroup(context.workspace, await repository.group(context.workspace, saved.id));
@@ -707,14 +752,17 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     capability<{ id: string }>({
       ...command, ...admin, id: "organization.group.delete", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "organization.group" }],
-      description: "Deletes a group. Its members stay members of the organization; what was shared with the group is no longer theirs through it.",
+      description: "Deletes a group. Its members stay members of the organization; what was shared with the group is no longer theirs through it. Automatic department groups cannot be deleted manually.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
     }, async ({ id }, context) => {
       check.administering(context);
       // Group membership is part of the authorization a file transaction reads.
       await repository.atomically(async (store) => {
-        await group(context, id, store);
+        const existing = await group(context, id, store);
+        if (existing.kind === "department") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be deleted manually.");
+        }
         await store.removeGroup(context.workspace, id);
       });
       return { removed: id };
@@ -726,20 +774,30 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id }, context) => {
       check.member(context);
-      await group(context, id);
+      const found = await group(context, id);
+      if (found.kind === "department" && found.departmentId) {
+        const allDepts = await repository.departments(context.workspace, { includeArchived: true });
+        const visible = await visibleDepartmentIdsFor(repository, options.configuration, context, allDepts);
+        if (visible && !visible.has(found.departmentId)) {
+          throw new WorkspaceError("not_found", "There is no such group in this organization.");
+        }
+      }
       if (!await (await sightOfGroups(context)).members(id)) throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to organization administrators.");
       return repository.groupMembers(context.workspace, id);
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.add", idempotent: true,
       acts: [{ act: "add_member", resource: "organization.group", reaches: ["people"] }],
-      description: "Adds a member of the organization, or another group, to a group. A group cannot come to hold itself. Groups carrying IT policy exceptions are membership-locked to IT administrators (DEP-017).",
+      description: "Adds a member of the organization, or another group, to a group. A group cannot come to hold itself. Automatic department groups cannot be edited manually, and groups carrying IT policy exceptions are membership-locked to IT administrators (DEP-017, DEP-022).",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string", description: "The user id or the group id." } } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
       check.member(context);
       if (!isOrgAdmin(context)) {
         const existing = await repository.group(context.workspace, id);
+        if (existing?.kind === "department") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
+        }
         if (existing) {
           const locks = await transitiveGroupExceptions(context.workspace, id);
           if (locks.length > 0) {
@@ -749,7 +807,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         check.administering(context);
       }
       return repository.atomically(async (store) => {
-        await group(context, id, store);
+        const existing = await group(context, id, store);
+        if (existing.kind === "department") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
+        }
         if (kind === "user" && !await store.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
         if (kind === "group") {
           await group(context, member, store);
@@ -762,13 +823,16 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
       acts: [{ act: "remove_member", resource: "organization.group" }],
-      description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does. Groups carrying IT policy exceptions are membership-locked to IT administrators (DEP-017).",
+      description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does. Automatic department groups cannot be edited manually, and groups carrying IT policy exceptions are membership-locked to IT administrators (DEP-017, DEP-022).",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
       check.member(context);
       if (!isOrgAdmin(context)) {
         const existing = await repository.group(context.workspace, id);
+        if (existing?.kind === "department") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
+        }
         if (existing) {
           const locks = await transitiveGroupExceptions(context.workspace, id);
           if (locks.length > 0) {
@@ -778,7 +842,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         check.administering(context);
       }
       return repository.atomically(async (store) => {
-        await group(context, id, store);
+        const existing = await group(context, id, store);
+        if (existing.kind === "department") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
+        }
         await store.removeGroupMember(context.workspace, id, kind, member);
         return store.groupMembers(context.workspace, id);
       });
@@ -788,11 +855,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
-    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings],
-    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, TRUSTED_DOMAINS],
+    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings],
+    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -840,12 +907,26 @@ export const organization: ServerModule = {
     const mayOpen = invitationDestinations(services.find(CAPABILITIES), () => services.find(DOCUMENTS));
     const stillReads = partnerAccess(() => services.find(DOCUMENTS), () => services.find(AUTHORIZATION), async workspace =>
       await services.find(CONFIGURATION)?.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []);
+    const configuration = services.find(CONFIGURATION);
+    const mail = services.find(OUTBOUND_MAIL);
+    const chatSpaces = () => services.find(DEPARTMENT_CHAT_SPACES);
+    const log = (error: unknown) => context.app.log.error(error);
+    const departments = createDepartments({ repository, configuration, events, memberNews: news, chatSpaces, log });
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
-    trusted = createTrustedDomains({ repository, configuration: services.find(CONFIGURATION), memberships, events });
+    trusted = createTrustedDomains({ repository, configuration, memberships, events });
+    const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail });
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
+      applyScimEnterpriseUser: (caller, userId, input) => departments.applyScimEnterpriseUser(caller, userId, input),
+      groupMemberUsers: groupsBusiness.groupMemberUsers,
+      canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,
+      expandGroupAddresses: groupsBusiness.expandGroupAddresses,
+      deliverToGroup: groupsBusiness.deliverToGroup,
+      audiencesOf: groupsBusiness.audiencesOf,
+      audienceExists: groupsBusiness.audienceExists,
+      audienceNames: groupsBusiness.audienceNames,
     });
     services.provide(TRUSTED_DOMAINS, trusted.port);
     services.find(DATA_EXPORTERS)?.register({
@@ -945,10 +1026,13 @@ export const organization: ServerModule = {
         if (matched) noteAudit(caller, { adminScope: matched });
         return Boolean(matched);
       },
-      log: (error) => context.app.log.error(error),
+      visibleDepartments: async (caller) => {
+        const allDepts = await repository.departments(caller.workspace, { includeArchived: true });
+        return visibleDepartmentIdsFor(repository, configuration, caller, allDepts);
+      },
+      log,
     });
     const organizationNews: OrganizationNews = async (context, data) => { await events?.publish(context, "organization.organization.changed", data, { subject: context.workspace }); };
-    const mail = services.find(OUTBOUND_MAIL);
     // The workspace's own mail is from the organization, at its primary domain: the one it verified first (K3).
     mail?.register?.({
       organizations: {
@@ -963,11 +1047,32 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    const configuration = services.find(CONFIGURATION);
+    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, chatSpaces, log }));
+    services.find(POSTURE_SIGNALS)?.registerOrganization(async (workspace) => {
+      const [org, members, domains, trustedDomainsList] = await Promise.all([
+        repository.organization(workspace),
+        repository.members(workspace),
+        repository.domains(workspace),
+        repository.trustedDomains(workspace),
+      ]);
+      const active = members.filter((entry) => entry.state === "active");
+      return {
+        activeMembers: active.length,
+        activeAdmins: active.filter((entry) => administers(entry.role)).length,
+        activeOwners: active.filter((entry) => entry.role === "owner").length,
+        verifiedDomains: domains.filter((entry) => entry.verifiedAt !== undefined).length,
+        trustedDomainsCount: trustedDomainsList.length,
+        joinPolicy: org?.joinPolicy ?? "invitation",
+      };
+    });
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
-    const departments = createDepartments({ repository, configuration, events, memberNews: news });
     const adminScopes = createAdminScopes({ repository, events });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...directory] };
+    const csvImport = memberCsvImportCapabilities({
+      repository, configuration, events, memberNews: news,
+      provisioning: () => services.find(ACCOUNT_PROVISIONING),
+      chatSpaces, log,
+    });
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...csvImport, ...directory] };
   },
 };

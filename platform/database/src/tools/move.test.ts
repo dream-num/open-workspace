@@ -20,6 +20,7 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
@@ -41,6 +42,7 @@ import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteScim } from "../sqlite/scim.ts";
 import { sqliteSso } from "../sqlite/sso.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteDelegations } from "../sqlite/delegations.ts";
@@ -133,9 +135,36 @@ async function seeded() {
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
   const organization = sqliteOrganization(database);
-  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", email: "sales@example.com", createdAt: now });
+  await organization.addGroupMember("default", "sales", "user", "u-ada", "owner");
+  await organization.putGroupSettings({
+    workspace: "default", groupId: "sales", joinPolicy: "ask", postPolicy: "members", archiveVisibility: "organization",
+    discoverable: true, collaborativeInbox: true, moderationPolicy: "new_members", distributionEnabled: true,
+    updatedAt: now, updatedBy: "u-ada",
+  });
+  await organization.putGroupTopic({
+    id: "topic-move-1", workspace: "default", groupId: "sales", subject: "Q4 Pipeline", authorId: "u-ada",
+    moderationState: "approved", status: "in_progress", assigneeId: "u-ada", resolutionNote: "Tracking deals",
+    createdAt: now, updatedAt: now + 5, lastPostAt: now + 5,
+  });
+  await organization.putGroupPost({
+    id: "post-move-1", workspace: "default", groupId: "sales", topicId: "topic-move-1", authorId: "u-ada",
+    body: "Initial pipeline update.", source: "web", moderationState: "approved", createdAt: now,
+  });
+  await organization.putGroupJoinRequest({
+    id: "jr-move-1", workspace: "default", groupId: "sales", userId: "u-ada", message: "Join sales list",
+    state: "approved", reviewedBy: "u-ada", reviewedAt: now + 2, createdAt: now,
+  });
+  await organization.putTargetAudience({
+    id: "aud-move-1", workspace: "default", name: "All Sales", description: "Sales team audience",
+    groupIds: ["sales"], departmentTargets: [], entireOrganization: false, isDefault: true,
+    createdBy: "u-ada", createdAt: now, updatedAt: now,
+  });
+  await organization.putGroup({ workspace: "default", id: "dept-group:dept-eng:subtree", name: "Engineering and below", createdAt: now, kind: "department", departmentId: "dept-eng", includeDescendants: true });
+  await organization.setGroupUserMembers("default", "dept-group:dept-eng:subtree", ["u-ada"]);
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
+  await organization.setDepartmentChatSpace("default", "dept-eng", "space-eng-1", true, now + 1, 2);
   await organization.createDepartment({ id: "dept-core", workspaceId: "default", parentId: "dept-eng", name: "Core", code: "ENG-CORE", sortOrder: 0, path: "/dept-eng/dept-core", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.setDepartmentHeads("default", "dept-eng", ["u-ada"]);
   await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
@@ -152,6 +181,14 @@ async function seeded() {
     certificatePem: "-----BEGIN CERTIFICATE-----\nMOVE\n-----END CERTIFICATE-----", version: 1, createdBy: "u-ada", createdAt: now, updatedAt: now,
   });
   await sso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now);
+  const scim = sqliteScim(database);
+  await scim.createToken({
+    id: "scim-tok-move", workspace: "default", name: "Okta Move", prefix: "owscim_scim-tok",
+    salt: "0011223344556677", tokenHash: "deadbeef00112233445566778899aabb", createdBy: "u-ada", createdAt: now,
+  });
+  await scim.putMapping({
+    workspace: "default", resourceType: "User", resourceId: "u-ada", externalId: "okta-ext-ada", updatedAt: now,
+  });
   // Ada let an app act for her, which the organization trusts.
   const apps = sqliteApps(database);
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
@@ -536,8 +573,10 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
-    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "identity_scim_tokens", rows: 1 }, { table: "identity_scim_mappings", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
+    { table: "workspace_groups", rows: 2 }, { table: "workspace_group_members", rows: 2 },
+    { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
+    { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
@@ -719,6 +758,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const movedSso = postgresSso(target);
   assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
   assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);
+  const movedScim = postgresScim(target);
+  assert.deepEqual(await movedScim.listTokens("default"), await sqliteScim(source).listTokens("default"));
+  assert.deepEqual(await movedScim.listMappings("default", "User"), await sqliteScim(source).listMappings("default", "User"));
   assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);
   assert.deepEqual(await moved.taken(["deleted-minutes-doc"]), ["deleted-minutes-doc"]);
   assert.deepEqual(await moved.firstDayPair("default", "u-ada"), { guide: "deleted-guide", checklist: "sheet" });
@@ -758,6 +800,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
   assert.equal((await postgresOrganization(target).member("default", "u-ada"))?.title, "VP Engineering");
+  assert.equal(await postgresOrganization(target).groupMemberRole("default", "sales", "u-ada"), "owner");
+  assert.deepEqual(await postgresOrganization(target).groupSettings("default", "sales"), await sqliteOrganization(source).groupSettings("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).groupTopics("default", "sales"), await sqliteOrganization(source).groupTopics("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).groupPosts("default", "sales", "topic-move-1"), await sqliteOrganization(source).groupPosts("default", "sales", "topic-move-1"));
+  assert.deepEqual(await postgresOrganization(target).groupJoinRequests("default", "sales"), await sqliteOrganization(source).groupJoinRequests("default", "sales"));
+  assert.deepEqual(await postgresOrganization(target).targetAudiences("default"), await sqliteOrganization(source).targetAudiences("default"));
   // Deleting a workspace cascades cleanly across nested workspace_departments on both engines.
   const pgClient = await target.pool.connect();
   try {

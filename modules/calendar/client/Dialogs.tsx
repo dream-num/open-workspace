@@ -7,7 +7,8 @@ import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import type { TimeZoneId } from "@open-workspace/core/localization";
-import { calendarApi, groups, members, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type GroupSummary, type Member, type Occurrence, type Response, type Scope } from "./api";
+import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
+import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
 import { ReminderField, ScopeDialog } from "./EventDialog";
 import { ownTimeText, whenText } from "./format";
 
@@ -260,14 +261,16 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
   const [list, setList] = useState<AccessList>();
   const [current, setCurrent] = useState(calendar);
   const [directory, setDirectory] = useState<Member[]>([]);
-  const [groupList, setGroupList] = useState<GroupSummary[]>([]);
+  const [groupsList, setGroupsList] = useState<ShareGroup[]>([]);
+  const [audiencesList, setAudiencesList] = useState<ShareAudience[]>([]);
   const [person, setPerson] = useState("");
   const [level, setLevel] = useState<AccessLevel>("freeBusy");
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     void calendarApi.access(calendar.id).then(setList, (failure: Error) => setProblem(failure.message));
     void members().then(setDirectory);
-    void groups().then(setGroupList);
+    void shareGroups().then(setGroupsList);
+    void shareAudiences().then(setAudiencesList);
   }, [calendar.id]);
   const act = async (work: () => Promise<unknown>) => {
     setProblem(undefined);
@@ -276,22 +279,31 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
   const add = (formEvent: FormEvent) => {
     formEvent.preventDefault();
     const text = person.trim().toLowerCase();
-    const foundMember = directory.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
-    if (foundMember) {
-      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "user", id: foundMember.userId }, level)); setPerson(""); });
+    const foundPerson = directory.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
+    if (foundPerson) {
+      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "user", id: foundPerson.userId }, level)); setPerson(""); });
       return;
     }
-    const foundGroup = groupList.find((g) => g.name.toLowerCase() === text || g.id.toLowerCase() === text);
+    const foundGroup = groupsList.find((g) => g.name.toLowerCase() === text || g.email?.toLowerCase() === text || g.id.toLowerCase() === text);
     if (foundGroup) {
       void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "group", id: foundGroup.id }, level)); setPerson(""); });
+      return;
+    }
+    const foundAudience = audiencesList.find((a) => a.name.toLowerCase() === text || a.id.toLowerCase() === text);
+    if (foundAudience) {
+      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: TARGET_AUDIENCE_SUBJECT, id: foundAudience.id }, level)); setPerson(""); });
       return;
     }
     setProblem(t("calendar.noSuchPerson"));
   };
   const labelOf = (entry: AccessList["entries"][number]) => {
     if (entry.subject.kind === "group") {
-      const grp = groupList.find((g) => g.id === entry.subject.id);
-      return `${grp?.name ?? entry.subject.id} (${t("calendar.team.groupTag")})`;
+      const grp = groupsList.find((g) => g.id === entry.subject.id);
+      return `${grp?.name ?? entry.name ?? entry.subject.id} (${t("calendar.team.groupTag")})`;
+    }
+    if (entry.subject.kind === TARGET_AUDIENCE_SUBJECT) {
+      const aud = audiencesList.find((a) => a.id === entry.subject.id);
+      return aud?.name ?? entry.name ?? entry.subject.id;
     }
     return entry.name ?? entry.subject.id;
   };
@@ -320,7 +332,8 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
       <input list={`${heading}-people`} aria-label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} value={person} onChange={(change) => setPerson(change.target.value)}/>
       <datalist id={`${heading}-people`}>
         {directory.map((member) => <option key={`u:${member.userId}`} value={member.name}>{member.email}</option>)}
-        {groupList.map((group) => <option key={`g:${group.id}`} value={group.name}>{t("calendar.team.groupTag")}</option>)}
+        {groupsList.map((g) => <option key={`g:${g.id}`} value={g.name}>{g.email ?? t("calendar.team.groupTag")}</option>)}
+        {audiencesList.map((a) => <option key={`a:${a.id}`} value={a.name}>{a.description}</option>)}
       </datalist>
       <select aria-label={t("calendar.permission")} value={level} onChange={(change) => setLevel(change.target.value as AccessLevel)}>
         {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}

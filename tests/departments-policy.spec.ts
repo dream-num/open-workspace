@@ -39,6 +39,7 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
   const pages = await prepareAccounts(browser);
   const [hedy] = pages;
   const extraContexts: Array<Awaited<ReturnType<Browser["newContext"]>>> = [];
+  const invitedIds: string[] = [];
   try {
     const stamp = Date.now();
     const org = await call<{ id: string }>(hedy, "organization.organization.create", {
@@ -48,6 +49,7 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
 
     const grace = await inviteAndSignIn(browser, hedy, `grace.bp51b.${stamp}@example.com`, "Grace DeptAdmin");
     extraContexts.push(grace.context);
+    invitedIds.push(grace.id);
 
     // Seed department tree (Sales -> EMEA) and groups (VIP, Pilot) via API
     const sales = await call<{ id: string }>(hedy, "organization.department.create", { name: "Sales", code: "SLS" });
@@ -146,6 +148,10 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     await expect(grace.page.getByRole("alert")).toContainText("You do not have permission to open this Admin page.");
   } finally {
     for (const ctx of extraContexts) await ctx.close().catch(() => undefined);
+    await workIn(hedy, "default").catch(() => undefined);
+    for (const userId of invitedIds) {
+      await call(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
     await closeAccounts(pages);
   }
 });

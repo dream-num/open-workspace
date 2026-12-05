@@ -215,14 +215,14 @@ const accessListSchema: JsonSchema = {
     entries: {
       type: "array", items: {
         type: "object", additionalProperties: false, required: ["subject", "level"],
-        properties: { subject: { type: "object", description: "A person (kind user) or a group of the organization (kind group), with its id." }, name: { type: "string" }, level },
+        properties: { subject: { type: "object", description: "A person (kind user), a group of the organization (kind group), or a preset target audience (kind organization.audience), with its id." }, name: { type: "string" }, level },
       },
     },
   },
 };
 const subjectSchema: JsonSchema = {
-  type: "object", additionalProperties: false, required: ["kind", "id"], description: "Whom: a person or a group of the organization.",
-  properties: { kind: { type: "string", enum: ["user", "group"] }, id: { type: "string", minLength: 1, maxLength: 200 } },
+  type: "object", additionalProperties: false, required: ["kind", "id"], description: "Whom: a person, a group, or a preset target audience of the organization.",
+  properties: { kind: { type: "string", enum: ["user", "group", "organization.audience"] }, id: { type: "string", minLength: 1, maxLength: 200 } },
 };
 const range = {
   from: { ...instantSchema, description: "The first instant of the range." },

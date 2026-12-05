@@ -1,6 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { AdminScope, DelegatableAdminPrivilege } from "@open-workspace/core/departments";
+import type { AdminScope, DelegatableAdminPrivilege, ScimEnterpriseUserInput } from "@open-workspace/core/departments";
 import type { InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
@@ -71,10 +71,45 @@ export interface Memberships {
   checkMemberAdmin?(workspace: string, userId: string, targetUserId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
   /** Member user ids whose primary department falls inside `userId`'s scopes with `privilege`, or undefined if none. */
   scopedMemberIds?(workspace: string, userId: string, privilege: DelegatableAdminPrivilege): Promise<string[] | undefined>;
+  /**
+   * Maps inbound SCIM 2.0 enterprise user attributes (`department`, `manager`, `employeeNumber`, `costCenter`, `title`)
+   * into the organization's department tree and member profile (BP51 Step C; DEP-027, DAT-12).
+   */
+  applyScimEnterpriseUser?(
+    context: ExecutionContext,
+    userId: string,
+    input: ScimEnterpriseUserInput | Record<string, unknown>,
+  ): Promise<{ primaryDepartmentId: string | null; managerId: string | null; title?: string; employeeId?: string; costCenter?: string }>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */
   groupNames?(workspace: string, groupIds: string[]): Promise<Map<string, string>>;
+  /** Active non-suspended member user ids in `groupId`, expanding nested groups transitively (BP25). */
+  groupMemberUsers?(workspace: string, groupId: string): Promise<string[]>;
+  /** Whether `context`'s caller is allowed to see the members of `groupId` (honors guest refusal and `organization.groupMembers`, BP25). */
+  canSeeGroupMembers?(context: ExecutionContext, groupId: string): Promise<boolean>;
+  /**
+   * Preflights and expands any workspace distribution group email addresses in `addresses` for `context` (BP25).
+   * Enforces guest refusal, `postPolicy`, moderation hold (pending groups return `recipients: []` so they are
+   * excluded from outbound SMTP until approved), loop stripping of group addresses, and recipient caps.
+   */
+  expandGroupAddresses?(context: ExecutionContext, addresses: string[]): Promise<{
+    expanded: string[];
+    matchedGroups: { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[];
+  }>;
+  /** Archives an email sent to a workspace group address into that group's discussion / collaborative inbox (BP25). */
+  deliverToGroup?(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string }): Promise<{
+    groupId: string;
+    topicId: string;
+    postId: string;
+    moderationState: "approved" | "pending" | "rejected";
+  } | undefined>;
+  /** Preset target audience ids that `userId` belongs to in `workspace` (active non-guest members only; BP25). */
+  audiencesOf?(workspace: string, userId: string): Promise<string[]>;
+  /** Whether a preset target audience exists in `workspace` (BP25). */
+  audienceExists?(workspace: string, audienceId: string): Promise<boolean>;
+  /** Display names of preset target audiences by id (BP25). */
+  audienceNames?(workspace: string, audienceIds: string[]): Promise<Map<string, string>>;
   /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.

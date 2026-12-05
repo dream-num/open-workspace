@@ -3,7 +3,8 @@ import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
-  CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
+  CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, notifyLevels, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -19,6 +20,8 @@ import type { Role } from "@open-workspace/core/access";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Events } from "@open-workspace/server-core/events";
 import type { ChatCalls } from "./calls.ts";
 import { spaceMeetingViewSchema } from "./meetings.ts";
 import { chatPollViewSchema, chatSurveyViewSchema } from "@open-workspace/core/space-async";
@@ -76,6 +79,42 @@ const conversation: JsonSchema = {
     history: { type: "object", properties: { member: policy, guest: policy } },
     voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
+    historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
+    historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },
+  },
+};
+const chatPolicySchema: JsonSchema = {
+  type: "object",
+  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess"],
+  properties: {
+    historyDefault: { type: "string", enum: [...historyDefaults] },
+    historyDefaultLocked: { type: "boolean" },
+    messageExpiryDays: { type: "integer", minimum: 0 },
+    autoAcceptInvitations: { type: "boolean" },
+    externalMessaging: { type: "string", enum: [...externalPolicies] },
+    externalSpaces: { type: "string", enum: [...externalPolicies] },
+    fileSharing: { type: "string", enum: [...fileSharingPolicies] },
+    externalFileSharing: { type: "boolean" },
+    thirdPartyApps: { type: "string", enum: [...thirdPartyAppsPolicies] },
+    thirdPartyAppsAllowlist: { type: "array", items: { type: "string" } },
+    trustedDomainsOnly: { type: "boolean" },
+    identityAppAccess: { type: "string", enum: ["any", "trusted"] },
+  },
+};
+const chatInvitationSchema: JsonSchema = {
+  type: "object",
+  required: ["id", "conversation", "conversationKind", "conversationName", "external", "invitedBy", "role", "state", "createdAt"],
+  properties: {
+    id: { type: "string" },
+    conversation: { type: "string" },
+    conversationKind: { type: "string", enum: [...conversationKinds] },
+    conversationName: { type: "string" },
+    external: { type: "boolean" },
+    invitedBy: person,
+    role: { type: "string", enum: ["member", "manager"] },
+    state: { type: "string", enum: ["pending", "accepted", "declined"] },
+    createdAt: { type: "integer" },
+    respondedAt: { type: "integer" },
   },
 };
 const fileCard: JsonSchema = {
@@ -154,7 +193,7 @@ export function chatAvailability(settings: ChatSettings) {
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post"> }): Capability[] {
+  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post">; configuration?: ConfigurationService; events?: Events }): Capability[] {
   const availability = chatAvailability(deps.settings);
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
@@ -255,8 +294,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({
         kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
         name: { type: "string", description: "A space's name." }, description: { type: "string", description: "What a space is for." },
-        allowsGuests: { type: "boolean", description: "Whether a space admits the organization's guests. Only chosen when it is made." },
+        allowsGuests: { type: "boolean", description: "Whether a space or external group admits the organization's guests. Only chosen when it is made." },
+        allowExternal: { type: "boolean", description: "Alias of allowsGuests: whether external members (guests) may join this space or group." },
         discoverable: { type: "boolean", description: "Whether members of the organization can find and join the space. Not with guests." },
+        historyEnabled: { type: "boolean", description: "Optional initial per-conversation history state (on/off) when not locked by the organization." },
         id: { type: "string", description: "An id of the caller's choosing, so that asking twice makes one conversation." },
       }, ["kind", "people"]),
       output: conversation,
@@ -340,6 +381,33 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: conversation,
     }, (input, context) => chat.update(context, input as never)),
     command({
+      id: "chat.conversation.history.set", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
+      description: "Turns history on or off for an individual Chat conversation, honoring the organization's lock on conversation history. Space managers set it for spaces; participants set it for direct and group conversations.",
+      input: object({
+        conversation: conversationId,
+        historyEnabled: { type: "boolean", description: "Whether conversation history should be on (true) or off (false)." },
+      }, ["conversation", "historyEnabled"]),
+      output: conversation,
+    }, (input, context) => chat.setHistory(context, { conversation: id(input), historyEnabled: Boolean(input.historyEnabled) })),
+    query({
+      id: "chat.invitation.list",
+      acts: [{ act: "read", resource: CONVERSATION }],
+      description: "Lists pending Chat invitations waiting for the signed-in user to accept or decline when the organization has turned off automatic acceptance of Chat invitations.",
+      input: object({}),
+      output: { type: "array", items: chatInvitationSchema },
+    }, (_input, context) => chat.invitations(context)),
+    command({
+      id: "chat.invitation.respond", idempotent: true,
+      acts: [{ act: "join", resource: CONVERSATION, reaches: ["people"] }],
+      description: "Accepts or declines a pending Chat invitation for the signed-in user. Accepting joins the conversation with the invited role and history grant; declining removes the pending invitation without joining.",
+      input: object({
+        invitation: string("The pending invitation id from chat.invitation.list."),
+        accept: { type: "boolean", description: "True to accept and join the conversation, false to decline." },
+      }, ["invitation", "accept"]),
+      output: { type: "object", required: ["invitation", "conversation", "accepted"], properties: { invitation: { type: "string" }, conversation: { type: "string" }, accepted: { type: "boolean" } } },
+    }, (input, context) => chat.respondInvitation(context, { invitation: String(input.invitation), accept: Boolean(input.accept) })),
+    command({
       id: "chat.conversation.delete", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Deletes a space for everyone, with its messages: its managers only. Files sent in it stay in their owners' Drives. Direct and group conversations are left, not deleted.",
@@ -369,7 +437,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "add_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Adds people of the organization to a group conversation or a space, giving them none, the last N, or all of the earlier messages, within what the organization allows; guests only to a space that allows them. Answers who was added with what.",
       input: object({ conversation: conversationId, people: { type: "array", items: { type: "string" }, minItems: 1, description: "User ids from organization.member.list." }, history }, ["conversation", "people"]),
-      output: { type: "object", required: ["conversation", "added"], properties: { conversation: { type: "string" }, added: { type: "array", items: { type: "object", properties: { user: { type: "string" }, history, describes: { type: "string" } } } } } },
+      output: { type: "object", required: ["conversation", "added"], properties: { conversation: { type: "string" }, added: { type: "array", items: { type: "object", properties: { user: { type: "string" }, history, describes: { type: "string" } } } }, invited: { type: "array", items: { type: "object", properties: { id: { type: "string" }, user: { type: "string" }, history, describes: { type: "string" } } } } } },
     }, (input, context) => chat.addMembers(context, input as { conversation: string; people: string[]; history?: HistoryGrant })),
     command({
       id: "chat.member.remove", idempotent: true,
@@ -639,6 +707,83 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId, user: string("The member to make a manager.") }, ["conversation", "user"]),
       output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
     }, (input, context) => chat.setRole(context, { conversation: id(input), user: String(input.user), role: "manager" }, true)),
+    administrative({
+      id: "chat.policy.get", kind: "query", effect: "none", idempotent: true, audited: true,
+      acts: [{ act: "read", resource: "workspace.module" }],
+      description: "For the organization's administrators: reads all effective Chat governance policies, including history defaults and lock, automatic message expiry days, auto-accept invitations, external messaging and spaces, file sharing limits and third-party Chat apps.",
+      input: object({}),
+      output: chatPolicySchema,
+    }, (_input, context) => deps.settings.policies(context.workspace)),
+    administrative({
+      id: "chat.policy.update", kind: "command", effect: "write", idempotent: true, audited: true, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "workspace.module" }],
+      description: "For the organization's administrators: updates one or more Chat governance policy settings atomically through the configuration service and publishes chat.policy.changed.",
+      input: object({
+        historyDefault: { type: "string", enum: [...historyDefaults], description: "Default conversation history for new spaces and conversations (on or off)." },
+        historyDefaultLocked: { type: "boolean", description: "Lock conversation history so individual conversations cannot override it." },
+        messageExpiryDays: { type: "integer", minimum: 0, description: "Automatic organization message expiry in days (0 disables expiry)." },
+        autoAcceptInvitations: { type: "boolean", description: "Whether internal Chat invitations are accepted automatically." },
+        externalMessaging: { type: "string", enum: [...externalPolicies], description: "Policy for direct and group messages with external people." },
+        externalSpaces: { type: "string", enum: [...externalPolicies], description: "Policy for spaces with external members." },
+        fileSharing: { type: "string", enum: [...fileSharingPolicies], description: "Policy for file sharing and uploads in Chat conversations." },
+        externalFileSharing: { type: "boolean", description: "Whether file sharing is permitted in conversations with external members." },
+        thirdPartyApps: { type: "string", enum: [...thirdPartyAppsPolicies], description: "Policy for third-party Chat applications and connectors." },
+        thirdPartyAppsAllowlist: { type: "array", items: { type: "string" }, description: "Trusted connector/app ids allowed when thirdPartyApps is trusted_only." },
+      }),
+      output: chatPolicySchema,
+    }, async (input, context) => {
+      if (!deps.configuration) throw new WorkspaceError("unsupported", "Chat policy updates require the configuration service.");
+      const fieldMap: readonly [string, string][] = [
+        ["historyDefault", "chat.historyDefault"],
+        ["historyDefaultLocked", "chat.historyDefaultLocked"],
+        ["messageExpiryDays", "chat.messageExpiryDays"],
+        ["autoAcceptInvitations", "chat.autoAcceptInvitations"],
+        ["externalMessaging", "chat.externalMessaging"],
+        ["externalSpaces", "chat.externalSpaces"],
+        ["fileSharing", "chat.fileSharing"],
+        ["externalFileSharing", "chat.externalFileSharing"],
+        ["thirdPartyApps", "chat.thirdPartyApps"],
+        ["thirdPartyAppsAllowlist", "chat.thirdPartyApps.allowlist"],
+      ];
+      const place = { organization: context.workspace };
+      const requests: { key: string; value: unknown; expectedVersion: number; actor: string }[] = [];
+      for (const [field, key] of fieldMap) {
+        if (input[field] === undefined) continue;
+        const current = await deps.configuration.stored(key, "organization", place);
+        requests.push({ key, value: input[field], expectedVersion: current.version, actor: context.actor.id });
+      }
+      if (requests.length) {
+        await deps.configuration.changeMany("organization", place, requests, context);
+        const keys = requests.map((entry) => entry.key);
+        noteAudit(context, { service: "chat" });
+        await deps.events?.publish(context, "chat.policy.changed", { keys, changedBy: context.actor.id }, { subject: context.workspace });
+      }
+      return deps.settings.policies(context.workspace);
+    }),
+    administrative({
+      id: "chat.retention.sweep", kind: "command", effect: "destructive", idempotent: true, audited: true, requires: { scopes: ["write"] },
+      acts: [{ act: "delete", resource: "chat.conversation" }],
+      description: "For the organization's administrators: runs the Chat message expiry sweep through the platform retention port (RETENTION_PORT). Preserves messages covered by active legal holds or keep rules, removes allowed expired messages and records audited policy deletions.",
+      input: object({
+        dryRun: { type: "boolean", description: "When true, evaluates expiry and legal holds without deleting any messages." },
+      }),
+      output: {
+        type: "object",
+        required: ["dryRun", "checked", "removed", "preservedByHold", "preservedByRule", "asOf"],
+        properties: {
+          dryRun: { type: "boolean" },
+          checked: { type: "integer", minimum: 0 },
+          removed: { type: "integer", minimum: 0 },
+          preservedByHold: { type: "integer", minimum: 0 },
+          preservedByRule: { type: "integer", minimum: 0 },
+          asOf: { type: "integer" },
+        },
+      },
+    }, async (input, context) => {
+      const result = await chat.retain(context.workspace, { dryRun: input.dryRun === true, context });
+      noteAudit(context, { service: "chat", retention: { app: "chat", count: result.removed, reason: result.dryRun ? "dry-run" : "sweep" } });
+      return result;
+    }),
     administrative({
       id: "chat.admin.conversation.delete", kind: "command", effect: "destructive", idempotent: true,
       acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],

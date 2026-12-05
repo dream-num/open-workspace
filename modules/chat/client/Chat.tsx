@@ -1,4 +1,4 @@
-import { chatPlace, chatRoute, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { chatPlace, chatRoute, type ChatInvitationView, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -6,7 +6,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { AppDisplayName, AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -18,7 +18,7 @@ import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewSpaceDialog } from "./Dialogs";
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
-import { Avatar } from "./Message";
+import { Avatar, External } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./Views";
 
 /*
@@ -42,6 +42,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const AgentPage = agentApp && !turnedOff(agentApp, who?.servicesOff) ? agentApp.Page : undefined;
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
+  const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
+  const [invitationError, setInvitationError] = useState("");
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
   const [dialog, setDialog] = useState<"conversation" | "space" | "find">();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
@@ -67,7 +69,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
     return () => { live = false; };
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
-  const load = useCallback(() => void chatApi.conversations().then(setConversations, () => setConversations([])), []);
+  const load = useCallback(() => {
+    void chatApi.conversations().then(setConversations, () => setConversations([]));
+    void chatApi.invitations().then(setInvitations, () => setInvitations([]));
+  }, []);
   useEffect(() => { if (ready) { load(); void chatApi.preference({}).then((answer) => setPausedUntil(answer.pausedUntil), () => {}); } }, [ready, load]);
 
   // Many events come together: the lists are read again once for them.
@@ -195,6 +200,33 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {navLink("#/chat", t("chat.home"), <House size={20}/>, place.view === "home")}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20}/>, place.view === "starred")}
+        {invitations.length > 0 && <section className="ch-invitations" aria-label={t("chat.invitations.title")}>
+          <h2>{t("chat.invitations.title")}</h2>
+          {invitationError && <p className="ch-error" role="alert">{invitationError}</p>}
+          <ul className="ch-invitation-list">
+            {invitations.map((inv) => <li key={inv.id} className="ch-invitation-item">
+              <div className="ch-invitation-meta">
+                <strong>{inv.conversationName || inv.invitedBy.name}</strong>
+                {inv.external && <External/>}
+                <small>{t("chat.invitations.from", { name: inv.invitedBy.name })}</small>
+              </div>
+              <div className="ch-invitation-actions">
+                <button type="button" className="text-button" onClick={() => {
+                  setInvitationError("");
+                  void chatApi.respondInvitation(inv.id, true)
+                    .then((res) => { load(); location.hash = `#${chatRoute({ conversation: res.conversation })}`; })
+                    .catch((failure) => setInvitationError(errorText(failure)));
+                }}>{t("chat.invitations.accept")}</button>
+                <button type="button" className="text-button" onClick={() => {
+                  setInvitationError("");
+                  void chatApi.respondInvitation(inv.id, false)
+                    .then(load)
+                    .catch((failure) => setInvitationError(errorText(failure)));
+                }}>{t("chat.invitations.decline")}</button>
+              </div>
+            </li>)}
+          </ul>
+        </section>}
         <h2>{t("chat.directMessages")}</h2>
         {self && conversationLink(self)}
         {agentLink}

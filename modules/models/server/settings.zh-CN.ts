@@ -14,6 +14,14 @@ export default {
     label: "AI 用量配额：生成演示文稿（每日）",
     description: "每个用户在一个自然日（UTC）内可根据已批准大纲生成演示文稿的次数。默认为 20，即 Google Workspace Business Plus 公布的每日配额。设为 0 可暂停。",
   },
+  "models.allowance.sheetGeneration": {
+    label: "AI 用量配额：生成与修订电子表格（每月）",
+    description: "每个用户在一个自然月（UTC）内可通过模型生成或修订电子表格的次数。默认为 100，即 Google Workspace Business Plus 公布的每月配额。设为 0 可暂停。",
+  },
+  "models.allowance.sheetCanvas": {
+    label: "AI 用量配额：创建电子表格画布（每月）",
+    description: "每个用户在一个自然月（UTC）内可通过模型生成或优化电子表格画布的次数。默认为 60，即 Google Workspace Business Plus 公布的每月配额。设为 0 可暂停。",
+  },
   "models.budget.interactive": {
     label: "AI 模型：达到预算时的交互式工作",
     description: "达到预算或配额后，用户等待的调用如何处理：像后台工作一样拒绝，或提醒并继续。这是一项上限：拒绝更严格。",

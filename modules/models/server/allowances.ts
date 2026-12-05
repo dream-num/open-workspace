@@ -30,6 +30,8 @@ export const allowanceKeys = {
   docStyleImitation: "models.allowance.docStyleImitation",
   imageGeneration: "models.allowance.imageGeneration",
   presentationGeneration: "models.allowance.presentationGeneration",
+  sheetGeneration: "models.allowance.sheetGeneration",
+  sheetCanvas: "models.allowance.sheetCanvas",
 } as const satisfies Record<ModelAllowance, string>;
 
 export const allowanceDefinitions: readonly AllowanceDefinition[] = [{
@@ -56,6 +58,22 @@ export const allowanceDefinitions: readonly AllowanceDefinition[] = [{
   default: 20,
   label: "AI allowances: generate presentations (per day)",
   description: "How many presentations each person may generate from an approved outline in a calendar day (UTC). 20 by default, Google Workspace Business Plus's published daily allowance. Set to 0 to pause.",
+}, {
+  id: "sheetGeneration",
+  key: allowanceKeys.sheetGeneration,
+  name: "Generate and revise spreadsheets",
+  period: "month",
+  default: 100,
+  label: "AI allowances: generate and revise spreadsheets (per month)",
+  description: "How many times each person may generate or revise spreadsheets with a model in a calendar month (UTC). 100 by default, Google Workspace Business Plus's published monthly allowance. Set to 0 to pause.",
+}, {
+  id: "sheetCanvas",
+  key: allowanceKeys.sheetCanvas,
+  name: "Create a spreadsheet canvas",
+  period: "month",
+  default: 60,
+  label: "AI allowances: create a spreadsheet canvas (per month)",
+  description: "How many times each person may generate or refine a spreadsheet canvas with a model in a calendar month (UTC). 60 by default, Google Workspace Business Plus's published monthly allowance. Set to 0 to pause.",
 }];
 
 const byId = new Map<ModelAllowance, AllowanceDefinition>(allowanceDefinitions.map((entry) => [entry.id, entry]));

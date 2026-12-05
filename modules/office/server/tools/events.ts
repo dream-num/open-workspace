@@ -39,4 +39,7 @@ export const officeEvents = {
   spoken: documentEvent("office.doc.spoken",
     "A spoken audio version of a document was created and kept in Drive beside it. `file` is the audio file's id, `revision` the document revision it reads, `sections` how many sections were read, and `mediaType` its audio format.",
     { id: string, kind: string, file: string, revision: integer, sections: integer, mediaType: string }),
+  sheetAiEvaluated: documentEvent("office.sheet.ai.evaluated",
+    "One or more `=AI()` spreadsheet cell prompts were evaluated through `office.sheetAi` and written to the worksheet with recorded provenance.",
+    { id: string, sheet: string, range: string, cells: integer, revision: integer, provenanceId: string }),
 };

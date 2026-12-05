@@ -64,6 +64,18 @@ export interface Member {
   /** How they came to be a member: `invitation`, `domain`, `open`, `first`, `created` or `migrated`. */
   source: string;
   joinedAt: number;
+  /** Job title on the member's organization profile (BP51). */
+  title?: string;
+  /** User id of the member's manager in the same organization (BP51). */
+  managerId?: string;
+  /** Organization employee identifier (BP51). */
+  employeeId?: string;
+  /** Organization cost center (BP51). */
+  costCenter?: string;
+  /** Primary department id governing policy and delegated administration (BP51). */
+  primaryDepartmentId?: string;
+  /** Secondary department ids for directory and department groups (BP51). */
+  secondaryDepartmentIds?: string[];
 }
 
 /** An address asked to join an organization, until its person signs in with it or it is withdrawn. */

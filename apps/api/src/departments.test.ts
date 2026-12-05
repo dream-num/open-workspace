@@ -253,7 +253,53 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(listCli.code, 0, listCli.stderr || listCli.stdout);
     assert.equal((listCli.json as { departments: Department[] }).departments.length, 4);
 
-    // 8. Verify declared department & member events were emitted.
+    // 8. Same-parent sortOrder reorder updates only the target without bumping descendant versions.
+    const coreVersionBeforeReorder = ((await capability(departmentCapabilities.get.id, { id: core.id }, ada)).body as Department).version;
+    const reorderedPlat = await capability(departmentCapabilities.move.id, { id: plat.id, parentId: sales.id, sortOrder: 5 }, ada);
+    assert.equal(reorderedPlat.status, 200, JSON.stringify(reorderedPlat.body));
+    assert.equal((reorderedPlat.body as Department).sortOrder, 5);
+    assert.equal(((await capability(departmentCapabilities.get.id, { id: core.id }, ada)).body as Department).version, coreVersionBeforeReorder);
+
+    // 9. Reject guests and suspended members as managerId or for department assignment (unassigning suspended is still allowed).
+    assert.equal((await capability(departmentCapabilities.updateMemberProfile.id, { userId: "carol", managerId: "guest" }, ada)).status, 400);
+    assert.equal((await capability(departmentCapabilities.setMemberDepartments.id, { userId: "guest", primaryDepartmentId: sales.id }, ada)).status, 400);
+
+    const suspendedDave = await server.person("suspended-member", "member");
+    assert.ok(suspendedDave);
+    assert.equal((await capability(departmentCapabilities.setMemberDepartments.id, { userId: "suspended-member", primaryDepartmentId: eng.id }, ada)).status, 200);
+    assert.equal((await capability("organization.member.update", { userId: "suspended-member", state: "suspended" }, ada)).status, 200);
+    assert.equal((await capability(departmentCapabilities.updateMemberProfile.id, { userId: "carol", managerId: "suspended-member" }, ada)).status, 400);
+    assert.equal((await capability(departmentCapabilities.setMemberDepartments.id, { userId: "suspended-member", primaryDepartmentId: sales.id }, ada)).status, 400);
+    // Unassigning a suspended member is allowed so empty departments can be archived.
+    assert.equal((await capability(departmentCapabilities.setMemberDepartments.id, { userId: "suspended-member", primaryDepartmentId: null }, ada)).status, 200);
+
+    // 10. DAT-03: Removing a manager clears managerId on their direct reports.
+    assert.equal((await capability("organization.member.remove", { userId: "bob" }, ada)).status, 200);
+    const membersAfterRemove = (await capability("organization.member.list", {}, ada)).body as Member[];
+    const carolAfterRemove = membersAfterRemove.find((m) => m.userId === "carol");
+    assert.ok(carolAfterRemove);
+    assert.equal(carolAfterRemove.managerId, undefined);
+
+    // 11. Cross-organization isolation: Org B admin cannot access or reference Org A departments or members.
+    await server.organization("org-b", "Org B");
+    const orgBAdmin = await server.person("orgb-admin", "owner", "org-b");
+    const orgBDeptRes = await capability(departmentCapabilities.create.id, { name: "Org B Dept" }, orgBAdmin);
+    assert.equal(orgBDeptRes.status, 200);
+    const orgBDept = orgBDeptRes.body as Department;
+
+    assert.equal((await capability(departmentCapabilities.get.id, { id: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.update.id, { id: eng.id, name: "Hijack" }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.move.id, { id: eng.id, parentId: null }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.move.id, { id: orgBDept.id, parentId: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.archive.id, { id: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.members.id, { id: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.create.id, { name: "Child Under Org A", parentId: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.setMemberDepartments.id, { userId: "orgb-admin", primaryDepartmentId: eng.id }, orgBAdmin)).status, 404);
+    assert.equal((await capability(departmentCapabilities.create.id, { name: "Cross Org Head", headIds: ["ada"] }, orgBAdmin)).status, 400);
+    assert.equal((await capability(departmentCapabilities.update.id, { id: orgBDept.id, headIds: ["ada"] }, orgBAdmin)).status, 400);
+    assert.equal((await capability(departmentCapabilities.updateMemberProfile.id, { userId: "orgb-admin", managerId: "ada" }, orgBAdmin)).status, 404);
+
+    // 12. Verify declared department & member events were emitted.
     const createdEvents = (await capability("admin.event.list", { type: departmentEvents.created.type }, ada)).body as { data: { departmentId: string } }[];
     assert.ok(createdEvents.some((e) => e.data.departmentId === eng.id));
     const movedEvents = (await capability("admin.event.list", { type: departmentEvents.moved.type }, ada)).body as { data: { departmentId: string; affectedDepartmentIds: string[] } }[];

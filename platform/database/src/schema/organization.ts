@@ -105,7 +105,7 @@ const trustedDomainsTable = (time: "INTEGER" | "BIGINT") => `
   );
 `;
 
-const departmentsTables = (time: "INTEGER" | "BIGINT") => `
+const departmentsTables = (time: "INTEGER" | "BIGINT", pathCollation: "" | ' COLLATE "C"') => `
   CREATE TABLE workspace_departments (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -113,13 +113,13 @@ const departmentsTables = (time: "INTEGER" | "BIGINT") => `
     name TEXT NOT NULL,
     code TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
-    path TEXT NOT NULL,
+    path TEXT${pathCollation} NOT NULL,
     state TEXT NOT NULL DEFAULT 'active',
     created_at ${time} NOT NULL,
     updated_at ${time} NOT NULL,
     version INTEGER NOT NULL DEFAULT 1,
     UNIQUE (workspace_id, id),
-    FOREIGN KEY (workspace_id, parent_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE RESTRICT
+    FOREIGN KEY (workspace_id, parent_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE CASCADE
   );
   CREATE INDEX workspace_departments_workspace_parent ON workspace_departments (workspace_id, parent_id, sort_order);
   CREATE INDEX workspace_departments_workspace_path ON workspace_departments (workspace_id, path);
@@ -171,7 +171,7 @@ export const organizationMigrations: Migration[] = [{
 // Trusted partner domains allowlist per organization (BP18, ADP-040).
 { id: 345, name: "trusted partner domains allowlist", sqlite: trustedDomainsTable("INTEGER"), postgres: trustedDomainsTable("BIGINT") },
 // Department tree, primary/secondary memberships, heads and member profile fields (BP51 Step A, decision 0074).
-{ id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER"), postgres: departmentsTables("BIGINT") }];
+{ id: 470, name: "departments tree, heads, memberships and member profile fields", sqlite: departmentsTables("INTEGER", ""), postgres: departmentsTables("BIGINT", ' COLLATE "C"') }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }

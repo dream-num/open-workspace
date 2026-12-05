@@ -86,7 +86,7 @@
 .og-dept-subhead h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .og-dept-inline-check { margin: 0; font-size: var(--ow-font-size-13); }
 .og-dept-heads { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
-.og-dept-head-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
+.og-dept-head-chip { display: inline-flex; align-items: center; gap: 8px; padding-block: 4px; padding-inline: 4px 10px; border-radius: 999px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
 .og-dept-head-chip small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 .og-dept-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 .og-dept-badge.primary { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }

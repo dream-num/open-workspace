@@ -634,6 +634,29 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
   assert.equal((await postgresOrganization(target).member("default", "u-ada"))?.title, "VP Engineering");
+  // Deleting a workspace cascades cleanly across nested workspace_departments on both engines.
+  const pgClient = await target.pool.connect();
+  try {
+    await pgClient.query("BEGIN");
+    await pgClient.query("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('cascade-test', 'Cascade', 'invitation', $1, 'system')", [now]);
+    await pgClient.query("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-root', 'cascade-test', NULL, 'Root', 0, '/c-root', 'active', $1, $1, 1)", [now]);
+    await pgClient.query("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-child', 'cascade-test', 'c-root', 'Child', 0, '/c-root/c-child', 'active', $1, $1, 1)", [now]);
+    await pgClient.query("DELETE FROM workspaces WHERE id = 'cascade-test'");
+    assert.equal((await pgClient.query<{ n: number }>("SELECT COUNT(*)::integer AS n FROM workspace_departments WHERE workspace_id = 'cascade-test'")).rows[0].n, 0);
+    await pgClient.query("ROLLBACK");
+  } finally {
+    pgClient.release();
+  }
+  source.exec("BEGIN");
+  try {
+    source.prepare("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('cascade-test', 'Cascade', 'invitation', ?, 'system')").run(now);
+    source.prepare("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-root', 'cascade-test', NULL, 'Root', 0, '/c-root', 'active', ?, ?, 1)").run(now, now);
+    source.prepare("INSERT INTO workspace_departments (id, workspace_id, parent_id, name, sort_order, path, state, created_at, updated_at, version) VALUES ('c-child', 'cascade-test', 'c-root', 'Child', 0, '/c-root/c-child', 'active', ?, ?, 1)").run(now, now);
+    source.prepare("DELETE FROM workspaces WHERE id = 'cascade-test'").run();
+    assert.equal((source.prepare("SELECT COUNT(*) AS n FROM workspace_departments WHERE workspace_id = 'cascade-test'").get() as { n: number }).n, 0);
+  } finally {
+    source.exec("ROLLBACK");
+  }
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");

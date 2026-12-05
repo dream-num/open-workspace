@@ -353,9 +353,17 @@ export function createDepartments(options: {
           }
 
           const newPath = departmentIdPath(newParent?.path, target.id);
-          const affectedIds = await store.moveDepartmentSubtree(
-            context.workspace, target.id, input.parentId, nextSortOrder, target.path, newPath, now,
-          );
+          let affectedIds: string[];
+          if (newPath === target.path) {
+            await store.updateDepartment(context.workspace, target.id, {
+              name: target.name, code: target.code, sortOrder: nextSortOrder, state: target.state, updatedAt: now, version: target.version + 1,
+            });
+            affectedIds = [target.id];
+          } else {
+            affectedIds = await store.moveDepartmentSubtree(
+              context.workspace, target.id, input.parentId, nextSortOrder, target.path, newPath, now,
+            );
+          }
           await events?.publish(context, departmentEvents.moved.type, {
             departmentId: target.id,
             previousParentId: target.parentId,
@@ -449,6 +457,9 @@ export function createDepartments(options: {
         return repository.atomically(async (store) => {
           const member = await store.member(context.workspace, input.userId);
           if (!member) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+          if (primaryDepartmentId !== null && (member.state !== "active" || member.role === "guest")) {
+            throw new WorkspaceError("invalid_input", "Only active non-guest members can be assigned to departments.");
+          }
 
           const referenced = primaryDepartmentId !== null ? [primaryDepartmentId, ...secondary] : [];
           for (const deptId of referenced) {
@@ -496,6 +507,9 @@ export function createDepartments(options: {
             const manager = byId.get(patch.managerId);
             if (!manager) {
               throw new WorkspaceError("not_found", "The chosen manager is not a member of this organization.");
+            }
+            if (manager.state !== "active" || manager.role === "guest") {
+              throw new WorkspaceError("invalid_input", "A manager must be an active non-guest member of this organization.");
             }
             // Walk up the reporting chain from the proposed manager to ensure no cycle reaches target.
             const visited = new Set<string>([input.userId]);

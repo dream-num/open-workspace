@@ -192,7 +192,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       return row && departmentRow(row);
     },
     departmentSubtree: async (on, workspace, path) => (await on.query<DepartmentRow>(
-      `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path >= $3 AND path < $4)) ORDER BY length(path), sort_order, lower(name), id`,
+      `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path COLLATE "C" >= $3 AND path COLLATE "C" < $4)) ORDER BY length(path), sort_order, lower(name), id`,
       [workspace, path, `${path}/`, `${path}0`],
     )).rows.map(departmentRow),
     async createDepartment(on, entry) {
@@ -210,7 +210,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async moveDepartmentSubtree(on, workspace, id, newParentId, newSortOrder, oldPath, newPath, now) {
       const { rows } = await on.query<DepartmentRow>(
-        `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path >= $3 AND path < $4)) ORDER BY length(path), id`,
+        `SELECT * FROM workspace_departments WHERE workspace_id = $1 AND (path = $2 OR (path COLLATE "C" >= $3 AND path COLLATE "C" < $4)) ORDER BY length(path), id`,
         [workspace, oldPath, `${oldPath}/`, `${oldPath}0`],
       );
       for (const row of rows) {
@@ -281,7 +281,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
          JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
          JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
          JOIN users AS u ON u.id = dm.member_id
-         WHERE dm.workspace_id = $1 AND (d.path = $2 OR (d.path >= $3 AND d.path < $4))
+         WHERE dm.workspace_id = $1 AND (d.path = $2 OR (d.path COLLATE "C" >= $3 AND d.path COLLATE "C" < $4))
          ORDER BY dm.is_primary DESC, length(d.path), lower(u.name), u.id`,
         [workspace, target.path, `${target.path}/`, `${target.path}0`],
       )).rows.map(departmentMemberRow);

@@ -542,11 +542,12 @@ function MemberDepartmentsDialog({ members, activeDepartments, initialMember, de
   onSaved: () => Promise<void>;
 }) {
   const t = useT();
-  const activeMembers = members.filter((entry) => entry.state === "active");
-  const [userId, setUserId] = useState<string>(initialMember?.userId ?? activeMembers[0]?.userId ?? "");
+  const activeMembers = members.filter((entry) => entry.state === "active" && entry.role !== "guest");
+  const first = initialMember ?? activeMembers[0];
+  const [userId, setUserId] = useState<string>(first?.userId ?? "");
   const chosenMember = members.find((entry) => entry.userId === userId);
-  const [primaryId, setPrimaryId] = useState<string>(initialMember?.primaryDepartmentId ?? defaultPrimary ?? "");
-  const [secondaryIds, setSecondaryIds] = useState<string[]>(() => initialMember?.secondaryDepartmentIds ?? []);
+  const [primaryId, setPrimaryId] = useState<string>(first?.primaryDepartmentId ?? defaultPrimary ?? "");
+  const [secondaryIds, setSecondaryIds] = useState<string[]>(() => first?.secondaryDepartmentIds ?? []);
 
   const handleMemberChange = (nextUserId: string) => {
     setUserId(nextUserId);
@@ -627,7 +628,9 @@ function MemberProfileDialog({ member, members, onClose, onSaved }: {
   const [managerId, setManagerId] = useState(member.managerId ?? "");
   const [employeeId, setEmployeeId] = useState(member.employeeId ?? "");
   const [costCenter, setCostCenter] = useState(member.costCenter ?? "");
-  const candidates = members.filter((entry) => entry.userId !== member.userId);
+  const candidates = members.filter((entry) =>
+    entry.userId !== member.userId && ((entry.state === "active" && entry.role !== "guest") || entry.userId === member.managerId),
+  );
   return <FormDialog
     title={t("organization.departments.profileTitle", { name: member.name })}
     action={t("organization.save")}

@@ -249,6 +249,26 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.departmentMemberCount("default", "d-core"), 0);
   });
 
+  test(`${name}: department path prefix queries stay strictly within the subtree across punctuation boundaries`, async () => {
+    const store = await make(people);
+    await store.putMember("default", "u-ada", "owner", "active", "first", 1);
+    await store.putMember("default", "u-grace", "member", "active", "open", 2);
+    await store.putMember("default", "u-eve", "member", "active", "open", 3);
+
+    await store.createDepartment({ id: "d-a", workspaceId: "default", parentId: null, name: "Alpha", sortOrder: 0, path: "/d-a", state: "active", createdAt: 10, updatedAt: 10, version: 1 });
+    await store.createDepartment({ id: "d-child", workspaceId: "default", parentId: "d-a", name: "Child", sortOrder: 0, path: "/d-a/d-child", state: "active", createdAt: 11, updatedAt: 11, version: 1 });
+    await store.createDepartment({ id: "d-ab", workspaceId: "default", parentId: null, name: "Alpha B", sortOrder: 1, path: "/d-ab", state: "active", createdAt: 12, updatedAt: 12, version: 1 });
+    await store.createDepartment({ id: "d-a-0", workspaceId: "default", parentId: null, name: "Alpha Dash Zero", sortOrder: 2, path: "/d-a-0", state: "active", createdAt: 13, updatedAt: 13, version: 1 });
+    await store.createDepartment({ id: "d-a0", workspaceId: "default", parentId: null, name: "Alpha Zero", sortOrder: 3, path: "/d-a0", state: "active", createdAt: 14, updatedAt: 14, version: 1 });
+
+    await store.setMemberDepartments("default", "u-ada", "d-child", [], 20);
+    await store.setMemberDepartments("default", "u-grace", "d-a-0", ["d-ab"], 20);
+    await store.setMemberDepartments("default", "u-eve", "d-a0", [], 20);
+
+    assert.deepEqual((await store.departmentSubtree("default", "/d-a")).map((d) => d.id), ["d-a", "d-child"]);
+    assert.deepEqual((await store.departmentMembers("default", "d-a", true)).map((m) => m.memberId), ["u-ada"]);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make(people);
     await assert.rejects(store.atomically(async (inside) => {

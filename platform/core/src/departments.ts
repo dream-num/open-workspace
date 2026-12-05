@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { Ajv, type ValidateFunction } from "ajv";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -290,18 +290,20 @@ export const departmentPathSchema: JsonSchema = {
   description: "Google-style department path, such as /Sales/East or / for the root.",
 };
 
-const ajv = new Ajv();
-const validateDepartment = ajv.compile<Department>(departmentSchema);
-const validateDepartmentMember = ajv.compile<DepartmentMember>(departmentMemberSchema);
-const validateDepartmentHead = ajv.compile<DepartmentHead>(departmentHeadSchema);
-const validateMemberProfileFields = ajv.compile<MemberProfileFields>(memberProfileFieldsSchema);
-const validateDepartmentAudience = ajv.compile<DepartmentAudience>(departmentAudienceSchema);
+let ajvInstance: Ajv | undefined;
+function lazyValidator<T>(schema: JsonSchema): (value: unknown) => value is T {
+  let compiled: ValidateFunction<T> | undefined;
+  return (value: unknown): value is T => {
+    compiled ??= (ajvInstance ??= new Ajv()).compile<T>(schema);
+    return compiled(value);
+  };
+}
 
-export const isValidDepartment = (value: unknown): value is Department => validateDepartment(value);
-export const isValidDepartmentMember = (value: unknown): value is DepartmentMember => validateDepartmentMember(value);
-export const isValidDepartmentHead = (value: unknown): value is DepartmentHead => validateDepartmentHead(value);
-export const isValidMemberProfileFields = (value: unknown): value is MemberProfileFields => validateMemberProfileFields(value);
-export const isValidDepartmentAudience = (value: unknown): value is DepartmentAudience => validateDepartmentAudience(value);
+export const isValidDepartment = lazyValidator<Department>(departmentSchema);
+export const isValidDepartmentMember = lazyValidator<DepartmentMember>(departmentMemberSchema);
+export const isValidDepartmentHead = lazyValidator<DepartmentHead>(departmentHeadSchema);
+export const isValidMemberProfileFields = lazyValidator<MemberProfileFields>(memberProfileFieldsSchema);
+export const isValidDepartmentAudience = lazyValidator<DepartmentAudience>(departmentAudienceSchema);
 
 // Capabilities & Events
 

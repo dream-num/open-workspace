@@ -115,3 +115,55 @@ CREATE INDEX knowledge_ocr_expiry ON knowledge_ocr_operations(claimed_until);`;
 export const knowledgeOcrMigration: Migration = {
   id: 325, name: "resume the configured OCR operation for an immutable upload revision", sqlite: ocrOperations, postgres: ocrOperations,
 };
+
+const notebooks = (integer: string) => `
+  CREATE TABLE knowledge_notebooks (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at ${integer} NOT NULL,
+    updated_at ${integer} NOT NULL,
+    PRIMARY KEY(workspace_id, id)
+  );
+  CREATE INDEX knowledge_notebooks_owner ON knowledge_notebooks(workspace_id, owner_id, updated_at DESC);
+  CREATE TABLE knowledge_notebook_sources (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    notebook_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    resource_type TEXT,
+    resource_id TEXT,
+    resource_json TEXT,
+    passage_id TEXT,
+    content TEXT,
+    added_by TEXT NOT NULL,
+    added_at ${integer} NOT NULL,
+    PRIMARY KEY(workspace_id, id),
+    FOREIGN KEY(workspace_id, notebook_id) REFERENCES knowledge_notebooks(workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX knowledge_notebook_sources_notebook ON knowledge_notebook_sources(workspace_id, notebook_id, added_at ASC);
+  CREATE TABLE knowledge_notebook_notes (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    notebook_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    created_by TEXT NOT NULL,
+    created_at ${integer} NOT NULL,
+    updated_at ${integer} NOT NULL,
+    PRIMARY KEY(workspace_id, id),
+    FOREIGN KEY(workspace_id, notebook_id) REFERENCES knowledge_notebooks(workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX knowledge_notebook_notes_notebook ON knowledge_notebook_notes(workspace_id, notebook_id, created_at DESC);
+`;
+export const knowledgeNotebookMigration: Migration = {
+  id: 565, name: "research notebooks with selected sources and saved cited notes",
+  sqlite: notebooks("INTEGER"), postgres: notebooks("BIGINT"),
+};
+export const knowledgeNotebookTables = ["knowledge_notebooks", "knowledge_notebook_sources", "knowledge_notebook_notes"] as const;

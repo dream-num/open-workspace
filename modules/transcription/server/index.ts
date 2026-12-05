@@ -1,17 +1,21 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { processingStates, searchTranscript, transcriptSchema, type TranscriptPassageSearch } from "@open-workspace/core/call-artifacts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
-import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { createTranscriptDriveFiling } from "./drive.ts";
 import { transcriptKnowledge } from "./knowledge.ts";
 import { matchingPassages } from "./passage-search.ts";
 import { editPassage } from "./revisions.ts";
@@ -19,6 +23,7 @@ import { LIVE_USE, liveRecognition } from "./live.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
 import { followId, followKind, meetingTranscripts, processKind, speechUse } from "./service.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 const id = { type: "string", minLength: 1, maxLength: 256 } as const;
 const revision = { type: "integer", minimum: 1 } as const;
@@ -28,7 +33,12 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS, CALL_VOICE_SESSIONS], provides: [MEETING_TRANSCRIPT_SOURCE],
+    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS, CALL_VOICE_SESSIONS, DOCUMENTS, CONFIGURATION, { ...CALL_MEETING_INFO, lookup: "on-use" }], provides: [MEETING_TRANSCRIPT_SOURCE],
+    configuration: translateSettings([{
+      key: "transcription.fileInDrive", version: 1, type: "boolean", default: false, effect: "live", scopes: ["organization"],
+      label: "Automatically file transcripts in Drive",
+      description: "Save an organizer's finished automatic meeting transcript as a document in their Drive › Meet Recordings folder.",
+    }], { "zh-CN": settingsZhCN }),
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] },
     { id: LIVE_USE, kind: "transcription", label: "Live captions", description: "Recognize what each person says on their microphone in a call, as they say it.", priority: "interactive", sends: ["recordings"] }],
@@ -40,13 +50,39 @@ export const transcription: ServerModule = {
       type: "transcription.transcript." + state, version: 1, resource: "transcription.transcript",
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
       data: object({ transcript: id, state: { enum: processingStates }, revision }),
-    })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) }] },
+    })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) },
+    { type: "transcription.transcript.filed", version: 1, resource: "transcription.transcript", description: "A finished meeting transcript was filed as a document in Drive.", data: object({ transcript: id, file: id, revision }) }] },
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     services.find(PASSAGE_SOURCES)?.registerQuery("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), services.find(AUTHORIZATION)));
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
+    const configuration = services.find(CONFIGURATION);
+    const driveFiling = createTranscriptDriveFiling({
+      documents: services.find(DOCUMENTS),
+      authorization: services.find(AUTHORIZATION),
+      memberships: services.find(MEMBERSHIPS),
+      meetingInfo: () => services.find(CALL_MEETING_INFO),
+    });
+    async function fileTranscriptInDrive(context: ExecutionContext, input: { transcript: string; expectedRevision?: number; shareWithInvitees?: boolean }) {
+      await permissions.artifact(context, { workspace: context.workspace, type: "transcription.transcript", id: input.transcript }, "transcript.export");
+      const loaded = await service.read(context, input.transcript);
+      if (loaded.transcript.state !== "ready") throw new WorkspaceError("conflict", "Wait for the transcript to finish before filing it in Drive.");
+      if (input.expectedRevision !== undefined && loaded.transcript.revision !== input.expectedRevision) {
+        throw new WorkspaceError("conflict", "Reopen the finished transcript before filing it in Drive.");
+      }
+      const filed = await driveFiling.fileTranscript(context, loaded.transcript, loaded.call, { shareWithInvitees: input.shareWithInvitees });
+      await service.recordDriveFile(context, input.transcript, filed.driveFile);
+      return {
+        transcript: input.transcript,
+        file: filed.driveFile.file,
+        ...(filed.driveFile.folder ? { folder: filed.driveFile.folder } : {}),
+        name: filed.driveFile.name,
+        link: filed.link,
+        shared: filed.shared,
+      };
+    }
     // Live captions and kept live transcripts in calls (MA2): what a call's voice session hears.
     services.find(CALL_VOICE_SESSIONS)?.hearing(liveRecognition(models, (error, message) => server.app.log.error(error, message), Date.now, { append: service.appendLive }));
     const finalizeFor = (event: { workspace: string; type: string; data: unknown }) => {
@@ -74,7 +110,17 @@ export const transcription: ServerModule = {
       const continuation = "transcription.organizer.follow";
       const continuationId = (workspace: string, transcript: string) => `transcript-follow:${encodeURIComponent(workspace)}:${transcript}`;
       tasks.define({ kind: continuation, queue: "transcription", description: "Hand the finished automatic transcript to the organizer's selected services.",
-        run: ({ transcript }: { transcript: string }, { context }) => service.notifyOrganizer(context, transcript) });
+        async run({ transcript }: { transcript: string }, { context }) {
+          const loaded = await service.read(context, transcript).catch(() => undefined);
+          if (loaded?.transcript.state === "ready" && services.find(DOCUMENTS)) {
+            const orgFile = await configuration?.value<boolean>("transcription.fileInDrive", placesOf(context.workspace));
+            const info = await services.find(CALL_MEETING_INFO)?.forCall(context.workspace, loaded.call).catch(() => undefined);
+            if (orgFile || info?.autoCapture?.transcript) {
+              await fileTranscriptInDrive(context, { transcript, shareWithInvitees: true }).catch((error) => server.app.log.warn(error, "Automatic transcript Drive filing failed"));
+            }
+          }
+          await service.notifyOrganizer(context, transcript);
+        } });
       events.subscribe({ name: "transcription.finishedOrganizerTranscript", types: ["workspace.task.completed", "workspace.task.failed", "workspace.task.cancelled"],
         wants: async event => (event.data as { kind?: string }).kind === processKind && !!event.subject && !!await tasks.get(continuationId(event.workspace, event.subject)),
         async handle(event) { if (event.subject) await tasks.wake(continuationId(event.workspace, event.subject), completed); } });
@@ -167,6 +213,19 @@ export const transcription: ServerModule = {
         output: object({ transcript: id }, []) },
       run: (input, context) => service.find(context, input),
     };
-    return { capabilities: [create, get, find, exportText, edit, search], status: () => ({ timestamps: true }), async close() { unlistenLive(); } };
+    const fileInDrive: Capability<{ transcript: string; expectedRevision?: number; shareWithInvitees?: boolean }> = {
+      definition: { ...read, id: "transcription.transcript.file", kind: "command", effect: "write", requires: { scopes: ["write"] }, idempotent: true,
+        acts: [{ act: "export", resource: "transcription.transcript", target: "transcript" }, { act: "create", resource: "drive.file" }],
+        description: "File a finished meeting transcript as a Drive document in the owner's Meet Recordings folder, optionally sharing viewer access with invited organization members. Repeating updates or returns the existing Drive file.",
+        input: object({ transcript: id, expectedRevision: revision, shareWithInvitees: { type: "boolean", description: "Share viewer access with active organization invitees of the meeting." } }, ["transcript"]),
+        output: object({
+          transcript: id, file: id, folder: id, name: { type: "string" }, link: { type: "string" },
+          shared: { type: "array", items: object({ user: id, role: { enum: ["viewer", "editor"] } }) },
+        }, ["transcript", "file", "name", "link", "shared"]) },
+      retainResult: false,
+      availability: () => services.find(DOCUMENTS) ? { state: "ready" } : { state: "not_configured", reason: "Filing transcripts in Drive requires the Drive module." },
+      run: (input, context) => fileTranscriptInDrive(context, input),
+    };
+    return { capabilities: [create, get, find, exportText, edit, search, fileInDrive], status: () => ({ timestamps: true }), async close() { unlistenLive(); } };
   },
 };

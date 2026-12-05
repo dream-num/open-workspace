@@ -18,8 +18,8 @@ export const rtcEvents: EventDefinition[] = [
     origin: { type: "string", description: "The origin's type, such as meet.meeting." }, originId: { type: "string" }, mode: { type: "string", enum: ["direct", "group", "meeting"] },
   }),
   event("rtc.call.active", "Someone besides the caller joined a call, or the first person joined a meeting's call.", { startedAt: { type: "integer" } }),
-  event("rtc.call.ended", "A call ended, for everyone: ended by a host, missed, declined, cancelled, left empty or failed.", {
-    reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" }, byAgent,
+  event("rtc.call.ended", "A call ended, for everyone: ended by a host, missed, declined, cancelled, left empty, reached its maximum duration, or failed.", {
+    reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left", "max_duration"] }, endedAt: { type: "integer" }, byAgent,
   }),
   event("rtc.call.attendance", "The organizer changed attendance tracking in this call.", { enabled: { type: "boolean" }, version: { type: "integer" }, byAgent }),
   event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", {

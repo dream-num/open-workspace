@@ -242,6 +242,8 @@ export interface CallView {
   listening?: ListeningState[];
   /** The workspace file currently presented in the call, if one is (MA4; AGH-130). */
   presenting?: CallPresentation;
+  /** Maximum call duration in minutes under the organization's policy (up to 1440 = 24 hours). */
+  maxDurationMinutes?: number;
 }
 
 export interface EndpointView {
@@ -400,6 +402,8 @@ export const CALL_DEFAULTS = {
   turnCredentialSeconds: 86_400,
   /** How long a reconnecting endpoint keeps its place before it counts as gone (RTC-034). */
   reconnectGraceSeconds: 30,
+  /** Maximum duration of a meeting call in minutes (24 hours = 1440 minutes, Google Meet Business Plus). */
+  maxDurationMinutes: 1440,
 } as const;
 
 /*
@@ -439,6 +443,7 @@ export const callViewSchema = {
     policy: policySchema, policyRevision: integer, revision: integer, mediaEpoch: integer,
     listening: { type: "array", items: listeningStateSchema, description: "The agents that hear the room now; absent when none does." },
     presenting: callPresentationSchema,
+    maxDurationMinutes: { ...integer, minimum: 1, maximum: 1440, description: "Maximum call duration in minutes (up to 1440 = 24 hours)." },
   },
 } as const;
 export const endpointViewSchema = {

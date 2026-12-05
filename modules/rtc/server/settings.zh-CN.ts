@@ -56,6 +56,10 @@ export default {
     description: "新开始的通话中谁可以共享屏幕：通话中的所有人（Google Meet 的默认设置），或仅主持人。主持人可以为自己的通话更改。",
     options: { "everyone": "所有人", "hosts": "仅主持人" },
   },
+  "rtc.maxCallDurationMinutes": {
+    label: "最长会议时长（分钟）",
+    description: "单场会议通话可运行的最长分钟数，最高 1440 分钟（24 小时）。达到时长上限的进行中通话将自动结束。",
+  },
   "rtc.signalingBurst": {
     label: "可连续发送的信令请求数",
     description: "通话中的一台设备可一次连续发送的信令请求数。加入十六人的通话约需六十个。",

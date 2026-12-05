@@ -41,6 +41,10 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
+      if (error.code === "internal") {
+        request.log.error(error, "Capability catalog failed with an internal error.");
+        return reply.code(500).header("Cache-Control", "no-store").send(refusal("internal", "An internal error occurred."));
+      }
       return reply.code(statusOf[error.code]).header("Cache-Control", "no-store").send(errorForChannel(error, "http"));
     }
   });
@@ -64,10 +68,14 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
         if (key !== undefined && !keyed.idempotencyKey) return reply.code(400).send(refusal("invalid_input", "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /."));
         const channel = request.headers["x-workspace-client"] === "cli" ? "cli" : "http";
         const output = await registry.execute(definition.id, request.body ?? {}, { ...contextFor(principal, channel, request.id), ...keyed });
-        if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
-        return reply.type("application/json").send(JSON.stringify(output ?? null));
+        if (output instanceof Picture) return reply.header("Cache-Control", "no-store").type(output.mimeType).send(Buffer.from(output.bytes));
+        return reply.header("Cache-Control", "no-store").type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {
         if (!isWorkspaceError(error)) throw error;
+        if (error.code === "internal") {
+          request.log.error(error, "Capability failed with an internal error.");
+          return reply.code(500).header("Cache-Control", "no-store").send(refusal("internal", "An internal error occurred."));
+        }
         return reply.code(statusOf[error.code]).header("Cache-Control", "no-store").send(errorForChannel(error, "http"));
       }
     });

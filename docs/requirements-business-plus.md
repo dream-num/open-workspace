@@ -235,3 +235,19 @@ Each scenario runs on both SQLite and PostgreSQL; scenarios for visible behavior
 - **DAT-12** Importing a Google-style `/Sales/East` CSV dry-runs changes accurately and imports the same tree twice without duplicates; SCIM enterprise fields populate department, manager, employee id and cost center.
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0074](decisions/0074-departments.md)
+
+
+## Security review (BP49)
+
+Self-review of the workspace server, identity, authorization, storage, protocol adapters, and client boundaries against OWASP ASVS v4.0.3 Level 2, with all discovered gaps fixed in code and an automated regression suite so the installation is ready for the owner's chosen outside reviewer (#1154).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| SEC-001 | P0 | **OWASP ASVS Level 2 self-review and hardening.** Audit chapters V1 through V14 of OWASP ASVS v4.0.3 Level 2 against the live codebase (architecture, authentication, session management, access control, validation and encoding, stored cryptography, error handling and logging, data protection, communications, files and SSRF, API/MCP security headers, and configuration). Fix every genuine gap directly in code without breaking embedded picker/editor frames, SSO flows, or existing tests, and record verified controls, exact code paths, test evidence, and residual external-review items in [docs/security/asvs-l2-review.md](security/asvs-l2-review.md). Unfixed vulnerability details are never published in public documents or issues. |
+| SEC-002 | P0 | **Automated HTTP and MCP security regression suite.** Maintain an automated regression test suite running on both SQLite and PostgreSQL across HTTP and MCP that verifies baseline security response headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` / `frame-ancestors`, `Cache-Control: no-store`, conditional HSTS over trusted-proxy TLS), uploaded active-markup sandboxing, cross-origin `Origin` rejection on state-changing requests (and WebSocket CSWSH rejection), unauthenticated refusal on protected routes and MCP, cross-organization isolation and non-admin refusal on administrative capabilities, sanitized internal error responses and secret masking in logs, and path-traversal plus prototype-pollution payload rejection. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| SEC-AT-01 | `apps/api/src/security-asvs.test.ts` passes on both SQLite and PostgreSQL across HTTP and MCP; `apps/api/src/encrypted-connections.test.ts` passes; `pnpm check` and `pnpm build` pass; `tests/embed.spec.ts` passes with portal iframes intact; and [docs/security/asvs-l2-review.md](security/asvs-l2-review.md) maps ASVS Level 2 chapters V1–V14 to verified controls, automated tests, and handoff scope for the outside security reviewer (#1154). |

@@ -8,6 +8,7 @@ import { installPack, loadSkinPart } from "@open-workspace/client-core/interface
 // What every pack needs, then the pack's skin: its shared rules, and the products' bar and home pages after them so
 // that they win over those of equal weight.
 import "@open-workspace/client-core/base.css";
+import "@open-workspace/interface-google/skin/controls.css";
 import "@open-workspace/interface-google/skin/shell.css";
 import "@open-workspace/interface-google/skin/home.css";
 // The apps install themselves before the first page asks which ones there are.

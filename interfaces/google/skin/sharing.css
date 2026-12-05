@@ -1,56 +1,61 @@
 /* The Share dialog, after Google Drive's (docs/ui/drive.md, "Share"). */
 /* Measured on Google Drive (docs/ui/drive.md, "Share"): 512 wide, 24 inside, corners of 8. */
-.app-dialog.sh-dialog { width: min(512px, calc(100vw - 32px)); padding: 24px; border-radius: 8px; }
-.sh-dialog h2 { flex: 1; margin: 0; font: 400 22px/28px "Google Sans", Roboto, "DM Sans Variable", sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sh-dialog h3 { margin: 16px 0 8px; font: 500 16px/24px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: #1f1f1f; }
-.sh-dialog h3.sh-small { margin-block: 20px 4px; margin-inline: 20px 0; font: 500 12px/16px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.app-dialog.sh-dialog { width: min(512px, calc(100vw - 32px)); padding: 24px; border-radius: var(--ow-radius-8); }
+.sh-dialog h2 { flex: 1; margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-dialog h3 { margin: 16px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.sh-dialog h3.sh-small { margin-block: 20px 4px; margin-inline: 20px 0; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); }
 .sh-head { display: flex; align-items: center; gap: 4px; margin-bottom: 16px; }
-.sh-icon { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: #444746; cursor: pointer; }
-.sh-icon:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
-.sh-icon:disabled { color: rgb(31 31 31 / 38%); cursor: default; }
-.sh-error { margin: 0 0 12px; padding: 8px 12px; border-radius: 4px; background: #fce8e6; color: #b3261e !important; }
+.sh-icon { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.sh-icon:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+.sh-icon:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.sh-error { margin: 0 0 12px; padding: 8px 12px; border-radius: var(--ow-radius-4); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container) !important; }
 .sh-add { position: relative; display: flex; gap: 8px; align-items: flex-start; }
-.sh-field { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 50px; padding: 4px 12px; border: 1px solid #747775; border-radius: 4px; }
-.sh-field:focus-within { border-color: #0b57d0; box-shadow: inset 0 0 0 1px #0b57d0; }
-.app-dialog.sh-dialog .sh-field input { flex: 1; min-width: 160px; height: 38px; padding: 0 4px; border: 0; box-shadow: none; font-size: 16px; }
-.app-dialog.sh-dialog .sh-field input:disabled { background: none; color: rgb(31 31 31 / 38%); }
-.sh-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 4px; border: 1px solid #747775; border-radius: 16px; font-size: 14px; }
-.sh-chip button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: #444746; cursor: pointer; }
-.sh-suggestions { position: absolute; top: 60px; inset-inline-start: 0; inset-inline-end: 0; z-index: 2; margin: 0; padding: 8px 0; list-style: none; border-radius: 4px; background: #fff; box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%), 0 1px 2px rgb(0 0 0 / 30%); }
+.sh-field { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 50px; padding: 4px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); }
+.sh-field:hover { border-color: var(--ow-color-on-surface); }
+.sh-field:focus-within { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 1px var(--ow-color-primary); }
+.app-dialog.sh-dialog .sh-field input { flex: 1; min-width: 160px; min-height: 0; height: 38px; padding: 0 4px; border: 0; box-shadow: none; background: transparent; font-size: var(--ow-font-size-16); color: var(--ow-color-on-surface); }
+.app-dialog.sh-dialog .sh-field input:focus { border: 0; box-shadow: none; outline: none; }
+.app-dialog.sh-dialog .sh-field input:disabled { background: none; color: var(--ow-color-on-surface-disabled); }
+.sh-chip { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-32); padding: 0 4px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.sh-chip button { display: grid; place-items: center; width: 24px; height: var(--ow-control-height-24); border: 0; border-radius: var(--ow-radius-circle); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.sh-suggestions { position: absolute; top: 60px; inset-inline-start: 0; inset-inline-end: 0; z-index: 2; margin: 0; padding: 8px 0; list-style: none; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .sh-suggestions li { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; }
-.sh-suggestions li:hover { background: rgb(31 31 31 / 8%); }
+.sh-suggestions li:hover { background: var(--ow-color-state-hover); }
 .sh-people { margin: 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }
-.sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 4px 0; }
-.sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #e8def8; color: #1d192b; font: 500 14px/1 "Google Sans", Roboto, sans-serif; }
-.sh-avatar.small { width: 24px; height: 24px; font-size: 12px; }
-.sh-general .sh-avatar { width: 36px; height: 36px; background: #e3e3e3; color: #1f1f1f; }
-.sh-general .sh-avatar.open { background: #c4eed0; color: #0f5223; }
+.sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-56); padding: 4px 0; }
+.sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/1 var(--ow-font-family-display); }
+.sh-avatar.small { width: 24px; height: var(--ow-control-height-24); font-size: var(--ow-font-size-12); }
+.sh-general .sh-avatar { width: 36px; height: var(--ow-control-height-36); background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface); }
+.sh-general .sh-avatar.open { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
 .sh-who { flex: 1; min-width: 0; display: grid; }
-.sh-who strong { font-weight: 500; color: #1f1f1f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sh-who small { color: #444746; font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; }
-.sh-fixed { color: rgb(31 31 31 / 38%); padding: 0 12px; }
-.app-dialog.sh-dialog select.sh-role, .app-dialog.sh-dialog select.sh-plain { width: auto; height: 36px; padding-block: 0; padding-inline: 12px 32px; border: 0; border-radius: 4px; background-position: right 4px center; font-size: 14px; color: #1f1f1f; }
-[dir="rtl"] .app-dialog.sh-dialog select.sh-role, [dir="rtl"] .app-dialog.sh-dialog select.sh-plain { background-position: left 4px center; }
-.app-dialog.sh-dialog select.sh-plain { justify-self: start; padding-inline-start: 0; font-weight: 500; }
-.app-dialog.sh-dialog select.sh-role:hover, .app-dialog.sh-dialog select.sh-plain:hover { background-color: rgb(31 31 31 / 8%); }
-.app-dialog.sh-dialog .sh-add > select.sh-role { height: 50px; border: 1px solid #747775; }
-.sh-check { display: flex !important; grid: none; align-items: center; gap: 22px; min-height: 48px; margin-block: 0; margin-inline: 35px 0; color: #1f1f1f !important; }
-.sh-check input { width: 18px; height: 18px; accent-color: #0b57d0; }
-.sh-check.disabled { color: rgb(31 31 31 / 38%) !important; }
+.sh-who strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-who small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow: hidden; text-overflow: ellipsis; }
+.sh-fixed { color: var(--ow-color-on-surface-disabled); padding: 0 12px; }
+.app-dialog.sh-dialog select.sh-role, .app-dialog.sh-dialog select.sh-plain { width: auto; min-height: var(--ow-control-height-36); height: var(--ow-control-height-36); padding-block: 0; padding-inline: 12px 30px; border: 0; border-radius: var(--ow-radius-4); background-color: transparent; background-position: calc(100% - 10px) 50%; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+[dir="rtl"] .app-dialog.sh-dialog select.sh-role, [dir="rtl"] .app-dialog.sh-dialog select.sh-plain { background-position: 10px 50%; }
+@supports (appearance: base-select) {
+  .app-dialog.sh-dialog select.sh-role, .app-dialog.sh-dialog select.sh-plain { padding-inline: 12px 10px; }
+}
+.app-dialog.sh-dialog select.sh-plain { justify-self: start; padding-inline-start: 0; font-weight: var(--ow-font-weight-medium); }
+.app-dialog.sh-dialog select.sh-role:hover, .app-dialog.sh-dialog select.sh-plain:hover { background-color: var(--ow-color-state-hover); }
+.app-dialog.sh-dialog .sh-add > select.sh-role { height: 50px; border: 1px solid var(--ow-color-outline); background-color: var(--ow-color-surface); }
+.sh-check { display: flex !important; grid: none; align-items: center; gap: 22px; min-height: var(--ow-control-height-48); margin-block: 0; margin-inline: 35px 0; color: var(--ow-color-on-surface) !important; }
+.sh-check.disabled { color: var(--ow-color-on-surface-disabled) !important; }
 .sh-settings h3.sh-small:first-child { margin-top: 8px; }
-.sh-setting { display: flex !important; align-items: center; gap: 12px; margin-block: 8px; margin-inline: 20px 0; color: #1f1f1f !important; }
+.sh-setting { display: flex !important; align-items: center; gap: 12px; margin-block: 8px; margin-inline: 20px 0; color: var(--ow-color-on-surface) !important; }
 .sh-setting > span { flex: 1; display: grid; }
-.sh-setting small { color: #444746; font-size: 12px; }
+.sh-setting small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 /* What an administrator set or locked (W13), under the setting it is about. */
-.sh-settings > small { display: block; margin-block: -4px 8px; margin-inline: 20px 0; color: #444746; font-size: 12px; }
-.sh-settings small.sh-locked { color: #b06000; }
-.app-dialog.sh-dialog .sh-setting select { width: 200px; height: 40px; font-size: 14px; }
-.sh-note { margin: 8px 0 !important; color: #444746; }
+.sh-settings > small { display: block; margin-block: -4px 8px; margin-inline: 20px 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.sh-settings small.sh-locked { color: var(--ow-color-warning); }
+.app-dialog.sh-dialog .sh-setting select { width: 200px; height: var(--ow-control-height-40); font-size: var(--ow-font-size-14); }
+.sh-note { margin: 8px 0 !important; color: var(--ow-color-on-surface-variant); }
 .sh-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; }
-.sh-outlined, .sh-filled, .sh-text { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 24px; border-radius: 20px; font: 500 14px/20px "Google Sans", Roboto, sans-serif; cursor: pointer; }
-.sh-outlined { padding-block: 0; padding-inline: 16px 24px; border: 1px solid #747775; background: #fff; color: #0b57d0; }
-.sh-filled { border: 0; background: #0b57d0; color: #fff; }
-.sh-filled:disabled { background: rgb(31 31 31 / 12%); color: rgb(31 31 31 / 38%); cursor: default; }
-.sh-text { border: 0; background: none; color: #0b57d0; }
-.sh-outlined:hover, .sh-text:hover { background: rgb(11 87 208 / 8%); }
-.sh-toast { position: absolute; inset-inline-start: 24px; bottom: 72px; margin: 0 !important; padding: 8px 12px; border-radius: 4px; background: #303030; color: #f2f2f2 !important; }
+.sh-outlined, .sh-filled, .sh-text { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding: 0 24px; border-radius: var(--ow-radius-20); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }
+.sh-outlined { padding-block: 0; padding-inline: 16px 24px; border: 1px solid var(--ow-color-outline); background: var(--ow-color-surface); color: var(--ow-color-primary); }
+.sh-filled { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.sh-filled:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.sh-filled:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }
+.sh-text { border: 0; background: none; color: var(--ow-color-primary); }
+.sh-outlined:hover, .sh-text:hover { background: var(--ow-color-primary-hover); }
+.sh-toast { position: absolute; inset-inline-start: 24px; bottom: 72px; margin: 0 !important; padding: 8px 12px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface) !important; }

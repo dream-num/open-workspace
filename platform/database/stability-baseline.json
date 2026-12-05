@@ -1,10 +1,1284 @@
 {
   "schemaVersion": 1,
-  "mode": "pre-release",
-  "release": null,
+  "mode": "trial",
+  "release": "0.1.0-trial",
+  "baselineAt": "2026-12-05T22:41:37.548Z",
   "frozenAt": null,
-  "lastMigrationId": null,
-  "migrations": {},
+  "lastMigrationId": 577,
+  "migrations": {
+    "1": {
+      "name": "files",
+      "sqliteSha256": "318221905a20c03262dcacb0a8144d3fa4387884797c2ebc4899b81a2231a393",
+      "postgresSha256": "c4e7b489e246bf0447a8946073ddcd8da66549473e7e2f4e86c6b19d445bca76",
+      "removes": null
+    },
+    "2": {
+      "name": "accounts",
+      "sqliteSha256": "490e64e24a0c05b15f58d9fb2b05dd09dbea3e2917e8a4adf9bdd90434413b61",
+      "postgresSha256": "cc4e9958b6841fb94887502a27c4d932e9ecf4b56deffde902141f636977302a",
+      "removes": null
+    },
+    "3": {
+      "name": "config",
+      "sqliteSha256": "0a449ec539f6065b0cc413c9c93072c50c86b51102f5a71468a3a59099d48663",
+      "postgresSha256": "d171858bf842bce8ea374dd797280e210f56e96563fa8892e3f562c4b02ed22a",
+      "removes": null
+    },
+    "4": {
+      "name": "administrators",
+      "sqliteSha256": "37f348a4220c3a9365cd5c98e54f3a153a20f0a32a4f758aad6bde9218bdbce2",
+      "postgresSha256": "7ee85f660effdb98c398b94b356dbac63c47bbf49357961149407b90f7168c55",
+      "removes": null
+    },
+    "5": {
+      "name": "organizations",
+      "sqliteSha256": "fc5399125ac8744367f48eb29404f44aa7afadb61d1d4c40981f403578cfb988",
+      "postgresSha256": "244d2a7ea28bde78e046b31095040ba63776d96f2b473e9fdb2404e3ab4d8cf7",
+      "removes": null
+    },
+    "6": {
+      "name": "files in organizations",
+      "sqliteSha256": "a9c35a4e0141e7d601a3b7bda555c9a29ac884281eaeeb02746dfe8a7bff4a0f",
+      "postgresSha256": "a2a4a8187c0f363ba66e8e7304f9ac24cccd9939b22e3c983bd28bf4b28ec9ff",
+      "removes": null
+    },
+    "7": {
+      "name": "sessions in organizations",
+      "sqliteSha256": "496990b136110837eb527ac903d1df4948ca4c09ee9ac8f768e505bea0be5f10",
+      "postgresSha256": "496990b136110837eb527ac903d1df4948ca4c09ee9ac8f768e505bea0be5f10",
+      "removes": null
+    },
+    "8": {
+      "name": "tasks, events and audit",
+      "sqliteSha256": "02a0351a5b881a301a6ef0c808385669767443cfb2d5472b4d04c2df0fed7c92",
+      "postgresSha256": "527210e6f5ca50b8589ba4f87b8fbd86e8a5b81c58750679644355135284b831",
+      "removes": null
+    },
+    "9": {
+      "name": "flows and their runs",
+      "sqliteSha256": "2444dbd4bb33c50c848dcbf8946b7f7dbf5d2b4628725fabbbe7d3ed6e66700b",
+      "postgresSha256": "646a03c895e491b638dee086e64565367d65141ef18fa1c6f9bb119ff96abb07",
+      "removes": null
+    },
+    "10": {
+      "name": "grants, settings and each person's marks",
+      "sqliteSha256": "a945193d8326b314f5e08fe830d1396135e1665bdd8431bd45d989f48f394ef9",
+      "postgresSha256": "c4cc53cb8905417d967e0dba16bd003293a4a6908116b05617e7df1aee885b7e",
+      "removes": null
+    },
+    "11": {
+      "name": "apps, their grants and tokens",
+      "sqliteSha256": "0a9f03d5487e5a6605b146bf2c87d3e508d420033242f59acf59d09e2ac8c62c",
+      "postgresSha256": "99126b34b79b0bcbc25a909a7b21f54ad93cdf63c749096a89c7a072f4284d2c",
+      "removes": null
+    },
+    "12": {
+      "name": "the app behind an audited call",
+      "sqliteSha256": "4ba134aed6be53606cc79eeb829b7910360836df3c15a9681c19b2ce75534932",
+      "postgresSha256": "4ba134aed6be53606cc79eeb829b7910360836df3c15a9681c19b2ce75534932",
+      "removes": null
+    },
+    "13": {
+      "name": "settings administrators set and lock",
+      "sqliteSha256": "76f941e7110393b149916ea26170d1a6c488156ef7aac91680287cbadc39f552",
+      "postgresSha256": "76f941e7110393b149916ea26170d1a6c488156ef7aac91680287cbadc39f552",
+      "removes": null
+    },
+    "14": {
+      "name": "connections, models, uses and usage of models",
+      "sqliteSha256": "21a47c9d0cd5ba79ce622fcee8bcb652b6c5c30fb5283e748944156a057e30b8",
+      "postgresSha256": "98e6979c1fe0597ad0995537fda907983b6a3fee87e35705ea69704d8f7795db",
+      "removes": null
+    },
+    "15": {
+      "name": "outside subscriptions and their deliveries",
+      "sqliteSha256": "9b05d7778a555ef8b362ba3cc10a79f48bf517a207bfb1ce102e61d85398d900",
+      "postgresSha256": "84b6b6fff0ba569f8056ec9415b939b26fc508d728bffdc8c196ff11c02b2b7b",
+      "removes": null
+    },
+    "16": {
+      "name": "team drives and their members",
+      "sqliteSha256": "0a911958912f7f5678e28b098b8eecabd07acbc27f14e8ff6f78cb4c4a6812d6",
+      "postgresSha256": "0a911958912f7f5678e28b098b8eecabd07acbc27f14e8ff6f78cb4c4a6812d6",
+      "removes": null
+    },
+    "20": {
+      "name": "keys of the store of bytes",
+      "sqliteSha256": "bfaaf3e137654df018bfa7cc3b0d195de2ea924fcada0959170c734ff10fe384",
+      "postgresSha256": "a3c5d000a015c3638f851cad4db7ccce52fad850bc2516b2d03ced8e9fcfb7f8",
+      "removes": null
+    },
+    "21": {
+      "name": "service and resource attribution for audited operations",
+      "sqliteSha256": "1962eacefd6715a7ab4348cf63a4ac94d77496cb65c2b029484875947dd68efa",
+      "postgresSha256": "1962eacefd6715a7ab4348cf63a4ac94d77496cb65c2b029484875947dd68efa",
+      "removes": null
+    },
+    "40": {
+      "name": "Copilot's conversations and runs",
+      "sqliteSha256": "4d617125459fa0c4f200046371b91b6555852b992f3db9897b84ad9cb93e694b",
+      "postgresSha256": "78680076026b9e090ad8abef9609ff9ec7253b5aea8426ed79bea5a18b4cfd9b",
+      "removes": null
+    },
+    "41": {
+      "name": "whether a Copilot prompt was spoken",
+      "sqliteSha256": "a2dbf6e41b6a5a184a4dd593b38febfeeb7ecf5bfbe6e9ef8e264e2aac1d7cf4",
+      "postgresSha256": "a2dbf6e41b6a5a184a4dd593b38febfeeb7ecf5bfbe6e9ef8e264e2aac1d7cf4",
+      "removes": null
+    },
+    "70": {
+      "name": "flows kept as files, their revisions, runs and steps",
+      "sqliteSha256": "d9b833260ed1330037408fe220e1fe3b729a2a08ee93175d6f25155a63ae4ea8",
+      "postgresSha256": "ac6b2f7f47fdb63679f65c11702eba87cf373b696d88dfd0590f2c186518ab6d",
+      "removes": null
+    },
+    "71": {
+      "name": "carry W7 flows, revisions and run history into Drive",
+      "sqliteSha256": "6c40a567491e62b80b3b2f12dfb28cc01c0f5f0b41d5ab23abb10362c1ea0931",
+      "postgresSha256": "8fcbc5bbb7838f5f8895f53595f1bc811700b1cbffe66e912bf420430c0118f6",
+      "removes": null
+    },
+    "72": {
+      "name": "administrators of individual groups",
+      "sqliteSha256": "4634c4eb93f11bb03c2b81391577539fa569092e72171b017348470dc6d4d217",
+      "postgresSha256": "4634c4eb93f11bb03c2b81391577539fa569092e72171b017348470dc6d4d217",
+      "removes": null
+    },
+    "73": {
+      "name": "short-lived sessions for embedded workspace entries",
+      "sqliteSha256": "e421724ab5e7ceb8b058385b373b3d8a5ea09f448b156c942c6d0c6cabf859e5",
+      "postgresSha256": "d10d06549d6070588c501d34f90b200c28a3fddc7074b1aa6cf3298b90e753a4",
+      "removes": null
+    },
+    "74": {
+      "name": "outside connections for flows and their approvals",
+      "sqliteSha256": "f5107ffa24350d932d5e4406f98d4a618a7f5386324939c3a6f92405981d6366",
+      "postgresSha256": "9ec9dacfbc1bb46a368e9a97f27cf26f63bccec1e6798266211d625937a37f47",
+      "removes": null
+    },
+    "75": {
+      "name": "addresses flows wait at for a callback",
+      "sqliteSha256": "3225afec3b6d2290aa93b982caa6182b978aba79107960185e974556574c623b",
+      "postgresSha256": "79d5f28a474a6174fb0b5d51f21d2c396a7e7d40ae260c88eb9e1e86a583f97f",
+      "removes": null
+    },
+    "77": {
+      "name": "what the steps of durable runs wait for",
+      "sqliteSha256": "8b60921bd1f65abb3703aec2dbf278eee8916fba48096498fb31aab5d7582c72",
+      "postgresSha256": "48cccd6d21a7e6b550f247f8d414385c8c7b3c46aed1cf8642f4080b8d57863d",
+      "removes": null
+    },
+    "78": {
+      "name": "what flows that start on a table have seen of it",
+      "sqliteSha256": "18ed18e1e21d128eefea06214a87c2c5aff13e43f4a4dd1d2320a59ecaf944a4",
+      "postgresSha256": "ac0578ac643efb6f6ec8b52329ad719cecd0016bf2a67326ce660748e6c52485",
+      "removes": null
+    },
+    "80": {
+      "name": "the Sites' drafts, versions, files, releases and proposals",
+      "sqliteSha256": "229c9d073bbd672c24ebd09dc4bb58167f9e87f8563e90fe9655f97943eafff2",
+      "postgresSha256": "dddea1fe1f1309c44d2d5f6343a4cb5f1cd8a0390efaf3f5dda31c5052c38ba2",
+      "removes": null
+    },
+    "83": {
+      "name": "Drive file revisions retained by a resource",
+      "sqliteSha256": "3f3bbf6022adb04d526f71ae909308e20129dc21dd6acdd455f175fb57d60655",
+      "postgresSha256": "3f3bbf6022adb04d526f71ae909308e20129dc21dd6acdd455f175fb57d60655",
+      "removes": null
+    },
+    "84": {
+      "name": "the Drive media revisions published with each Site release",
+      "sqliteSha256": "54b365698aa9c3b28b606f0e3146fa52f3aa174295812ebfb6d4f9d99f867a80",
+      "postgresSha256": "54b365698aa9c3b28b606f0e3146fa52f3aa174295812ebfb6d4f9d99f867a80",
+      "removes": null
+    },
+    "85": {
+      "name": "the organization's company home",
+      "sqliteSha256": "da39b902b3dec0bcf51022bb85ced95dbf20cbd52faa53dcd56754226aa9bcd1",
+      "postgresSha256": "6231218d9ee84f95cd83c24aee168e1362e4bc34f51e31dcd6ec73a9cad3dd01",
+      "removes": null
+    },
+    "110": {
+      "name": "chat: conversations, members, the index of messages, reads and notifications",
+      "sqliteSha256": "f7b7a39a54822cc3d9a8b0e95e9cf3fc4ccc4313813b1fb3b45f5bbca0a2e7c6",
+      "postgresSha256": "2857374eef186c0daf1d102b44bfc5b59ea3085ee83bcc1cae56b02186b8e660",
+      "removes": null
+    },
+    "111": {
+      "name": "chat: track in-flight edits while retention runs",
+      "sqliteSha256": "ae5b95360c61f84fd78bdf1a271458051c2a715632589ecc71d5453acfb06070",
+      "postgresSha256": "ae5b95360c61f84fd78bdf1a271458051c2a715632589ecc71d5453acfb06070",
+      "removes": null
+    },
+    "112": {
+      "name": "chat: index visible broadcasts for unread counts",
+      "sqliteSha256": "fefef7ac57286709fee68e203877cabf54391d9fe1402aa45af943767c0470f6",
+      "postgresSha256": "fefef7ac57286709fee68e203877cabf54391d9fe1402aa45af943767c0470f6",
+      "removes": null
+    },
+    "113": {
+      "name": "chat: index messages in the organization's order",
+      "sqliteSha256": "df4bb01b20a8871ecfe7a9869da5fc2aceeef528541ef3a9b5963777b4836847",
+      "postgresSha256": "df4bb01b20a8871ecfe7a9869da5fc2aceeef528541ef3a9b5963777b4836847",
+      "removes": null
+    },
+    "114": {
+      "name": "chat: keep a voice message's recording with its message",
+      "sqliteSha256": "d08818ae120e8e4b05fe6cc6923a405bcfebee3f764793727445ca52ad2720e3",
+      "postgresSha256": "d08818ae120e8e4b05fe6cc6923a405bcfebee3f764793727445ca52ad2720e3",
+      "removes": null
+    },
+    "120": {
+      "name": "calls, invitations, participants and device publishing seats",
+      "sqliteSha256": "26c5c2404b4c6213873f8e963807833e3be78b95a25225ce0f15935c98fbe611",
+      "postgresSha256": "74f0b166d494587419d9094e5346140999848d3c7ad54d6d5eb3176aa2ab64ac",
+      "removes": null
+    },
+    "121": {
+      "name": "meetings and the messages of their calls",
+      "sqliteSha256": "b6a42592a57cb9abca4656d407e2917f928c59bb9a322f2fdb74fa474d036ccd",
+      "postgresSha256": "cf4afb9e8361c51aaf416ab8e248aea1779bad2b8f22e53a139c47f2572c656b",
+      "removes": null
+    },
+    "122": {
+      "name": "recover and index empty call deadlines",
+      "sqliteSha256": "7af5ee3c2ad158b2c3a8f7adf997fe6ede1f1a73b6575454b8c89b0b039550cb",
+      "postgresSha256": "7af5ee3c2ad158b2c3a8f7adf997fe6ede1f1a73b6575454b8c89b0b039550cb",
+      "removes": null
+    },
+    "123": {
+      "name": "where a call's media is, and the media objects of its endpoints",
+      "sqliteSha256": "94a7a535bcf980bb97c2180e4619894f924e99a0bf1d51b4935eb3c564cc137c",
+      "postgresSha256": "585e7203498bea5d1c0380ade530a1b00a3ac95277c839d374ee532f586627f3",
+      "removes": null
+    },
+    "130": {
+      "name": "notifications, people's choices, their devices and deliveries",
+      "sqliteSha256": "8bec799d7a7009b91a23e2cf18dd1dc19e206fbcd97f812e9da99f91e455d504",
+      "postgresSha256": "dc3644eb0a2485ae50d5ce80db49e0627688a30af2c5ff1f5d55bfd8c47c8df2",
+      "removes": null
+    },
+    "131": {
+      "name": "notification device registration generations",
+      "sqliteSha256": "194ac81e34fb6ec16d4d3810ef6c5a35dc6e24150e391460c49db62643309cf6",
+      "postgresSha256": "194ac81e34fb6ec16d4d3810ef6c5a35dc6e24150e391460c49db62643309cf6",
+      "removes": null
+    },
+    "161": {
+      "name": "the seconds of audio of a call",
+      "sqliteSha256": "d1458cdf691708580f1fde78ada6d73076d3324aec5d22fc21c4596cfe8dd84b",
+      "postgresSha256": "586d6b2bbea7093965a9bbf2c2f71c47bef14d0ca7393ae13739497f459e377e",
+      "removes": null
+    },
+    "162": {
+      "name": "worker-owned task recovery checkpoints",
+      "sqliteSha256": "307f1f7fcf0f1453eb2532aa8a85a634db21603df4d438d63452740c0ff483ce",
+      "postgresSha256": "307f1f7fcf0f1453eb2532aa8a85a634db21603df4d438d63452740c0ff483ce",
+      "removes": null
+    },
+    "163": {
+      "name": "organization translation glossaries",
+      "sqliteSha256": "e36679f812aec1fbfdee15e3eb1da30da3c1053b8a02693b00992ae54f48403d",
+      "postgresSha256": "e36679f812aec1fbfdee15e3eb1da30da3c1053b8a02693b00992ae54f48403d",
+      "removes": null
+    },
+    "164": {
+      "name": "workspace passage index, indexing reservations and scope preferences",
+      "sqliteSha256": "348e58c692403068d1f3e724fe12662b06b66d955372bd31cff4380b767a2f63",
+      "postgresSha256": "8f1cd867cd929ab1d666b1c8189b3fe03ca1e3ae48aadc13cdc12b52f0f41ce6",
+      "removes": null
+    },
+    "166": {
+      "name": "business calendars with their versions, and the schedule a flow runs by",
+      "sqliteSha256": "5161ed00637cdc2f30c02f4ab12fc8214412ccfdfdee85dcb63e296b756eee78",
+      "postgresSha256": "c876841c1050c7eb37f9fdb4dd95af8733967a5a43615350df35e39a318e1b78",
+      "removes": null
+    },
+    "167": {
+      "name": "knowledge graph: entities, relations and the sources each relation was taken from",
+      "sqliteSha256": "011bf8be93731af8cf3ecc89d3597276669594b14e047d2ba09e25b32d229886",
+      "postgresSha256": "011bf8be93731af8cf3ecc89d3597276669594b14e047d2ba09e25b32d229886",
+      "removes": null
+    },
+    "168": {
+      "name": "regions, the region an organization belongs to, and moves between regions",
+      "sqliteSha256": "d7dcd5ddf00dc118357b1c233b8f15aba98e4afdc408d73efba82812e31d0d1d",
+      "postgresSha256": "37cd82e2209c0b40954467c216e4788375065cc13d1030aa2f2e985fc1f339a6",
+      "removes": null
+    },
+    "170": {
+      "name": "service accounts, their credentials and attempts",
+      "sqliteSha256": "c429e93621287dac602c7d02fc325398ba5b8965e2206469c694a777cb357f51",
+      "postgresSha256": "40e6e4fd9c5d3c04569a174aeb0840faae5ccf540edc98ebfb9cfea33df1cfc8",
+      "removes": null
+    },
+    "171": {
+      "name": "the outside source of a mounted file",
+      "sqliteSha256": "57dafdc97fbe87fd27f88831df12a97fa005ca06ea808c381982a2ce9f771033",
+      "postgresSha256": "57dafdc97fbe87fd27f88831df12a97fa005ca06ea808c381982a2ce9f771033",
+      "removes": null
+    },
+    "173": {
+      "name": "calendars, their events kept as series, and whom each invites",
+      "sqliteSha256": "6a93d4c53fa46f594fb27c2c2ee4bae64bb7c17f8a5914f7b0b623cecafb2aeb",
+      "postgresSha256": "6ac5c0b3e13c650a822718dd8b3e90a7fed5f7950922a717b12001bf4e6d5914",
+      "removes": null
+    },
+    "175": {
+      "name": "accounts of the workspace's own",
+      "sqliteSha256": "a881cb226779c13061df0101caf527cafb55562a2d264e1b3cc63e0f7b3ae01b",
+      "postgresSha256": "68235f9849e46214b2461d45b66fee1e433c1ccf45689a3cfede331ab2d743e5",
+      "removes": null
+    },
+    "176": {
+      "name": "office: a document's own locale and the context of each export",
+      "sqliteSha256": "44d64d38b15ad07a9d3c6582cdfb9fc666a4525bbd58297ed24e9d18157b8bf9",
+      "postgresSha256": "795fb13b5ce71233b066d5694ba0360512492e428d9b9d16326d2d10759d918e",
+      "removes": null
+    },
+    "177": {
+      "name": "the reading of a member's name",
+      "sqliteSha256": "a38bd8839e48d5c78e74cdee98f9a2e869094a20305b2de77421b4ce7aa4bbe2",
+      "postgresSha256": "a38bd8839e48d5c78e74cdee98f9a2e869094a20305b2de77421b4ce7aa4bbe2",
+      "removes": null
+    },
+    "178": {
+      "name": "AI features an administrator turns on, and the organizations whose features are kept on",
+      "sqliteSha256": "eca5fc348137f2add490284bae9eb03a0fb928553002b414482e7a92a087cdb0",
+      "postgresSha256": "8968ce68fccdc791e804bf86575f69ce87ad98054eb53052898b791a14786b02",
+      "removes": null
+    },
+    "179": {
+      "name": "people's Workspace Agents: their accounts, names, personas, faces and memory",
+      "sqliteSha256": "3c1a5f5d5a9624ef3de1b2f06a0b9308befd582fcd72aa11d6beefbd4ac80c01",
+      "postgresSha256": "92a562fd2fc6db28048ef7cabf9c4901cd0344fa9d0a2de3955bc7692b7a0725",
+      "removes": null
+    },
+    "180": {
+      "name": "resumable uploads",
+      "sqliteSha256": "a467fb6c10021acb82a4394bbe342af0c8727e230a4f8ad67e08f2b1c386d9e2",
+      "postgresSha256": "233afeff157b7d3617567b40904ff7716baa1e1bbfe2921648845145d4e79391",
+      "removes": null
+    },
+    "181": {
+      "name": "lists of to-dos, the to-dos, and whom each involves",
+      "sqliteSha256": "624554c5ee45113e810dc20e1a6091d986cebd14051549a6777b27d28554b087",
+      "postgresSha256": "12238f9d7e13660c4bddc40e08fcf85bb8b72e2087a6eb9cb8c9f46a2d143507",
+      "removes": null
+    },
+    "182": {
+      "name": "kept translations of Chat messages",
+      "sqliteSha256": "363ab5fcecb3cf92f36c2a15690721c55363b1a0af6eecca10308aa2e3525557",
+      "postgresSha256": "080b6db5f6f235c57a83266a366e74dd16aee1c40ccdd1b06ee32b4c53f2b8b1",
+      "removes": null
+    },
+    "183": {
+      "name": "sign-in apps of organizations, and the keys ID tokens are signed with",
+      "sqliteSha256": "885680ec927a7d21f1fa9940ce5dc398624f822e20c38d2aada13e7d88909e96",
+      "postgresSha256": "97717215eb8118f65ba7aa14e4b679a42f980851a1198b5fc36caaf5fc15169d",
+      "removes": null
+    },
+    "184": {
+      "name": "the Workspace Agents at work on their own: work, what changed, proposals, activity and failures",
+      "sqliteSha256": "18e45a0fc5d4b52148935c34236915aac14699c10ff05f2fe33ff79a90b28599",
+      "postgresSha256": "f5530dcce70c4f2b37ab9eb18a38a0cc9864566ae21f4cb8d9f28a98f9c0734a",
+      "removes": null
+    },
+    "185": {
+      "name": "the audit asked by file and by period",
+      "sqliteSha256": "0453fc4294a7bf2c0c06ef1b926d37dd87e89dea5d4120aa259e15bbb26a7108",
+      "postgresSha256": "781b18e1ed4ea85a3b4fd223a2c78ad9b614109ac27580297306cfd6b21e785c",
+      "removes": null
+    },
+    "186": {
+      "name": "what flows that start on their agent's judgment watch and what it decided",
+      "sqliteSha256": "511363a596156ea6242eb6bacd8ab51a62ccd56a18f6c7d29a8d7f9a390eab46",
+      "postgresSha256": "511363a596156ea6242eb6bacd8ab51a62ccd56a18f6c7d29a8d7f9a390eab46",
+      "removes": null
+    },
+    "191": {
+      "name": "who sees a group's members",
+      "sqliteSha256": "ae9c8a41e98777dfd94359133a5c8e5e9927f086681ed3021b7b988417cd8495",
+      "postgresSha256": "ae9c8a41e98777dfd94359133a5c8e5e9927f086681ed3021b7b988417cd8495",
+      "removes": null
+    },
+    "192": {
+      "name": "the skills people write for their Workspace Agents, who turned them on, and the skills a run used",
+      "sqliteSha256": "7ce6e48d3571923a720c59b487c2cb2190ba49165a4dd0096ed37e6366617baf",
+      "postgresSha256": "cfbc9fabe21b6f022df322ee0b76a93e010cbc7b908d3041da96a8fa7e828c34",
+      "removes": null
+    },
+    "193": {
+      "name": "approved browsers: keys, authenticators, approvals and once-only values",
+      "sqliteSha256": "6f4e1d1cb4d47f7e8ca39060179fe5e5c3c62c44f8a6c427695a5c8cbf08e922",
+      "postgresSha256": "e8ba352cd7b24018e47b3eeaf4db8cfd59304253d91f0dbd57c66b87302c9222",
+      "removes": null
+    },
+    "194": {
+      "name": "restores",
+      "sqliteSha256": "8e21b997a889dc363e99eb7242e010fbd6cdd81c56b392a48de5640b86d50935",
+      "postgresSha256": "a7143f614e33c6699accd6daf270c034f560395edf3d70746a1afc94c8af5a3f",
+      "removes": null
+    },
+    "196": {
+      "name": "connectors to outside MCP servers and the connections through them",
+      "sqliteSha256": "5092dda49c2e5866b7d447b660638a4a2c4b160bafb95c8ee6d9883a7fb70808",
+      "postgresSha256": "5092dda49c2e5866b7d447b660638a4a2c4b160bafb95c8ee6d9883a7fb70808",
+      "removes": null
+    },
+    "197": {
+      "name": "protected places",
+      "sqliteSha256": "a85195257341f092b477e0a8f2ae4c40e9e7cdfb039a8d4e05ee048035b2df2e",
+      "postgresSha256": "6db84a41751029083314ae023300065e3e9ebdce146254e3e936486b1ad83bef",
+      "removes": null
+    },
+    "200": {
+      "name": "people's mailboxes, shared mailboxes with their members, and sends kept until their outcome is known",
+      "sqliteSha256": "aa830579966464a2818d841b69b50befa72b6312d47b149c58588ac997dc07c2",
+      "postgresSha256": "f52e963e17f93839890fbd5737f2e15506b00be5094dad4284e4570b6d3c80fb",
+      "removes": null
+    },
+    "201": {
+      "name": "the organizations' published language packs",
+      "sqliteSha256": "7b0c79c3caeb22bc48de8eb9263caaf22947cc27bd0b78c3bb9c9a78a1849657",
+      "postgresSha256": "7b0c79c3caeb22bc48de8eb9263caaf22947cc27bd0b78c3bb9c9a78a1849657",
+      "removes": null
+    },
+    "202": {
+      "name": "the cluster, its roster of machines and its join tokens",
+      "sqliteSha256": "8a5d15e6b044bc8bc5ea4c454948b7cec14b32976c438ec8d1e4702e32492715",
+      "postgresSha256": "8d25894337f38bb5c2172b264652e668aa04da7bfa32c9bebd787aa1918583cc",
+      "removes": null
+    },
+    "205": {
+      "name": "mailboxes people connect at Gmail, Microsoft 365 or by IMAP, and their sign-ins",
+      "sqliteSha256": "01b26732b2821134a0500a3fc1c0be20a6a47e1ce812808087f80ad19daf1a29",
+      "postgresSha256": "5b6945065b26083563b33927eea8b50a1b40e31aaf956f7ec390a1e17b406041",
+      "removes": null
+    },
+    "206": {
+      "name": "the time a Copilot run reads its prompt in",
+      "sqliteSha256": "62b4fb64f9defe26e02884b00ae8dc5ab8b6a32adb2e37b45160fd28611fa81e",
+      "postgresSha256": "62b4fb64f9defe26e02884b00ae8dc5ab8b6a32adb2e37b45160fd28611fa81e",
+      "removes": null
+    },
+    "208": {
+      "name": "each recipient's delivery of a sent message, without its content",
+      "sqliteSha256": "03c9791af98b29836776e316fb07066a4e7c3c5f5cc259de7b0f4987085d9e94",
+      "postgresSha256": "7ba078d14e54ac9d2cece24493fd0b10e4990596235a9bfb90a2008bd2941cf5",
+      "removes": null
+    },
+    "214": {
+      "name": "where each process of a machine of the cluster answers people's requests",
+      "sqliteSha256": "87edb5e86f4f7890f034aaf89ed44bdb6ccc227080c75a68aa437889114e9a0f",
+      "postgresSha256": "fe336fec00b94254d7ec65e63b7c044e25cfb80a72c10fdde3cd387eb867fb45",
+      "removes": null
+    },
+    "215": {
+      "name": "the languages of a meeting's captions and transcript",
+      "sqliteSha256": "99fe4433c30a7da3b131eb86c1ead026dc027285cf9d9262cfc78d3dffef1062",
+      "postgresSha256": "99fe4433c30a7da3b131eb86c1ead026dc027285cf9d9262cfc78d3dffef1062",
+      "removes": null
+    },
+    "219": {
+      "name": "drafts kept on a conflict",
+      "sqliteSha256": "e2271efa540d654343e4365aba549ff2e198e2cc1e451e698e08338978d10c5b",
+      "postgresSha256": "fcb779bac71b8ab338333c24e0fd078a64f26f4aad154bb2f0cc38d1ae85a4d5",
+      "removes": null
+    },
+    "220": {
+      "name": "recordings of calls",
+      "sqliteSha256": "9a18f2eb3c740fd68b0c3cddf6e6dc3541150ae9b9c948ea69558f620dee019a",
+      "postgresSha256": "bb5f8c12c07d2301a58602abc1adbccd23ca64bdd2bbfe43d05d0e66db99dc72",
+      "removes": null
+    },
+    "222": {
+      "name": "recordings filed in Drive",
+      "sqliteSha256": "66ed1dfd2448b1e4c58b642b538df441d41779c6f241844c02faf051a852958b",
+      "postgresSha256": "66ed1dfd2448b1e4c58b642b538df441d41779c6f241844c02faf051a852958b",
+      "removes": null
+    },
+    "224": {
+      "name": "what the mail server's queue says of each recipient's delivery",
+      "sqliteSha256": "c9d13f590015e37ea080c8fc1ca1eb4b4affb05ac690aa2d9699f7599b9ca03b",
+      "postgresSha256": "00669ac31efe7e7814f5dad50774b59b6d3392a0cd7d8b5fdcc4c23f99177c1b",
+      "removes": null
+    },
+    "228": {
+      "name": "the cluster's leases, such as the upgrade's turn",
+      "sqliteSha256": "6c5b213f07fb4e957ba8f7fe22943bf841e4683e980c2bbc8d299ca20541f77c",
+      "postgresSha256": "0c4d9d839db10bd5168c98c7ef2f1e97d5d71c3812c41a8eb062cd9c8e2c0433",
+      "removes": null
+    },
+    "229": {
+      "name": "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail",
+      "sqliteSha256": "f42eb91fcf06274ac99d6013ff15e2f11d42cc94ef5afec6527d8940dbebcaf9",
+      "postgresSha256": "0af48056d3e8309d9f25da25042e9c7dd8f9f7262717cd7843394e306f047339",
+      "removes": null
+    },
+    "230": {
+      "name": "OAuth resource grant items",
+      "sqliteSha256": "e1e8fe8007db27d4c7559710c7fce6da2dca40d2152d7d3d52063908e9329ee9",
+      "postgresSha256": "6251703e53a8c047b2f5daa2dfa76381762e8c272cc99289bccc0931cb36f558",
+      "removes": null
+    },
+    "235": {
+      "name": "chat: index app posts and conversation encryption",
+      "sqliteSha256": "884907196736f4e9c55a6e50d1e2634b9ef85c40d7a1274e884b299d05263f67",
+      "postgresSha256": "884907196736f4e9c55a6e50d1e2634b9ef85c40d7a1274e884b299d05263f67",
+      "removes": null
+    },
+    "239": {
+      "name": "chat: remember the latest task state sequence",
+      "sqliteSha256": "9af7528e42ef68d1ca731eb9b885f60f4cc030c3a62cb7a89adc706ab80e0636",
+      "postgresSha256": "9af7528e42ef68d1ca731eb9b885f60f4cc030c3a62cb7a89adc706ab80e0636",
+      "removes": null
+    },
+    "240": {
+      "name": "identity: chat platform installations and durable deliveries",
+      "sqliteSha256": "bcd2413e9982ccc0110a0bbcfefc2c852dfbd46ab192e663c2d105524d92fbbe",
+      "postgresSha256": "02bd190d771546ba6ff92bf406cae5d5aa7a25ca484d407f69c14e9c171b53d8",
+      "removes": null
+    },
+    "241": {
+      "name": "identity: chat speaker links and single-use addresses",
+      "sqliteSha256": "e58b96cbea535b466caaeec7b33ba3009ec435fe90293247ce8819f3ef830db3",
+      "postgresSha256": "9359ed20bc45c6b4418298a44d622379976d43f573f3a9e9f14a5cc5121320f8",
+      "removes": null
+    },
+    "242": {
+      "name": "identity: bind chat consent and delegated deliveries to the installation client",
+      "sqliteSha256": "b1a58a6aa629c80a56cc5a93e217d0fb88cb0a4d54e9fe9421b0c7088c41d430",
+      "postgresSha256": "b39cb1dbb9686d96c94b85f5dfed103d33dd1dc2cd9f2c7a9e4bee4f2151ebd3",
+      "removes": null
+    },
+    "243": {
+      "name": "identity: weekly reports for chat installations",
+      "sqliteSha256": "ace2840c3c3807309f15bf07b449d96c66547e0bea7bc21deb91fbb87687ad8e",
+      "postgresSha256": "ace2840c3c3807309f15bf07b449d96c66547e0bea7bc21deb91fbb87687ad8e",
+      "removes": null
+    },
+    "245": {
+      "name": "operation receipts for single-use grants",
+      "sqliteSha256": "aaee4f5db18e6878ad109d7cdc9ffa0a90c8c3c5193c56c6807903c8161d7e0a",
+      "postgresSha256": "aaee4f5db18e6878ad109d7cdc9ffa0a90c8c3c5193c56c6807903c8161d7e0a",
+      "removes": null
+    },
+    "246": {
+      "name": "acts spent by a root task",
+      "sqliteSha256": "f31bd38abc0256aefdffaf16f3ef10994ead9cf26a370b7e06b4c6d2c06cf600",
+      "postgresSha256": "f31bd38abc0256aefdffaf16f3ef10994ead9cf26a370b7e06b4c6d2c06cf600",
+      "removes": null
+    },
+    "250": {
+      "name": "requests and their decisions",
+      "sqliteSha256": "a23acbd715e7645c7e2141cf2e16d628f127e0bb7098f041408cd47bfd43e7ea",
+      "postgresSha256": "bed7b2fd576475992cdddebb2251abfdcc187a1c07fc330f49ac8d791cee043d",
+      "removes": null
+    },
+    "253": {
+      "name": "the audit's task, operation, grant and agent",
+      "sqliteSha256": "7d2cde4d90f5f2d7f5e418b078b57ff9a36a06c9e00d433bb81dad06f1ba4982",
+      "postgresSha256": "f7aca1491dfa8751ec8e29a3923085ae9674f0afb604d3bbd083117b42847e47",
+      "removes": null
+    },
+    "254": {
+      "name": "identity: a person's agent paused by them",
+      "sqliteSha256": "67c502127e7167856c502c13d2a560b49e76534eee04f107d1318ab5355e1306",
+      "postgresSha256": "01ead2adf9f6fab72e26a0dea43a3aeeb1fbb24c99163c78d46d6d6032901eb9",
+      "removes": null
+    },
+    "255": {
+      "name": "office: a document's \"Agent changes need review\" setting",
+      "sqliteSha256": "c9730ece68e38c7ecf432adab9bc2e90f3152a52d5d58474d16427f45707e85e",
+      "postgresSha256": "58f1db36ee766e0f767725110cb63bfcf606d12484b07185d7115a5c42cf0adf",
+      "removes": null
+    },
+    "256": {
+      "name": "office: the record of a document's worktrees",
+      "sqliteSha256": "f25b387ee26a96f00f4423cf53d237df49ad68f7c39a2d55b6fac691e18a5192",
+      "postgresSha256": "84b0b100c5fb9c11ca9f2bc9f4b72090928066f9027030fa7b34bdb71e942ee2",
+      "removes": null
+    },
+    "257": {
+      "name": "identity: a chat installation's credentials by the ids its connector declares",
+      "sqliteSha256": "a2c8406d9bc0d05b6e2f5e1389ea3f03c25525c3337a8cfc88a7f909e7fcba38",
+      "postgresSha256": "a2c8406d9bc0d05b6e2f5e1389ea3f03c25525c3337a8cfc88a7f909e7fcba38",
+      "removes": {
+        "since": "0.1.0"
+      }
+    },
+    "258": {
+      "name": "the credential of one mention task: its reference, its bearer and its consent",
+      "sqliteSha256": "00a362305ce6cc22c43c4258a628d2004ef4e32524a4e95b6742386f94e23887",
+      "postgresSha256": "00a362305ce6cc22c43c4258a628d2004ef4e32524a4e95b6742386f94e23887",
+      "removes": null
+    },
+    "259": {
+      "name": "a connector task for each mention in Chat",
+      "sqliteSha256": "a6ef33653eb58cd6aa63047df93c4f6fa6d814143d3acf8631bdace7d7746b16",
+      "postgresSha256": "a6ef33653eb58cd6aa63047df93c4f6fa6d814143d3acf8631bdace7d7746b16",
+      "removes": null
+    },
+    "260": {
+      "name": "Copilot's proposals move onto the request service",
+      "sqliteSha256": "2ad6ac8c1d6c0a0ccfdef81b5f650de5ffb0c63829056752f4de4a6576b1de80",
+      "postgresSha256": "2ad6ac8c1d6c0a0ccfdef81b5f650de5ffb0c63829056752f4de4a6576b1de80",
+      "removes": {
+        "since": "0.1.0"
+      }
+    },
+    "262": {
+      "name": "a terminal its person trusts for a while",
+      "sqliteSha256": "b6ea37d74e16e4fba1d528ded60e1e0f2a882a72dd628c9fa7dd11afe5bbed7a",
+      "postgresSha256": "a8b1ffc287fdbdf4870227239b359609724c0d0f3d8883efc39bcc32fc28b369",
+      "removes": null
+    },
+    "263": {
+      "name": "accounts by their address",
+      "sqliteSha256": "d9ad60d76998942dad732099a57dc3b5ec499294f04707b5f44184a0596b4a5b",
+      "postgresSha256": "d9ad60d76998942dad732099a57dc3b5ec499294f04707b5f44184a0596b4a5b",
+      "removes": null
+    },
+    "266": {
+      "name": "whose cost a call of a model is, and the app it came through",
+      "sqliteSha256": "be3c2ce02d9c03a470d816e7dabdb5e8e01ba11c2440b09ab99fa34da248243c",
+      "postgresSha256": "be3c2ce02d9c03a470d816e7dabdb5e8e01ba11c2440b09ab99fa34da248243c",
+      "removes": null
+    },
+    "268": {
+      "name": "identity: chat platform signatures taken once, for a platform that signs only its time",
+      "sqliteSha256": "9ef7548c71b1af7a237bbba7183d0ebff4dedbd5d30d2222c6cc0985fa609652",
+      "postgresSha256": "0da5215fcbe3071a534df20598632b310315f687dd123609803fe1c80defdadd",
+      "removes": null
+    },
+    "269": {
+      "name": "identity: the platform organization a chat installation's first verified post named",
+      "sqliteSha256": "74e6021f07e4a2f803baea3c338d2bd385ffd0b281290c2c8f1dec480bbc8f7d",
+      "postgresSha256": "74e6021f07e4a2f803baea3c338d2bd385ffd0b281290c2c8f1dec480bbc8f7d",
+      "removes": null
+    },
+    "272": {
+      "name": "identity: the connections the workers keep for chat installations",
+      "sqliteSha256": "d37e414c5ecd5e0f0f718cf23b57a17ad708b77a54fbce0a1eaa4a415c7e45c7",
+      "postgresSha256": "b11fd5517aaf5b531b71ee36a3848f9db38c99ccf8efb4826608d9347bb4c1ea",
+      "removes": null
+    },
+    "274": {
+      "name": "identity: keep a person's choice to post a privately kept platform answer",
+      "sqliteSha256": "4d18f6e08be5d186909d12245712a038e8cfc5b4f848cbd42cdd66654ba323a1",
+      "postgresSha256": "6b03a54a511f54949946c8f5ee52bfac1500ae7e31cd229df8e5882d8044aaea",
+      "removes": null
+    },
+    "276": {
+      "name": "identity: chat platform targets",
+      "sqliteSha256": "405ee49bc2c7e600169a4cb5893ce2d592445cda18d4d8810761aa69056eb123",
+      "postgresSha256": "fa6f4c4d03accf78b02aa57dd4034c686ae4a7ab8984ed5a5c6ce1466c2914ee",
+      "removes": null
+    },
+    "280": {
+      "name": "the states of the first set-up's steps",
+      "sqliteSha256": "1b787fee19520b27ee263865aff1b4ad0438ba2687212c5e6d728e858eb23926",
+      "postgresSha256": "eba1466b89695087b8adf30d5a8e31814c8c89a792c93a76946f6f51240ea151",
+      "removes": null
+    },
+    "282": {
+      "name": "personal first-day file pairs",
+      "sqliteSha256": "51b44a2afa51ae86df3df1925a2e8e7387669b86ae7cb894f31f2626fcb2b543",
+      "postgresSha256": "51b44a2afa51ae86df3df1925a2e8e7387669b86ae7cb894f31f2626fcb2b543",
+      "removes": null
+    },
+    "283": {
+      "name": "withdrawn personal first-day files",
+      "sqliteSha256": "31f1d31deb68da822f80207aaba42fd32de7e205d12b6f5996f812ddb0b9651e",
+      "postgresSha256": "31f1d31deb68da822f80207aaba42fd32de7e205d12b6f5996f812ddb0b9651e",
+      "removes": null
+    },
+    "284": {
+      "name": "private partner invitation destinations",
+      "sqliteSha256": "9968699dce72cd74654008c8c634e2466f3824da333e3a46a278dfcd9314820a",
+      "postgresSha256": "9968699dce72cd74654008c8c634e2466f3824da333e3a46a278dfcd9314820a",
+      "removes": null
+    },
+    "285": {
+      "name": "private per-workspace mail migration jobs",
+      "sqliteSha256": "272f0477b7109a6196dc3f9797b8237b1053b44d44b21ead93e48f93ce649ff1",
+      "postgresSha256": "272f0477b7109a6196dc3f9797b8237b1053b44d44b21ead93e48f93ce649ff1",
+      "removes": null
+    },
+    "286": {
+      "name": "published Calendar appointment schedules and private guest bookings",
+      "sqliteSha256": "6a8c3fa2fdf3b4b9771489246d6e34b5e5a30cb60729cf5c7d1c693e64394d1c",
+      "postgresSha256": "92329e5179db5317edae8886d622ab8b4d57628cbe928d317ea6627b08773369",
+      "removes": null
+    },
+    "287": {
+      "name": "organizer-enabled attendance in one meeting call",
+      "sqliteSha256": "e6765709249a8a2d499d90e930aefae2e0ba6695cd69257395beee641ee0e68a",
+      "postgresSha256": "2ee7beff34ebfd89b4e410d14c99494cf0d6020046ee0acd254b64762849bfa2",
+      "removes": null
+    },
+    "288": {
+      "name": "chat: record retry-safe forwards and their original message",
+      "sqliteSha256": "fa435bda489f74aba2192fff95d0a1a8a235995266078865db7b41d3560652eb",
+      "postgresSha256": "fa435bda489f74aba2192fff95d0a1a8a235995266078865db7b41d3560652eb",
+      "removes": null
+    },
+    "289": {
+      "name": "private transcripts derived from exact recording revisions",
+      "sqliteSha256": "7c9a8bafb5cc1d1a84563cc79c45d90d5cc9195915fa8c999b82b51c8712e79b",
+      "postgresSha256": "7c9a8bafb5cc1d1a84563cc79c45d90d5cc9195915fa8c999b82b51c8712e79b",
+      "removes": null
+    },
+    "290": {
+      "name": "meeting minutes citing an exact transcript revision",
+      "sqliteSha256": "2e163f7dd8fa802ea050c9a1431ca00eb915c2ddec948ba650436635b5caf4cb",
+      "postgresSha256": "2e163f7dd8fa802ea050c9a1431ca00eb915c2ddec948ba650436635b5caf4cb",
+      "removes": null
+    },
+    "291": {
+      "name": "personal document copied from an exact minutes revision",
+      "sqliteSha256": "6605449c5fc62ffa5be960ce22e4b00fe644320f31298fe54592bc2d7dee8bfd",
+      "postgresSha256": "6605449c5fc62ffa5be960ce22e4b00fe644320f31298fe54592bc2d7dee8bfd",
+      "removes": null
+    },
+    "292": {
+      "name": "business time zone at recording admission",
+      "sqliteSha256": "e923e93743fd5648f9034624c294be1f68cb19e092fa22a0f53db9a73951d489",
+      "postgresSha256": "e923e93743fd5648f9034624c294be1f68cb19e092fa22a0f53db9a73951d489",
+      "removes": null
+    },
+    "293": {
+      "name": "original words and attribution before a transcript correction",
+      "sqliteSha256": "681282d6c4d3f0b83fa08915b79c9ac2051dbef8c3d22bf08c78bc32c6d7154d",
+      "postgresSha256": "681282d6c4d3f0b83fa08915b79c9ac2051dbef8c3d22bf08c78bc32c6d7154d",
+      "removes": null
+    },
+    "294": {
+      "name": "chat: track a conversation’s one-way forwarding rules and positions",
+      "sqliteSha256": "831ffd0867304081a30e65464fd867923ebfe8b1b89b3eae65f748b0536e4a2c",
+      "postgresSha256": "831ffd0867304081a30e65464fd867923ebfe8b1b89b3eae65f748b0536e4a2c",
+      "removes": null
+    },
+    "295": {
+      "name": "model provider retry deadlines survive a worker restart",
+      "sqliteSha256": "4c187fac8a6414b50093daca6e7fd4c8909989a2aada5e16e4ef0cd4e64fa729",
+      "postgresSha256": "971023e84da977c9d20113c186ab386e918ee25ed8082ed557f8b3b146a7287c",
+      "removes": null
+    },
+    "296": {
+      "name": "chat: bind a conversation to a forwarding department",
+      "sqliteSha256": "0b51fc881f0280db7f674121ed74aa246caa57148f673abf7af62cde5da0cb60",
+      "postgresSha256": "0b51fc881f0280db7f674121ed74aa246caa57148f673abf7af62cde5da0cb60",
+      "removes": null
+    },
+    "297": {
+      "name": "identity: opt a Slack installation into private channel messages",
+      "sqliteSha256": "5ce19af0e478e3f79928b3fb8d51a0a206ad70bea40d225d077f1def80f4a7e1",
+      "postgresSha256": "5ce19af0e478e3f79928b3fb8d51a0a206ad70bea40d225d077f1def80f4a7e1",
+      "removes": null
+    },
+    "298": {
+      "name": "chat: pair one private platform channel with one standing rule",
+      "sqliteSha256": "15b65ef1b384f4e7da527bef941c09be0854dab5897d60e8724ffe3ef8785434",
+      "postgresSha256": "15b65ef1b384f4e7da527bef941c09be0854dab5897d60e8724ffe3ef8785434",
+      "removes": null
+    },
+    "299": {
+      "name": "identity: pair native and Slack messages within one private receiving rule",
+      "sqliteSha256": "1b3be0e4edbb54d5b446e552056fa3f10855f0834b84bc196d0fa134c70555c9",
+      "postgresSha256": "1b3be0e4edbb54d5b446e552056fa3f10855f0834b84bc196d0fa134c70555c9",
+      "removes": null
+    },
+    "300": {
+      "name": "private notices in a person's agent conversation",
+      "sqliteSha256": "226b143178a7d9ef132ae4448395e18b36e5977c01f14c980a380d1a09729c8f",
+      "postgresSha256": "cd5daf192a4f7531f683fb1d2b7b42161094d47be144b8f277a3d40c0d07c99b",
+      "removes": null
+    },
+    "301": {
+      "name": "original recordings of private agent messages",
+      "sqliteSha256": "7a451ebd3d2c322b2558c9845a87ac5996c716cc07f8b2bc7bce486ae8e5ba0f",
+      "postgresSha256": "7a451ebd3d2c322b2558c9845a87ac5996c716cc07f8b2bc7bce486ae8e5ba0f",
+      "removes": null
+    },
+    "305": {
+      "name": "organization agent profiles",
+      "sqliteSha256": "2e2bc0c8ca59cc097f8924fc98907d00a433fc50828e945d4b854ea93516d7b8",
+      "postgresSha256": "2e2bc0c8ca59cc097f8924fc98907d00a433fc50828e945d4b854ea93516d7b8",
+      "removes": null
+    },
+    "306": {
+      "name": "restore each personal agent account's committed profile name",
+      "sqliteSha256": "fcf87ae08f0b8eca12aabde394f3faf0a257504671c944ad85650b0632b01d2d",
+      "postgresSha256": "fcf87ae08f0b8eca12aabde394f3faf0a257504671c944ad85650b0632b01d2d",
+      "removes": null
+    },
+    "307": {
+      "name": "full request previews read only for individual decisions",
+      "sqliteSha256": "90d53c1b78707f37f2f108b15bc934d64b000a057e43cd23d946d0d92a7625ff",
+      "postgresSha256": "a6ad017ee500a680ad512b5230f4dd6814ee66ce3177049f2e767adeb00ae13c",
+      "removes": null
+    },
+    "310": {
+      "name": "organization ontology drafts and preserved published mappings",
+      "sqliteSha256": "3f6c2a88b40f9f4f5896c28eeaae9ad0d566ee00482f9ec21df071a5f25594c7",
+      "postgresSha256": "3f6c2a88b40f9f4f5896c28eeaae9ad0d566ee00482f9ec21df071a5f25594c7",
+      "removes": null
+    },
+    "311": {
+      "name": "each person's lead time for a Calendar event",
+      "sqliteSha256": "f24d06d4b5f34f5b546d55b499a65c04b6f569ec9072d4800476a935d37dd2ac",
+      "postgresSha256": "f24d06d4b5f34f5b546d55b499a65c04b6f569ec9072d4800476a935d37dd2ac",
+      "removes": null
+    },
+    "312": {
+      "name": "personal address books",
+      "sqliteSha256": "f967c557db47e6e2dbac6ab81672380e2b82fcea895deef601460b1d12898f7b",
+      "postgresSha256": "f967c557db47e6e2dbac6ab81672380e2b82fcea895deef601460b1d12898f7b",
+      "removes": null
+    },
+    "313": {
+      "name": "recover pending provider message flag changes",
+      "sqliteSha256": "6269f0bf35b526c9c9af51e5c1694788a571e422031aea589367b95fc01915a5",
+      "postgresSha256": "6269f0bf35b526c9c9af51e5c1694788a571e422031aea589367b95fc01915a5",
+      "removes": null
+    },
+    "314": {
+      "name": "atomic monthly model budget reservations",
+      "sqliteSha256": "6ff4ee85c8925b8a51eedb5d8b2ba8a8fcc7aaf933c58f83d6f235e64b9b0565",
+      "postgresSha256": "365d033dfa07487a009b92a194dc5516ce90540082904b0cf03160f0b728ac5e",
+      "removes": null
+    },
+    "315": {
+      "name": "revision-bound provenance for model observations",
+      "sqliteSha256": "33abd9212d46cd4c11c695712fa1d14f1195fcc708353a63b5c68c9f7a5f0c7c",
+      "postgresSha256": "33abd9212d46cd4c11c695712fa1d14f1195fcc708353a63b5c68c9f7a5f0c7c",
+      "removes": null
+    },
+    "318": {
+      "name": "personal exclusions from evidence-backed expertise suggestions",
+      "sqliteSha256": "a7307115c44f0e901c30183b3b77a081a338c6d52e2d3bd21d79682bfedb1d68",
+      "postgresSha256": "a7307115c44f0e901c30183b3b77a081a338c6d52e2d3bd21d79682bfedb1d68",
+      "removes": null
+    },
+    "319": {
+      "name": "optional external ranking synchronization checkpoints",
+      "sqliteSha256": "7d0c0b2fba09bfb22482c5d533117708d5da5593da37f14d9484dff42c26ba56",
+      "postgresSha256": "7d0c0b2fba09bfb22482c5d533117708d5da5593da37f14d9484dff42c26ba56",
+      "removes": null
+    },
+    "320": {
+      "name": "private historical microphone windows",
+      "sqliteSha256": "b25369f8c8dd94694bd9997b25d910df712c78e324d49eefdd216093bd84ac15",
+      "postgresSha256": "b25369f8c8dd94694bd9997b25d910df712c78e324d49eefdd216093bd84ac15",
+      "removes": null
+    },
+    "321": {
+      "name": "identity: per-target Bot write consent",
+      "sqliteSha256": "6bc790bdaeb87921a8c2072f0134e950975ce87f5c0b382b1e411a6931bef582",
+      "postgresSha256": "6bc790bdaeb87921a8c2072f0134e950975ce87f5c0b382b1e411a6931bef582",
+      "removes": null
+    },
+    "322": {
+      "name": "passage search fields, current projection checkpoints and lexical rankings",
+      "sqliteSha256": "38b5a6e9dda1fd9e1c1a45f477327a84b0f27bb1834663f9c66bac8e3a969da5",
+      "postgresSha256": "776e4636a201911d2bf4dfe148345dd243f0a7a0cb6553349728967c70acd2ca",
+      "removes": null
+    },
+    "324": {
+      "name": "known last modification time of a personal contact",
+      "sqliteSha256": "64e6e67a357d784ae6542ec48c1661a587809cb2c26d12bf2ba3de737cd4c27e",
+      "postgresSha256": "522c31149882397d772e1ecc381f946cd45e5f239c6f2858a33c7e72c1e643ac",
+      "removes": null
+    },
+    "325": {
+      "name": "resume the configured OCR operation for an immutable upload revision",
+      "sqliteSha256": "2dedcc079d3c769fb36d2f7e478f854f83c394d177e9432fe3f565f089f6e62d",
+      "postgresSha256": "2dedcc079d3c769fb36d2f7e478f854f83c394d177e9432fe3f565f089f6e62d",
+      "removes": null
+    },
+    "330": {
+      "name": "a participant's kind, an agent's place in a call, and the call's voice session with its holder and state",
+      "sqliteSha256": "1c91cd26053e8e1760514038bf5a57ecab096335f2725de809cdb334ddea1d2a",
+      "postgresSha256": "16f8cdc4b7d531176fff0e372242d4019bd72291c8295d43cf1e2708f2f98bef",
+      "removes": null
+    },
+    "331": {
+      "name": "a host's appointment of their agent to a meeting",
+      "sqliteSha256": "a3a8eb6de09ac71295f5faeec80a6435dba1606c9aacd18cf6930b4863d5c559",
+      "postgresSha256": "f0bad926ae6cbb0bd5e78f141b0a1f5c614156fccf0693d9afd33f7303b0e61d",
+      "removes": null
+    },
+    "332": {
+      "name": "who reads a call's captions and which agents hear it",
+      "sqliteSha256": "232985563f6a871c54e33feaa10fadb31a821cfdc0bfaff4cacb16eda69be17e",
+      "postgresSha256": "1c546a5d20d1aa51b17cbe6bfa4ec19399028a4451fd2e8c488e7311ac45d8d1",
+      "removes": null
+    },
+    "333": {
+      "name": "a call's final captions while it runs",
+      "sqliteSha256": "c76fb25079f56e9a891b20f0b657bae5fb8397dc1b9a02d05ecc2563bccade35",
+      "postgresSha256": "b3725b95012c4eb5885dc56763d96b0f3631b4fd687139501c8283243a7b61f8",
+      "removes": null
+    },
+    "334": {
+      "name": "utterances handed to a call's voice holder",
+      "sqliteSha256": "b00c561516e454398e2af3ae78152b50644641a214b5701863554c1e3a3a1faf",
+      "postgresSha256": "11a9aeddc3c1e74e183ffc871b39e525dfdd36e96cb28337297e19d0332da658",
+      "removes": null
+    },
+    "335": {
+      "name": "agents appointed to one place for a time, and the runs and requests bound to them",
+      "sqliteSha256": "cd22e5a7ebfa311e32c21731889a99d80ddf2b1cddea64d775bdc669398c6ec1",
+      "postgresSha256": "538e6024f2c967f375be93ad3d43169f86337c25ebb330197631f9e4639ac41e",
+      "removes": null
+    },
+    "336": {
+      "name": "chat: a space's agent, its mode, duties and sources",
+      "sqliteSha256": "2c34a2e0cc9d419d0052e6c34e8dcff5d4a0b299a7055fe7acc05c34c2697607",
+      "postgresSha256": "99f493cbab7d207d12168ec5ae4adee9fe41035ae87f1e55a628c6e38f1ab176",
+      "removes": null
+    },
+    "337": {
+      "name": "chat: the unprompted messages of a space's agent, for its limits",
+      "sqliteSha256": "77bb5234e222e7fb58cdf02d30440cd40637a8e4248380695886c500deb2138b",
+      "postgresSha256": "5356f1d4d29f4939936d33482e5771f7e39b2a3863fc3281f2258e0faca5204b",
+      "removes": null
+    },
+    "338": {
+      "name": "chat: resolved threads, a space's frequent questions and feedback on answers",
+      "sqliteSha256": "48c65c142d7b31dadd2927307f5add5640e38f38aead571a329e20a7bac90d81",
+      "postgresSha256": "6bfdf2f0bdcc53858d3eca7b03b2058cdaffedeb35d11a30844153ed5f3980e7",
+      "removes": null
+    },
+    "339": {
+      "name": "chat: a space agent's digests, who asks for them, and its decision log",
+      "sqliteSha256": "b6d0d308a928cd0334af9108cf5cb2e2d5997785de612c8c9e3cb07150418812",
+      "postgresSha256": "deaa336591be0c77c4ea6bb4481916cd4d88618fa3203005227bbcfc8133e834",
+      "removes": null
+    },
+    "340": {
+      "name": "session devices and the sign-in an app's token descends from",
+      "sqliteSha256": "ed97066f4c193574df753517d46e557c068bc7194b358e3a40dae0a73d93ca4a",
+      "postgresSha256": "4c6981f46c81b49315cf2bc4afea56927d085b49e090ddd36fba7df0950fe397",
+      "removes": null
+    },
+    "341": {
+      "name": "when an administrator signed a member out of an organization",
+      "sqliteSha256": "988f700f67ed0716b1924e1f83d25c70e2d4b2fe4db9868f56f5e74159ac93ed",
+      "postgresSha256": "274eaa64c67349105528f17c6a7ad2eb61608270e266a9c1161b4bd5aa20d737",
+      "removes": null
+    },
+    "342": {
+      "name": "how a session signed in and whether a passkey may be synced",
+      "sqliteSha256": "1e8f2db6b3eef7d5d17a725d9a7cb3ec4b753b0c5a765dbd6f67f956af5db535",
+      "postgresSha256": "1e8f2db6b3eef7d5d17a725d9a7cb3ec4b753b0c5a765dbd6f67f956af5db535",
+      "removes": null
+    },
+    "343": {
+      "name": "when a device code was approved and a WebView session issued",
+      "sqliteSha256": "6223a90d4177f30a79acd313f4caafe17db41039f38955ac71e048d890be2e28",
+      "postgresSha256": "49bbeeb4a6d9f192a33611a7bfd9d717cba1a2605907149b730526346c270d16",
+      "removes": null
+    },
+    "344": {
+      "name": "a password's length and the passwords used before",
+      "sqliteSha256": "fec72c0c99f08d2e645afae1c1d3f2747d8e6686f6b337f791492d07028ce0f9",
+      "postgresSha256": "a5e68660b7ab7f15998c7726c44b2e4255ae626f0ec95d6f09d146bbe067ec1d",
+      "removes": null
+    },
+    "345": {
+      "name": "trusted partner domains allowlist",
+      "sqliteSha256": "5c68be31b624cb01856dfa63ea176dd97625ce2a27b32d56b4b649d35382aec7",
+      "postgresSha256": "9feb538e1b8defe798759d8c13b025b6d1bcbbc604f625e5488140336a153386",
+      "removes": null
+    },
+    "346": {
+      "name": "organization data export jobs",
+      "sqliteSha256": "f4ca22b8d35e84919ca80771950c74e8ac24b13414d37cbb1c9e840bd441db0b",
+      "postgresSha256": "c7369901d660bfa0b3ecb310985057e818c301a50eab37aca99040b5031fe09b",
+      "removes": null
+    },
+    "347": {
+      "name": "office: spoken audio versions of documents",
+      "sqliteSha256": "a9e37266f0c719cf95946ffd02195c98cd5a3131dbcee3c7ca41dab38002be70",
+      "postgresSha256": "b74b9f95d1d9916b35558aea2f318bf882a47b0ccd3224784804b84a37029223",
+      "removes": null
+    },
+    "348": {
+      "name": "organization SSO identity providers and SAML assertion replay cache",
+      "sqliteSha256": "7846caf7e3926a924c2957f76c44314d0c4b5c700d024c3e3f161b5b76b5eb53",
+      "postgresSha256": "8c81ac08a5570aafa214dc27211f0c112799ebee1977b42e100f099e484c3b30",
+      "removes": null
+    },
+    "349": {
+      "name": "per-person AI usage allowance tracking on usage and reservations",
+      "sqliteSha256": "b782f9e1abb2c220a876835580cb2a3ffb6d28de46b4dc7c3a2547665fef83eb",
+      "postgresSha256": "b782f9e1abb2c220a876835580cb2a3ffb6d28de46b4dc7c3a2547665fef83eb",
+      "removes": null
+    },
+    "350": {
+      "name": "live transcripts kept without a recording while a hosting agent takes notes",
+      "sqliteSha256": "0ce794cac83faabb988e27cb0eae77150b0f6b476fda02957cabe9c883d00883",
+      "postgresSha256": "38b1c5406958034e203197ef442134041b2caf96daaa8b12eb1a22913be71ea9",
+      "removes": null
+    },
+    "360": {
+      "name": "chat: a space's to-do reminders, private-reminder preferences, and weekly open lists",
+      "sqliteSha256": "49d29c808055c4b2aecfc573b742648f656a52fba2dbf2dd001458a2cfc6067e",
+      "postgresSha256": "008dcb4d1ffb1a12341e4218d5cb47a323e20bbd44701d6beebae9d32e8adc11",
+      "removes": null
+    },
+    "365": {
+      "name": "chat: meetings arranged from a space thread",
+      "sqliteSha256": "5bd0530399f06a119d956eec11465340e33bd35ec21c1eea12356ad76a5564ec",
+      "postgresSha256": "f89bcb1c2d3cb3cce84a768558b377608a5d35ec1fa1a719fcb2de1620ce74e6",
+      "removes": null
+    },
+    "370": {
+      "name": "meeting and call agendas for agenda-driven hosting",
+      "sqliteSha256": "67a975300f2e37d7a437a9f75417cdb525c7061a524dbf4adddf0eb2bd812c40",
+      "postgresSha256": "7e65fd7094be9cce22e7b4e658b87b709424ea37816ede1fa74bb2ee9e4690a6",
+      "removes": null
+    },
+    "375": {
+      "name": "meeting grounded answers, sources, open questions and attached files",
+      "sqliteSha256": "151decec1b3043dded625da49a3b3ee45ffa29780fa79dda1c0696df9c644ad3",
+      "postgresSha256": "f9a9e769b5afc5e08db30f0fa09f11b091241f8f8c752d2302a92bafce0724aa",
+      "removes": null
+    },
+    "380": {
+      "name": "meet interaction: polls, quizzes, Q&A queue, breakouts and call settings",
+      "sqliteSha256": "8c1a0c3842fb03b3e2c25894bd95526aee6a4fc899e4a557a5a2eb77b2ee11db",
+      "postgresSha256": "f3c61987c233cff23fc1f85a6e2bdf63feb88cbce4c1ce9ad1bfc3887e4cc984",
+      "removes": null
+    },
+    "385": {
+      "name": "chat: pinned messages, batched welcomes, rule violation flags and inactive member proposals",
+      "sqliteSha256": "e4be5063eff1dd46adb49fdd4297870af3312e241f37ae8dfc09027a748ebb12",
+      "postgresSha256": "bb06bc3428cbc7af2b9746cce1bf2a247bc2d2c03700647bb41e73f371ddb06b",
+      "removes": null
+    },
+    "390": {
+      "name": "chat: polls, anonymous surveys, and daily stand-ups in a space",
+      "sqliteSha256": "d3e99e1939b3999061c29556f14dbacec339f46549eb001d1e4445cc59485a33",
+      "postgresSha256": "6ef8b88bae277e306841e6c00a7112e1469b9abf8ed2f867bb3ae72eff59c12e",
+      "removes": null
+    },
+    "395": {
+      "name": "host controls by the agent: call host-act notices and recording attribution",
+      "sqliteSha256": "841e5c5a155ff8947577d9cb5630ea3b4db55ff2c65e51c6ba1a917508fbe61c",
+      "postgresSha256": "db063eaf1e70c157cecc16b3afb6beed08b07a230e8592c27fdf985a9ff1bcbe",
+      "removes": null
+    },
+    "400": {
+      "name": "per-listener live caption translation preferences and per-call translation cache",
+      "sqliteSha256": "b9f6e202c73f0498c90fef38fc4c42a2afc930d97644388afcdf9262556a6284",
+      "postgresSha256": "fca9f573cd0f2f1dd6aa268bfc7357051a083a2fce45e2cb53488b42f377d5af",
+      "removes": null
+    },
+    "405": {
+      "name": "memory per meeting series and per space (AX3)",
+      "sqliteSha256": "cae2752f1788ed5d4a4d0645d430e4cab1320d12c11c33ae1f09cc856dab2190",
+      "postgresSha256": "b477c1ea62b31f5b36d3736eef1a52ade2a8eb0124d4f7ff61e67359f3f9733d",
+      "removes": null
+    },
+    "410": {
+      "name": "meeting conversation links, minutes post-back and action follow-ups",
+      "sqliteSha256": "122ae1a5330370ced37d206a3a3e08d1ed24e5a762cbcadf3f1a4f113425f45a",
+      "postgresSha256": "7eb1d4a5f6a7163ab3f457e27d49b623fee29087d943ea1c0ac6ed7ded20c1fc",
+      "removes": null
+    },
+    "415": {
+      "name": "persisted speaking floor grant per call voice session",
+      "sqliteSha256": "0bc6f0634b8464c2051b7f8a07a271219400efc10a25aa15bd84db8376503992",
+      "postgresSha256": "fd3a931ebb4891a9708d6c519317a848b7c9721bec5706723b3ee6d81cdb982e",
+      "removes": null
+    },
+    "425": {
+      "name": "per-meeting and per-space metering and budget caps",
+      "sqliteSha256": "2b6de6450ba9e71b39b4dd06ab3cc0827e354685c8d55722a70d2dbfdf7a3f90",
+      "postgresSha256": "2b6de6450ba9e71b39b4dd06ab3cc0827e354685c8d55722a70d2dbfdf7a3f90",
+      "removes": null
+    },
+    "430": {
+      "name": "meeting attending agent plans, host allowance and private attendee notes",
+      "sqliteSha256": "c89d8de339feaf4b01557aca38591002ddc31a729b6f1c9d43563fc66fbb1ace",
+      "postgresSha256": "1c99cd2aeed642e086c759b6ee63cb59a482cc485ef0125faddb9b47ad954e6e",
+      "removes": null
+    },
+    "435": {
+      "name": "admin security alerts",
+      "sqliteSha256": "1feab8ac774ba31093bc477a0fcf23912418b550c311929000da6cd3ccc740aa",
+      "postgresSha256": "5716698137b683062950b761ad630561cb5107be3518b570ef901466ea424e5a",
+      "removes": null
+    },
+    "440": {
+      "name": "locale-independent lexical vectors for pre-tokenized knowledge words",
+      "sqliteSha256": "17db4fd369edb9244b9f91d9aeed145c3d04ad8ba6e95d06247f07a63527d11a",
+      "postgresSha256": "33fc24099144b43ea7e5d22ed2e2248fac189c853ffcf19ea79626eb27290aa9",
+      "removes": null
+    },
+    "445": {
+      "name": "starred flag on to-dos",
+      "sqliteSha256": "1e35a3ab50ba0bc7e169937559583f29dd9fd919d639724c50bc29a26687b74f",
+      "postgresSha256": "1e35a3ab50ba0bc7e169937559583f29dd9fd919d639724c50bc29a26687b74f",
+      "removes": null
+    },
+    "450": {
+      "name": "retention rules and legal holds",
+      "sqliteSha256": "8f2b59236a2ada4feabc8de7f420858757c32175bcfcc64b433a960bc11e9680",
+      "postgresSha256": "8be13d172356d79b73c9c46bd88c7b5e3e74270be7c0fa56df395c6a1b60efc7",
+      "removes": null
+    },
+    "455": {
+      "name": "mail aliases, organization filtering rules, and personal blocked senders",
+      "sqliteSha256": "9562ec8b99542b72e9ed5431884724793feae2c383971df407b94e3f1269c110",
+      "postgresSha256": "f70ae6085c94472cedc06730a9c5f4869fc9734aed495b5cb4a01889bf73b102",
+      "removes": null
+    },
+    "460": {
+      "name": "meet management: auto-capture, recording quality, external invites and device preferences",
+      "sqliteSha256": "0a5802730685e0de1fcdeaf2a7d5b0990338413e8de324e0e94b70204c1e4c90",
+      "postgresSha256": "c6c9e1da7ce1c42a2be726acb75e2f458e957919aa9a235492b320a285437589",
+      "removes": null
+    },
+    "465": {
+      "name": "office: AI cell evaluation provenance",
+      "sqliteSha256": "824803f5f28bd209b53f8b71fe865752bfb26a83890085a0f4c0251ee7a95129",
+      "postgresSha256": "4649df0c99436afe669fbbbb90327bf940f2d4d117b81d3d24c874895e57db95",
+      "removes": null
+    },
+    "470": {
+      "name": "departments tree, heads, memberships and member profile fields",
+      "sqliteSha256": "dd6c7b03ba96fd36e14c6749c8a86eb218da1ca9e46cd5ea2c2599e2fbc18094",
+      "postgresSha256": "36c19f9bc24b1858eb504a731f27ed76d4c506c08f68457dd5729dcee8e8428e",
+      "removes": null
+    },
+    "475": {
+      "name": "per-setting group exception precedence order",
+      "sqliteSha256": "9a0a5a108b86401dfdb291d67634cdd76bfc372061354c87d9876553130b4e95",
+      "postgresSha256": "de228ff0fe023c0c8ca1b1823cff148e47dc94f4b95ed591df5a1fb58d25071d",
+      "removes": null
+    },
+    "476": {
+      "name": "delegated department admin scopes and drop W16 group administrators",
+      "sqliteSha256": "f44b42c8e1f822da5734f603d45badf2e228a5f86d35c6e6a45e7e8163d13ae5",
+      "postgresSha256": "fe1b078cf723189343829e537dd9a361f6f79fd9f3c66a61a91facde186be8a7",
+      "removes": {
+        "since": "0.1.0"
+      }
+    },
+    "480": {
+      "name": "automatic department groups and department chat spaces",
+      "sqliteSha256": "ca14ea794c6e0080d35c09eebe0c6a49ed0df483fcfb78bb1f21ca9cd30f6264",
+      "postgresSha256": "ca14ea794c6e0080d35c09eebe0c6a49ed0df483fcfb78bb1f21ca9cd30f6264",
+      "removes": null
+    },
+    "485": {
+      "name": "inbound SCIM 2.0 bearer tokens and externalId mappings",
+      "sqliteSha256": "f7c125aea65d2986dc1b57160b40f6f210c574243f3bca5c6d8487673aae8878",
+      "postgresSha256": "fd28175cfbee335396a258a79cd125e6ae7d14ce1a6cea4c7792574f1871cef8",
+      "removes": null
+    },
+    "490": {
+      "name": "contacts labels, other contacts, shared external contacts and carddav sync state",
+      "sqliteSha256": "4caa367d6070a35161ec1b2ac4a2ec2a0bc46ab40be90d776b8e62969a1860d0",
+      "postgresSha256": "d021ff674a6e01ad991bd0bcb110fc31ba69bcf8431919dc1368c21ce7a8332c",
+      "removes": null
+    },
+    "495": {
+      "name": "groups for business settings, discussions, collaborative inbox, join requests and target audiences",
+      "sqliteSha256": "7dae83e954958bacf99eef43aa0157d7e154d6f68d77b57eb37231ee33b03ac0",
+      "postgresSha256": "19ae648f3f919d4b026e13e6d645eb3f80508df5021cbdababcb61b097ba24ce",
+      "removes": null
+    },
+    "500": {
+      "name": "workspace connectors, Gems, research reports and daily briefings (BP29)",
+      "sqliteSha256": "32fd7dc346a7ba7464f3d3e78b2c34242d054024c1f88c0224b44f7d4e7d89c1",
+      "postgresSha256": "c12315d37c676b5e2f420b2d85990559e6d9e35370a6121931c87a68e4544fd5",
+      "removes": null
+    },
+    "505": {
+      "name": "document management: drive labels and office organization templates",
+      "sqliteSha256": "8587bda2a1ac05bbcf4211b99452063d4c3ab2aa1c1e581b8d2024714fd71cd0",
+      "postgresSha256": "f3053a8a4c2527cbd18d55d0f49f0ef5a12f42086eda0347293ea6352c639889",
+      "removes": null
+    },
+    "525": {
+      "name": "chat: per-conversation history setting and pending invitations queue (BP33)",
+      "sqliteSha256": "be019b4eaaa2917b9eae26d7dc7976ee3f60b41a2df92580688be56172419b53",
+      "postgresSha256": "e3dd7edbe7084af5c35557c719ea000bbdf82791b072ff7478b3164c4eb53f7b",
+      "removes": null
+    },
+    "530": {
+      "name": "organization bulk mail migration and personal mail import jobs",
+      "sqliteSha256": "ff14dfa58cc800b87466c6c0d0b9b8ae1767aaddb2de256e1cc4d67345cfeb6b",
+      "postgresSha256": "be0807af4f0d008591806601b7a0a624c13f1c58d31346b3d59a20bb00db6b07",
+      "removes": null
+    },
+    "535": {
+      "name": "pooled storage quotas, per-user and shared-drive limits, and usage snapshots",
+      "sqliteSha256": "216c1bc4a89aa2641dac3e887ee2aade5a18be6108c89cc3703a7e03f1db4965",
+      "postgresSha256": "5abfac0ca4435c5b9d636d92b1d9d709e7944b8871226656719c3ded14144033",
+      "removes": null
+    },
+    "540": {
+      "name": "calendar buildings, bookable resources, working locations, team calendar subscriptions, and mail event imports (BP34)",
+      "sqliteSha256": "ff8c83685a137b0236a79cb55f5bcbecfd52175923c5fd7cc03f8cf94d056f40",
+      "postgresSha256": "99545890a4572bdcc5ebb6ec2ceed252e92d86a91dcdfe81a5f41702786ab6d5",
+      "removes": null
+    },
+    "545": {
+      "name": "external mail account sync metadata without credentials or message content",
+      "sqliteSha256": "8942a1b9fa51b63ce61f950601ef89710f5a673be85f644ab7c902b94292472a",
+      "postgresSha256": "e8f19a4ab643b7020dff7a0f6948da22c7ef61860ede6e8f4cf7f5964ed47f24",
+      "removes": null
+    },
+    "555": {
+      "name": "drive AI organization preview plans (BP32)",
+      "sqliteSha256": "ed22d50ad552f72fe85f2e1a20e0eef1b59e34e23353536e7f00cb3ddc3cbe34",
+      "postgresSha256": "61597d55b1bce3be06905eb930b79ef578e1d79bf6989e69d47976a454d184d6",
+      "removes": null
+    },
+    "560": {
+      "name": "audit families capability index and data export scope",
+      "sqliteSha256": "129144f8ae99fe829600c6f554337dcf8c6bf8e2b64be8375431e1dfde7a7705",
+      "postgresSha256": "129144f8ae99fe829600c6f554337dcf8c6bf8e2b64be8375431e1dfde7a7705",
+      "removes": null
+    },
+    "565": {
+      "name": "research notebooks with selected sources and saved cited notes",
+      "sqliteSha256": "a58c2ffb5a60a30788b1e580f6d0b976a4904f17c2fcb0dadbc5aaf011215787",
+      "postgresSha256": "81c020da22f668faa15a68001481f9ca8f4f61ca3cc131e42d3103eebb00a1d8",
+      "removes": null
+    },
+    "570": {
+      "name": "performance indexes for 300-seat Drive, access and department hot paths (BP46)",
+      "sqliteSha256": "2ca6610f5e40bbcdde99df3126351d4f72f956891ffd5e89a15cc8b08b4ad929",
+      "postgresSha256": "2ca6610f5e40bbcdde99df3126351d4f72f956891ffd5e89a15cc8b08b4ad929",
+      "removes": null
+    },
+    "575": {
+      "name": "employee directory administration attributes and extended member profile fields",
+      "sqliteSha256": "76b48b3890f42532c835ed36e0376e7b7a240941df85532d3047ce6e59907918",
+      "postgresSha256": "4d4b9bddb21ed5faa2fe7fef5d789734e21154e9d2cd5361f9145e173a5b10ff",
+      "removes": null
+    },
+    "576": {
+      "name": "department-level data region assignments",
+      "sqliteSha256": "a294800c2f67c38d16f311d758a836503d483d7e0017bcde212d36c671e889e9",
+      "postgresSha256": "37474b362798b7a432d12dd19525ff7363f6ec8022d760a0675ec7c3930bffb5",
+      "removes": null
+    },
+    "577": {
+      "name": "sites anonymous public publishing, custom domains, announcement banners and page view analytics",
+      "sqliteSha256": "d98559ba2a252fa370464eecb526def34313e3cda61016414c7233aa744cd45e",
+      "postgresSha256": "94e5d868b2370360aa7a95dee8fa608a1f95f0bf38b4938d2c4e01fd3a0762cf",
+      "removes": null
+    }
+  },
   "cascadeAllowlist": {
     "agent_delegation_bindings": "Legacy pre-release table (pre-BP45) with REFERENCES workspaces(id) without ON DELETE CASCADE; cleaned explicitly on workspace deletion.",
     "agent_delegations": "Legacy pre-release table (pre-BP45) with REFERENCES workspaces(id) without ON DELETE CASCADE; cleaned explicitly on workspace deletion.",

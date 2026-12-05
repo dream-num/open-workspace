@@ -1,21 +1,26 @@
-// Checks database migration integrity, workspace cascade safety, and post-release immutability (BP45, STB-001).
+// Checks database migration integrity, workspace cascade safety, and trial/release immutability (BP45, STB-001, STAB-BP-001).
 //
-// In `pre-release` mode (before v1.0 release cutover, tracked in #1153):
+// In `pre-release` mode (legacy pre-trial mode):
 //   - enforces strictly unique, ascending positive integer migration IDs and paired SQLite/PostgreSQL SQL;
 //   - enforces that every table with a `workspace_id` column cascades deletion via `ON DELETE CASCADE`
 //     (directly or transitively to `workspaces`), unless explicitly allowlisted with a reason in
 //     `platform/database/stability-baseline.json`.
 //
-// In `frozen` mode (once the owner runs `pnpm stability:freeze --release <version>` on release day):
-//   - refuses removed migrations or modified SQLite/PostgreSQL checksums for any released migration ID;
-//   - refuses back-inserting new migration IDs at or below the frozen `lastMigrationId` watermark;
+// In `trial` mode (active from the first trial version onward; decision 0075, 2026-12-06):
+//   - refuses removed migrations or modified SQLite/PostgreSQL checksums for any baselined migration ID;
+//   - refuses back-inserting new migration IDs at or below `lastMigrationId`;
 //   - refuses destructive DDL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE TABLE`, `ALTER TABLE ... RENAME`) in
-//     new migrations unless the step declares an explicit two-release deprecation window (`removes: { since }`).
+//     new migrations unless the step declares data-preservation metadata (`dataMigration: { strategy, description }`)
+//     or a two-release deprecation marker (`removes: { since }`) and carries the `migration` PR label in CI.
+//
+// In `frozen` mode (once the owner runs `pnpm stability:freeze --release <version>` on v1.0 release day):
+//   - enforces all `trial` immutability rules and requires `removes: { since }` on destructive DDL (cluster design s. 11).
 //
 // Usage:
 //   node --experimental-strip-types scripts/migrations.mjs [--check] [--baseline <path>]
-//   node --experimental-strip-types scripts/migrations.mjs --freeze [--release <version>] [--baseline <path>]
-//   node --experimental-strip-types scripts/migrations.mjs --init-pre-release [--baseline <path>]
+//   node --experimental-strip-types scripts/migrations.mjs --trial [--release <version>] [--baseline <path>] [--out <path>]
+//   node --experimental-strip-types scripts/migrations.mjs --freeze [--release <version>] [--baseline <path>] [--out <path>]
+//   node --experimental-strip-types scripts/migrations.mjs --init-pre-release [--baseline <path>] [--out <path>]
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +33,8 @@ import { removeTestDirectory } from "../platform/database/src/testing/directory.
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const DEFAULT_BASELINE_PATH = join(root, "platform", "database", "stability-baseline.json");
 export const ALLOWLIST_REASON_FLOOR = 15;
+export const DATA_MIGRATION_DESCRIPTION_FLOOR = 20;
+export const DATA_MIGRATION_STRATEGIES = new Set(["backfill", "copy-table", "rename", "owner-approved-delete"]);
 
 /** Atomically writes text to `filePath` via a sibling temp file and rename. */
 function writeFileAtomic(filePath, content) {
@@ -94,8 +101,8 @@ const DESTRUCTIVE_PATTERNS = [
   { kind: "DROP TABLE", pattern: /\bDROP\s+TABLE\b(?:\s+IF\s+EXISTS)?\s+([`"\w.]+)/gi },
   { kind: "DROP COLUMN", pattern: /\bDROP\s+COLUMN\b(?:\s+IF\s+EXISTS)?\s+([`"\w.]+)/gi },
   { kind: "TRUNCATE TABLE", pattern: /\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?([`"\w.]+)/gi },
-  { kind: "RENAME COLUMN", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?[`"\w.]+\s+RENAME\s+(?:COLUMN\s+)?(?!TO\b)([`"\w.]+)\s+TO\b/gi },
-  { kind: "RENAME TABLE", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([`"\w.]+)\s+RENAME\s+TO\b/gi },
+  { kind: "RENAME COLUMN", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([`"\w.]+)\s+RENAME\s+(?:COLUMN\s+)?(?!TO\b)([`"\w.]+)\s+TO\s+([`"\w.]+)/gi },
+  { kind: "RENAME TABLE", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([`"\w.]+)\s+RENAME\s+TO\s+([`"\w.]+)/gi },
 ];
 
 /** Returns every destructive DDL operation detected in `sql`. */
@@ -105,13 +112,20 @@ export function detectDestructiveDdl(sql) {
   for (const { kind, pattern } of DESTRUCTIVE_PATTERNS) {
     pattern.lastIndex = 0;
     for (const match of cleaned.matchAll(pattern)) {
-      findings.push({ kind, target: match[1].replaceAll('"', "").replaceAll("`", "") });
+      const cleanId = (v) => v.replaceAll('"', "").replaceAll("`", "");
+      if (kind === "RENAME COLUMN") {
+        findings.push({ kind, table: cleanId(match[1]), target: cleanId(match[2]), to: cleanId(match[3]) });
+      } else if (kind === "RENAME TABLE") {
+        findings.push({ kind, target: cleanId(match[1]), to: cleanId(match[2]) });
+      } else {
+        findings.push({ kind, target: cleanId(match[1]) });
+      }
     }
   }
   return findings;
 }
 
-/** Validates migration IDs, ordering, names, paired SQLite/PostgreSQL statements, and `removes` metadata. */
+/** Validates migration IDs, ordering, names, paired SQLite/PostgreSQL statements, `removes`, and `dataMigration` metadata. */
 export function checkMigrationDefinitions(migrations) {
   const problems = [];
   if (!Array.isArray(migrations) || migrations.length === 0) {
@@ -150,6 +164,15 @@ export function checkMigrationDefinitions(migrations) {
     if (step.removes !== undefined) {
       if (!step.removes || typeof step.removes !== "object" || typeof step.removes.since !== "string" || !step.removes.since.trim()) {
         problems.push(`migration ${step.id} ("${step.name}") has invalid removes metadata: expected { since: "<release>" }`);
+      }
+    }
+    if (step.dataMigration !== undefined) {
+      const dm = step.dataMigration;
+      if (!dm || typeof dm !== "object" || !DATA_MIGRATION_STRATEGIES.has(dm.strategy)
+        || typeof dm.description !== "string" || dm.description.trim().length < DATA_MIGRATION_DESCRIPTION_FLOOR) {
+        problems.push(
+          `migration ${step.id} ("${step.name}") has invalid dataMigration metadata: expected { strategy: ${[...DATA_MIGRATION_STRATEGIES].join("|")}, description (>= ${DATA_MIGRATION_DESCRIPTION_FLOOR} chars) }`,
+        );
       }
     }
   }
@@ -247,7 +270,9 @@ export function checkCascadePolicy(inspection, cascadeAllowlist = {}) {
 
 /**
  * Checks `migrations` against `baseline`:
- *   - `mode: "pre-release"` validates metadata structure without blocking pre-release edits (#1153).
+ *   - `mode: "pre-release"` validates metadata structure without blocking legacy pre-trial edits.
+ *   - `mode: "trial"` (decision 0075) enforces immutable checksums, no removed migrations, no back-inserted IDs,
+ *     and requires `dataMigration` (or `removes: { since }`) on any post-baseline migration with destructive DDL.
  *   - `mode: "frozen"` enforces immutable checksums, no removed migrations, no back-inserted IDs,
  *     and requires `removes: { since }` on any post-baseline migration with destructive DDL.
  */
@@ -259,18 +284,18 @@ export function checkBaselineCompatibility(migrations, baseline) {
   if (baseline.schemaVersion !== 1) {
     problems.push(`unsupported stability baseline schemaVersion: ${JSON.stringify(baseline.schemaVersion)} (expected 1)`);
   }
-  if (baseline.mode !== "pre-release" && baseline.mode !== "frozen") {
-    problems.push(`invalid stability baseline mode: ${JSON.stringify(baseline.mode)} (expected "pre-release" or "frozen")`);
+  if (baseline.mode !== "pre-release" && baseline.mode !== "trial" && baseline.mode !== "frozen") {
+    problems.push(`invalid stability baseline mode: ${JSON.stringify(baseline.mode)} (expected "pre-release", "trial", or "frozen")`);
     return problems;
   }
   if (baseline.mode === "pre-release") return problems;
 
-  // Frozen post-release enforcement.
-  if (typeof baseline.release !== "string" || !baseline.release.trim()) {
+  const modeLabel = baseline.mode === "frozen" ? `release ${baseline.release}` : `trial baseline ${baseline.release ?? "current"}`;
+  if (baseline.mode === "frozen" && (typeof baseline.release !== "string" || !baseline.release.trim())) {
     problems.push('frozen stability baseline must declare a non-empty "release" version');
   }
   if (!Number.isInteger(baseline.lastMigrationId) || baseline.lastMigrationId <= 0) {
-    problems.push('frozen stability baseline must declare a positive integer "lastMigrationId"');
+    problems.push(`${baseline.mode} stability baseline must declare a positive integer "lastMigrationId"`);
   }
   const recorded = baseline.migrations && typeof baseline.migrations === "object" ? baseline.migrations : {};
   const currentById = new Map(migrations.map((m) => [String(m.id), m]));
@@ -278,7 +303,7 @@ export function checkBaselineCompatibility(migrations, baseline) {
   for (const [idStr, expected] of Object.entries(recorded)) {
     const current = currentById.get(idStr);
     if (!current) {
-      problems.push(`released migration ${idStr} ("${expected.name}") was removed after release ${baseline.release}; shipped migrations are immutable`);
+      problems.push(`released migration ${idStr} ("${expected.name}") was removed after ${modeLabel}; shipped migrations are immutable`);
       continue;
     }
     const actualSqlite = hashSql(current.sqlite);
@@ -295,16 +320,21 @@ export function checkBaselineCompatibility(migrations, baseline) {
     const idStr = String(step.id);
     if (Object.hasOwn(recorded, idStr)) continue;
     if (Number.isInteger(baseline.lastMigrationId) && step.id <= baseline.lastMigrationId) {
-      problems.push(`new migration ${step.id} ("${step.name}") is at or below frozen release watermark ${baseline.lastMigrationId}; new migrations must use an id > ${baseline.lastMigrationId}`);
+      const watermarkLabel = baseline.mode === "frozen" ? "frozen release" : "trial baseline";
+      problems.push(`new migration ${step.id} ("${step.name}") is at or below ${watermarkLabel} watermark ${baseline.lastMigrationId}; new migrations must use an id > ${baseline.lastMigrationId}`);
     }
     const destructiveSqlite = detectDestructiveDdl(step.sqlite);
     const destructivePostgres = detectDestructiveDdl(step.postgres);
-    if ((destructiveSqlite.length || destructivePostgres.length) && !step.removes?.since) {
+    if (destructiveSqlite.length || destructivePostgres.length) {
       const ops = [
         ...destructiveSqlite.map((f) => `sqlite:${f.kind} ${f.target}`),
         ...destructivePostgres.map((f) => `postgres:${f.kind} ${f.target}`),
       ].join(", ");
-      problems.push(`new migration ${step.id} ("${step.name}") executes destructive DDL (${ops}) without a two-release deprecation marker \`removes: { since: "<release>" }\` (docs/design/cluster.md section 11)`);
+      if (baseline.mode === "frozen" && !step.removes?.since) {
+        problems.push(`new migration ${step.id} ("${step.name}") executes destructive DDL (${ops}) without a two-release deprecation marker \`removes: { since: "<release>" }\` (docs/design/cluster.md section 11)`);
+      } else if (baseline.mode === "trial" && !step.dataMigration && !step.removes?.since) {
+        problems.push(`new migration ${step.id} ("${step.name}") executes destructive DDL (${ops}) without data-preservation metadata \`dataMigration: { strategy, description }\` (or \`removes: { since }\`) and the \`migration\` PR label (BP45, decision 0075)`);
+      }
     }
   }
   return problems;
@@ -323,7 +353,7 @@ export function defaultLegacyCascadeReason(item) {
 
 /** Builds a deterministic baseline manifest from live migrations and cascade inspection. */
 export function buildMigrationBaseline(migrations, inspection, options = {}) {
-  const mode = options.mode === "frozen" ? "frozen" : "pre-release";
+  const mode = options.mode === "frozen" ? "frozen" : options.mode === "trial" ? "trial" : "pre-release";
   const existingAllowlist = options.existingAllowlist ?? {};
   const cascadeAllowlist = {};
   for (const item of [...inspection.uncovered].sort((a, b) => a.table.localeCompare(b.table))) {
@@ -352,12 +382,14 @@ export function buildMigrationBaseline(migrations, inspection, options = {}) {
       removes: step.removes ? { since: step.removes.since } : null,
     };
   }
-  const release = options.release ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+  const pkgVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+  const release = options.release ?? (mode === "trial" ? `${pkgVersion}-trial` : pkgVersion);
+  const timestamp = (options.now ?? new Date()).toISOString();
   return {
     schemaVersion: 1,
-    mode: "frozen",
+    mode,
     release,
-    frozenAt: (options.now ?? new Date()).toISOString(),
+    ...(mode === "trial" ? { baselineAt: timestamp, frozenAt: null } : { frozenAt: timestamp }),
     lastMigrationId: sorted[sorted.length - 1]?.id ?? 0,
     migrations: recorded,
     cascadeAllowlist,
@@ -409,6 +441,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--freeze") flags.mode = "freeze";
+    else if (arg === "--trial") flags.mode = "trial";
     else if (arg === "--init-pre-release") flags.mode = "init-pre-release";
     else if (arg === "--check") flags.mode = "check";
     else if (arg === "--baseline") { flags.baselinePath = resolve(requireArgValue(argv, i, "--baseline")); flags.sourceBaselinePath = flags.baselinePath; i++; }
@@ -421,7 +454,7 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = parseArgs(process.argv.slice(2));
-  if (args.mode === "freeze" || args.mode === "init-pre-release") {
+  if (args.mode === "freeze" || args.mode === "trial" || args.mode === "init-pre-release") {
     const defProblems = checkMigrationDefinitions(workspaceMigrations);
     if (defProblems.length) {
       console.error(`Cannot write migration stability baseline:\n  ${defProblems.join("\n  ")}`);
@@ -429,16 +462,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     }
     const existing = existsSync(args.sourceBaselinePath) ? JSON.parse(readFileSync(args.sourceBaselinePath, "utf8")) : {};
     const inspection = inspectWorkspaceCascades(workspaceMigrations);
-    if (args.mode === "freeze") {
-      // Never silently auto-allowlist a new non-cascading workspace_id table when freezing a release.
+    if (args.mode === "freeze" || args.mode === "trial") {
+      // Never silently auto-allowlist a new non-cascading workspace_id table when recording a baseline.
       const cascadeProblems = checkCascadePolicy(inspection, existing.cascadeAllowlist ?? {});
       if (cascadeProblems.length) {
-        console.error(`Cannot freeze migration stability baseline with un-allowlisted cascade violations:\n  ${cascadeProblems.join("\n  ")}`);
+        console.error(`Cannot write ${args.mode} migration stability baseline with un-allowlisted cascade violations:\n  ${cascadeProblems.join("\n  ")}`);
         process.exit(1);
       }
     }
+    const targetMode = args.mode === "freeze" ? "frozen" : args.mode === "trial" ? "trial" : "pre-release";
     const baseline = buildMigrationBaseline(workspaceMigrations, inspection, {
-      mode: args.mode === "freeze" ? "frozen" : "pre-release",
+      mode: targetMode,
       release: args.release,
       existingAllowlist: existing.cascadeAllowlist,
     });
@@ -446,6 +480,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const rel = args.baselinePath.startsWith(root) ? relative(root, args.baselinePath) : args.baselinePath;
     if (baseline.mode === "frozen") {
       console.log(`Frozen migration stability baseline written to ${rel} (release ${baseline.release}, ${Object.keys(baseline.migrations).length} migrations, last id ${baseline.lastMigrationId}).`);
+    } else if (baseline.mode === "trial") {
+      console.log(`Trial migration stability baseline written to ${rel} (${baseline.release}, ${Object.keys(baseline.migrations).length} migrations, last id ${baseline.lastMigrationId}).`);
     } else {
       console.log(`Pre-release migration stability baseline written to ${rel} (${inspection.covered.length} cascading tables, ${inspection.uncovered.length} allowlisted legacy tables).`);
     }
@@ -456,7 +492,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       process.exit(1);
     }
     const { mode, release, migrationCount, lastMigrationId, cascadingTables, allowlistedTables } = result.summary;
-    const tag = mode === "frozen" ? `frozen release ${release}` : "pre-release mode";
+    const tag = mode === "frozen" ? `frozen release ${release}` : mode === "trial" ? `trial baseline ${release}` : "pre-release mode";
     console.log(`Migrations verified (${tag}): ${migrationCount} migrations (through id ${lastMigrationId}), ${cascadingTables} workspace tables cascade, ${allowlistedTables} allowlisted.`);
   }
 }

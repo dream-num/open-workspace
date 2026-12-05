@@ -48,7 +48,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ## Rules here
 
 - Being a member is looked up after signing in, never assumed from an address
-- No department tree: groups are what the standards carry
+- Department tree inside one organization with primary and secondary membership, scoped department administrators, automatic department groups and org chart ([decision 0074](../../docs/decisions/0074-departments.md), package BP51)
 
 
 The new account created through an invitation reaches a short welcome. `organization.invitation.arrival` reads only that caller's current membership, and checks document or Chat access when they enter the workspace. A missing destination leads home. The invitation and the welcome confer no resource access.

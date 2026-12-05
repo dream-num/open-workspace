@@ -77,7 +77,7 @@ A way of signing in implements `SignInProvider` in [provider.ts](../../modules/i
 | --- | --- | --- |
 | OpenID Connect | Built | Covers Google, Microsoft Entra, Okta, Keycloak, Auth0 and most company directories |
 | OAuth 2.0 without OpenID Connect, such as GitHub | Not built | Each provider needs its own call for the profile |
-| SAML 2.0 | Not built, and not planned inside the application | Put an identity broker (Keycloak, Authentik, Zitadel) in front and speak OpenID Connect to it |
+| SAML 2.0 | Built as a Service Provider (BP18 F); SAML IdP is out of scope | Sign in from SAML 2.0 identity providers (Okta, Entra ID, Google Workspace, custom IdP) in Admin › Security › Single sign-on; Open Workspace is not a SAML IdP ([decision 0073](../decisions/0073-business-plus-scope.md)) |
 | Passkeys and passwords | Built (K7) | Accounts of the workspace's own, [below](#accounts-of-the-workspaces-own) |
 | Email codes | Not built | Depends on mail arriving and adds a third way to guard ([requirements-accounts.md](../requirements-accounts.md), Open) |
 

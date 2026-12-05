@@ -38,8 +38,12 @@ import { visitorBookingCapabilities } from "./visitor-booking.ts";
 import { publicBookings, publicBookingRoutes } from "./public-booking.ts";
 import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
+import { insightsCapability } from "./insights.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
+import { mailEventCapabilities, mailEventEvents } from "./mail-events.ts";
+import { resourceCapabilities, resourceEvents } from "./resources.ts";
 import { eventCapabilities } from "./service.ts";
+import { workLocationCapabilities, workLocationEvents } from "./work-locations.ts";
 import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
 import { translateSettings, type ConfigScope } from "@open-workspace/core/configuration";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -376,6 +380,21 @@ export const calendarSettings: ServerConfigDefinition[] = [
     scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Default video conferencing",
     description: "Automatically add Open Meet video conferencing to new events with guests.",
   },
+  {
+    key: "calendar.workingLocationEnabled", type: "boolean", default: true,
+    scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Working location",
+    description: "Allow members to set and share their daily and repeating weekly working location on Calendar.",
+  },
+  {
+    key: "calendar.timeInsightsEnabled", type: "boolean", default: true,
+    scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Time Insights",
+    description: "Allow members to view personal meeting time breakdown, focus time, busiest days and top collaborators.",
+  },
+  {
+    key: "calendar.eventsFromMail", type: "boolean", default: true,
+    scopes: ["organization", "user"] as ConfigScope[], version: 1, effect: "live", label: "Events from Mail",
+    description: "Allow automatic extraction of flights, hotels, reservations and invitations from readable Mail messages into Calendar.",
+  },
 ];
 
 export const calendar: ServerModule = {
@@ -383,10 +402,10 @@ export const calendar: ServerModule = {
     id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
-      description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
+      description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
     aiFeatures: translateFeatures([{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
-      description: "A person asks for a time for themselves and one guest. Only joint openings and the timing preference reach the model." }], { "zh-CN": featuresZhCN }),
-    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents)],
+      description: "Recommends meeting times, rooms and drafts for one-on-one or group scheduling and rescheduling. Only joint openings, room capacities, anonymous location counts and the caller's request reach the model." }], { "zh-CN": featuresZhCN }),
+    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents), ...Object.values(resourceEvents), ...Object.values(workLocationEvents), ...Object.values(mailEventEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -481,12 +500,20 @@ export const calendar: ServerModule = {
     const configuration = services.find(CONFIGURATION);
     const defaultConferencing = async (workspace: string) =>
       await configuration?.value<boolean>("calendar.defaultConferencing", placesOf(workspace)) === true;
+    const workingLocationEnabled = async (workspace: string) =>
+      await configuration?.value<boolean>("calendar.workingLocationEnabled", placesOf(workspace)) !== false;
+    const timeInsightsEnabled = async (workspace: string) =>
+      await configuration?.value<boolean>("calendar.timeInsightsEnabled", placesOf(workspace)) !== false;
     return {
       capabilities: [
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...resourceCapabilities(repository, services.get(EVENTS), time),
+        ...workLocationCapabilities({ repository, access, events: services.get(EVENTS), time, workingLocationEnabled }),
+        insightsCapability({ repository, time, ...(memberships ? { memberships } : {}), timeInsightsEnabled }),
+        ...mailEventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(configuration ? { configuration } : {}), registry: () => services.find(CAPABILITIES) }),
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

@@ -39,6 +39,7 @@ import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
 import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@open-workspace/core/data-export";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
+import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
@@ -545,6 +546,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
+    .bind(EXPORT_IMPORT_REPOSITORY, database.exportImports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
@@ -1051,6 +1053,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
             apps: entry.apps,
           }, { subject: entry.id }).catch(() => undefined);
         });
+        await purgeExpiredImportPreviews(database.exportImports, storage.stores.area(EXPORT_IMPORT_AREA), now, 100);
       },
     });
   startWork = () => {

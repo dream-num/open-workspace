@@ -407,4 +407,5 @@ export default {
   "drive.teamDrives.quotaAlert.warning": "Shared drive storage is getting full",
   "drive.teamDrives.quotaAlert.critical": "Shared drive storage is almost full",
   "drive.teamDrives.quotaAlert.exceeded": "Shared drive storage limit reached",
+  "drive.importFromTools": "Import from other tools",
 } satisfies Record<string, string>;

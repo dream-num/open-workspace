@@ -32,6 +32,8 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { CALENDAR_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
+import { calendarIcsImportCapability, createCalendarImportPort } from "./ics-import.ts";
 import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
 import { calendarAccess } from "./access.ts";
@@ -401,7 +403,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
@@ -445,6 +447,14 @@ export const calendar: ServerModule = {
     services.provide(BUSY_TIME, personalTime);
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));
+    const icsImportDeps = {
+      repository,
+      access,
+      events: services.get(EVENTS),
+      time,
+      addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY),
+    };
+    services.provide(CALENDAR_IMPORT_PORT, createCalendarImportPort(icsImportDeps));
     // Invitees are told through the notifications module, each in their own language and zone (G7, GLB-025).
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("calendar", invitationTexts);
@@ -525,6 +535,7 @@ export const calendar: ServerModule = {
         ...workLocationCapabilities({ repository, access, events: services.get(EVENTS), time, workingLocationEnabled }),
         insightsCapability({ repository, time, ...(memberships ? { memberships } : {}), timeInsightsEnabled }),
         ...mailEventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(configuration ? { configuration } : {}), registry: () => services.find(CAPABILITIES) }),
+        calendarIcsImportCapability(icsImportDeps),
         ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };

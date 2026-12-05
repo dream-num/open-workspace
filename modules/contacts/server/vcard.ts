@@ -16,7 +16,8 @@ function parts(value: string, separator: string) {
 const text = (value: string) => value.replace(/\\([nN,;\\])/g, (_all, escaped: string) => escaped.toLowerCase() === "n" ? "\n" : escaped);
 const component = (entry = "") => parts(entry, ",").map(text).join(" ");
 
-export function readVCards(input: string): { source: string; details: ContactChanges; categories: string[] }[] {
+export function readVCards(input: string, options: { maxCards?: number } = {}): { source: string; details: ContactChanges; categories: string[] }[] {
+  const maxCards = options.maxCards ?? 100;
   const entries: { source: string; details: ContactChanges; categories: string[] }[] = [];
   let fields: string[] | undefined;
   for (const line of input.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "").split("\n")) {
@@ -26,7 +27,7 @@ export function readVCards(input: string): { source: string; details: ContactCha
       if (!fields) invalid("A contact file must contain vCard records.");
       fields!.push(line); continue;
     }
-    if (!fields || entries.length >= 100) invalid("Import between one and 100 vCards at a time.");
+    if (!fields || entries.length >= maxCards) invalid(`Import between one and ${maxCards} vCards at a time.`);
     const details: ContactChanges = { name: {}, emails: [], phones: [], addresses: [] };
     const categories: string[] = [];
     let uid: string | undefined, version: string | undefined;
@@ -83,7 +84,7 @@ export function readVCards(input: string): { source: string; details: ContactCha
         for (const cat of parts(value, ",").map(v => text(v).trim()).filter(Boolean)) categories.push(cat);
       }
     }
-    if (version !== "3.0" && version !== "4.0") invalid("Choose a vCard 3.0 or 4.0 contact file.");
+    if (version !== "2.1" && version !== "3.0" && version !== "4.0") invalid("Choose a vCard 2.1, 3.0 or 4.0 contact file.");
     if (uid && uid.length > 256) invalid("The source UID is too long.");
     entries.push({ source: uid || createHash("sha256").update(fields!.join("\n")).digest("hex"), details, categories });
     fields = undefined;

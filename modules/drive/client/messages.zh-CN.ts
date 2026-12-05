@@ -415,4 +415,5 @@ export default {
   "drive.teamDrives.quotaAlert.warning": "共享云端硬盘存储空间即将用满",
   "drive.teamDrives.quotaAlert.critical": "共享云端硬盘存储空间几乎已满",
   "drive.teamDrives.quotaAlert.exceeded": "共享云端硬盘已达到存储上限",
+  "drive.importFromTools": "从其他工具导入",
 } satisfies Record<string, string>;

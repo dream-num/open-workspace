@@ -192,6 +192,7 @@ const resourceKindFlags = {
   "admin.report": true, // Organization trend, app adoption and member activity reports.
   "admin.alert": true, // Organization security alerts and administrator triage decisions.
   "admin.export": true, // An organization data export job and its downloadable archive.
+  "admin.import": true, // A file-based export import job (dry-run preview and queued execution).
   "admin.retention": true, // Organization retention rules, legal holds and policy deletion checks.
   "admin.security.posture": true, // Organization and deployment security posture recommendations and score.
   "admin.storage": true, // Organization pooled storage overview, per-user and per-shared-drive quotas and cleanup recommendations.

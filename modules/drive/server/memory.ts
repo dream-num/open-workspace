@@ -1,7 +1,7 @@
 import type { LabelDefinition } from "@open-workspace/core/document-management";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileLabel, StoredUpload } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileLabel, StoredOrganizePlan, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -28,6 +28,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let drafts = new Map<string, StoredDraft & { workspace: string }>();
   let labelDefs = new Map<string, LabelDefinition & { workspace: string }>();
   let fileLabelMap = new Map<string, StoredFileLabel & { workspace: string }>();
+  let organizePlans = new Map<string, StoredOrganizePlan & { workspace: string }>();
+  const organizePlanKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
   const labelDefKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
   const fileLabelKey = (workspace: string, fileId: string, labelId: string) => [workspace, fileId, labelId].join("\u0000");
   const draftKey = (workspace: string, file: string, owner: string) => [workspace, file, owner].join("\u0000");
@@ -358,9 +360,30 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return fileLabelMap.delete(fileLabelKey(workspace, fileId, labelId));
     },
+    async putOrganizePlan(workspace, plan) {
+      writing();
+      await pause();
+      organizePlans.set(organizePlanKey(workspace, plan.id), { ...structuredClone(plan), workspace });
+    },
+    async organizePlan(workspace, id) {
+      await pause();
+      const found = organizePlans.get(organizePlanKey(workspace, id));
+      if (!found) return undefined;
+      const { workspace: _workspace, ...plan } = structuredClone(found);
+      return plan;
+    },
+    async updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, appliedAt) {
+      writing();
+      await pause();
+      const key = organizePlanKey(workspace, id);
+      const found = organizePlans.get(key);
+      if (!found || found.userId !== userId || found.status !== fromStatus) return false;
+      organizePlans.set(key, { ...found, status: toStatus, ...(appliedAt !== undefined ? { appliedAt } : {}) });
+      return true;
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap) };
+      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap), organizePlans: new Map(organizePlans) };
       try {
         return await change(store);
       } catch (error) {
@@ -376,6 +399,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         drafts = before.drafts;
         labelDefs = before.labelDefs;
         fileLabelMap = before.fileLabelMap;
+        organizePlans = before.organizePlans;
         throw error;
       }
     },

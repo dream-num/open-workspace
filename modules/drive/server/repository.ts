@@ -1,5 +1,6 @@
 import type { ContentKind } from "@open-workspace/core/api";
 import type { LabelDefinition, LabelFieldValue } from "@open-workspace/core/document-management";
+import type { DriveOrganizePlan } from "@open-workspace/core/drive-ai";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { DraftReason, WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
@@ -82,6 +83,17 @@ export interface StoredFileLabel {
   values: Record<string, LabelFieldValue>;
   updatedAt: number;
   updatedBy: string;
+}
+
+/** A pending or applied AI Drive organization preview plan (BP32, DRV-BP-003). */
+export interface StoredOrganizePlan {
+  id: string;
+  userId: string;
+  status: "pending" | "applied" | "cancelled";
+  plan: DriveOrganizePlan;
+  createdAt: number;
+  expiresAt: number;
+  appliedAt?: number;
 }
 
 export interface FilesRepository {
@@ -169,6 +181,17 @@ export interface FilesRepository {
   contentSizes(workspace: string): Promise<Record<string, number>>;
   /** Total count, total UTF-8 bytes and per-owner bytes of saved conflict/recovery drafts in the workspace. */
   draftSizes(workspace: string): Promise<{ count: number; totalBytes: number; byUser: Record<string, number> }>;
+  /** AI Drive organization preview plans (BP32). */
+  putOrganizePlan(workspace: string, plan: StoredOrganizePlan): Promise<void>;
+  organizePlan(workspace: string, id: string): Promise<StoredOrganizePlan | undefined>;
+  updateOrganizePlanStatus(
+    workspace: string,
+    id: string,
+    userId: string,
+    fromStatus: StoredOrganizePlan["status"],
+    toStatus: StoredOrganizePlan["status"],
+    appliedAt?: number,
+  ): Promise<boolean>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

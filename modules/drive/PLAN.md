@@ -98,3 +98,12 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 ## MW1: phone file lists
 
 The phone scenarios use the same file and folder APIs as the desktop. They exercise search, folder creation, single-tap opening, renaming from the file menu and persistence after reload in [the mobile tests](../../tests/mobile.spec.ts). The signed-in Google Drive comparison is tracked in [the phone measurements](../../docs/ui/drive.md#on-a-phone).
+
+## BP32: Drive AI and shared-drive parity
+
+- [x] Bounded passive PDF text extraction (`server/pdf.ts`), `drive.pdf.read` and `drive.pdf.ask` grounded in extracted page text with citations, honoring live Drive read ACLs, protected-file rules and workspace isolation (`DRV-BP-001`, `DRV-BP-004`).
+- [x] Spoken PDF summaries (`drive.pdf.spoken`, `drive.speech`, `drive.pdf.spoken.created`, optional Save to Drive) with `models.allowance.pdfSpokenSummary` (20/UTC day) and disabled-with-reason UI when off (`DRV-BP-002`).
+- [x] AI-assisted Drive organization (`drive.ai.organize.preview`, `drive.ai.organize.apply`, migration 555 `drive_ai_organize_plans`, `drive.ai.organized`) with explicit `confirm: true` preview-before-apply, replay/cross-user protection and `models.allowance.driveOrganize` (30/UTC month) (`DRV-BP-003`).
+- [x] Shared-drive governance: department/group overrides on `files.allowSharedDriveCreation` and `files.allowPersonalMoveToSharedDrive`, `drive.policy.shareddrive.get`, `drive.drive.storage.get`, `drive.file.move.batch`, per-shared-drive quotas wired into `STORAGE_QUOTA_PORT` strictly before `atomically`, `RETENTION_PORT` legal holds on deletions/cross-drive exits, and configurable item/depth/member limits (`files.sharedDriveMaxItems`, `files.sharedDriveMaxDepth`, `files.sharedDriveMaxMembers`) (`DRV-BP-005` to `DRV-BP-007`).
+
+Proves: `DRV-BP-AT-01` to `DRV-BP-AT-07` in `modules/drive/server/pdf.test.ts`, `apps/api/src/drive-bp32.test.ts` (HTTP and MCP on SQLite and PostgreSQL), and `tests/drive-bp32.spec.ts` (desktop 1440×900, phone 390×844, `zh-CN`).

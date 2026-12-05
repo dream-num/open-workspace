@@ -8,6 +8,7 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
 import { driveIdOf, type FilesAccess } from "./access.ts";
 import { blobOf } from "./blobs.ts";
+import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
@@ -25,6 +26,8 @@ export interface UploadBytes {
   checkCreation?(caller: Caller, kind: string): Promise<void>;
   /** Enforces pooled/user/shared-drive storage quotas on document writes and uploads (BP26). */
   checkQuota?(caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "write" | "upload"): Promise<void>;
+  /** Reads the organization's shared-drive item and folder nesting depth limits (BP32). */
+  readSharedDriveLimits?(workspace: string): Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
 }
 
 /**
@@ -72,10 +75,11 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
     create: async (caller, file, content, initialize, derived) => {
-      if (file.kind !== "project") await uploads.checkCreation?.(caller, file.kind);
+      await uploads.checkCreation?.(caller, file.kind);
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       const snapshotBytes = content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0;
       if (snapshotBytes > 0) await uploads.checkQuota?.(caller, { parentId: file.parentId }, snapshotBytes, "write");
+      const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
       return repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
@@ -91,7 +95,11 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
             return entry;
           }
         }
-        const made = planCreate(await store.catalog(workspace), file, now);
+        const catalog = await store.catalog(workspace);
+        if (driveLimits) {
+          assertSharedDrivePlacementLimits(catalog, file.parentId, { items: 1, folderDepth: file.kind === "folder" ? 1 : 0 }, driveLimits);
+        }
+        const made = planCreate(catalog, file, now);
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
@@ -110,6 +118,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const largest = await uploads.largest(caller);
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
       await uploads.checkQuota?.(caller, { parentId: file.parentId }, bytes.byteLength, "upload");
+      const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
       const key = newBlobKey(id);
       const pending = await uploads.blobs.begin(key);
       let committed = false;
@@ -128,6 +137,9 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
             if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous export is unavailable.");
             const { owner: _owner, ownerName: _name, ...entry } = existing;
             return entry;
+          }
+          if (driveLimits) {
+            assertSharedDrivePlacementLimits(catalog, file.parentId, { items: 1, folderDepth: 0 }, driveLimits);
           }
           const entry = planCreate(catalog, { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
           await putNewFile(store, caller, entry);

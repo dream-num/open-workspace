@@ -53,3 +53,7 @@
 .td-done { min-width: 83px; height: var(--ow-control-height-40); padding-inline: 20px; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
 .td-done:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .td-feedback { color: var(--ow-color-on-surface-variant); }
+.td-limits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.td-limit-cell { padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); min-width: 0; }
+.td-limit-cell dt { margin: 0 0 2px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.td-limit-cell dd { margin: 0; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); overflow-wrap: anywhere; }

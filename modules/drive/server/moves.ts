@@ -3,8 +3,20 @@ import { CatalogError, planUpdate, type FilePatch, type WorkspaceFile } from "@o
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller } from "@open-workspace/server-core/documents";
 import { driveIdOf, type FilesAccess } from "./access.ts";
+import { assertSharedDrivePlacementLimits, subtreeStats, type SharedDriveLimits } from "./limits.ts";
 import type { FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
 import type { DriveQuotaCheck } from "./storage-quota.ts";
+
+export interface MovePolicyOptions {
+  /** Enforces destination shared-drive or personal storage quota when moving across quota boundaries (BP26). */
+  checkQuota?: DriveQuotaCheck;
+  /** Checks whether the caller's org/dept/group policy permits moving personal files into a shared drive (BP32). */
+  allowPersonalToSharedDrive?: (caller: Caller) => Promise<boolean>;
+  /** Checks active legal holds via RETENTION_PORT before moving an item out of a shared drive (BP32). */
+  checkRetention?: (caller: Caller, file: OwnedFile, sourceDriveId: string | undefined) => Promise<void>;
+  /** Reads the organization's shared-drive item and folder-depth limits (BP32). */
+  readLimits?: (workspace: string) => Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
+}
 
 export function planChange(catalog: OwnedFile[], id: string, patch: FilePatch, now: number): WorkspaceFile {
   const entry = planUpdate(catalog, id, patch, now);
@@ -51,8 +63,10 @@ function descendants(catalog: OwnedFile[], id: string) {
 export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch,
   /** Run in the write transaction after the checks, with the store and where the file goes: a confirmed move's hold. */
   hold?: (store: FilesRepository, parentId: string | null) => Promise<void>,
-  /** Enforces destination shared-drive or personal storage quota when moving across quota boundaries (BP26). */
-  checkQuota?: DriveQuotaCheck) {
+  /** Quota, retention, personal-move policy and shared-drive limit checks (BP26, BP32). */
+  options?: DriveQuotaCheck | MovePolicyOptions) {
+  const policy: MovePolicyOptions = typeof options === "function" ? { checkQuota: options } : (options ?? {});
+  const { checkQuota, allowPersonalToSharedDrive, checkRetention, readLimits } = policy;
   const { workspace, user } = caller;
   const catalog = await repository.catalog(workspace);
   const previous = catalog.find((file) => file.id === id);
@@ -76,8 +90,42 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
     if (role !== "manager" && role !== "contentManager") {
       throw new WorkspaceError("forbidden", "Only a manager or content manager can move files out of a shared drive.");
     }
+    // Check active legal holds before removing any item from its shared drive (BP32).
+    if (checkRetention) {
+      const subtreeIds = descendants(catalog, id);
+      for (const file of catalog) {
+        if (!subtreeIds.has(file.id)) continue;
+        await checkRetention(caller, file, source);
+      }
+    }
+  }
+  if (!source && target) {
+    // Enforce org/department/group policy for moving personal My Drive files into a shared drive (BP32).
+    if (allowPersonalToSharedDrive && !await allowPersonalToSharedDrive(caller)) {
+      throw new WorkspaceError("forbidden", "Your organization does not allow moving personal files into a shared drive.", {
+        detail: { reason: "personal_move_to_shared_drive_disabled", driveId: target },
+      });
+    }
+  }
+  if (target && source !== target && previous.kind === "folder") {
+    const targetRole = drives.find((drive) => drive.id === target)?.role;
+    if (targetRole !== "manager" && targetRole !== "contentManager") {
+      throw new WorkspaceError("forbidden", "Only a manager or content manager of the destination shared drive can move folders into it.");
+    }
   }
   if (entry.parentId && entry.parentId !== patch.parentId) await access.check(caller, entry.parentId, "create_child");
+
+  // Enforce shared-drive hard item count and folder nesting depth limits (BP32).
+  const driveLimits = target && readLimits ? await readLimits(workspace) : undefined;
+  if (target && driveLimits) {
+    const stats = subtreeStats(catalog, id);
+    assertSharedDrivePlacementLimits(
+      catalog,
+      entry.parentId,
+      { items: stats.itemCount, folderDepth: stats.folderDepth, sameDrive: source === target },
+      driveLimits,
+    );
+  }
 
   // Crossing a quota boundary (into a shared drive, between shared drives, or out of a shared drive to My Drive)
   // enforces the destination's storage limit without double-charging the organization pool (BP26).
@@ -111,6 +159,15 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
     const currentDrives = source || target ? await store.teamDrives(workspace, user) : [];
     if (JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
+    }
+    if (target && driveLimits) {
+      const currentStats = subtreeStats(current, id);
+      assertSharedDrivePlacementLimits(
+        current,
+        next.parentId,
+        { items: currentStats.itemCount, folderDepth: currentStats.folderDepth, sameDrive: source === target },
+        driveLimits,
+      );
     }
     if (source && !target) {
       const owner = next.parentId ? current.find((file) => file.id === next.parentId)!.owner : user;

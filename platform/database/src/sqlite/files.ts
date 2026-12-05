@@ -3,7 +3,7 @@ import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
   type FileLabelRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
-import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
+import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
   uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
@@ -264,6 +264,25 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         byUser[row.owner] = b;
       }
       return { count, totalBytes, byUser };
+    },
+    putOrganizePlan(workspace, plan) {
+      database.prepare(`
+        INSERT INTO drive_ai_organize_plans (workspace_id, id, user_id, status, plan_json, created_at, expires_at, applied_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET status = excluded.status, plan_json = excluded.plan_json, expires_at = excluded.expires_at, applied_at = excluded.applied_at
+      `).run(workspace, plan.id, plan.userId, plan.status, JSON.stringify(plan.plan), plan.createdAt, plan.expiresAt, plan.appliedAt ?? null);
+    },
+    organizePlan(workspace, id) {
+      const row = database.prepare("SELECT id, user_id, status, plan_json, created_at, expires_at, applied_at FROM drive_ai_organize_plans WHERE workspace_id = ? AND id = ?").get(workspace, id) as OrganizePlanRow | undefined;
+      return row && organizePlanFromRow(row);
+    },
+    updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, appliedAt) {
+      return database.prepare(`
+        UPDATE drive_ai_organize_plans
+        SET status = ?, applied_at = COALESCE(?, applied_at)
+        WHERE workspace_id = ? AND id = ? AND user_id = ? AND status = ?
+      `).run(toStatus, appliedAt ?? null, workspace, id, userId, fromStatus).changes > 0;
     },
   }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };

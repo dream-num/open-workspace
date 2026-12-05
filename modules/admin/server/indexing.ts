@@ -1,4 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import type { ServiceDisplay } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { indexingTargetProperties, indexingStateSchema, type IndexingTarget } from "@open-workspace/core/knowledge";
@@ -10,15 +11,22 @@ const base = { version: 1, module: "admin", execution: "inline", idempotent: tru
 const read = { ...base, kind: "query", effect: "none", requires: { scopes: ["read"] } } as const;
 const text = { type: "string" } as const;
 
-export function indexingCapabilities(controls: IndexingControls | undefined): Capability[] {
+const displaySchema: JsonSchema = {
+  type: "object", required: ["name"],
+  properties: { name: text, translations: { type: "object", additionalProperties: text } },
+};
+
+export function indexingCapabilities(controls: IndexingControls | undefined, labels?: Readonly<Record<string, ServiceDisplay>>): Capability[] {
   if (!controls) return [];
   const entry = <T>(definition: CapabilityDefinition, run: (input: T, context: ExecutionContext) => unknown): Capability =>
     ({ definition, run: run as Capability["run"] });
   return [
     entry({ ...read, id: "admin.indexing.modules", description: "Lists the installed content sources whose indexing this organization can control.",
     acts: [{ act: "read", resource: "admin.indexing" }],
-      input: object({}), output: { type: "array", items: object({ module: text, placeTypes: { type: "array", items: text } }, ["module", "placeTypes"]) } },
-    (_input, context) => controls.modules(context)),
+      input: object({}), output: { type: "array", items: object({ module: text, display: displaySchema, placeTypes: { type: "array", items: text } }, ["module", "placeTypes"]) } },
+    async (_input, context) => (await controls.modules(context)).map((item) => ({
+      ...item, ...(labels?.[item.module] ? { display: labels[item.module] } : {}),
+    }))),
     entry<IndexingTarget>({ ...read, id: "admin.indexing.get", description: "Reads one indexing switch, its effective state including parent scopes, and the version for editing.",
     acts: [{ act: "read", resource: "admin.indexing" }],
       input: object(indexingTargetProperties, ["module"]), output: indexingStateSchema }, controls.inspect),

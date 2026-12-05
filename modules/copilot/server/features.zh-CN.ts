@@ -1,0 +1,21 @@
+// AI feature names and descriptions in Simplified Chinese.
+import type { FeatureTranslation } from "@open-workspace/server-core/models";
+
+export default {
+  "copilot.answersAloud": {
+    name: "朗读 Copilot 的回答",
+    description: "在用户要求时使用语音模型朗读 Copilot 的回答，会发送回答的文字。",
+  },
+  "copilot.assistant": {
+    name: "Copilot",
+    description: "侧边栏中的助手：回答用户并代其操作，会发送用户的请求以及工作区工具为其返回的内容。",
+  },
+  "copilot.callHosting": {
+    name: "智能体主持会议",
+    description: "在实时通话中运行受委任的工作区智能体，使其轮流发言、基于所有参会者均可阅读的资料回答问题并通过通话语音发声。",
+  },
+  "copilot.dictation": {
+    name: "Copilot 语音输入",
+    description: "使用语音模型把用户说的话转成 Copilot 的提示；用户说话时音频会发送给模型。",
+  },
+} satisfies Record<string, FeatureTranslation>;

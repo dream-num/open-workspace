@@ -1,5 +1,7 @@
 import { personInPerson, startingLists } from "@open-workspace/core/agent-delegation";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import settingsZhCN from "./settings.zh-CN.ts";
 import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
@@ -153,7 +155,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, AGENT_DELEGATIONS, HOST_ACTS],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings],
+      configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
     },

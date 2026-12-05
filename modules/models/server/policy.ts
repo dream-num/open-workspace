@@ -149,7 +149,7 @@ export const policySettings: ServerConfigDefinition[] = [{
   description: "The soft limit: from this share of a budget or quota on, calls go on and the people making them are told. 90 is the last threshold Google Cloud Billing proposes before a budget is reached.",
   default: 90, scopes: ["organization"], effect: "live",
 }, {
-  key: policyKeys.interactive, version: 1, type: "enum", options: ["refuse", "warn"], label: "AI models: interactive work once the budget is reached",
+  key: policyKeys.interactive, version: 1, type: "enum", options: ["refuse", "warn"], optionLabels: { refuse: "Refuse", warn: "Warn and go on" }, label: "AI models: interactive work once the budget is reached",
   description: "What a call someone waits for does once a budget or quota is reached: refuse, as batch work is, or warn and go on. A limit: refuse is the stricter.",
   default: "warn", scopes: ["organization"], narrows: true, effect: "live",
 }, {

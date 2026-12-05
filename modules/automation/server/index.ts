@@ -20,7 +20,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { notificationTexts } from "./notification-texts.ts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import type { ConfigValue } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigValue } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -35,11 +35,13 @@ import { HANDOVERS } from "@open-workspace/server-core/handovers";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { taskOwners } from "./task-owners.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
@@ -245,10 +247,10 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
     id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
-    aiFeatures: automationFeatures,
+    aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

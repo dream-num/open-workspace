@@ -19,18 +19,35 @@ export type ConfigType = "boolean" | "integer" | "number" | "string" | "enum" | 
 export type ConfigEffect = "live" | "jobBoundary" | "restart";
 export type ConfigValue = boolean | number | string | string[];
 
+/** A service or module's display name and its translations by language tag (e.g. "zh-CN"). */
+export interface ServiceDisplay {
+  name: string;
+  translations?: Record<string, string>;
+}
+
+/** Localized label, description and enum option labels for one setting, in one language. */
+export interface SettingTranslation {
+  label?: string;
+  description?: string;
+  options?: Record<string, string>;
+}
+
 export interface ConfigDefinition {
   /** `<module>.<name>`, such as `files.maxUploadMegabytes`. The module's id comes first. */
   key: string;
   /** The version of the setting's meaning; a module that changes it says how old values are read. */
   version: number;
   type: ConfigType;
-  /** A few words for the form, and a sentence saying what it does. English; translations are the page's. */
+  /** A few words for the form, and a sentence saying what it does. English; translations come from the module's own catalog. */
   label: string;
   description: string;
   default?: ConfigValue;
   /** The values of an enum. A narrowing enum lists its values from strictest to most permissive. */
   options?: string[];
+  /** English labels for enum options when they differ from the raw option value. */
+  optionLabels?: Record<string, string>;
+  /** Localized labels, descriptions and enum option labels, by language tag (e.g. "zh-CN"). */
+  translations?: Record<string, SettingTranslation>;
   /** Draw an interval picker for this RRULE string. Until set, it inherits the named integer minute setting. */
   repeatInterval?: { fallbackMinutes: string };
   minimum?: number;
@@ -48,6 +65,27 @@ export interface ConfigDefinition {
    */
   narrows?: boolean;
   effect: ConfigEffect;
+}
+
+/** Attaches per-language setting translation catalogs owned by a module to its setting definitions. */
+export function translateSettings<T extends ConfigDefinition>(
+  definitions: readonly T[],
+  catalogs: Readonly<Record<string, Readonly<Record<string, SettingTranslation>>>>,
+): T[] {
+  return definitions.map((definition) => {
+    const merged: Record<string, SettingTranslation> = { ...definition.translations };
+    for (const [locale, catalog] of Object.entries(catalogs)) {
+      const entry = catalog[definition.key];
+      if (!entry) continue;
+      const existing = merged[locale];
+      merged[locale] = {
+        ...existing,
+        ...entry,
+        ...(existing?.options || entry.options ? { options: { ...existing?.options, ...entry.options } } : {}),
+      };
+    }
+    return Object.keys(merged).length ? { ...definition, translations: merged } : definition;
+  });
 }
 
 /** What the configuration service answers about one setting at one place. */

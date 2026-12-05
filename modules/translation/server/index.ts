@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { translateSettings } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -10,7 +11,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { GLOSSARIES, type GlossaryReader } from "@open-workspace/server-core/glossaries";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -22,6 +23,8 @@ import { messageTranslator } from "./messages.ts";
 import { hasWords } from "./protect.ts";
 import { TRANSLATION_REPOSITORY } from "./repository.ts";
 import { translateSnapshot } from "./snapshots.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 
 async function languages(input: TranslationLanguages, workspace: string, reader?: GlossaryReader) {
   const from = input.from === undefined ? undefined : canonicalize(input.from);
@@ -48,18 +51,18 @@ export const translation: ServerModule = {
     id: "translation", version: "0.1.0", platform: PLATFORM_API,
     requires: [CAPABILITIES, EVENTS, TASKS], provides: [TEXT_TRANSLATOR], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY, SERVER_SKILLS],
     events: [translatedDocumentCreated, automaticTranslationChanged],
-    configuration: automaticSettings,
+    configuration: translateSettings(automaticSettings, { "zh-CN": settingsZhCN }),
     models: [
       { id: translationUses.document, kind: "translation", label: "Document translation", description: "Translates the text of a document, spreadsheet or presentation.", priority: "batch", sends: ["documents"] },
       { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates Chat messages for the person reading them: those they ask for, and with automatic translation on, those in another language as they are shown.", sends: ["messages"] },
     ],
     // Decision 0054: "Translation in Chat" is what CHAT-016 calls configured once it is on with its translator (A5).
-    aiFeatures: [
+    aiFeatures: translateFeatures([
       { id: "translation.documents", name: "Document translation", uses: [translationUses.document], runs: "asked", proposed: true,
         description: "Translates a document, spreadsheet or presentation a person asks for into a new file, sending its text." },
       { id: "translation.chat", name: "Translation in Chat", uses: [translationUses.message], runs: "asked", proposed: true,
         description: "Translates Chat messages for the person reading them, by hand or automatically for those who turned it on, sending those messages' text." },
-    ],
+    ], { "zh-CN": featuresZhCN }),
   },
   start(_host, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

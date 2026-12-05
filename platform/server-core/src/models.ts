@@ -82,13 +82,21 @@ export type ModelRun = (typeof modelRuns)[number];
 export const agentMeters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent"] as const;
 export type AgentMeter = (typeof agentMeters)[number];
 
+/** Localized name and description of an AI feature, in one language. */
+export interface FeatureTranslation {
+  name?: string;
+  description?: string;
+}
+
 /** One AI feature of a module, declared in its manifest beside its uses. */
 export interface ModelFeatureDeclaration {
   /** `<module>.<name>`, such as `translation.chat`: the module's id comes first. */
   id: string;
-  /** A few words and a sentence on what it does, for Admin. English; translations are the page's. */
+  /** A few words and a sentence on what it does, for Admin. English; translations come from the module's own catalog. */
   name: string;
   description: string;
+  /** Localized name and description, by language tag (e.g. "zh-CN"). */
+  translations?: Record<string, FeatureTranslation>;
   /**
    * The ids of its uses, each a use the same module declares; a use belongs to exactly one feature. What the feature
    * sends is what its uses send (`sends` on each use, data-policy.ts), so each of them says it.
@@ -102,6 +110,21 @@ export interface ModelFeatureDeclaration {
   proposed?: boolean;
   /** The inside agent's line its calls are metered in, for a feature of an inside agent; any other feature leaves it out. */
   meter?: AgentMeter;
+}
+
+/** Attaches per-language AI feature translation catalogs owned by a module to its feature declarations. */
+export function translateFeatures<T extends ModelFeatureDeclaration>(
+  features: readonly T[],
+  catalogs: Readonly<Record<string, Readonly<Record<string, FeatureTranslation>>>>,
+): T[] {
+  return features.map((feature) => {
+    const merged: Record<string, FeatureTranslation> = { ...feature.translations };
+    for (const [locale, catalog] of Object.entries(catalogs)) {
+      const entry = catalog[feature.id];
+      if (entry) merged[locale] = { ...merged[locale], ...entry };
+    }
+    return Object.keys(merged).length ? { ...feature, translations: merged } : feature;
+  });
 }
 
 /*

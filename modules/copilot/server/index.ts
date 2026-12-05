@@ -1,4 +1,5 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
 import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
 import { spaceAgentRuns } from "./space-agent-runs.ts";
@@ -25,7 +26,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
@@ -43,6 +44,8 @@ import { mailHistory } from "./mail-history.ts";
 import { PERSONAL_REPORT_CHAT } from "@open-workspace/server-core/chat-posts";
 import { dailyReportCapabilities } from "./daily-report.ts";
 import { secretaryRoutines } from "./secretary.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import { sharedMeetingMinutes } from "./shared-minutes.ts";
 import { absentMeetingRecaps, meetingRecapSettings } from "./meeting-recaps.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
@@ -152,7 +155,7 @@ export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
     requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY],
-    setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents],
+    setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -186,7 +189,7 @@ export const copilot: ServerModule = {
     // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read. Each
     // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
     // agent working on its own.
-    aiFeatures: [{
+    aiFeatures: translateFeatures([{
       id: COPILOT_FEATURE, name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
@@ -201,7 +204,7 @@ export const copilot: ServerModule = {
     }, {
       id: CALL_HOSTING_FEATURE, name: "Hosting meetings as an agent", uses: [CALL_HOST_USE, CALL_TURN_USE], runs: "itself", meter: "meetingHost",
       description: "Runs an appointed Workspace Agent in a live call so it takes turns, answers questions from shared sources and speaks through the call's voice.",
-    }],
+    }], { "zh-CN": featuresZhCN }),
   },
   async start({ app, allow, config, isOn }, services) {
     registerFaceImages(app);

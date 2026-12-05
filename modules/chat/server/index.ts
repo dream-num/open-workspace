@@ -1,4 +1,8 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { translateFeatures } from "@open-workspace/server-core/models";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
@@ -107,7 +111,7 @@ export const chat: ServerModule = {
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
-    configuration: chatSettings, events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
+    configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -136,7 +140,7 @@ export const chat: ServerModule = {
       id: CHAT_SPACE_ASYNC_USE, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Space agent surveys and stand-ups", sends: ["messages"],
       description: "Summarizes anonymous written survey responses and daily stand-up updates in a Chat space; polls and surveys work without any model.",
     }],
-    aiFeatures: [{
+    aiFeatures: translateFeatures([{
       id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], runs: "asked",
       description: "Turns what a person says into the text of their message with a speech model; the audio goes to the model while they speak.",
     }, {
@@ -154,7 +158,7 @@ export const chat: ServerModule = {
     }, {
       id: "chat.spaceAsync", name: "Space agent surveys and stand-ups", uses: [CHAT_SPACE_ASYNC_USE], runs: "itself", meter: "onItsOwn",
       description: "A space's agent summarizes anonymous written survey responses and daily stand-up updates; polls and surveys work without AI when off; metered on its appointer's agent.",
-    }],
+    }], { "zh-CN": featuresZhCN }),
   },
   async start({ config, app, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

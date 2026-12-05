@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition, type ServiceDisplay } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import { loadDeployment } from "@open-workspace/server-core/config/loader";
@@ -43,4 +43,37 @@ test("an organization's administrators see and change what their organization ma
   const changed = await capability("admin.setting.change").run({ key: "files.maxUploadMegabytes", value: 10, expectedVersion: 0 }, as("admin")) as { effective: unknown };
   assert.deepEqual(changed.effective, { key: "files.maxUploadMegabytes", value: 10, source: "organization" });
   await assert.rejects(async () => capability("admin.setting.change").run({ key: "files.maxUploadMegabytes", value: 20, expectedVersion: 1 }, as("member")), { code: "forbidden" });
+});
+
+test("a new module carries its own display name and setting translations into Admin without editing any central list (ADM-02)", async () => {
+  const widgetSettings = translateSettings([{
+    key: "widgets.mode", version: 1, type: "enum", options: ["strict", "open"],
+    optionLabels: { strict: "Strict", open: "Open" },
+    label: "Widget mode", description: "How widgets behave.", default: "strict", scopes: ["organization"], effect: "live",
+  } satisfies ConfigDefinition], {
+    "zh-CN": {
+      "widgets.mode": {
+        label: "组件模式",
+        description: "控制组件的行为方式。",
+        options: { strict: "严格", open: "开放" },
+      },
+    },
+  });
+  const labels: Record<string, ServiceDisplay> = {
+    widgets: { name: "Widgets", translations: { "zh-CN": "组件" } },
+  };
+  const repository = memoryConfig();
+  const configuration = createConfiguration({ definitions: widgetSettings, deployment: loadDeployment(widgetSettings, {}), repository, secrets: sealedSecrets(repository, Buffer.alloc(32)) });
+  const list = adminCapabilities(configuration, undefined, undefined, undefined, labels).find((entry) => entry.definition.id === "admin.setting.list")!;
+  const items = await list.run({ scope: "organization" }, as("admin")) as {
+    key: string; module: string; moduleDisplay?: ServiceDisplay; optionLabels?: Record<string, string>;
+    translations?: Record<string, { label?: string; description?: string; options?: Record<string, string> }>;
+  }[];
+  assert.equal(items.length, 1);
+  assert.equal(items[0].module, "widgets");
+  assert.deepEqual(items[0].moduleDisplay, { name: "Widgets", translations: { "zh-CN": "组件" } });
+  assert.deepEqual(items[0].optionLabels, { strict: "Strict", open: "Open" });
+  assert.deepEqual(items[0].translations, {
+    "zh-CN": { label: "组件模式", description: "控制组件的行为方式。", options: { strict: "严格", open: "开放" } },
+  });
 });

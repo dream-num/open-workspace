@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -15,11 +16,11 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
@@ -36,6 +37,8 @@ import { ocrOrigin, ocrSettings, uploadText } from "./upload-text.ts";
 import { knowledgeService } from "./service.ts";
 import { workspaceSearch } from "./workspace-search.ts";
 import { passageSources } from "./sources.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 
 const extractionSources = [
   { type: "minutes.summary", module: "minutes", setting: "knowledge.extractMeetings" },
@@ -45,13 +48,13 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
       data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
-    configuration: [...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
+    configuration: translateSettings([...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
@@ -72,7 +75,7 @@ export const knowledge: ServerModule = {
       { key: "knowledge.extractChatTopics", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract topics from shared Chat spaces", description: "Index cited projects, customers and topics from messages in internal spaces where their manager enables extraction." },
       { key: "knowledge.privateExtraction", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
-        label: "Keep knowledge extraction private", description: "Send passages for knowledge extraction only to connections marked private." }],
+        label: "Keep knowledge extraction private", description: "Send passages for knowledge extraction only to connections marked private." }], { "zh-CN": settingsZhCN }),
     models: [
       { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch", sends: ["files"] },
       { privateConnectionSetting: "knowledge.privateExtraction", id: knowledgeExtractionUse, kind: "chat", needs: ["structured-output"], priority: "batch",
@@ -81,14 +84,14 @@ export const knowledge: ServerModule = {
     ],
     // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
     // organization's `knowledge.privateEmbeddings` still keeps its text on private connections once it is on.
-    aiFeatures: [
+    aiFeatures: translateFeatures([
       { id: "knowledge.index", name: "Search by meaning", uses: [knowledgeEmbeddingUse], runs: "itself",
         description: "Indexes the passages of files and messages with an embedding model as they change, so that search finds them by meaning." },
       { id: "knowledge.meetingFacts", name: "Cited facts from meetings and shared Chat", uses: [knowledgeExtractionUse], runs: "itself",
         description: "Extracts cited observations from sources the organization separately enables in Knowledge settings." },
       { id: "knowledge.answers", name: "Answers from your workspace", uses: [knowledgeAnswerUse], runs: "asked", proposed: true,
         description: "Answers a person's question from the passages they may read, sending the question and those passages." },
-    ],
+    ], { "zh-CN": featuresZhCN }),
   },
   start(host, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -98,7 +101,7 @@ export const knowledge: ServerModule = {
     const store = services.get(KNOWLEDGE_REPOSITORY);
     // The ontology: the core's and what the loaded modules declare in their manifests, checked before anything started.
     const manifests = host.modules ?? [];
-    const ontology = ontologyOf(manifests);
+    const ontology = ontologyOf(manifests, services.find(SERVICE_LABELS));
     // The modules an organization turned off (EXT-11) add nothing to what its people see of the graph. The ones
     // everything stands on cannot be turned off, whatever the setting holds, as the host reads it.
     const essential = new Set(manifests.filter(manifest => manifest.essential).map(manifest => manifest.id));

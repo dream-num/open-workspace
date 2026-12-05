@@ -19,7 +19,7 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { APPOINTMENT_MEETINGS, CALL_EVENTS, MEET_ATTENDEE_SYNC } from "@open-workspace/server-core/calls";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { schedulingUse } from "./scheduling.ts";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -41,8 +41,10 @@ import { calendarEvents } from "./definitions.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
 import { eventCapabilities } from "./service.ts";
 import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
-import type { ConfigScope } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigScope } from "@open-workspace/core/configuration";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import settingsZhCN from "./settings.zh-CN.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import { CALENDAR_REPOSITORY, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarOwner, type CalendarRepository } from "./repository.ts";
 
 /*
@@ -373,11 +375,11 @@ export const calendarSettings: ServerConfigDefinition[] = [
 export const calendar: ServerModule = {
   manifest: {
     id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
-    configuration: calendarSettings,
+    configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
-    aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
-      description: "A person asks for a time for themselves and one guest. Only joint openings and the timing preference reach the model." }],
+    aiFeatures: translateFeatures([{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
+      description: "A person asks for a time for themselves and one guest. Only joint openings and the timing preference reach the model." }], { "zh-CN": featuresZhCN }),
     events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents)],
   },
   start(context, services) {

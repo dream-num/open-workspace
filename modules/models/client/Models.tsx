@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, typ
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
-import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
@@ -38,7 +38,8 @@ interface FeatureUse {
   availability: { state: string; reason?: string };
 }
 interface Feature {
-  id: string; module: string; name: string; description: string; sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; version: number;
+  id: string; module: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>;
+  sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; version: number;
   new: boolean; withheld: boolean; availability: { state: string; reason?: string }; calls: number; uses: FeatureUse[];
 }
 interface Usage {
@@ -372,12 +373,18 @@ function Declared({ feature }: { feature: Feature }) {
   </span>;
 }
 
-/** A feature's name and sentence in the reader's language: the module's English, translated where the page has it. */
+/** A feature's name and sentence in the reader's language: from the owning module's own catalog. */
 function useFeatureText() {
   const locale = useLocale();
+  const fieldOf = (feature: Pick<Feature, "translations">, field: "name" | "description") => {
+    if (!feature.translations) return undefined;
+    const map: Record<string, string> = {};
+    for (const [tag, entry] of Object.entries(feature.translations)) if (entry[field] !== undefined) map[tag] = entry[field]!;
+    return map;
+  };
   return {
-    name: (feature: Pick<Feature, "id" | "name">) => translateText(`models.feature.${feature.id}.name`, feature.name, locale),
-    description: (feature: Pick<Feature, "id" | "description">) => translateText(`models.feature.${feature.id}.description`, feature.description, locale),
+    name: (feature: Pick<Feature, "id" | "name" | "translations">) => pickLocalized(feature.name, fieldOf(feature, "name"), locale, `models.feature.${feature.id}.name`),
+    description: (feature: Pick<Feature, "id" | "description" | "translations">) => pickLocalized(feature.description, fieldOf(feature, "description"), locale, `models.feature.${feature.id}.description`),
   };
 }
 

@@ -1,3 +1,4 @@
+import { translateSettings } from "@open-workspace/core/configuration";
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -27,6 +28,7 @@ import { createNotifications } from "./service.ts";
 import { notificationSettings } from "./settings.ts";
 import { testOutbox } from "./test-mail.ts";
 import { appOf, handleEvent, listenedTypes } from "./sources.ts";
+import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
  * Tells each person what concerns them, in their language and time zone (K3; design/clients.md, section 2): a list in
@@ -41,7 +43,7 @@ export const notifications: ServerModule = {
   manifest: {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
     requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS, INSIDE_AGENT_FEED],
-    provides: [NOTIFICATIONS], configuration: notificationSettings, events: [...notificationEvents, ...noticeEvents],
+    provides: [NOTIFICATIONS], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents],
   },
   async start({ config, app, isOn, modules = [] }, services) {
     const configuration = services.get(CONFIGURATION);

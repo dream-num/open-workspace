@@ -1,9 +1,13 @@
 import { REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING } from "@open-workspace/core/request";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isEmbedOrigin } from "@open-workspace/core/embedding";
+import { translateSettings, type ConfigDefinition, type ServiceDisplay } from "@open-workspace/core/configuration";
 import { brandSettings } from "./brand.ts";
+import settingsZhCN, { workspaceDisplayZhCN } from "./settings.zh-CN.ts";
 import type { ServerConfigDefinition } from "./values.ts";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+
+/** The platform's own settings group display name and translations. */
+export const workspaceDisplay: ServiceDisplay = { name: "Server", translations: { "zh-CN": workspaceDisplayZhCN } };
 
 /*
  * The deployment's own settings: how the server starts, what it stores and where, and how people sign in. They are
@@ -17,7 +21,7 @@ export const s3PathStyle = deployment("s3.pathStyle", "WORKSPACE_S3_FORCE_PATH_S
 
 export const serviceLanHttpsSetting = deployment("service.lanHttps", "WORKSPACE_SERVICE_LAN_HTTPS", "boolean", "Local network HTTPS", "Start the installed system service with its enrolled private IPv4 HTTPS listener.", { default: false });
 
-export const platformSettings: ConfigDefinition[] = [
+export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
   deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
   deployment("databaseUrl", "WORKSPACE_DATABASE_URL", "secret", "PostgreSQL address", "The address of the PostgreSQL database. It holds a password."),
@@ -62,14 +66,14 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("metrics", "WORKSPACE_METRICS", "string", "Metrics for Prometheus", "Where this process answers Prometheus at /metrics, host:port of a listener of its own such as 127.0.0.1:9464, which the way in never reaches. Off by default."),
   deployment("metricsToken", "WORKSPACE_METRICS_TOKEN", "secret", "Metrics token", "A token Prometheus brings as a bearer to read the metrics. Without it, anyone who reaches the listener reads them."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
-];
+], { "zh-CN": settingsZhCN });
 
 /**
  * What the platform lets each organization decide for itself, which its administrators change in Admin while the
  * server runs: which of the deployment's services its people have (EXT-11), whether apps over MCP may administer
  * it (ADM-06), and its brand (EXT-02, brand.ts).
  */
-export const organizationSettings: ServerConfigDefinition[] = [{
+export const organizationSettings: ServerConfigDefinition[] = translateSettings([{
   key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
   description: "Exact HTTPS origins that may host this organization's embedded picker and editor. A local development server may use a loopback HTTP origin.",
   default: [], scopes: ["organization"], effect: "live",
@@ -89,7 +93,7 @@ export const organizationSettings: ServerConfigDefinition[] = [{
   key: REQUEST_LIFE_SETTING, version: 1, type: "integer", label: "Life of a request",
   description: "How many days a request for a grant, a confirmation, access or an exception waits for its deciders before it passes to the next ones or lapses. It is the request's own, independent of how long what it asks for would last (AGP-032).",
   default: REQUEST_LIFE_DAYS, minimum: 1, maximum: 90, scopes: ["organization"], effect: "live",
-}, ...brandSettings];
+}, ...brandSettings], { "zh-CN": settingsZhCN });
 
 /** Variables the workspace's tools read, which are not settings of the server. */
 export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_TEST_S3_ENDPOINT", "WORKSPACE_TEST_S3_BUCKET", "WORKSPACE_TEST_S3_ACCESS_KEY_ID", "WORKSPACE_TEST_S3_SECRET_ACCESS_KEY", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];

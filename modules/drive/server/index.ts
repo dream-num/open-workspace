@@ -499,7 +499,11 @@ export const files: ServerModule = {
           reply.raw.once("close", () => { if (!reply.raw.writableFinished) abort.abort(); });
           const opened = await sources.open(caller, file, await largest(caller), abort.signal);
           await taken(caller, file.id);
-          reply.header(CONTENT_KIND, "bytes").type(opened.entry.mediaType || file.mediaType || "application/octet-stream");
+          const mediaType = opened.entry.mediaType || file.mediaType || "application/octet-stream";
+          reply.header(CONTENT_KIND, "bytes").header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "default-src 'none'; sandbox").header("Cross-Origin-Resource-Policy", "same-origin")
+            .type(mediaType);
+          if (/(?:html|svg|xml)/i.test(mediaType)) reply.header("Content-Disposition", "attachment");
           return reply.send(Readable.from(opened.bytes));
         }
         const stored = await repository.content(caller.workspace, file.id);
@@ -520,7 +524,10 @@ export const files: ServerModule = {
         const key = blobOf(file.id, stored)!;
         const size = stored.size ?? (await blobs.stat(key))?.size;
         const range = byteRange(request.headers.range, size);
-        reply.type(stored.mediaType || "application/octet-stream").header("Accept-Ranges", "bytes");
+        const mediaType = stored.mediaType || "application/octet-stream";
+        reply.type(mediaType).header("Accept-Ranges", "bytes").header("X-Content-Type-Options", "nosniff")
+          .header("Content-Security-Policy", "default-src 'none'; sandbox").header("Cross-Origin-Resource-Policy", "same-origin");
+        if (/(?:html|svg|xml)/i.test(mediaType)) reply.header("Content-Disposition", "attachment");
         if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${size}`).send();
         const bytes = await blobs.read(key, range);
         // One record a download: a player or a resumed download asks again for later ranges of the same copy.

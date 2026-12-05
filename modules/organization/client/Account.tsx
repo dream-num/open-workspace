@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import {
+  MAX_SEAT_LIMIT, MAX_SEAT_WARNING_PERCENT, MIN_SEAT_LIMIT, MIN_SEAT_WARNING_PERCENT,
+  seatEnforcements, type SeatEnforcement, type SeatOverview,
+} from "@open-workspace/core/directory-admin";
 import { groupMembersVisibilities, joinPolicies, type GroupMembersVisibility, type JoinPolicy, type Organization } from "@open-workspace/core/organization";
 import { capability, Failure, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
 
@@ -14,17 +18,31 @@ export default function Account() {
   const reader = useReader();
   const refusal = useRefusal();
   const organization = useAnswer<Organization>("organization.organization.get");
+  const seats = useAnswer<SeatOverview>("organization.seats.get");
   const [name, setName] = useState("");
   const [policy, setPolicy] = useState<JoinPolicy>("invitation");
   const [groupMembers, setGroupMembers] = useState<GroupMembersVisibility>("organization");
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState(false);
+  const [seatLimit, setSeatLimit] = useState(300);
+  const [seatEnforcement, setSeatEnforcement] = useState<SeatEnforcement>("hard");
+  const [seatWarning, setSeatWarning] = useState(80);
+  const [seatBusy, setSeatBusy] = useState(false);
+  const [seatFailure, setSeatFailure] = useState("");
+  const [seatSaved, setSeatSaved] = useState(false);
   useEffect(() => {
     if (!organization.answer) return;
     setName(organization.answer.name);
     setPolicy(organization.answer.joinPolicy);
     setGroupMembers(organization.answer.groupMembers ?? "organization");
   }, [organization.answer]);
+  useEffect(() => {
+    if (!seats.answer) return;
+    setSeatLimit(seats.answer.limit);
+    setSeatEnforcement(seats.answer.enforcement);
+    setSeatWarning(seats.answer.warningPercent);
+  }, [seats.answer]);
+  const seatChanged = seats.answer && (seatLimit !== seats.answer.limit || seatEnforcement !== seats.answer.enforcement || seatWarning !== seats.answer.warningPercent);
   const changed = organization.answer && (name.trim() !== organization.answer.name || policy !== organization.answer.joinPolicy
     || groupMembers !== (organization.answer.groupMembers ?? "organization"));
 
@@ -75,5 +93,86 @@ export default function Account() {
         <button className="ad-button primary" disabled={!changed || !name.trim()}>{t("organization.save")}</button>
       </div>}
     </form>}
+
+    {seats.answer && <section className="og-section" aria-labelledby="og-seats-heading">
+      <h2 id="og-seats-heading">{t("organization.seats.title")}</h2>
+      <p className="ad-hint">{t("organization.seats.lead")}</p>
+      <div className="og-card og-seat-summary">
+        <div className="og-seat-bar-head">
+          <strong>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</strong>
+          <span className={`ad-status og-seat-${seats.answer.status}`}>{t(`organization.seats.status.${seats.answer.status}`)}</span>
+        </div>
+        <div className="og-seat-meter" role="progressbar" aria-valuenow={seats.answer.utilizationPercent} aria-valuemin={0} aria-valuemax={100}>
+          <div className={`og-seat-fill og-seat-${seats.answer.status}`} style={{ width: `${Math.min(100, seats.answer.utilizationPercent)}%` }}/>
+        </div>
+        <div className="og-seat-stats">
+          <span>{t("organization.seats.available", { count: seats.answer.availableSeats })}</span>
+          <span>{t("organization.seats.suspended", { count: seats.answer.suspendedMembers })}</span>
+          <span>{t("organization.seats.guests", { count: seats.answer.guests })}</span>
+          <span>{t("organization.seats.pending", { count: seats.answer.pendingSeatInvitations })}</span>
+        </div>
+      </div>
+
+      <form className="og-card" onSubmit={(event) => {
+        event.preventDefault();
+        setSeatBusy(true);
+        setSeatFailure("");
+        setSeatSaved(false);
+        capability<SeatOverview>("organization.seats.update", {
+          limit: seatLimit,
+          enforcement: seatEnforcement,
+          warningPercent: seatWarning,
+        }).then(() => {
+          setSeatSaved(true);
+          seats.reload();
+        }).catch((error: unknown) => setSeatFailure(refusal(error))).finally(() => setSeatBusy(false));
+      }}>
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3>{t("organization.seats.limitLabel")}</h3>
+            <p>{t("organization.seats.limitLead")}</p>
+          </div>
+          <div className="ad-setting-body">
+            <input type="number" className="ad-input" aria-label={t("organization.seats.limitLabel")}
+              min={MIN_SEAT_LIMIT} max={MAX_SEAT_LIMIT} value={seatLimit} disabled={!reader.administers || seatBusy}
+              onChange={(event) => setSeatLimit(Number(event.target.value))} required/>
+          </div>
+        </div>
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3>{t("organization.seats.enforcementLabel")}</h3>
+            <p>{t("organization.seats.enforcementLead")}</p>
+          </div>
+          <fieldset className="ad-setting-body og-choices" disabled={!reader.administers || seatBusy}>
+            <legend className="og-hidden">{t("organization.seats.enforcementLabel")}</legend>
+            {seatEnforcements.map((mode) => (
+              <label key={mode} className="og-choice">
+                <input type="radio" name="seat-enforcement" value={mode} checked={seatEnforcement === mode} onChange={() => setSeatEnforcement(mode)}/>
+                <span>
+                  <strong>{t(`organization.seats.enforcement.${mode}`)}</strong>
+                  <small>{t(`organization.seats.enforcement.${mode}.lead`)}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </div>
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3>{t("organization.seats.warningLabel")}</h3>
+            <p>{t("organization.seats.warningLead")}</p>
+          </div>
+          <div className="ad-setting-body">
+            <input type="number" className="ad-input" aria-label={t("organization.seats.warningLabel")}
+              min={MIN_SEAT_WARNING_PERCENT} max={MAX_SEAT_WARNING_PERCENT} value={seatWarning} disabled={!reader.administers || seatBusy}
+              onChange={(event) => setSeatWarning(Number(event.target.value))} required/>
+          </div>
+        </div>
+        {reader.administers && <div className="og-form-actions">
+          <Failure text={seatFailure}/>
+          {seatSaved && !seatChanged && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
+          <button type="submit" className="ad-button primary" disabled={!seatChanged || seatBusy}>{t("organization.save")}</button>
+        </div>}
+      </form>
+    </section>}
   </>;
 }

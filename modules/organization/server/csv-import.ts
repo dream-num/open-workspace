@@ -18,6 +18,7 @@ import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
+import { consumesSeat, type SeatManagement } from "./seats.ts";
 
 /*
  * Bulk CSV user onboarding & updates (BP31):
@@ -79,10 +80,11 @@ export function memberCsvImportCapabilities(options: {
   events?: Events;
   memberNews: MemberNews;
   provisioning: () => AccountProvisioning | undefined;
+  seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
   log?: (error: unknown) => void;
 }): Capability[] {
-  const { repository, configuration, events, memberNews, provisioning, chatSpaces, log } = options;
+  const { repository, configuration, events, memberNews, provisioning, seats, chatSpaces, log } = options;
 
   return [{
     definition: memberCsvImportCapability,
@@ -408,6 +410,42 @@ export function memberCsvImportCapabilities(options: {
           }
         }
         validRows = remaining;
+      }
+
+      // Enforce organization seat limit (BP38; ORG-BP-001) across projected active non-guest members in hard mode.
+      if (seats) {
+        const seatPolicy = await seats.policyOf(context.workspace);
+        if (seatPolicy.enforcement === "hard") {
+          let projectedSeats = existingMembers.filter((m) => consumesSeat(m.role, m.state)).length;
+          // Count seats freed by rows suspending or demoting existing members first.
+          for (const row of validRows) {
+            const existing = memberByEmail.get(row.email);
+            if (!existing) continue;
+            const wasSeat = consumesSeat(existing.role, existing.state);
+            const nextSeat = consumesSeat(row.role ?? existing.role, row.state ?? existing.state);
+            if (wasSeat && !nextSeat) projectedSeats -= 1;
+          }
+          const withinSeats: ParsedRow[] = [];
+          for (const row of validRows) {
+            const existing = memberByEmail.get(row.email);
+            const wasSeat = existing ? consumesSeat(existing.role, existing.state) : false;
+            const nextSeat = consumesSeat(row.role ?? existing?.role ?? "member", row.state ?? existing?.state ?? "active");
+            if (!wasSeat && nextSeat) {
+              if (projectedSeats + 1 > seatPolicy.limit) {
+                const rowResult = resultByRow.get(row.row);
+                if (rowResult) {
+                  rowResult.action = "error";
+                  rowResult.changes = [];
+                  rowResult.error = `Organization seat limit reached (${seatPolicy.limit} licensed seats).`;
+                }
+                continue;
+              }
+              projectedSeats += 1;
+            }
+            withinSeats.push(row);
+          }
+          validRows = withinSeats;
+        }
       }
 
       const departmentsToCreate = new Set<string>();

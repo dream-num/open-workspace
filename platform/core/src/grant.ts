@@ -150,6 +150,7 @@ const resourceKindFlags = {
   "chat.preference": true, // The caller's Chat preferences.
   "meet.meeting": true, // A scheduled or instant meeting, its guests and access rules.
   "meet.session": true, // An occurrence of a meeting, including its meeting chat.
+  "meet.preference": true, // The caller's Meet device, enhancement and recording preferences.
   "rtc.call": true, // The live call shared by Chat and Meet, including its participants and host controls.
   "recording.recording": true, // A call recording and its exportable media.
   "transcription.transcript": true, // The transcript of a recording and its source revision.

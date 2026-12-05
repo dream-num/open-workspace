@@ -1,9 +1,11 @@
 import type { MeetingAgenda } from "@open-workspace/core/call-agenda";
 import type { AttendeeLeaveReason, AttendeeNoteItem, CallSourceCitation } from "@open-workspace/core/call-agent";
 import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPreview, MeetingMinutesPostState, MeetingPostMinutesSettings, MinutesShareRole } from "@open-workspace/core/call-after-meeting";
+import type { AppearanceTouchUp, MeetingAutoCapture } from "@open-workspace/core/call-management";
+import type { RecordingQuality } from "@open-workspace/core/call-artifacts";
 import type {
   ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, AttendeeAgentRecord, AttendeeNotesRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
-  CallOpenQuestionRecord, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord,
+  CallOpenQuestionRecord, ExternalInviteRecord, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord, UserPreferencesRecord,
 } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -339,6 +341,38 @@ const attendForMe = (big: string) => `
   CREATE INDEX meet_attendee_notes_meeting ON meet_attendee_notes (workspace_id, meeting_id, person_id) WHERE meeting_id IS NOT NULL;
 `;
 
+/*
+ * BP27: per-meeting auto-capture preferences, shared-screen recording quality, external guest invitations, and
+ * per-user Meet audio/video enhancement and recording quality preferences (migration 460).
+ */
+const meetManagement = (big: string) => `
+  ALTER TABLE meet_meetings ADD COLUMN auto_capture TEXT;
+  ALTER TABLE recording_recordings ADD COLUMN quality TEXT NOT NULL DEFAULT 'standard';
+  CREATE TABLE meet_external_invites (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    name TEXT,
+    invited_by TEXT NOT NULL,
+    invited_at ${big} NOT NULL,
+    revoked_at ${big},
+    UNIQUE (workspace_id, meeting_id, email)
+  );
+  CREATE INDEX meet_external_invites_meeting ON meet_external_invites (workspace_id, meeting_id, invited_at);
+  CREATE TABLE meet_user_preferences (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    noise_suppression INTEGER NOT NULL DEFAULT 1,
+    studio_sound INTEGER NOT NULL DEFAULT 0,
+    appearance_touch_up TEXT NOT NULL DEFAULT 'off',
+    lighting_adjustment INTEGER NOT NULL DEFAULT 0,
+    recording_quality TEXT NOT NULL DEFAULT 'standard',
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+  );
+`;
+
 export const meetMigrations: Migration[] = [
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
@@ -349,6 +383,7 @@ export const meetMigrations: Migration[] = [
   { id: 395, name: "host controls by the agent: call host-act notices and recording attribution", sqlite: hostControls("INTEGER"), postgres: hostControls("BIGINT") },
   { id: 410, name: "meeting conversation links, minutes post-back and action follow-ups", sqlite: afterMeeting("INTEGER"), postgres: afterMeeting("BIGINT") },
   { id: 430, name: "meeting attending agent plans, host allowance and private attendee notes", sqlite: attendForMe("INTEGER"), postgres: attendForMe("BIGINT") },
+  { id: 460, name: "meet management: auto-capture, recording quality, external invites and device preferences", sqlite: meetManagement("INTEGER"), postgres: meetManagement("BIGINT") },
 ];
 export const meetTables = [
   "meet_meetings", "meet_messages", "meet_agent_appointments", "meet_agendas", "meet_call_answers", "meet_open_questions",
@@ -356,6 +391,7 @@ export const meetTables = [
   "meet_questions", "meet_question_votes", "meet_breakouts", "meet_call_interactions",
   "meet_agent_acts", "meet_minutes_posts", "meet_action_followups",
   "meet_attendee_agents", "meet_attendee_notes",
+  "meet_external_invites", "meet_user_preferences",
 ] as const;
 
 export interface AgendaRow {
@@ -408,16 +444,18 @@ const number = (value: number | string | null) => value === null ? undefined : N
 export interface MeetingRow {
   id: string; workspace_id: string; code: string; title: string | null; host: string; cohosts: string; invitees: string; start_at: number | string | null;
   end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null;
-  conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; allow_attending_agents?: number | boolean; created_by: string; created_at: number | string; revision: number;
+  conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; allow_attending_agents?: number | boolean;
+  auto_capture?: string | null; created_by: string; created_at: number | string; revision: number;
 }
-export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes, allow_attending_agents";
-export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes, allow_attending_agents = excluded.allow_attending_agents";
+export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes, allow_attending_agents, auto_capture";
+export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes, allow_attending_agents = excluded.allow_attending_agents, auto_capture = excluded.auto_capture";
 export const meetingValues = (entry: MeetingRecord) => [
   entry.id, entry.workspace, entry.code, entry.title ?? null, entry.host, JSON.stringify(entry.cohosts), JSON.stringify(entry.invitees), entry.start ?? null, entry.end ?? null,
   entry.timeZone, entry.recurrence ?? null, entry.access, entry.guests ? 1 : 0, entry.createdBy, entry.createdAt, entry.revision,
   entry.languages ? JSON.stringify(entry.languages) : null, entry.files?.length ? JSON.stringify(entry.files) : null,
   entry.conversation ? JSON.stringify(entry.conversation) : null, entry.postMinutes ? JSON.stringify(entry.postMinutes) : null,
   entry.allowAttendingAgents === false ? 0 : 1,
+  entry.autoCapture ? JSON.stringify(entry.autoCapture) : null,
 ];
 export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
@@ -429,6 +467,7 @@ export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
   access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
   ...(row.allow_attending_agents === 0 || row.allow_attending_agents === false ? { allowAttendingAgents: false } : {}),
+  ...(row.auto_capture ? { autoCapture: JSON.parse(row.auto_capture) as MeetingAutoCapture } : {}),
   createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
 });
 
@@ -672,4 +711,38 @@ export const attendeeNotesRow = (row: AttendeeNotesRow): AttendeeNotesRecord => 
   summary: row.summary,
   createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
   ...(row.delivered_at !== null ? { deliveredAt: Number(row.delivered_at) } : {}),
+});
+
+export interface ExternalInviteRow {
+  id: string; workspace_id: string; meeting_id: string; email: string; name: string | null;
+  invited_by: string; invited_at: number | string; revoked_at: number | string | null;
+}
+export const externalInviteColumns = "id, workspace_id, meeting_id, email, name, invited_by, invited_at, revoked_at";
+export const externalInviteUpdate = "name = excluded.name, invited_by = excluded.invited_by, invited_at = excluded.invited_at, revoked_at = excluded.revoked_at";
+export const externalInviteValues = (entry: ExternalInviteRecord) => [
+  entry.id, entry.workspace, entry.meeting, entry.email.trim().toLowerCase(), entry.name ?? null,
+  entry.invitedBy, entry.invitedAt, entry.revokedAt ?? null,
+];
+export const externalInviteRow = (row: ExternalInviteRow): ExternalInviteRecord => ({
+  id: row.id, workspace: row.workspace_id, meeting: row.meeting_id, email: row.email,
+  ...(row.name !== null ? { name: row.name } : {}),
+  invitedBy: row.invited_by, invitedAt: Number(row.invited_at),
+  ...(row.revoked_at !== null ? { revokedAt: Number(row.revoked_at) } : {}),
+});
+
+export interface UserPreferencesRow {
+  workspace_id: string; user_id: string; noise_suppression: number | boolean; studio_sound: number | boolean;
+  appearance_touch_up: string; lighting_adjustment: number | boolean; recording_quality: string; updated_at: number | string;
+}
+export const userPreferencesColumns = "workspace_id, user_id, noise_suppression, studio_sound, appearance_touch_up, lighting_adjustment, recording_quality, updated_at";
+export const userPreferencesUpdate = "noise_suppression = excluded.noise_suppression, studio_sound = excluded.studio_sound, appearance_touch_up = excluded.appearance_touch_up, lighting_adjustment = excluded.lighting_adjustment, recording_quality = excluded.recording_quality, updated_at = excluded.updated_at";
+export const userPreferencesValues = (entry: UserPreferencesRecord) => [
+  entry.workspace, entry.user, entry.noiseSuppression ? 1 : 0, entry.studioSound ? 1 : 0,
+  entry.appearanceTouchUp, entry.lightingAdjustment ? 1 : 0, entry.recordingQuality, entry.updatedAt,
+];
+export const userPreferencesRow = (row: UserPreferencesRow): UserPreferencesRecord => ({
+  workspace: row.workspace_id, user: row.user_id,
+  noiseSuppression: Boolean(row.noise_suppression), studioSound: Boolean(row.studio_sound),
+  appearanceTouchUp: row.appearance_touch_up as AppearanceTouchUp, lightingAdjustment: Boolean(row.lighting_adjustment),
+  recordingQuality: row.recording_quality as RecordingQuality, updatedAt: Number(row.updated_at),
 });

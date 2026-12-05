@@ -7,16 +7,18 @@ import {
   callAnswerColumns, callAnswerRow, callAnswerValues,
   callInteractionSettingsColumns, callInteractionSettingsRow, callInteractionSettingsUpdate, callInteractionSettingsValues,
   callOpenQuestionColumns, callOpenQuestionRow, callOpenQuestionValues,
+  externalInviteColumns, externalInviteRow, externalInviteUpdate, externalInviteValues,
   meetingColumns, meetingRow, meetingUpdate, meetingValues, messageColumns, messageRow, messageValues,
   minutesPostColumns, minutesPostRow, minutesPostUpdate, minutesPostValues,
   pollColumns, pollRow, pollUpdate, pollValues, pollVoteColumns, pollVoteRow, pollVoteValues,
   questionColumns, questionRow, questionUpdate, questionValues,
+  userPreferencesColumns, userPreferencesRow, userPreferencesUpdate, userPreferencesValues,
   type ActionFollowupRow, type AgendaRow, type AgentActRow, type AgentAppointmentRow, type AttendeeAgentRow, type AttendeeNotesRow, type BreakoutRow, type CallAnswerRow, type CallInteractionSettingsRow,
-  type CallOpenQuestionRow, type MeetingRow, type MessageRow, type MinutesPostRow, type PollRow, type PollVoteRow, type QuestionRow,
+  type CallOpenQuestionRow, type ExternalInviteRow, type MeetingRow, type MessageRow, type MinutesPostRow, type PollRow, type PollVoteRow, type QuestionRow, type UserPreferencesRow,
 } from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`;
 
 export function postgresMeet(database: PostgresDatabase): MeetRepository {
   return repositoryOf<MeetRepository>(database, {
@@ -225,5 +227,25 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
       await on.query(`INSERT INTO meet_attendee_notes (${attendeeNotesColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         ON CONFLICT (workspace_id, call_id, person_id) DO UPDATE SET ${attendeeNotesUpdate}`, attendeeNotesValues(entry));
     },
-  }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom"], joinMethods: ["insertMeeting"] });
+    externalInvites: async (on, workspace, meetingId) =>
+      (await on.query<ExternalInviteRow>("SELECT * FROM meet_external_invites WHERE workspace_id = $1 AND meeting_id = $2 AND revoked_at IS NULL ORDER BY invited_at ASC, email ASC", [workspace, meetingId])).rows.map(externalInviteRow),
+    externalInviteByEmail: async (on, workspace, meetingId, email) => {
+      const row = (await on.query<ExternalInviteRow>("SELECT * FROM meet_external_invites WHERE workspace_id = $1 AND meeting_id = $2 AND email = $3 AND revoked_at IS NULL", [workspace, meetingId, email.trim().toLowerCase()])).rows[0];
+      return row && externalInviteRow(row);
+    },
+    async putExternalInvite(on, entry) {
+      await on.query(`INSERT INTO meet_external_invites (${externalInviteColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, meeting_id, email) DO UPDATE SET ${externalInviteUpdate}`, externalInviteValues(entry));
+    },
+    revokeExternalInvite: async (on, workspace, meetingId, email, at) =>
+      Boolean((await on.query("UPDATE meet_external_invites SET revoked_at = $1 WHERE workspace_id = $2 AND meeting_id = $3 AND email = $4 AND revoked_at IS NULL", [at, workspace, meetingId, email.trim().toLowerCase()])).rowCount),
+    userPreferences: async (on, workspace, user) => {
+      const row = (await on.query<UserPreferencesRow>("SELECT * FROM meet_user_preferences WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows[0];
+      return row && userPreferencesRow(row);
+    },
+    async putUserPreferences(on, entry) {
+      await on.query(`INSERT INTO meet_user_preferences (${userPreferencesColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, user_id) DO UPDATE SET ${userPreferencesUpdate}`, userPreferencesValues(entry));
+    },
+  }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom", "externalInviteByEmail"], joinMethods: ["insertMeeting"] });
 }

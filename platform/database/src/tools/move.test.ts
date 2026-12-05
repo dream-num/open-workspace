@@ -359,7 +359,7 @@ async function seeded() {
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
   await sqliteRecordings(database).atomically(store => store.add({ id: "recording", workspace: "default", call: "call", origin: { type: "meet.meeting", id: "meeting" },
-    mode: "audio", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
+    mode: "audio", quality: "screen_hd", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
     originTimeZone: "Europe/Paris", endedAt: now + 1000, updatedAt: now + 1000, revision: 3, objects: [], tracks: [], marks: [], gaps: [] }));
   await sqliteTranscripts(database).add({ id: "transcript", workspace: "default", owner: "u-ada", call: "call", task: "transcript", sourceRevision: 3, revision: 3, originalRevision: 2, edited: { by: "u-ada", at: now }, state: "ready",
     recordingRef: { workspace: "default", type: "recording.recording", id: "recording" }, language: "en", completedTracks: ["mic"],
@@ -369,7 +369,9 @@ async function seeded() {
     transcriptRef: { workspace: "default", type: "transcription.transcript", id: "transcript" },
     structuredResult: [{ kind: "topic", text: "Launch", evidence: [{ transcriptRevision: 2, segmentId: "mic:0", startMs: 1010, endMs: 1080 }] }] });
   const meet = sqliteMeet(database);
-  await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, autoCapture: { recording: true, transcript: true, notes: false, quality: "screen_hd" }, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putExternalInvite({ id: "ext-move", workspace: "default", meeting: "moved-meeting", email: "guest@partner.example", name: "Partner", invitedBy: "u-ada", invitedAt: now + 10 });
+  await meet.putUserPreferences({ workspace: "default", user: "u-ada", noiseSuppression: true, studioSound: true, appearanceTouchUp: "subtle", lightingAdjustment: true, recordingQuality: "high", updatedAt: now + 20 });
   await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
   await meet.putAgenda("call:call", {
     workspace: "default", meeting: "moved-meeting", call: "call", goal: "Q4 launch", phase: "closed", autoAdvance: false,
@@ -471,6 +473,7 @@ function expectedTables() {
     { table: "meet_questions", rows: 0 }, { table: "meet_question_votes", rows: 0 }, { table: "meet_breakouts", rows: 0 }, { table: "meet_call_interactions", rows: 0 },
     { table: "meet_agent_acts", rows: 0 }, { table: "meet_minutes_posts", rows: 1 }, { table: "meet_action_followups", rows: 1 },
     { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
+    { table: "meet_external_invites", rows: 1 }, { table: "meet_user_preferences", rows: 1 },
     { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
@@ -660,7 +663,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresMeet(target).openQuestions("default", "call"), await sqliteMeet(source).openQuestions("default", "call"));
   assert.deepEqual(await postgresMeet(target).attendeeAgents("default", "moved-meeting"), await sqliteMeet(source).attendeeAgents("default", "moved-meeting"));
   assert.deepEqual(await postgresMeet(target).attendeeNotes("default", "call", "grace"), await sqliteMeet(source).attendeeNotes("default", "call", "grace"));
+  assert.deepEqual(await postgresMeet(target).externalInvites("default", "moved-meeting"), await sqliteMeet(source).externalInvites("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).userPreferences("default", "u-ada"), await sqliteMeet(source).userPreferences("default", "u-ada"));
   assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
+  assert.equal((await postgresRecordings(target).get("default", "recording"))?.quality, "screen_hd");
   assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
   assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);
   assert.deepEqual(await postgresTranscripts(target).changesAfter("other", "transcript", 2, 3), []);

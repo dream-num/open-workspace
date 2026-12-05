@@ -10,9 +10,11 @@ import {
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, workspaceRoles, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
+import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
@@ -77,8 +79,10 @@ export function memberCsvImportCapabilities(options: {
   events?: Events;
   memberNews: MemberNews;
   provisioning: () => AccountProvisioning | undefined;
+  chatSpaces?: () => DepartmentChatSpaces | undefined;
+  log?: (error: unknown) => void;
 }): Capability[] {
-  const { repository, configuration, events, memberNews, provisioning } = options;
+  const { repository, configuration, events, memberNews, provisioning, chatSpaces, log } = options;
 
   return [{
     definition: memberCsvImportCapability,
@@ -269,7 +273,13 @@ export function memberCsvImportCapabilities(options: {
           for (const g of groups) {
             const err = validateSafeField(g, "group", 120);
             if (err) { recordError(err); groupFailed = true; break; }
-            if (!knownGroupNames.has(g.toLowerCase()) && !createGroups) {
+            const existingGroup = knownGroupNames.get(g.toLowerCase());
+            if (existingGroup?.kind === "department") {
+              recordError(`Group "${g}" is managed automatically from the department tree and cannot be edited manually.`);
+              groupFailed = true;
+              break;
+            }
+            if (!existingGroup && !createGroups) {
               recordError(`Group "${g}" does not exist and createGroups is disabled.`);
               groupFailed = true;
               break;
@@ -416,6 +426,7 @@ export function memberCsvImportCapabilities(options: {
 
       const appliedDepartmentsCreated: string[] = [];
       const appliedGroupsCreated: string[] = [];
+      const allTouchedDeptIds = new Set<string>();
 
       if (!dryRun) {
         if (!accountPort) throw new WorkspaceError("not_configured", "Account provisioning service is unavailable.");
@@ -458,20 +469,37 @@ export function memberCsvImportCapabilities(options: {
               if (Object.keys(profile).length > 0) {
                 await store.updateMemberProfile(context.workspace, userId, profile);
               }
+              const rowTouchedDepts = new Set<string>();
+              const currentDepts = await store.memberDepartments(context.workspace, userId);
+              let nextPrimaryDept = currentDepts.primaryDepartmentId;
               if (item.departmentSegments) {
-                const { departmentId, createdPaths } = await ensureDepartmentPath(store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments);
+                const { departmentId, createdPaths, createdDepartments } = await ensureDepartmentPath(store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments);
                 for (const createdPath of createdPaths) {
                   if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
                 }
-                const currentDepts = await store.memberDepartments(context.workspace, userId);
+                for (const created of createdDepartments) rowTouchedDepts.add(created.id);
+                if (currentDepts.primaryDepartmentId) rowTouchedDepts.add(currentDepts.primaryDepartmentId);
+                if (departmentId) rowTouchedDepts.add(departmentId);
+                nextPrimaryDept = departmentId;
                 const secondary = currentDepts.secondaryDepartmentIds.filter((id) => id !== departmentId);
                 await store.setMemberDepartments(context.workspace, userId, departmentId, secondary, now);
+              }
+              if (existing && nextState !== existing.state) {
+                if (nextPrimaryDept) rowTouchedDepts.add(nextPrimaryDept);
+                for (const secId of currentDepts.secondaryDepartmentIds) rowTouchedDepts.add(secId);
+              }
+              if (rowTouchedDepts.size > 0) {
+                await syncDepartmentGroups(store, context.workspace, rowTouchedDepts, now);
+                for (const deptId of rowTouchedDepts) allTouchedDeptIds.add(deptId);
               }
               if (item.groups?.length) {
                 const allGroups = await store.groups(context.workspace);
                 const groupMap = new Map(allGroups.map((g) => [g.name.toLowerCase(), g]));
                 for (const groupName of item.groups) {
                   let targetGroup = groupMap.get(groupName.toLowerCase());
+                  if (targetGroup?.kind === "department") {
+                    throw new WorkspaceError("forbidden", `Group "${groupName}" is managed automatically from the department tree and cannot be edited manually.`);
+                  }
                   if (!targetGroup && createGroups) {
                     const id = randomUUID();
                     await store.putGroup({ id, workspace: context.workspace, name: groupName, createdAt: now });
@@ -537,6 +565,9 @@ export function memberCsvImportCapabilities(options: {
             }
             throw error;
           }
+        }
+        if (allTouchedDeptIds.size > 0) {
+          await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: allTouchedDeptIds, log });
         }
       }
 

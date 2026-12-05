@@ -1047,7 +1047,7 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, memberNews: news }));
+    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, chatSpaces, log }));
     services.find(POSTURE_SIGNALS)?.registerOrganization(async (workspace) => {
       const [org, members, domains, trustedDomainsList] = await Promise.all([
         repository.organization(workspace),
@@ -1071,6 +1071,7 @@ export const organization: ServerModule = {
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),
+      chatSpaces, log,
     });
     return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...csvImport, ...directory] };
   },

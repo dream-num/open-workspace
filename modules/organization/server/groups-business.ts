@@ -301,11 +301,16 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
     }
   };
+  const requireNotDepartmentGroup = (group: Group, message = "Department groups are managed automatically from the department tree and cannot be edited manually.") => {
+    if (group.kind === "department") throw new WorkspaceError("forbidden", message);
+  };
   /**
    * Shared guard for all manual group membership mutations (add, remove, join, leave, join-request approval).
-   * Kept alongside `requireNotItLocked` so dynamic/auto-managed groups can enforce membership immutability in one place.
+   * Enforces both automatic department-group immutability (BP51 Step C; DEP-022) and transitive IT policy locks (BP51 Step B; DEP-017).
    */
   const requireMembershipMutable = async (store: OrganizationRepository, workspace: string, groupId: string, context: ExecutionContext) => {
+    const found = await store.group(workspace, groupId);
+    if (found) requireNotDepartmentGroup(found);
     await requireNotItLocked(store, workspace, groupId, context);
   };
   const roleRank = (role: GroupRole | undefined) => role === "owner" ? 3 : role === "manager" ? 2 : role === "member" ? 1 : 0;
@@ -675,6 +680,14 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       const found = await requireGroup(repository, context.workspace, input.id);
       const standing = await callerGroupStanding(repository, context, found.id);
       if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can change its settings.");
+      if (found.kind === "department") {
+        if (input.name !== undefined && named(input.name) !== found.name) {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be renamed manually.");
+        }
+        if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be opened for manual joining.");
+        }
+      }
       const locks = await transitiveGroupLockSettings(repository, configuration, context.workspace, found.id);
       if (!standing.orgAdmin && locks.length > 0 && input.settings?.joinPolicy === "open") {
         throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions (${locks.join(", ")}).`);
@@ -696,6 +709,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         await store.putGroup({
           id: found.id, workspace: context.workspace, name: nextName, createdAt: found.createdAt,
           ...(nextEmail ? { email: nextEmail } : {}), ...(nextDescription ? { description: nextDescription } : {}),
+          ...(found.kind ? { kind: found.kind } : {}),
+          ...(found.departmentId !== undefined ? { departmentId: found.departmentId } : {}),
+          ...(found.includeDescendants !== undefined ? { includeDescendants: found.includeDescendants } : {}),
         });
         if (input.settings) {
           const current = effectiveSettingsOf(await store.groupSettings(context.workspace, found.id));
@@ -739,7 +755,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context.workspace, id);
+        requireNotDepartmentGroup(found);
         const standing = await callerGroupStanding(store, context, id);
         if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can add members.");
         if (kind === "user" && role === "owner" && !standing.owns) {
@@ -793,7 +810,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context.workspace, id);
+        requireNotDepartmentGroup(found);
         const standing = await callerGroupStanding(store, context, id);
         const selfLeave = kind === "user" && member === context.actor.id;
         if (!standing.manages && !selfLeave) {
@@ -831,7 +849,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, userId, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context.workspace, id);
+        requireNotDepartmentGroup(found);
         const standing = await callerGroupStanding(store, context, id);
         if (!standing.owns) throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can change group roles.");
         const currentRole = await store.groupMemberRole(context.workspace, id, userId);
@@ -897,7 +916,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id, message }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
+      const found = await requireGroup(repository, context.workspace, id);
+      requireNotDepartmentGroup(found);
       const standing = await callerGroupStanding(repository, context, id);
       if (standing.directRole) return { joined: true, status: "already_member" as const };
       // IT-locked / immutable groups never allow self-join or join requests (even if an org admin somehow left joinPolicy open).
@@ -992,7 +1012,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       requireMember(context);
       const now = Date.now();
       await repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, groupId);
+        const found = await requireGroup(store, context.workspace, groupId);
+        requireNotDepartmentGroup(found);
         const standing = await callerGroupStanding(store, context, groupId);
         if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can decide join requests.");
         if (decision === "approve") await requireMembershipMutable(store, context.workspace, groupId, context);

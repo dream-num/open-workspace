@@ -155,7 +155,10 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         </ol>
       </nav>
       <div className="setup-content">
-        {!window.isSecureContext && <p className="setup-note" role="note">{t("workspace.setup.insecureMedia")}</p>}
+        {!window.isSecureContext && <p className="setup-note" role="note">
+          {t("workspace.setup.insecureMedia")}{" "}
+          <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
+        </p>}
         {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
           {(["steps", "help"] as const).map(tab => {
             const selected = (tab === "help") === showingHelp;

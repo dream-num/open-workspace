@@ -1,0 +1,195 @@
+# Open Workspace — Single-Machine Prometheus Alert Rules (BP48, MON-003)
+# Load this file from prometheus.yml under `rule_files:`.
+# Every metric referenced here is emitted by the Open Workspace `/metrics` listener
+# configured via `WORKSPACE_METRICS` (see docs/guides/administrator.md).
+
+groups:
+  - name: open-workspace-availability
+    interval: 30s
+    rules:
+      - alert: OpenWorkspaceNotReady
+        expr: workspace_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: server
+        annotations:
+          summary: "Open Workspace process is not ready"
+          description: "Instance {{ $labels.instance }} has reported workspace_ready == 0 for more than 1 minute. Check /readyz and server logs."
+
+      - alert: OpenWorkspaceDatabaseDown
+        expr: workspace_database_up == 0
+        for: 30s
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Open Workspace database ping is failing"
+          description: "Instance {{ $labels.instance }} cannot reach its configured SQLite or PostgreSQL database."
+
+      - alert: OpenWorkspaceStorageDown
+        expr: workspace_storage_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: storage
+        annotations:
+          summary: "Open Workspace file storage is unavailable"
+          description: "Instance {{ $labels.instance }} failed its file storage ping. Check WORKSPACE_DATA permissions or S3 connectivity."
+
+      - alert: OpenWorkspaceHighHttp5xxRate
+        expr: |
+          (
+            sum by (instance) (rate(workspace_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum by (instance) (rate(workspace_http_requests_total[5m])), 1e-9)
+          ) > 0.05
+          and
+          sum by (instance) (rate(workspace_http_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          component: http
+        annotations:
+          summary: "High HTTP 5xx error rate on Open Workspace"
+          description: "More than 5% of HTTP requests on {{ $labels.instance }} returned 5xx over the last 5 minutes."
+
+      - alert: OpenWorkspaceHighHttpLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, instance) (rate(workspace_http_request_duration_seconds_bucket[5m]))
+          ) > 2
+        for: 10m
+        labels:
+          severity: warning
+          component: http
+        annotations:
+          summary: "Elevated HTTP p95 latency on Open Workspace"
+          description: "HTTP p95 response latency on {{ $labels.instance }} exceeded 2 seconds for 10 minutes."
+
+  - name: open-workspace-queues-and-outbox
+    interval: 30s
+    rules:
+      - alert: OpenWorkspaceOutboxLagHigh
+        expr: workspace_outbox_lag_seconds > 30
+        for: 2m
+        labels:
+          severity: warning
+          component: outbox
+        annotations:
+          summary: "Event outbox dispatch lag is high"
+          description: "The oldest undispatched outbox event on {{ $labels.instance }} is more than 30 seconds old. Verify that the worker is running and not held."
+
+      - alert: OpenWorkspaceOutboxBacklog
+        expr: workspace_outbox_undispatched > 1000
+        for: 5m
+        labels:
+          severity: warning
+          component: outbox
+        annotations:
+          summary: "Large backlog of undispatched outbox events"
+          description: "More than 1,000 events are waiting in the outbox on {{ $labels.instance }}."
+
+      - alert: OpenWorkspaceTaskQueueBacklog
+        expr: max by (queue) (workspace_tasks{state=~"queued|retrying"}) > 500
+        for: 10m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Background task queue backlog is growing"
+          description: "Queue {{ $labels.queue }} has more than 500 queued or retrying tasks for over 10 minutes."
+
+      - alert: OpenWorkspaceTaskDeadLetters
+        expr: max by (queue) (workspace_tasks{state="failed"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Failed (dead-letter) tasks present in queue"
+          description: "Queue {{ $labels.queue }} has failed tasks awaiting administrator inspection or retry."
+
+      - alert: OpenWorkspaceTaskFailureBurst
+        expr: sum by (queue) (rate(workspace_tasks_ended_total{state="failed"}[15m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Sustained background task failures"
+          description: "Queue {{ $labels.queue }} is ending tasks in failed state at more than 3 per minute."
+
+      - alert: OpenWorkspaceDatabasePoolWaiting
+        expr: workspace_database_pool_connections{state="waiting"} > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Requests are waiting for PostgreSQL pool connections"
+          description: "Instance {{ $labels.instance }} has callers waiting on the PostgreSQL pool. Consider raising WORKSPACE_DATABASE_POOL."
+
+  - name: open-workspace-resources-and-tls
+    interval: 1m
+    rules:
+      - alert: OpenWorkspaceHighResidentMemory
+        expr: process_resident_memory_bytes > 2147483648
+        for: 10m
+        labels:
+          severity: warning
+          component: runtime
+        annotations:
+          summary: "Open Workspace resident memory exceeds 2 GiB"
+          description: "Process RSS on {{ $labels.instance }} has been above 2 GiB for 10 minutes. Adjust threshold to match your host sizing."
+
+      - alert: OpenWorkspaceHighEventLoopLag
+        expr: nodejs_eventloop_lag_seconds{quantile="0.99"} > 0.25
+        for: 5m
+        labels:
+          severity: warning
+          component: runtime
+        annotations:
+          summary: "High Node.js event-loop lag"
+          description: "Event-loop p99 lag on {{ $labels.instance }} exceeded 250 ms for 5 minutes."
+
+      - alert: OpenWorkspaceDiskUsageWarning
+        expr: workspace_storage_disk_usage_ratio > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          component: storage
+        annotations:
+          summary: "WORKSPACE_DATA filesystem usage exceeds 85%"
+          description: "Filesystem holding WORKSPACE_DATA on {{ $labels.instance }} is over 85% full."
+
+      - alert: OpenWorkspaceDiskUsageCritical
+        expr: workspace_storage_disk_usage_ratio > 0.95
+        for: 5m
+        labels:
+          severity: critical
+          component: storage
+        annotations:
+          summary: "WORKSPACE_DATA filesystem usage exceeds 95%"
+          description: "Filesystem holding WORKSPACE_DATA on {{ $labels.instance }} is critically full (>95%). Free space or expand storage immediately."
+
+      - alert: OpenWorkspaceTlsCertificateExpiringSoon
+        expr: workspace_tls_certificate_expiry_seconds < 1209600
+        for: 15m
+        labels:
+          severity: warning
+          component: tls
+        annotations:
+          summary: "Open Workspace TLS certificate expires in less than 14 days"
+          description: "The {{ $labels.source }} TLS certificate on {{ $labels.instance }} expires in less than 14 days. Verify automatic renewal."
+
+      - alert: OpenWorkspaceTlsCertificateExpiryCritical
+        expr: workspace_tls_certificate_expiry_seconds < 259200
+        for: 5m
+        labels:
+          severity: critical
+          component: tls
+        annotations:
+          summary: "Open Workspace TLS certificate expires in less than 3 days"
+          description: "The {{ $labels.source }} TLS certificate on {{ $labels.instance }} expires in less than 72 hours. Renew immediately."

@@ -258,3 +258,33 @@
 .ml-check-box { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--ow-color-on-surface-variant); border-radius: 2px; }
 .ml-label-dialog .ml-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 24px 24px; }
 .ml-saved { margin-inline-end: 8px; font-size: 12px; }
+
+/* BP22: calendar invite RSVP card, mail merge composer, legal signature preview, client access cards. */
+.ml-invite { margin-block: 12px 0; margin-inline-start: 56px; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface-tonal); }
+.ml-invite-head { display: flex; align-items: flex-start; gap: 12px; }
+.ml-invite-head > div { flex: 1; min-width: 0; }
+.ml-invite-head h3 { margin: 0 0 2px; color: var(--ow-color-on-surface); font: 500 14px/20px var(--ow-font-family-display); }
+.ml-invite-head p { margin: 0; }
+.ml-invite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.ml-legal-preview { margin: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: 12px; }
+.ml-legal-preview strong { display: block; margin-bottom: 2px; font-weight: 500; }
+.ml-legal-preview p { margin: 0; white-space: pre-wrap; }
+.ml-merge-box { margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-page); display: grid; gap: 8px; }
+.ml-merge-box > p { margin: 0; }
+.ml-merge-rows { display: grid; gap: 6px; }
+.ml-merge-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; gap: 6px; align-items: center; }
+.ml-merge-row input { height: 32px; padding: 0 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: 6px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 13px var(--ow-font-family-body); min-width: 0; }
+.ml-merge-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.ml-merge-csv { font-size: 12px; color: var(--ow-color-on-surface-variant); }
+.ml-merge-csv textarea { display: block; width: 100%; margin: 6px 0; padding: 6px 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: 6px; font: 12px var(--ow-font-family-mono); }
+.ml-merge-preview { padding: 8px 10px; border-radius: 8px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-divider-soft); font-size: 12px; }
+.ml-merge-preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.ml-merge-preview p { margin: 2px 0; }
+.ml-merge-preview pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px/18px var(--ow-font-family-body); }
+.ml-access-sections { display: grid; gap: 12px; }
+.ml-access-card { padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-page); }
+.ml-access-card header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.ml-access-card h3 { margin: 0; font: 500 14px/20px var(--ow-font-family-display); }
+.ml-access-badge { padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: 500; }
+.ml-access-badge.enabled { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ml-access-badge.disabled { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }

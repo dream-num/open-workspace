@@ -3,7 +3,7 @@
 # WORKSPACE_RTC_TURN_SECRET is never printed to stdout or committed to disk.
 
 listening-port=3478
-tls-listening-port=443
+tls-listening-port=__TURN_TLS_PORT__
 listening-ip=0.0.0.0
 
 # Time-limited HMAC-SHA1 REST credentials (draft-uberti-behave-turn-rest-00).
@@ -25,7 +25,7 @@ user-quota=12
 min-port=__TURN_MIN_PORT__
 max-port=__TURN_MAX_PORT__
 
-# Block internal and cloud-metadata addresses from being relayed (SSRF protection).
+# Block internal, loopback, link-local, mapped/NAT64, and cloud-metadata addresses (coturn start-end range syntax).
 denied-peer-ip=0.0.0.0-0.255.255.255
 denied-peer-ip=10.0.0.0-10.255.255.255
 denied-peer-ip=100.64.0.0-100.127.255.255
@@ -33,9 +33,11 @@ denied-peer-ip=127.0.0.0-127.255.255.255
 denied-peer-ip=169.254.0.0-169.254.255.255
 denied-peer-ip=172.16.0.0-172.31.255.255
 denied-peer-ip=192.168.0.0-192.168.255.255
-denied-peer-ip=::1
-denied-peer-ip=fc00::/7
-denied-peer-ip=fe80::/10
+denied-peer-ip=::-::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff
+denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
 
 # Optional lines appended by entrypoint.sh when configured:
 #   external-ip=...

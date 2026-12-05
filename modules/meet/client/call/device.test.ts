@@ -241,3 +241,84 @@ test("loadMediaDevice forwards iceTransportPolicy: relay and iceServers to both 
   assert.deepEqual(seen.map((entry) => [entry.direction, entry.iceTransportPolicy]), [["send", "relay"], ["recv", "relay"]]);
   assert.equal((seen[0].iceServers as { urls: string[] }[])[0].urls[0], "turns:turn.example.com:443?transport=tcp");
 });
+
+test("auto relay fallback escalates device policy and reconnects via rejoin() with a fresh single-use grant (TRN-002)", async () => {
+  const seenPolicies: (RTCIceTransportPolicy | undefined)[] = [];
+  const openedGrants: string[] = [];
+  const stateHandlers: ((state: string) => void)[] = [];
+  let fallbackCount = 0;
+
+  const stubTransport = () => ({
+    on(event: string, fn: (state: string) => void) {
+      if (event === "connectionstatechange") stateHandlers.push(fn);
+    },
+    close() {},
+    produce: async () => ({ pause() {}, resume() {}, replaceTrack: async () => {}, close() {} }),
+    consume: async () => ({ track: capture("audio", "r"), close() {} }),
+    updateIceServers: async () => {},
+    restartIce: async () => { throw new Error("UDP blocked during ICE restart"); },
+  });
+
+  const device = (await loadMediaDevice({
+    iceServers: [{ urls: ["turns:turn.example.com:443?transport=tcp"], username: "1900000000:ep-1", credential: "sig" }],
+    iceTransportPolicy: "all",
+    engine: async () => ({
+      Device: {
+        factory: async () => ({
+          loaded: true,
+          recvRtpCapabilities: router(),
+          canProduce: () => true,
+          load: async () => {},
+          createSendTransport: (opts: { iceTransportPolicy?: RTCIceTransportPolicy }) => { seenPolicies.push(opts.iceTransportPolicy); return stubTransport(); },
+          createRecvTransport: (opts: { iceTransportPolicy?: RTCIceTransportPolicy }) => { seenPolicies.push(opts.iceTransportPolicy); return stubTransport(); },
+        }) as unknown as Awaited<ReturnType<import("mediasoup-client").types.Device["load"]>> & never,
+      },
+    }),
+  }))!;
+
+  const bob = [{ id: "bob-mic", endpoint: "bob-1", participant: "p-bob", source: "microphone", kind: "audio", paused: false }];
+  const signaling = () => ({
+    callId: "call", endpointId: "ada-desk", mediaEpoch: 1, opened: Promise.resolve(),
+    close() {},
+    request: async (method: string, payload: unknown) => {
+      const input = payload as Record<string, unknown>;
+      switch (method) {
+        case "session.open":
+          openedGrants.push(String(input.grant));
+          return {
+            call: { id: "call" }, you: { participant: "p-ada", endpoint: "ada-desk", role: "participant", actions: ["call.join", "media.subscribe"] },
+            producers: bob, own: { transports: [], producers: [], consumers: [] }, mediaEpoch: 1, mediaVersion: 1, routerRtpCapabilities: router(), codecs: { audio: ["audio/opus"], video: ["video/VP8"] },
+          } as unknown as SignalingSnapshot as never;
+        case "transport.create":
+          return { transport: description(input.direction as "send" | "recv") } as never;
+        case "transport.restartIce":
+          return { iceParameters: { usernameFragment: "u2", password: "p2" }, iceServers: [{ urls: ["turns:turn.example.com:443?transport=tcp"], username: "1900000100:ep-1", credential: "sig2" }] } as never;
+        case "consumer.create":
+          return { consumer: consumerOf("audio/opus", "bob-mic", "microphone") } as never;
+        default:
+          return { connected: true } as never;
+      }
+    },
+  });
+
+  let rejoinCalls = 0;
+  const media = startCallMedia({
+    callId: "call", endpointId: "ada-desk", mediaEpoch: 1, grant: "grant-1",
+    device, signaling, delay: async () => {},
+    rejoin: async () => ({ grant: `grant-${++rejoinCalls + 1}`, mediaEpoch: 1 }),
+    onIceFallback: () => { fallbackCount += 1; },
+  });
+  await settled();
+  assert.deepEqual(openedGrants, ["grant-1"]);
+  assert.deepEqual(seenPolicies, ["all"]);
+
+  // Simulate transport failure whose ICE restart rejects: session escalates to relay policy and rejoins with fresh grant-2.
+  stateHandlers[0]?.("failed");
+  await settled();
+  assert.equal(fallbackCount, 1);
+  assert.equal(rejoinCalls, 1);
+  assert.deepEqual(openedGrants, ["grant-1", "grant-2"]);
+  assert.deepEqual(seenPolicies, ["all", "relay"]);
+  assert.equal(media.state().phase, "live");
+  await media.leave();
+});

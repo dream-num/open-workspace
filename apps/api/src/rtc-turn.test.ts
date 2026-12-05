@@ -71,6 +71,7 @@ async function setup(t: TestContext, engine: "sqlite" | "postgres", variables: R
   await app.database.accounts.addAdministrator("olga@example.com", Date.now());
   const operator = await app.person("olga", "owner");
   await app.database.accounts.claimAdministrator("olga@example.com", "olga");
+  const orgAdmin = await app.person("orgadmin", "admin");
   const member = await app.person("ada", "member");
   const http = async <T = any>(id: string, input: object, headers: Headers): Promise<T> => {
     const res = await app.capability(id, input, headers);
@@ -87,7 +88,7 @@ async function setup(t: TestContext, engine: "sqlite" | "postgres", variables: R
     assert.ok(body.result && !body.result.isError, JSON.stringify(body));
     return JSON.parse(body.result.content[0].text) as T;
   };
-  return { app, port, calls, operator, member, http, refusal, tool };
+  return { app, port, calls, operator, orgAdmin, member, http, refusal, tool };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -101,12 +102,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await new Promise<void>((resolve) => silentUdp.bind(0, "127.0.0.1", resolve));
     t.after(() => silentUdp.close());
 
-    const { app, calls, operator, member, http, refusal, tool } = await setup(t, engine);
+    const { app, calls, operator, orgAdmin, member, http, refusal, tool } = await setup(t, engine);
     const memberApp = await app.app("Ada's assistant", member);
 
-    // 1. Non-admin is refused 403 on rtc.turn.test and rtc.relay.*.
+    // 1. Unauthenticated callers get 401; non-admin and org-only admin get 403 on rtc.turn.test and rtc.relay.*.
+    assert.equal((await refusal("rtc.turn.test", {}, {})).status, 401);
+    assert.equal((await refusal("rtc.network.check", {}, {})).status, 401);
     assert.equal((await refusal("rtc.turn.test", {}, member)).status, 403);
+    assert.equal((await refusal("rtc.turn.test", {}, orgAdmin)).status, 403);
     assert.equal((await refusal("rtc.relay.get", {}, member)).status, 403);
+    assert.equal((await refusal("rtc.relay.get", {}, orgAdmin)).status, 403);
 
     // 2. SSRF metadata/link-local addresses are refused on both rtc.relay.update and rtc.turn.test.
     const initial = await http("rtc.relay.get", {}, operator);

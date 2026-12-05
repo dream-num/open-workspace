@@ -101,4 +101,28 @@ test("evaluateNetworkCheck reports TLS 443 readiness, UDP-only degradation, and 
   assert.equal(missingSecret.canForceRelay, false);
   assert.equal(missingSecret.items.find((i) => i.id === "relay")?.code, "relay_misconfigured");
   assert.equal(missingSecret.items.find((i) => i.id === "direct")?.code, "webrtc_unsupported");
+  assert.equal(missingSecret.items.find((i) => i.id === "direct")?.detail, undefined, "uses localized message for unsupported WebRTC");
+});
+
+test("gatherBrowserIce aborts cleanly via AbortSignal and closes RTCPeerConnection", async () => {
+  let closed = false;
+  class HangingPeerConnection {
+    onicecandidate: unknown = null;
+    onicegatheringstatechange: unknown = null;
+    iceGatheringState = "gathering";
+    createDataChannel() { return {}; }
+    async createOffer() { return { type: "offer", sdp: "v=0" }; }
+    async setLocalDescription() {}
+    close() { closed = true; }
+  }
+  const controller = new AbortController();
+  const pending = gatherBrowserIce([], {
+    timeoutMs: 10_000,
+    signal: controller.signal,
+    PeerConnection: HangingPeerConnection as unknown as typeof RTCPeerConnection,
+  });
+  queueMicrotask(() => controller.abort());
+  const result = await pending;
+  assert.equal(closed, true);
+  assert.equal(result.supported, true);
 });

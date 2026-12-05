@@ -52,6 +52,8 @@ export interface MediaDevice {
   load(routerRtpCapabilities: MediaRtpCapabilities): Promise<MediaRtpCapabilities>;
   /** Whether this device has a format of the call to send audio or video in. Asked once it is loaded. */
   canProduce(kind: "audio" | "video"): boolean;
+  /** Updates the ICE transport policy for subsequent transports (returns true if changed, false if unsupported/unchanged). */
+  setIceTransportPolicy?(policy: RTCIceTransportPolicy): boolean | void;
   sendTransport(description: TransportDescription, handlers: TransportHandlers & { produce(source: TrackSource, rtpParameters: MediaRtpParameters): Promise<string> }): DeviceSendTransport;
   recvTransport(description: TransportDescription, handlers: TransportHandlers): DeviceRecvTransport;
 }
@@ -437,7 +439,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
       reason = undefined;
       return changed();
     }
-    options.onIceFallback?.();
+    if (device?.setIceTransportPolicy?.("relay")) options.onIceFallback?.();
     void lost();
   }
 

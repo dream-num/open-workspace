@@ -102,6 +102,7 @@ export function hasTurnRelayServer(iceServers: IceServer[] | undefined): boolean
 export interface GatherBrowserIceOptions {
   iceTransportPolicy?: RTCIceTransportPolicy;
   timeoutMs?: number;
+  signal?: AbortSignal;
   PeerConnection?: typeof RTCPeerConnection;
 }
 
@@ -111,7 +112,8 @@ export async function gatherBrowserIce(iceServers: IceServer[], options: GatherB
   const elapsed = () => Math.max(0, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt));
   const empty: CandidateSummary = { host: 0, srflx: 0, prflx: 0, relay: 0, protocols: [], relayProtocols: [] };
   const Ctor = options.PeerConnection ?? (typeof RTCPeerConnection !== "undefined" ? RTCPeerConnection : undefined);
-  if (!Ctor) return { supported: false, summary: empty, durationMs: elapsed(), error: "WebRTC is not available in this browser." };
+  if (!Ctor) return { supported: false, summary: empty, durationMs: elapsed() };
+  if (options.signal?.aborted) return { supported: true, summary: empty, durationMs: elapsed() };
 
   const timeoutMs = options.timeoutMs ?? 2000;
   const protocols = new Set<string>();
@@ -131,9 +133,11 @@ export async function gatherBrowserIce(iceServers: IceServer[], options: GatherB
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        options.signal?.removeEventListener("abort", done);
         resolve();
       };
       const timer = setTimeout(done, timeoutMs);
+      options.signal?.addEventListener("abort", done, { once: true });
       peer.onicecandidate = (event) => {
         if (!event.candidate) { done(); return; }
         const raw = event.candidate as RTCIceCandidate & { relayProtocol?: string };
@@ -156,11 +160,12 @@ export async function gatherBrowserIce(iceServers: IceServer[], options: GatherB
       };
       peer.createDataChannel("open-workspace-network-check");
       peer.createOffer()
-        .then((offer) => peer.setLocalDescription(offer))
+        .then((offer) => (settled ? undefined : peer.setLocalDescription(offer)))
         .catch((err) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          options.signal?.removeEventListener("abort", done);
           reject(err);
         });
     });
@@ -196,7 +201,7 @@ export function evaluateNetworkCheck(server: NetworkCheckServerResponse, browser
 
   // 2. Browser WebRTC & direct/NAT connectivity.
   if (!browser.supported) {
-    items.push({ id: "direct", state: "failed", code: "webrtc_unsupported", detail: browser.error });
+    items.push({ id: "direct", state: "failed", code: "webrtc_unsupported" });
   } else if (browser.summary.srflx > 0) {
     items.push({ id: "direct", state: "ok", code: "direct_srflx" });
   } else if (browser.summary.host > 0) {

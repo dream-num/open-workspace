@@ -276,7 +276,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, 1000);
       timer.unref();
       return {
-        capabilities: [...rtcCapabilities({ ...calls, remove: removing }), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency }))],
+        capabilities: [...rtcCapabilities({ ...calls, remove: removing }), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency, allowLoopback: server.config.testing }))],
         async close() {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);

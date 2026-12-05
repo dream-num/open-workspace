@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -26,32 +26,53 @@ export function LobbyNetworkCheck({ relayOnly, onRelayOnlyChange }: LobbyNetwork
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [report, setReport] = useState<NetworkCheckReport>();
+  const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | undefined>(undefined);
+
+  useEffect(() => () => {
+    requestSeq.current += 1;
+    abortRef.current?.abort();
+  }, []);
 
   const runCheck = useCallback(async (forceRelay: boolean) => {
+    const seq = ++requestSeq.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError(undefined);
     try {
       const server = await callCapability<NetworkCheckServerResponse>("rtc.network.check", {
         policy: forceRelay ? "relay" : "all",
       });
+      if (seq !== requestSeq.current) return;
       const browser = await gatherBrowserIce(server.iceServers, {
         iceTransportPolicy: server.iceTransportPolicy,
         timeoutMs: 1800,
+        signal: controller.signal,
       });
+      if (seq !== requestSeq.current) return;
       const evaluated = evaluateNetworkCheck(server, browser);
       setReport(evaluated);
       if (!evaluated.canForceRelay && forceRelay) onRelayOnlyChange(false);
     } catch (reason) {
+      if (seq !== requestSeq.current) return;
       setError(errorText(reason));
     } finally {
-      setBusy(false);
+      if (seq === requestSeq.current) setBusy(false);
     }
   }, [onRelayOnlyChange]);
 
   const toggleOpen = () => {
     const next = !open;
     setOpen(next);
-    if (next && !report && !busy) void runCheck(relayOnly);
+    if (!next) {
+      requestSeq.current += 1;
+      abortRef.current?.abort();
+      setBusy(false);
+    } else if (!report && !busy) {
+      void runCheck(relayOnly);
+    }
   };
 
   return <div className="mg-net">
@@ -117,7 +138,7 @@ export function LobbyNetworkCheck({ relayOnly, onRelayOnlyChange }: LobbyNetwork
             type="checkbox"
             data-testid="meet-relay-only-toggle"
             checked={relayOnly && report.canForceRelay}
-            disabled={!report.canForceRelay}
+            disabled={busy || !report.canForceRelay}
             onChange={(event) => {
               const checked = event.target.checked;
               onRelayOnlyChange(checked);

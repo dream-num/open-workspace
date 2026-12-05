@@ -23,6 +23,8 @@ services:
       WORKSPACE_TURN_ALLOWED_PEER_IP: ${WORKSPACE_TURN_ALLOWED_PEER_IP:-}
       WORKSPACE_TURN_MIN_PORT: ${WORKSPACE_TURN_MIN_PORT:-49152}
       WORKSPACE_TURN_MAX_PORT: ${WORKSPACE_TURN_MAX_PORT:-49252}
+      # Listen on unprivileged 5349 inside the container so non-root runtimes work; map host 443 -> 5349.
+      WORKSPACE_TURN_CONTAINER_TLS_PORT: "5349"
     volumes:
       - ./services/turn/turnserver.conf.template:/etc/coturn/turnserver.conf.template:ro
       - ./services/turn/entrypoint.sh:/etc/coturn/entrypoint.sh:ro
@@ -30,5 +32,5 @@ services:
     ports:
       - "${WORKSPACE_TURN_PORT:-3478}:3478/udp"
       - "${WORKSPACE_TURN_PORT:-3478}:3478/tcp"
-      - "${WORKSPACE_TURN_TLS_PORT:-443}:443/tcp"
+      - "${WORKSPACE_TURN_TLS_PORT:-443}:5349/tcp"
       - "${WORKSPACE_TURN_MIN_PORT:-49152}-${WORKSPACE_TURN_MAX_PORT:-49252}:${WORKSPACE_TURN_MIN_PORT:-49152}-${WORKSPACE_TURN_MAX_PORT:-49252}/udp"

@@ -55,7 +55,12 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     // No handler for this browser, no WebRTC, or the engine's script could not be fetched.
     return undefined;
   }
-  const { iceServers, iceTransportPolicy } = options;
+  const { iceServers } = options;
+  let policy: RTCIceTransportPolicy | undefined = options.iceTransportPolicy;
+  const hasRelay = Boolean(iceServers?.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return urls.some((url) => /^turns?:/i.test(url.trim()));
+  }));
 
   /** A transport's connection is asked of the server the first time the transport is used; a failed one is reported once. */
   function wire(transport: types.Transport, handlers: TransportHandlers) {
@@ -80,7 +85,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     iceCandidates: description.iceCandidates as types.IceCandidate[],
     dtlsParameters: description.dtlsParameters as types.DtlsParameters,
     ...(iceServers?.length ? { iceServers } : {}),
-    ...(iceTransportPolicy ? { iceTransportPolicy } : {}),
+    ...(policy ? { iceTransportPolicy: policy } : {}),
   });
 
   return {
@@ -89,6 +94,12 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
       return device.recvRtpCapabilities as unknown as MediaRtpCapabilities;
     },
     canProduce: (kind) => device.loaded && device.canProduce(kind),
+    setIceTransportPolicy(next) {
+      if (next === "relay" && !hasRelay) return false;
+      if (policy === next) return false;
+      policy = next;
+      return true;
+    },
     sendTransport(description, handlers) {
       const transport = device.createSendTransport(optionsOf(description));
       wire(transport, handlers);

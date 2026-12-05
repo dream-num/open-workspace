@@ -65,7 +65,7 @@ export function relayCapabilities(configuration: ConfigurationService): Capabili
       const parsed = (addresses ?? []).map(parseIceUrl);
       if (parsed.some(item => !item) || new Set(addresses).size !== parsed.length) throw new WorkspaceError("invalid_input", "Use distinct STUN or TURN URLs.");
       for (const address of addresses ?? []) {
-        const problem = iceUrlSafetyProblem(address);
+        const problem = iceUrlSafetyProblem(address, { allowLoopback: true });
         if (problem) throw new WorkspaceError("invalid_input", problem);
       }
       const knownHosts = new Set(current.urls.map(parseIceUrl).filter(item => item?.relay).map(item => item!.host.toLowerCase()));

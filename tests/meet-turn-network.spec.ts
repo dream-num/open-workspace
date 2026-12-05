@@ -13,7 +13,7 @@ const TURN_SECRET = "synthetic-e2e-bp43-turn-secret-at-least-32-bytes";
 test("TRN-AT-02: administrator tests TURN relays in Admin and participant runs Meet in-page network check", async ({ page }) => {
   test.setTimeout(120_000);
   const turn = await turnStandIn({ secret: TURN_SECRET });
-  const server = await freshServer(`${CORE},rtc,meet`);
+  const server = await freshServer(`${CORE},rtc,meet`, "off", { WORKSPACE_TESTING: "1" });
   try {
     await page.goto(server.link);
     await makeAdministrator(page);

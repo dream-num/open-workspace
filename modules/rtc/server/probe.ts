@@ -178,6 +178,8 @@ export interface ProbeOptions {
   timeoutMs?: number;
   /** Optional trusted CA certificate (PEM) for verifying TLS TURN relays in tests or private CAs. */
   ca?: string | Buffer;
+  /** Permits probing loopback targets (`127.0.0.0/8`, `::1`, `localhost`) in tests; defaults to `false`. */
+  allowLoopback?: boolean;
 }
 
 /** Asks one STUN or TURN address what a browser would, and says how far it got. */
@@ -186,14 +188,18 @@ export async function probeIceServer(url: string, options: ProbeOptions = {}): P
   const elapsed = () => Math.max(0, Math.round(performance.now() - startedAt));
   const address = parseIceUrl(url);
   if (!address) return { url, relay: false, transport: "udp", ok: false, step: "address", latencyMs: elapsed(), detail: "This is not a STUN or TURN address." };
-  const safety = iceUrlSafetyProblem(url);
+  const safety = iceUrlSafetyProblem(url, { allowLoopback: options.allowLoopback });
   if (safety) return { url: address.url, relay: address.relay, transport: address.transport, ok: false, step: "address", latencyMs: elapsed(), detail: safety };
   const timeoutMs = options.timeoutMs ?? 5000;
   const way = address.transport.toUpperCase();
   const result = (ok: boolean, detail: string, step?: ProbeStep): IceProbe => ({ url: address.url, relay: address.relay, transport: address.transport, ok, ...(step ? { step } : {}), latencyMs: elapsed(), detail });
-  let ip: string, family: number;
-  try { ({ address: ip, family } = await lookup(address.host)); } catch { return result(false, `Its host name does not resolve.`, "address"); }
-  if (isBlockedRelayIp(ip)) return result(false, "Relay addresses cannot target link-local, cloud metadata, or unspecified addresses.", "address");
+  let resolved: { address: string; family: number }[];
+  try { resolved = await lookup(address.host, { all: true }); } catch { return result(false, `Its host name does not resolve.`, "address"); }
+  if (!resolved.length) return result(false, `Its host name does not resolve.`, "address");
+  if (resolved.some((record) => isBlockedRelayIp(record.address, { allowLoopback: options.allowLoopback }))) {
+    return result(false, "Relay addresses cannot target link-local, cloud metadata, unspecified, or loopback addresses.", "address");
+  }
+  const { address: ip, family } = resolved[0];
   let wire: Wire;
   try { wire = await open(address, ip, family, timeoutMs, options.ca); } catch (error) {
     return result(false, error instanceof Unanswered ? `It cannot be reached over ${way} within ${timeoutMs / 1000} s.`

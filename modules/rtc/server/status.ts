@@ -40,9 +40,11 @@ export interface StatusOptions {
   describe?: (url: string, secret: string, timeoutMs: number) => Promise<DescribedNode>;
   /** Replaces asking a STUN or TURN server, for tests of this file alone. */
   probe?: typeof probeIceServer;
+  /** Permits probing loopback TURN/STUN addresses (enabled only in WORKSPACE_TESTING). */
+  allowLoopback?: boolean;
 }
 
-export function rtcStatus({ configuration, residency, describe, probe = probeIceServer }: StatusOptions) {
+export function rtcStatus({ configuration, residency, describe, probe = probeIceServer, allowLoopback = false }: StatusOptions) {
   async function provider(): Promise<RtcProviderDescription> {
     const id = await configuration.value<string>("rtc.provider") ?? "mediasoup";
     return rtcProviders.find((entry) => entry.id === id) ?? rtcProviders[0];
@@ -149,7 +151,7 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
 
     // Each address asked as a browser would, so that what is blocked is located, not guessed (RAT-16).
     if (settings.turn.length && !invalid.length) {
-      const probes = await Promise.all(settings.turn.map((address) => probe(address, { secret: settings.turnKey, timeoutMs: settings.timeoutMs })));
+      const probes = await Promise.all(settings.turn.map((address) => probe(address, { secret: settings.turnKey, timeoutMs: settings.timeoutMs, allowLoopback })));
       const said = (entry: IceProbe) => `${entry.url}: ${entry.detail}`;
       const working = probes.filter((entry) => entry.ok), relaying = working.filter((entry) => entry.relay);
       const state: CheckState = working.length === probes.length ? "ok" : relays.length && !relaying.length ? "failed" : "degraded";
@@ -198,10 +200,10 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     };
   }
 
-  /** Structured per-URL STUN/TURN/TURNS connectivity probe for administrators (TRN-003). */
+  /** Structured per-URL STUN/TURN/TURNS connectivity probe for deployment administrators (TRN-003). */
   async function testTurn(context: ExecutionContext, input: { urls?: string[] } = {}) {
-    if (!administers(context.role) && !context.scopes.includes("admin")) {
-      throw new WorkspaceError("forbidden", "Only administrators test TURN relays.");
+    if (!context.scopes.includes("admin")) {
+      throw new WorkspaceError("forbidden", "Only deployment administrators test TURN relays.");
     }
     const settings = await deployment();
     const explicit = input.urls && input.urls.length > 0;
@@ -212,7 +214,7 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
         throw new WorkspaceError("invalid_input", "Use distinct STUN or TURN URLs.");
       }
       for (const target of targets) {
-        const problem = iceUrlSafetyProblem(target);
+        const problem = iceUrlSafetyProblem(target, { allowLoopback });
         if (problem) throw new WorkspaceError("invalid_input", `${target}: ${problem}`);
       }
     }
@@ -220,7 +222,7 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
       const parsed = parseIceUrl(target);
       // Never send HMAC credentials derived from the deployment secret to an unconfigured candidate host.
       const mayUseSecret = !explicit || (parsed?.relay === true && knownHosts.has(parsed.host.toLowerCase()));
-      const result = await probe(target, { secret: mayUseSecret ? settings.turnKey : undefined, timeoutMs: settings.timeoutMs });
+      const result = await probe(target, { secret: mayUseSecret ? settings.turnKey : undefined, timeoutMs: settings.timeoutMs, allowLoopback });
       const scheme = parsed?.scheme ?? "stun";
       const port = parsed?.port ?? 3478;
       const tls443 = result.relay && result.transport === "tls" && port === 443;

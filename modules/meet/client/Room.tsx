@@ -470,12 +470,14 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
   const call = joined?.call.id, endpoint = joined?.endpoint, grant = joined?.media.state === "ready" ? joined.grant : undefined, mediaEpoch = joined?.call.mediaEpoch;
   const iceServers = useRef(joined?.iceServers);
   iceServers.current = joined?.iceServers;
+  const initialPolicy = useRef(iceTransportPolicy);
+  initialPolicy.current = iceTransportPolicy;
   useEffect(() => {
     if (!call || !endpoint || !grant || mediaEpoch === undefined) return;
     let active = true;
     let started: CallMedia | undefined;
     // The media engine is fetched here, when a call with media starts, and not with the page (call/device.ts).
-    void loadMediaDevice({ iceServers: iceServers.current, iceTransportPolicy }).then((device) => {
+    void loadMediaDevice({ iceServers: iceServers.current, iceTransportPolicy: initialPolicy.current }).then((device) => {
       if (!active) return;
       started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged(),
         onLive: (messages) => latest.current.onLive(messages), onIceFallback: () => latest.current.onIceFallback() });
@@ -485,8 +487,8 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
     const gone = () => { void started?.leave(); };
     window.addEventListener("pagehide", gone);
     return () => { active = false; window.removeEventListener("pagehide", gone); setSession(undefined); void started?.leave(); };
-    // A grant opens one session: a new join, with its new grant, or an ICE relay-only policy switch opens the next.
-  }, [call, endpoint, grant, mediaEpoch, iceTransportPolicy]);
+    // A grant opens one session; auto relay fallback updates the device policy in place and rejoins for a fresh grant.
+  }, [call, endpoint, grant, mediaEpoch]);
   const subscribe = useCallback((changed: () => void) => session?.subscribe(changed) ?? (() => {}), [session]);
   const state = useSyncExternalStore<CallMediaState | undefined>(subscribe, () => session?.state(), () => undefined);
   return { session, state };

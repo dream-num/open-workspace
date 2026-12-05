@@ -58,58 +58,68 @@ test("STUN messages carry their integrity, and an XOR address reads back", () =>
 test("the probe says which way through a TURN server is open, and where the others stop (RAT-16)", async (t) => {
   const turn = await turnStandIn({ secret: SECRET });
   t.after(() => turn.close());
-  const udp = await probeIceServer(`turn:127.0.0.1:${turn.udpPort}?transport=udp`, { secret: SECRET, timeoutMs: 1000 });
+  const udp = await probeIceServer(`turn:127.0.0.1:${turn.udpPort}?transport=udp`, { secret: SECRET, timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([udp.ok, udp.transport, udp.relay], [true, "udp", true], udp.detail);
   assert.match(udp.detail, /relays over UDP with the workspace's credentials, from 127\.0\.0\.1:49152/);
-  const tcp = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1000 });
+  const tcp = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([tcp.ok, tcp.transport], [true, "tcp"], tcp.detail);
   assert.equal(turn.allocations.length, 2);
   assert.deepEqual(turn.released, turn.allocations, "every allocation of a check is given back at once");
   assert.ok(turn.allocations.every((username) => username.endsWith(":deployment-check")));
 
-  const stun = await probeIceServer(`stun:127.0.0.1:${turn.udpPort}`, { timeoutMs: 1000 });
+  const stun = await probeIceServer(`stun:127.0.0.1:${turn.udpPort}`, { timeoutMs: 1000, allowLoopback: true });
   assert.equal(stun.ok, true, stun.detail);
   assert.match(stun.detail, /sees the workspace's server at 127\.0\.0\.1:\d+/);
 
   // Another secret than the TURN server's: located at the credentials, never the relay.
-  const wrong = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: "another-secret-entirely-another-one", timeoutMs: 1000 });
+  const wrong = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: "another-secret-entirely-another-one", timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([wrong.ok, wrong.step], [false, "credentials"]);
   assert.match(wrong.detail, /static-auth-secret/);
-  const none = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { timeoutMs: 1000 });
+  const none = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([none.ok, none.step], [false, "credentials"]);
   // A credential that expired is refused by the TURN server itself.
-  const expired = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: SECRET, now: Date.now() - 3_600_000, timeoutMs: 1000 });
+  const expired = await probeIceServer(`turn:127.0.0.1:${turn.tcpPort}?transport=tcp`, { secret: SECRET, now: Date.now() - 3_600_000, timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([expired.ok, expired.step], [false, "credentials"]);
 
   // Direct UDP is blocked: nothing answers, and the check says so of UDP alone.
   const silent = createSocket("udp4");
   await new Promise<void>((resolve) => silent.bind(0, "127.0.0.1", resolve));
   t.after(() => silent.close());
-  const blocked = await probeIceServer(`turn:127.0.0.1:${silent.address().port}?transport=udp`, { secret: SECRET, timeoutMs: 600 });
+  const blocked = await probeIceServer(`turn:127.0.0.1:${silent.address().port}?transport=udp`, { secret: SECRET, timeoutMs: 600, allowLoopback: true });
   assert.deepEqual([blocked.ok, blocked.step], [false, "answer"]);
   assert.match(blocked.detail, /does not answer over UDP/);
-  const closed = await probeIceServer("turn:127.0.0.1:1?transport=tcp", { secret: SECRET, timeoutMs: 600 });
+  const closed = await probeIceServer("turn:127.0.0.1:1?transport=tcp", { secret: SECRET, timeoutMs: 600, allowLoopback: true });
   assert.deepEqual([closed.ok, closed.step], [false, "connect"]);
-  const nowhere = await probeIceServer("turn:host.invalid?transport=tcp", { secret: SECRET, timeoutMs: 600 });
+  const nowhere = await probeIceServer("turn:host.invalid?transport=tcp", { secret: SECRET, timeoutMs: 600, allowLoopback: true });
   assert.deepEqual([nowhere.ok, nowhere.step], [false, "address"]);
 
   // A TURN server that relays for anyone is a finding, not a success.
   const open = await turnStandIn({ secret: SECRET, open: true, udp: false });
   t.after(() => open.close());
-  const anyone = await probeIceServer(`turn:127.0.0.1:${open.tcpPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1000 });
+  const anyone = await probeIceServer(`turn:127.0.0.1:${open.tcpPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1000, allowLoopback: true });
   assert.deepEqual([anyone.ok, anyone.step], [false, "credentials"]);
   assert.equal(JSON.stringify([udp, tcp, stun, wrong, blocked]).includes(SECRET), false, "no secret in what a check says");
 });
 
-test("URL safety and SSRF checks reject metadata, link-local, unspecified, and non-STUN/TURN targets (TRN-003)", async () => {
+test("URL safety and SSRF checks reject metadata, IPv6 embedded encodings, multicast, and default loopback (TRN-003)", async () => {
   for (const blocked of [
     "turn:169.254.169.254:3478?transport=tcp",
     "turns:169.254.169.254:443?transport=tcp",
     "turn:[fe80::1]:3478?transport=tcp",
+    "turn:[fd00:ec2::254]:3478?transport=tcp",
+    "turn:[::ffff:a9fe:a9fe]:3478?transport=tcp",
+    "turn:[0:0:0:0:0:ffff:169.254.169.254]:3478?transport=tcp",
+    "turn:[64:ff9b::a9fe:a9fe]:3478?transport=tcp",
+    "turn:[::169.254.169.254]:3478?transport=tcp",
     "turn:0.0.0.0:3478?transport=tcp",
     "turn:[::]:3478?transport=tcp",
+    "turn:224.0.0.1:3478?transport=udp",
+    "turn:[ff02::1]:3478?transport=udp",
     "turn:metadata.google.internal:3478?transport=tcp",
     "turn:100.100.100.200:3478?transport=tcp",
+    "turn:127.0.0.1:3478?transport=tcp",
+    "turn:[::1]:3478?transport=tcp",
+    "turn:localhost:3478?transport=tcp",
     "http://turn.example.com:443",
   ]) {
     assert.ok(iceUrlSafetyProblem(blocked), blocked);
@@ -117,8 +127,14 @@ test("URL safety and SSRF checks reject metadata, link-local, unspecified, and n
     assert.deepEqual([probed.ok, probed.step], [false, "address"], blocked);
     assert.equal(typeof probed.latencyMs, "number");
   }
-  assert.equal(isBlockedRelayIp("::ffff:169.254.169.254"), true);
-  assert.equal(isBlockedRelayIp("127.0.0.1"), false);
+  // Verify IP-level checks directly for IPv6 metadata/mapped/NAT64 and default loopback gating.
+  for (const ip of ["fd00:ec2::254", "::ffff:a9fe:a9fe", "0:0:0:0:0:ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "::ffff:169.254.169.254", "127.0.0.1", "::1"]) {
+    assert.equal(isBlockedRelayIp(ip), true, ip);
+  }
+  assert.equal(isBlockedRelayIp("127.0.0.1", { allowLoopback: true }), false);
+  assert.equal(isBlockedRelayIp("::1", { allowLoopback: true }), false);
+  assert.equal(isBlockedRelayIp("fd00:ec2::254", { allowLoopback: true }), true);
+  assert.equal(isBlockedRelayIp("64:ff9b::a9fe:a9fe", { allowLoopback: true }), true);
   assert.equal(iceUrlSafetyProblem("turns:turn.example.com:443?transport=tcp"), undefined);
   assert.deepEqual(summarizeIceUrls([
     "stun:stun.example.com:3478",
@@ -141,7 +157,7 @@ test("the probe verifies authenticated turns: TLS allocations and rejects untrus
   const turn = await turnStandIn({ secret: SECRET, udp: false, tcp: false, tls: { key: serverPem, cert: serverPem } });
   t.after(() => turn.close());
 
-  const ok = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, ca: rootPem, timeoutMs: 1500 });
+  const ok = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, ca: rootPem, timeoutMs: 1500, allowLoopback: true });
   assert.deepEqual([ok.ok, ok.transport, ok.relay], [true, "tls", true], ok.detail);
   assert.match(ok.detail, /relays over TLS with the workspace's credentials/);
   assert.ok(ok.latencyMs >= 0);
@@ -149,7 +165,7 @@ test("the probe verifies authenticated turns: TLS allocations and rejects untrus
   assert.equal(JSON.stringify(ok).includes(SECRET), false);
 
   // Without trusting the test CA, TLS verification must fail cleanly at the connect step.
-  const untrusted = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1500 });
+  const untrusted = await probeIceServer(`turns:127.0.0.1:${turn.tlsPort}?transport=tcp`, { secret: SECRET, timeoutMs: 1500, allowLoopback: true });
   assert.deepEqual([untrusted.ok, untrusted.step], [false, "connect"]);
   assert.match(untrusted.detail, /TLS certificate/);
 });

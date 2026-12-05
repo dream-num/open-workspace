@@ -106,3 +106,26 @@ What Gemini makes in Slides and Docs, with the model a company chose: a presenta
 The scenarios run against a stand-in model, speech engine and image engine, on SQLite and PostgreSQL, over HTTP and MCP; those a person sees also run in the browser. Not in this package: video, avatars and music.
 
 [Create a presentation](https://support.google.com/docs/answer/17111393) · [Draft or modify slides](https://support.google.com/docs/answer/16961475) · [Create a document](https://support.google.com/docs/answer/15541387) · [Match a document's style](https://support.google.com/docs/answer/15541879) · [Audio from a document](https://support.google.com/docs/answer/16386234)
+
+
+## Install and first run (BP41)
+
+Single-machine installation, bare private-IP HTTPS with local CA trust across desktop and mobile devices, CLI lifecycle management, firewall rules, and first-run media-permission diagnostics so a company or internal trial can run Open Workspace on a local network or public domain out of the box.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| OPS-001 | P0 | **Bare private-IP HTTPS via local CA.** When no public domain is configured, an installation generates a workspace-owned local root CA and IP-constrained intermediate issuer that signs 90-day TLS server certificates whose SAN explicitly includes the bare private IPv4 address (and optional loopback, private IPv6 ULA, or local hostname SANs when requested). The root CA private key is discarded after signing the restricted issuer, and unrelated IPs or public domains are rejected by `NameConstraints`. |
+| OPS-002 | P0 | **One-click OS trust and phone QR enrollment.** The server and CLI serve the public root CA certificate and fingerprint-verifying one-click trust artifacts for macOS (`.mobileconfig` profile and Keychain `.command` script), Windows (`.ps1` PowerShell script and `.cer` certificate), and Linux (`update-ca-certificates`/`update-ca-trust` `.sh` script and `.crt` certificate), plus single-use LAN QR codes (`uqr`) for iOS and Android phones. Private keys never leave the server. |
+| OPS-003 | P0 | **One-command CLI lifecycle.** `open-workspace` provides single-machine `install` (generating systemd units on Linux, launchd plists on macOS, Windows service helpers, and selecting ACME vs. local CA automatically), `start`, `upgrade` with pre-upgrade safety checks, `license set` storing the deployment license pair atomically with mode `0600` without logging or echoing secrets, and container deployment instructions. |
+| OPS-004 | P0 | **Public ACME HTTPS when a domain is configured.** When a public DNS domain is supplied, the installation selects ACME DNS-01 issuance (staging test and confirmed production certificate with automatic renewal) so an installation can start on a private IP trial and move cleanly to a public domain later. |
+| OPS-005 | P0 | **Host firewall rules for HTTPS and Meet media.** `open-workspace firewall` outputs and manages scoped rules admitting the configured HTTPS TCP port and Meet media UDP port range across `ufw`, `firewalld`, Windows Firewall, and macOS `pf`. |
+| OPS-006 | P0 | **First-run secure-context media check and trial guide.** When first-run setup is opened over a non-HTTPS, non-localhost origin where browsers refuse `getUserMedia` camera and microphone access, setup warns clearly without requesting device capture and links straight to local HTTPS trust and phone QR setup (in English and Simplified Chinese). A repeatable [local-network trial guide](guides/trial.md) documents the end-to-end setup. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| OPS-AT-01 | Initializing local HTTPS for a private IP (`192.168.x.x`, with optional `127.0.0.1`, private IPv6 ULA, and local hostname SANs) produces an X.509 certificate chain verified by `node:crypto` whose leaf SAN matches the configured addresses, rejects unrelated IPs and public domains via `NameConstraints`, and renews cleanly. |
+| OPS-AT-02 | Generating trust artifacts produces valid macOS `.mobileconfig`/`.command`, Windows `.ps1`/`.cer`, Linux `.sh`/`.crt`, and scannable SVG QR codes carrying the verified SHA-256 fingerprint and zero private key material; Admin › Account › HTTPS and device trust exposes both one-click desktop downloads and phone QR code generation. |
+| OPS-AT-03 | `open-workspace install --dry-run` selects local CA for a private IP and ACME for a public domain while generating systemd, launchd, and Windows service helpers; `open-workspace license set` writes mode `0600` without printing secrets; `open-workspace firewall rules` emits valid HTTPS TCP + media UDP rules for `ufw`, `firewalld`, `windows`, and `pf`; `open-workspace upgrade --check` validates installation readiness. |
+| OPS-AT-04 | Opening first-run setup (`#/setup`) on a non-HTTPS LAN HTTP origin shows the camera/microphone warning without calling `getUserMedia` and links directly to `#/admin/p/console.https`, while HTTPS and localhost origins show no warning. |

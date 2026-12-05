@@ -25,7 +25,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace install [--data DIRECTORY] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN] [--platform linux|darwin|win32] [--dry-run]\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig|FILE.ps1|FILE.command|FILE.sh [--data DIRECTORY]\nopen-workspace https trust --os macos|windows|linux|ios|android [--out FILE] [--data DIRECTORY]\nopen-workspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|command|sh] [--port PORT] [--data DIRECTORY]\nopen-workspace firewall rules|show|watch [--data DIRECTORY] [--port HTTPS_PORT] [--backend auto|firewalld|ufw|pf|windows] [--pf-hook open-workspace|system]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add llm --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace install [--data DIRECTORY] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN] [--platform linux|darwin|win32] [--dry-run]\nopen-workspace https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig|FILE.ps1|FILE.command|FILE.sh [--data DIRECTORY]\nopen-workspace https trust --os macos|windows|linux|ios|android [--out FILE] [--data DIRECTORY]\nopen-workspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|command|sh] [--port PORT] [--data DIRECTORY]\nopen-workspace firewall rules|show|watch [--data DIRECTORY] [--port HTTPS_PORT] [--backend auto|firewalld|ufw|pf|windows] [--pf-hook open-workspace|system]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add llm --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -171,12 +171,24 @@ if (command === "start" || command.startsWith("--")) {
     await watchFirewall(current, stopped.signal, () => console.error("Private firewall admission is paused. Check the enrolled address and the selected host firewall."), leases);
   }
 } else if (command === "https" && ["init", "renew"].includes(args[1])) {
-  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, ...(args[1] === "init" ? { ip: { type: "string" } } : {}) } });
+  const { values } = parseArgs({
+    args: args.slice(2),
+    options: {
+      data: { type: "string" },
+      ...(args[1] === "init" ? { ip: { type: "string" }, "extra-ip": { type: "string", multiple: true }, hostname: { type: "string", multiple: true } } : {}),
+    },
+  });
   const data = dataPath(values.data);
   const { initializeLanHttps, renewLanHttps } = await import("../runtime/platform/server-core/src/tls/lan.js");
   if (args[1] === "init") {
     if (!values.ip) throw new Error("Supply --ip with the workspace's private IPv4 address.");
-    const { directory, fingerprint } = await initializeLanHttps(data, values.ip);
+    const splitValues = list => (list ?? []).flatMap(entry => entry.split(",").map(part => part.trim()).filter(Boolean));
+    const extraIps = splitValues(values["extra-ip"]);
+    const hostnames = splitValues(values.hostname);
+    const { directory, fingerprint } = await initializeLanHttps(data, values.ip, Date.now(), {
+      ...(extraIps.length ? { extraIps } : {}),
+      ...(hostnames.length ? { hostnames } : {}),
+    });
     console.log("Public certificate: " + join(directory, "root.pem") + "\nSHA-256: " + fingerprint + "\nServer certificate and key: " + join(directory, "server.pem"));
   } else {
     await renewLanHttps(data);
@@ -188,7 +200,7 @@ if (command === "start" || command.startsWith("--")) {
   const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
   await saveLicense(dataPath(values.data), input);
   console.log("Deployment license stored. Restart the workspace server to apply it.");
-} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args[1] !== "check")) {
+} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args[1] !== "check" && !args.includes("--check"))) {
   const { values } = parseArgs({ args: args.slice(command === "service" ? 2 : 1), options: { msi: { type: "string" } } });
   const restart = await installWindowsMsi(values.msi);
   console.log(restart ? "Windows Installer completed. Restart the machine to finish the update." : "Windows Installer completed.");
@@ -257,27 +269,36 @@ if (command === "start" || command.startsWith("--")) {
   const { main } = await import("../runtime/apps/api/src/cluster-cli.js");
   process.exitCode = await main(rest);
 } else if (command === "upgrade") {
-  const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: { force: { type: "boolean" } } });
-  const host = hostService();
-  // The service's data directory, where a machine of a cluster keeps its node file.
-  const saved = await readFile(join(host.directory, "service.json"), "utf8").then(JSON.parse, () => undefined);
-  if (saved?.data) process.env.WORKSPACE_DATA ??= saved.data;
-  const { main, upgradeMember } = await import("../runtime/apps/api/src/cluster-cli.js");
-  if (positionals[0] === "check") {
-    // Whether this machine of a cluster may be upgraded now: every other machine back and serving (N7).
-    process.exitCode = await main(["upgrade", "check"]);
+  const { values, positionals } = parseArgs({
+    args: args.slice(1),
+    allowPositionals: true,
+    options: { force: { type: "boolean" }, check: { type: "boolean" }, data: { type: "string" }, json: { type: "boolean" } },
+  });
+  if (values.check || values.data !== undefined || values.json) {
+    // Single-machine pre-upgrade check (BP41): delegates to the CLI host readiness checker.
+    await import("../runtime/apps/cli/src/main.js");
   } else {
-    // A machine of a cluster waits its turn, and is upgraded only once every other machine is serving; then it drains,
-    // restarts with the new release and is waited for until it is back in the roster (N7). A machine alone is upgraded.
-    try {
-      const upgraded = await upgradeMember(async () => {
-        await manageService("upgrade", { package: "@open-workspace/server@latest" }, host);
-        return JSON.parse(await readFile(join(host.directory, "current/node_modules/@open-workspace/server/package.json"), "utf8")).version;
-      }, { force: values.force });
-      console.log("Open Workspace service upgraded to " + upgraded.release + ".");
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 3;
+    const host = hostService();
+    // The service's data directory, where a machine of a cluster keeps its node file.
+    const saved = await readFile(join(host.directory, "service.json"), "utf8").then(JSON.parse, () => undefined);
+    if (saved?.data) process.env.WORKSPACE_DATA ??= saved.data;
+    const { main, upgradeMember } = await import("../runtime/apps/api/src/cluster-cli.js");
+    if (positionals[0] === "check") {
+      // Whether this machine of a cluster may be upgraded now: every other machine back and serving (N7).
+      process.exitCode = await main(["upgrade", "check"]);
+    } else {
+      // A machine of a cluster waits its turn, and is upgraded only once every other machine is serving; then it drains,
+      // restarts with the new release and is waited for until it is back in the roster (N7). A machine alone is upgraded.
+      try {
+        const upgraded = await upgradeMember(async () => {
+          await manageService("upgrade", { package: "@open-workspace/server@latest" }, host);
+          return JSON.parse(await readFile(join(host.directory, "current/node_modules/@open-workspace/server/package.json"), "utf8")).version;
+        }, { force: values.force });
+        console.log("Open Workspace service upgraded to " + upgraded.release + ".");
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 3;
+      }
     }
   }
 } else {

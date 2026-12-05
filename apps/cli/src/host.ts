@@ -130,6 +130,12 @@ const cleanServiceText = (value: string) => {
 const systemdQuote = (value: string) => `"${cleanServiceText(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", () => "$$")}"`;
 const xmlEscape = (value: string) => cleanServiceText(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const psQuote = (value: string) => `'${cleanServiceText(value).replaceAll("'", "''")}'`;
+/** Quote one Windows command-line argument according to CommandLineToArgvW rules. */
+const winQuoteArg = (value: string) => {
+  const clean = cleanServiceText(value);
+  if (!/[\s"]/u.test(clean)) return clean;
+  return `"${clean.replace(/(\\*)"/g, "$1$1\\\"").replace(/(\\+)$/, "$1$1")}"`;
+};
 
 /** Generate a systemd unit (Linux), launchd plist (macOS), or PowerShell service helper (Windows). */
 export function renderServiceDefinition(options: {
@@ -159,7 +165,7 @@ export function renderServiceDefinition(options: {
       "[Service]",
       "Type=simple",
       `User=${user}`,
-      ...(options.envFile ? [`EnvironmentFile=${cleanServiceText(options.envFile)}`] : []),
+      ...(options.envFile ? [`EnvironmentFile=${systemdQuote(options.envFile)}`] : []),
       ...(options.lanHttps ? ["Environment=WORKSPACE_SERVICE_LAN_HTTPS=true"] : []),
       `ExecStart=${args.map(systemdQuote).join(" ")}`,
       "Restart=on-failure",
@@ -200,24 +206,23 @@ export function renderServiceDefinition(options: {
     };
   }
 
-  const startArgs = args.slice(1).map(psQuote).join(" ");
+  const binaryCommandLine = args.map(winQuoteArg).join(" ");
   const lines = [
     "# Open Workspace Windows service setup helper",
     "# Run from an elevated (Administrator) PowerShell prompt.",
     '$ErrorActionPreference = "Stop"',
-    `$serviceName = "OpenWorkspace"`,
+    `$serviceName = 'OpenWorkspace'`,
     `$dataDir = ${psQuote(options.data)}`,
-    `$binaryPath = "${cleanServiceText(executable)} ${args.slice(1).join(" ")}"`,
-    "if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null }",
+    `$binaryPath = ${psQuote(binaryCommandLine)}`,
+    "if (-not (Test-Path -LiteralPath $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null }",
     "if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {",
     '  Write-Host "Service $serviceName already exists. Stopping before updating..."',
     "  Stop-Service -Name $serviceName -Force",
     "  & sc.exe delete $serviceName | Out-Null",
     "}",
     `# For production MSI installs, prefer: open-workspace service install --msi OpenWorkspace.msi`,
-    `New-Service -Name $serviceName -DisplayName "Open Workspace Server" -BinaryPathName $binaryPath -StartupType Automatic`,
+    `New-Service -Name $serviceName -DisplayName 'Open Workspace Server' -BinaryPathName $binaryPath -StartupType Automatic`,
     "Start-Service -Name $serviceName",
-    `# Direct arguments: ${startArgs}`,
     "",
   ];
   return {
@@ -234,6 +239,20 @@ export function resolveFirewallBackend(preferred: string | undefined, platform: 
   if (platform === "win32") return "windows";
   if (platform === "darwin") return "pf";
   return "ufw";
+}
+
+function parseSubnet(subnet: string): { cidr: string; family: 4 | 6 } {
+  const parts = subnet.split("/");
+  if (parts.length !== 2 || !/^\d{1,3}$/.test(parts[1]!)) {
+    throw usageError("Supply a valid CIDR range with --subnet (for example 192.168.1.0/24 or fd00::/64).");
+  }
+  const family = isIP(parts[0]!);
+  const prefix = Number(parts[1]);
+  const max = family === 4 ? 32 : family === 6 ? 128 : -1;
+  if ((family !== 4 && family !== 6) || !Number.isInteger(prefix) || prefix < 0 || prefix > max) {
+    throw usageError("Supply a valid IPv4 (/0-/32) or IPv6 (/0-/128) CIDR range with --subnet.");
+  }
+  return { cidr: `${parts[0]}/${prefix}`, family };
 }
 
 /** Generate firewall rules and operator commands for HTTPS (TCP) and Meet media (UDP range). */
@@ -256,8 +275,13 @@ export function renderFirewallRules(options: {
   const httpsPort = options.httpsPort ?? 443;
   const mediaPorts = options.mediaPorts ?? { first: 44000, last: 44099 };
   if (!Number.isInteger(httpsPort) || httpsPort < 1 || httpsPort > 65535) throw usageError("HTTPS port must be between 1 and 65535.");
-  if (options.ip && isIP(options.ip) === 0) throw usageError("Supply a valid IP address with --ip.");
-  if (options.subnet && !/^[0-9a-fA-F:.]+\/\d{1,3}$/.test(options.subnet)) throw usageError("Supply a valid CIDR range with --subnet (for example 192.168.1.0/24).");
+  const ipFamily = options.ip ? isIP(options.ip) : 0;
+  if (options.ip && ipFamily === 0) throw usageError("Supply a valid IP address with --ip.");
+  const parsedSubnet = options.subnet ? parseSubnet(options.subnet) : undefined;
+  if (ipFamily && parsedSubnet && ipFamily !== parsedSubnet.family) {
+    throw usageError("--ip and --subnet must use the same IP address family.");
+  }
+  const family: 4 | 6 = (ipFamily === 6 || parsedSubnet?.family === 6) ? 6 : 4;
   if (options.iface && !/^[a-zA-Z0-9][\w.:-]{0,14}$/.test(options.iface)) throw usageError("Supply a valid network interface name with --interface.");
 
   const udpDash = mediaPorts.first === mediaPorts.last ? String(mediaPorts.first) : `${mediaPorts.first}-${mediaPorts.last}`;
@@ -266,24 +290,25 @@ export function renderFirewallRules(options: {
   if (backend === "ufw") {
     const scope = [
       ...(options.iface ? [`in on ${options.iface}`] : []),
-      ...(options.subnet ? [`from ${options.subnet}`] : []),
+      ...(parsedSubnet ? [`from ${parsedSubnet.cidr}`] : []),
       ...(options.ip ? [`to ${options.ip}`] : ["to any"]),
     ].join(" ");
-    const tcp = options.iface || options.subnet || options.ip
+    const tcp = options.iface || parsedSubnet || options.ip
       ? `sudo ufw allow ${scope} port ${httpsPort} proto tcp comment "Open Workspace HTTPS"`
       : `sudo ufw allow ${httpsPort}/tcp comment "Open Workspace HTTPS"`;
-    const udp = options.iface || options.subnet || options.ip
+    const udp = options.iface || parsedSubnet || options.ip
       ? `sudo ufw allow ${scope} port ${udpColon} proto udp comment "Open Workspace Meet Media"`
       : `sudo ufw allow ${udpColon}/udp comment "Open Workspace Meet Media"`;
     return { backend, httpsPort, mediaPorts, rules: [tcp, udp], commands: [tcp, udp, "sudo ufw status verbose"] };
   }
 
   if (backend === "firewalld") {
-    if (options.subnet || options.ip) {
-      const src = options.subnet ? `source address="${options.subnet}" ` : "";
+    if (parsedSubnet || options.ip) {
+      const firewalldFamily = family === 6 ? "ipv6" : "ipv4";
+      const src = parsedSubnet ? `source address="${parsedSubnet.cidr}" ` : "";
       const dst = options.ip ? `destination address="${options.ip}" ` : "";
-      const tcpRich = `rule family="ipv4" ${src}${dst}port port="${httpsPort}" protocol="tcp" accept`;
-      const udpRich = `rule family="ipv4" ${src}${dst}port port="${udpDash}" protocol="udp" accept`;
+      const tcpRich = `rule family="${firewalldFamily}" ${src}${dst}port port="${httpsPort}" protocol="tcp" accept`;
+      const udpRich = `rule family="${firewalldFamily}" ${src}${dst}port port="${udpDash}" protocol="udp" accept`;
       const commands = [
         `sudo firewall-cmd --permanent --add-rich-rule='${tcpRich}'`,
         `sudo firewall-cmd --permanent --add-rich-rule='${udpRich}'`,
@@ -297,7 +322,7 @@ export function renderFirewallRules(options: {
   }
 
   if (backend === "windows") {
-    const remote = options.subnet ? ` -RemoteAddress ${options.subnet}` : "";
+    const remote = parsedSubnet ? ` -RemoteAddress ${parsedSubnet.cidr}` : "";
     const local = options.ip ? ` -LocalAddress ${options.ip}` : "";
     const tcp = `New-NetFirewallRule -DisplayName "Open Workspace HTTPS" -Direction Inbound -Protocol TCP -LocalPort ${httpsPort}${local}${remote} -Profile Private,Domain -Action Allow`;
     const udp = `New-NetFirewallRule -DisplayName "Open Workspace Meet Media (UDP)" -Direction Inbound -Protocol UDP -LocalPort ${udpDash}${local}${remote} -Profile Private,Domain -Action Allow`;
@@ -306,10 +331,11 @@ export function renderFirewallRules(options: {
 
   // macOS / BSD PF rules
   const onIface = options.iface ? `on ${options.iface} ` : "";
-  const from = options.subnet ?? "any";
+  const inet = family === 6 ? "inet6" : "inet";
+  const from = parsedSubnet?.cidr ?? "any";
   const to = options.ip ?? "any";
-  const tcpRule = `pass in ${onIface}inet proto tcp from ${from} to ${to} port ${httpsPort}`;
-  const udpRule = `pass in ${onIface}inet proto udp from ${from} to ${to} port ${udpColon}`;
+  const tcpRule = `pass in ${onIface}${inet} proto tcp from ${from} to ${to} port ${httpsPort}`;
+  const udpRule = `pass in ${onIface}${inet} proto udp from ${from} to ${to} port ${udpColon}`;
   const commands = [
     `printf '%s\\n' '${tcpRule}' '${udpRule}' | sudo pfctl -a open-workspace -f -`,
     "sudo pfctl -a open-workspace -sr",
@@ -568,8 +594,20 @@ export async function hostCommand(
         transfer.server.close();
         throw error;
       }
-      if (json) terminal.out(JSON.stringify({ out: target, url: transfer.url, fingerprint: transfer.fingerprint }, null, 2));
-      else terminal.out(`QR code written to ${target}\nOne-time URL: ${transfer.url}\nVerify SHA-256: ${transfer.fingerprint}`);
+      const lifetime = 5 * 60_000;
+      const expiresAt = new Date(Date.now() + lifetime).toISOString();
+      const closeTransfer = () => { transfer.server.close(); };
+      const timer = setTimeout(closeTransfer, lifetime);
+      timer.unref();
+      process.once("SIGINT", closeTransfer);
+      process.once("SIGTERM", closeTransfer);
+      transfer.server.once("close", () => {
+        clearTimeout(timer);
+        process.off("SIGINT", closeTransfer);
+        process.off("SIGTERM", closeTransfer);
+      });
+      if (json) terminal.out(JSON.stringify({ out: target, url: transfer.url, fingerprint: transfer.fingerprint, expiresAt }, null, 2));
+      else terminal.out(`QR code written to ${target}\nOne-time URL: ${transfer.url}\nVerify SHA-256: ${transfer.fingerprint}\nExpires at ${expiresAt}. Ctrl+C cancels the transfer.`);
       return exitCodes.ok;
     }
     throw usageError("Use: open-workspace https init|renew|export|trust|enroll");

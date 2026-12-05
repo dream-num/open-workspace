@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { exitCodes, main, type Terminal } from "./cli.ts";
+import { renderServiceDefinition } from "./host.ts";
 
 function temporary(context: TestContext, name: string) {
   return mkdtemp(join(tmpdir(), `workspace-cli-host-${name}-`)).then(dir => {
@@ -84,6 +85,44 @@ test("OPS-AT-03: firewall rules outputs HTTPS TCP and Meet media UDP rules for u
 
   const invalid = terminal(work);
   assert.equal(await main(["firewall", "--https-port", "99999"], invalid.shell, {}), exitCodes.usage);
+
+  // Strict CIDR validation and IPv6 family support for firewalld and pf.
+  for (const badSubnet of ["999.999.999.999/99", "192.168.1.0/33", "fd00::/129", "not-a-cidr"]) {
+    const bad = terminal(work);
+    assert.equal(await main(["firewall", "--backend", "firewalld", "--subnet", badSubnet], bad.shell, {}), exitCodes.usage);
+  }
+  const mixed = terminal(work);
+  assert.equal(await main(["firewall", "--backend", "firewalld", "--ip", "192.168.1.20", "--subnet", "fd00::/64"], mixed.shell, {}), exitCodes.usage);
+
+  const v6Firewalld = terminal(work);
+  assert.equal(await main(["firewall", "--backend", "firewalld", "--ip", "fd12::1", "--subnet", "fd12::/64", "--json"], v6Firewalld.shell, {}), exitCodes.ok);
+  const v6FirewalldText = (JSON.parse(v6Firewalld.out.join("\n")) as { commands: string[] }).commands.join("\n");
+  assert.match(v6FirewalldText, /family="ipv6"/);
+  assert.doesNotMatch(v6FirewalldText, /family="ipv4"/);
+
+  const v6Pf = terminal(work);
+  assert.equal(await main(["firewall", "--backend", "pf", "--ip", "fd12::1", "--subnet", "fd12::/64", "--json"], v6Pf.shell, {}), exitCodes.ok);
+  const v6PfText = (JSON.parse(v6Pf.out.join("\n")) as { commands: string[] }).commands.join("\n");
+  assert.match(v6PfText, /inet6 proto tcp/);
+});
+
+test("service definitions quote paths with spaces and shell/PowerShell/systemd metacharacters safely", () => {
+  const trickyData = String.raw`C:\Program Files\OWS's $(calc) "dir"`;
+  const win = renderServiceDefinition({ platform: "win32", data: trickyData, port: 3443, lanHttps: true });
+  // Must use single-quoted PowerShell literals (doubling single quotes) so $(calc) is never evaluated.
+  assert.match(win.content, /\$dataDir = 'C:\\Program Files\\OWS''s \$\(calc\) "dir"'/);
+  assert.match(win.content, /\$binaryPath = 'open-workspace\.cmd start --service --data "C:\\Program Files\\OWS''s \$\(calc\) \\"dir\\"" --port 3443 --lan-https'/);
+  assert.doesNotMatch(win.content, /\$binaryPath = "/);
+
+  const linux = renderServiceDefinition({
+    platform: "linux",
+    data: "/srv/my data/$HOME/%u",
+    envFile: "/etc/open workspace/$env/%i.env",
+    port: 3443,
+    lanHttps: true,
+  });
+  assert.ok(linux.content.includes('EnvironmentFile="/etc/open workspace/$$env/%%i.env"'));
+  assert.ok(linux.content.includes('"/srv/my data/$$HOME/%%u"'));
 });
 
 test("OPS-AT-03: install --dry-run plans local CA vs ACME and systemd, launchd and Windows service definitions without writing files", async t => {

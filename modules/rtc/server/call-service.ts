@@ -240,10 +240,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
           return callView(previous);
         }
       }
-      if (input.mode === "meeting") {
-        const [previous] = await store.callsOf(ctx.workspace, input.origin.type, input.origin.id, 1);
-        if (previous && !callOver(previous.state)) return callView(previous);
-      }
+      const [previous] = await store.callsOf(ctx.workspace, input.origin.type, input.origin.id, 1);
+      if (input.mode === "meeting" && previous && !callOver(previous.state)) return callView(previous);
+      if (previous && candidate.createdAt <= previous.createdAt) candidate.createdAt = previous.createdAt + 1;
       for (const person of ids) {
         const membership = await store.readRules(async () => (await directory.of(person)).find(w => w.id === ctx.workspace));
         if (!people.has(person) || !membership) throw hidden();
@@ -506,7 +505,10 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const { c, p } = await current(store, ctx, id);
       if (callOver(c.state) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "Join the call before raising your hand.");
       if ((p.hand !== undefined) !== raised) {
-        if (raised) p.hand = now(); else delete p.hand;
+        if (raised) {
+          const highest = (await store.participants(ctx.workspace, id)).reduce((max, x) => Math.max(max, x.hand ?? 0), 0);
+          p.hand = Math.max(now(), highest + 1);
+        } else delete p.hand;
         p.revision += 1;
         await store.putParticipant(p);
         await emit(ctx, "rtc.participant.hand", id, { participant: p.id, raised });

@@ -539,16 +539,23 @@ export function documentCapabilities(options: DocumentOptions) {
       if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.pointer} ${malformed.message}.`);
     }
     let workflowInput: unknown = input.input;
-    const startsOnEvent = Boolean(definition.schedule && "on" in definition.schedule);
-    if (!startsOnEvent) {
+    if (!definition.schedule) {
       const schema = definition.input?.schema?.document;
       workflowInput = input.input ?? {};
       if (schema) {
         const valid = ajv.compile(schema);
         if (!valid(workflowInput)) throw new WorkspaceError("invalid_input", `${file.name} needs other values: ${ajv.errorsText(valid.errors, { dataVar: "input" })}.`);
       }
-    } else if (workflowInput !== undefined && !Array.isArray(workflowInput)) {
-      throw new WorkspaceError("invalid_input", `${file.name} starts on an event: give input as a list of events, or leave it out.`);
+    } else if ("on" in definition.schedule) {
+      if (workflowInput !== undefined && !Array.isArray(workflowInput)) {
+        throw new WorkspaceError("invalid_input", `${file.name} starts on an event: give input as a list of events, or leave it out.`);
+      }
+    } else if (workflowInput !== undefined) {
+      const empty = typeof workflowInput === "object" && workflowInput !== null && !Array.isArray(workflowInput) && Object.keys(workflowInput).length === 0;
+      if (input.mode !== "test" || !empty) {
+        throw new WorkspaceError("invalid_input", `${file.name} runs on a schedule and takes no input.`);
+      }
+      workflowInput = undefined;
     }
     const kept: DocumentRun = {
       id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued", at: Date.now(),

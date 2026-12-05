@@ -126,10 +126,32 @@ export const authorization: ServerModule = {
     const serviceAccounts = services.find(SERVICE_ACCOUNTS);
     // And the accounts of people's agents, which a call names on the person it acts for (decision 0032).
     const agentAccounts = services.find(AGENT_ACCOUNTS);
-    const policy = async (workspace: string): Promise<AccessPolicy> => {
+    // Organization access policy (6 settings) is read on every authorization check; cache per workspace with
+    // immediate invalidation when any authorization setting changes and a short safety TTL for multi-node deployments.
+    const POLICY_TTL_MS = 5_000;
+    const policyCache = new Map<string, { value: AccessPolicy; expiresAt: number }>();
+    const pendingPolicies = new Map<string, Promise<AccessPolicy>>();
+    configuration.onChange("authorization", async (_scope, at) => {
+      if (at.organization) policyCache.delete(at.organization);
+      else policyCache.clear();
+    });
+    const loadPolicy = async (workspace: string): Promise<AccessPolicy> => {
+      const place = placesOf(workspace);
       const floors: AccessPolicy["floors"] = {};
-      for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), placesOf(workspace)) ?? "viewer";
-      return { floors, shareWithMembers: await configuration.value<boolean>("authorization.shareWithMembers", placesOf(workspace)) ?? true };
+      for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), place) ?? "viewer";
+      const shareWithMembers = await configuration.value<boolean>("authorization.shareWithMembers", place) ?? true;
+      const value: AccessPolicy = { floors, shareWithMembers };
+      policyCache.set(workspace, { value, expiresAt: Date.now() + POLICY_TTL_MS });
+      return value;
+    };
+    const policy = async (workspace: string): Promise<AccessPolicy> => {
+      const cached = policyCache.get(workspace);
+      if (cached && cached.expiresAt > Date.now()) return cached.value;
+      const inflight = pendingPolicies.get(workspace);
+      if (inflight) return inflight;
+      const promise = loadPolicy(workspace).finally(() => { pendingPolicies.delete(workspace); });
+      pendingPolicies.set(workspace, promise);
+      return promise;
     };
     const repository = services.get(ACCESS_REPOSITORY);
     const base = createAuthorization({

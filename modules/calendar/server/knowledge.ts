@@ -47,16 +47,44 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       }
       const pageOut = productPage(context, type, input);
       const matches = productTextMatcher(context, input.query);
+      // Pre-filter text and visibility in memory and sort by id to match `productPage`'s deterministic order,
+      // avoiding N+1 `calendar.event.get` and `calendar.event.list` calls for events outside the requested page.
+      const candidates = [...byId.values()]
+        .filter((row) => {
+          if (pageOut.isBeforeCursor(row.id)) return false;
+          const level = readable.get(row.calendar);
+          if (hidesDetails(row, { level: level ?? "read", invited: !level }, context.actor.id)) return false;
+          // Calendar stores text on the series, including a new series for "this and following". An exception changes time or guests.
+          return [row.title, row.description, row.location].some(matches);
+        })
+        .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+
+      // Precompute representative intervals for the bounded candidate prefix so nearby events share one `calendar.event.list` call.
+      const wanted = input.person?.toLowerCase();
+      const party = (people: string[]) => !wanted || people.some(person => person.toLowerCase() === wanted);
       const windows = new Map<string, OccurrenceView[]>();
-      for (const row of byId.values()) {
+      let batchWindow: { from: number; to: number; occurrences: OccurrenceView[] } | undefined;
+      const limit = input.limit ?? 20;
+      const prefetchCount = Math.min(candidates.length, limit + 4);
+      let prefetchMin = Infinity;
+      let prefetchMax = -Infinity;
+      for (let i = 0; i < prefetchCount; i++) {
+        const row = candidates[i];
+        if (row.firstAt >= from && row.firstAt < to) {
+          if (row.firstAt < prefetchMin) prefetchMin = row.firstAt;
+          if (row.firstAt + 1 > prefetchMax) prefetchMax = row.firstAt + 1;
+        }
+      }
+      if (Number.isFinite(prefetchMin) && prefetchMax > prefetchMin && prefetchMax - prefetchMin <= 366 * day) {
+        const listed = (await occurrences(context, prefetchMin, prefetchMax))?.occurrences ?? [];
+        batchWindow = { from: prefetchMin, to: prefetchMax, occurrences: listed };
+      }
+
+      for (const row of candidates) {
+        if (pageOut.isPastPage(row.id)) break;
         const level = readable.get(row.calendar);
-        if (hidesDetails(row, { level: level ?? "read", invited: !level }, context.actor.id)) continue;
-        // Calendar stores text on the series, including a new series for "this and following". An exception changes time or guests.
-        if (![row.title, row.description, row.location].some(matches)) continue;
         const event = await productRead<EventView>(registry, context, "calendar.event.get", { event: row.id });
         if (!event || event.hidden || event.version !== row.version) continue;
-        const wanted = input.person?.toLowerCase();
-        const party = (people: string[]) => !wanted || people.some(person => person.toLowerCase() === wanted);
         const matchesSeries = party([event.createdBy, ...event.attendees.map(p => p.id)]);
         const actorInvitedOnce = !level && !row.attendees.includes(context.actor.id);
         const starts: { from: number; to: number; recurrenceId?: string }[] = [];
@@ -83,9 +111,14 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           }
         }
         for (const interval of starts) {
-          const cacheKey = interval.from + "/" + interval.to;
-          let listed = windows.get(cacheKey);
-          if (!listed) { listed = (await occurrences(context, interval.from, interval.to))?.occurrences ?? []; windows.set(cacheKey, listed); }
+          let listed: OccurrenceView[] | undefined;
+          if (batchWindow && interval.from >= batchWindow.from && interval.to <= batchWindow.to) {
+            listed = batchWindow.occurrences;
+          } else {
+            const cacheKey = interval.from + "/" + interval.to;
+            listed = windows.get(cacheKey);
+            if (!listed) { listed = (await occurrences(context, interval.from, interval.to))?.occurrences ?? []; windows.set(cacheKey, listed); }
+          }
           const current = listed.find(occ => !occ.hidden && occ.event === row.id && occ.recurrenceId === interval.recurrenceId);
           if (current) { pageOut.add(passages(context, event, current)); break; }
         }
@@ -99,11 +132,15 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       if (!Array.isArray(parts) || typeof parts[0] !== "string") return;
       const at = Date.parse(parts[0]);
       if (!Number.isFinite(at) || at < earliest || at >= latest) return;
-      const result = await occurrences(context, at, at + 1);
-      const current = result?.occurrences.find(occ => occ.event === resource.id && occ.start === parts[0] && !occ.hidden);
-      if (!current) return;
       const event = await productRead<EventView>(registry, context, "calendar.event.get", { event: resource.id });
-      return event && passages(context, event, current).find(hit => hit.key === key);
+      if (!event || event.hidden) return;
+      const result = event.canEdit
+        ? await productRead<{ occurrences: OccurrenceView[] }>(registry, context, "calendar.event.list", {
+            calendars: [event.calendar], from: instant(at), to: instant(at + 1), timeZone: context.localization?.timeZone ?? "UTC",
+          })
+        : await occurrences(context, at, at + 1);
+      const current = result?.occurrences.find(occ => occ.event === resource.id && occ.start === parts[0] && !occ.hidden);
+      return current && passages(context, event, current).find(hit => hit.key === key);
     },
   };
 }

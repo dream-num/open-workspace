@@ -229,10 +229,15 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
       const map = new Map<string, T[]>();
-      for (const row of rows) map.set(row.resource, [...map.get(row.resource) ?? [], row]);
+      for (const row of rows) {
+        const existing = map.get(row.resource);
+        if (existing) existing.push(row);
+        else map.set(row.resource, [row]);
+      }
       return map;
     };
-    return { grants: byResource(grants), settings: byResource(settings), subjects, ceilings, policy, removed: byResource(removed), type, agent };
+    const subjectKeys = new Set(subjects.map((subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`));
+    return { grants: byResource(grants), settings: byResource(settings), subjects, subjectKeys, ceilings, policy, removed: byResource(removed), type, agent };
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
 
@@ -271,7 +276,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (boundary?.role) sources.push({ via: "drive", on: boundary.id, role: boundary.role });
     for (const on of [id, ...placement.parents]) {
       for (const grant of grantsAt(on, placement, data)) {
-        if (!data.subjects.some((subject) => sameSubject(subject, grant.subject))) continue;
+        const grantKey = grant.subject.kind === "members" ? "members" : `${grant.subject.kind}:${grant.subject.id}`;
+        if (!data.subjectKeys.has(grantKey)) continue;
         const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" || isModuleSubject(grant.subject) ? "group" : "members";
         // A set a module keeps may give a person less than the grant says, as a conversation gives a guest (CHAT-065).
         const ceiling = isModuleSubject(grant.subject) ? data.ceilings.get(`${grant.subject.kind}:${grant.subject.id}`) : undefined;
@@ -312,8 +318,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     };
   }
 
-  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded) {
-    const { role, owner, sources } = roleOf(context, id, placement, data);
+  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
+    const { role, owner, sources } = resolved ?? roleOf(context, id, placement, data);
     const answers = {} as AccessExplanation["actions"];
     for (const action of actions) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
@@ -492,13 +498,15 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
     },
     async reach(context, type, placements) {
-      const data = await loaded(context, type, placements);
+      const data = await loaded(context, type, placements, !transactionReads.getStore());
       const reached = new Map<string, Reach>();
       // An app the agent may not use shows it nothing.
       if (data.agent?.access === "off") return reached;
       for (const [id, placement] of placements) {
-        const decision = decide(context, id, placement, data);
-        if (decision.role) reached.set(id, { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
+        const resolved = roleOf(context, id, placement, data);
+        if (!resolved.role) continue;
+        const decision = decide(context, id, placement, data, resolved);
+        reached.set(id, { role: resolved.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
       }
       return reached;
     },

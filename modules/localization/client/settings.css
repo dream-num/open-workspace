@@ -11,15 +11,15 @@
 .lr-settings h1 { margin: 0 0 24px; font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .lr-form { display: grid; gap: 16px; padding: 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
 .lr-field { display: grid; gap: 4px; scroll-margin-top: 80px; }
-.lr-control { position: relative; width: min(100%, 368px); }
+.lr-control { position: relative; width: min(100%, 352px); }
 .lr-control label {
   position: absolute; top: 6px; inset-inline-start: 16px; z-index: 1; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16);
   color: var(--ow-color-on-surface-variant); pointer-events: none;
 }
 .lr-control :is(input, select, button) {
-  box-sizing: border-box; width: 100%; height: var(--ow-control-height-56); padding-block: 20px 6px; padding-inline: 16px 40px;
+  box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding-block: 18px 4px; padding-inline: 16px 40px;
   border: 0; border-bottom: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4) var(--ow-radius-4) 0 0;
-  color: var(--ow-color-on-surface); background-color: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface); background-color: var(--ow-color-surface-container);
   font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body);
 }
 .lr-control :is(input, select, button):hover:not(:disabled) {

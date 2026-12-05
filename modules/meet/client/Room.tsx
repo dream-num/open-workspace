@@ -378,26 +378,28 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
-      {panel === "agenda" && kind === "meeting" && (
-        <AgendaPanel
-          call={snapshot.call.id}
-          view={agendaState.view}
-          timekeeping={agendaState.timekeeping}
-          host={host}
-          isAppointer={Boolean(hosting.agent?.delegation && hosting.agent.delegation.appointedBy === account?.principal?.user.id)}
-          hostingActive={Boolean(hosting.agent?.delegation && hosting.agent.state !== "held")}
-          refresh={refreshAll}
-        />
-      )}
-      {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState} hosting={hosting.agent} onFloorChanged={refreshAll}/>}
-      {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
-      {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
-      {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
-      {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
-      {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)} onMeetingChanged={loadMeeting}/>}
-      {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} meeting={meeting?.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
-      {panel === "host" && host && kind === "meeting" && meeting && <AfterMeetingControls meeting={meeting} call={snapshot.call.id} delegationRevision={hosting.agent?.delegation?.revision} onMeetingChanged={setMeeting}/>}
-      {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
+      <div className="mc-panel-body">
+        {panel === "agenda" && kind === "meeting" && (
+          <AgendaPanel
+            call={snapshot.call.id}
+            view={agendaState.view}
+            timekeeping={agendaState.timekeeping}
+            host={host}
+            isAppointer={Boolean(hosting.agent?.delegation && hosting.agent.delegation.appointedBy === account?.principal?.user.id)}
+            hostingActive={Boolean(hosting.agent?.delegation && hosting.agent.state !== "held")}
+            refresh={refreshAll}
+          />
+        )}
+        {panel === "people" && <People snapshot={snapshot} host={host} may={may} agentState={agentState} hosting={hosting.agent} onFloorChanged={refreshAll}/>}
+        {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
+        {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
+        {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
+        {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
+        {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)} onMeetingChanged={loadMeeting}/>}
+        {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} meeting={meeting?.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
+        {panel === "host" && host && kind === "meeting" && meeting && <AfterMeetingControls meeting={meeting} call={snapshot.call.id} delegationRevision={hosting.agent?.delegation?.revision} onMeetingChanged={setMeeting}/>}
+        {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
+      </div>
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}

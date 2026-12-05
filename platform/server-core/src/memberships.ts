@@ -75,6 +75,26 @@ export interface Memberships {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */
   groupNames?(workspace: string, groupIds: string[]): Promise<Map<string, string>>;
+  /** Active non-suspended member user ids in `groupId`, expanding nested groups transitively (BP25). */
+  groupMemberUsers?(workspace: string, groupId: string): Promise<string[]>;
+  /** Expands any workspace distribution group email addresses in `addresses` to active transitive member emails (BP25). */
+  expandGroupAddresses?(workspace: string, addresses: string[]): Promise<{
+    expanded: string[];
+    matchedGroups: { id: string; name: string; email: string; recipients: string[] }[];
+  }>;
+  /** Archives an email sent to a workspace group address into that group's discussion / collaborative inbox (BP25). */
+  deliverToGroup?(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string }): Promise<{
+    groupId: string;
+    topicId: string;
+    postId: string;
+    moderationState: "approved" | "pending" | "rejected";
+  } | undefined>;
+  /** Preset target audience ids that `userId` belongs to in `workspace` (active non-guest members only; BP25). */
+  audiencesOf?(workspace: string, userId: string): Promise<string[]>;
+  /** Whether a preset target audience exists in `workspace` (BP25). */
+  audienceExists?(workspace: string, audienceId: string): Promise<boolean>;
+  /** Display names of preset target audiences by id (BP25). */
+  audienceNames?(workspace: string, audienceIds: string[]): Promise<Map<string, string>>;
   /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.

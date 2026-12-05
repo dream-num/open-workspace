@@ -218,12 +218,14 @@ export interface Group {
   membershipLockSettings?: string[];
 }
 
-/** A member of a group: a person, or another group. */
+/** A member of a group: a person (with optional business role: owner, manager or member), or another group. */
 export interface GroupMember {
   kind: "user" | "group";
   id: string;
   name: string;
   email?: string;
+  /** Business role within this group (`owner`, `manager`, `member`), present on user members. */
+  role?: "owner" | "manager" | "member";
 }
 
 /** The text a domain's TXT record carries to prove the organization holds it. */

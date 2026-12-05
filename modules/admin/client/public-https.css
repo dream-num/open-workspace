@@ -5,7 +5,11 @@
 .ad-https-fields .ad-hint, .ad-https-fields .ad-button { grid-column: 1 / -1; }
 .ad-https-fields .ad-hint { margin: 0; }
 .ad-https-fields .ad-button { justify-self: start; }
-.ad-https > section { margin-top: 24px; }
+.ad-https > section { margin-block-start: 24px; }
 .ad-https > section > .ad-button { margin-block: 4px; margin-inline: 0 4px; }
+.ad-https h4 { margin-block: 16px 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-https-lan { padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); margin-block: 12px 16px; }
+.ad-https-downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.ad-https-qr { margin-block-start: 12px; }
 .ad-https code { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .ad-https-fields { grid-template-columns: 1fr; } }

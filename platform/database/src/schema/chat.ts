@@ -5,7 +5,7 @@ import type {
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
-  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt,
+  StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -553,6 +553,28 @@ const spaceAsyncWork = (big: string) => `
   CREATE INDEX chat_standup_prompts_space ON chat_standup_prompts (workspace_id, conversation_id, user_id);
 `;
 
+// BP33: per-conversation history toggle (`history_enabled`) and pending Chat invitations queue (`chat_invitations`).
+const chatPoliciesBp33 = (big: string) => `
+  ALTER TABLE chat_conversations ADD COLUMN history_enabled INTEGER NOT NULL DEFAULT 1;
+
+  CREATE TABLE chat_invitations (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    invited_by TEXT NOT NULL,
+    role TEXT NOT NULL,
+    history TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    responded_at ${big},
+    PRIMARY KEY (workspace_id, id),
+    FOREIGN KEY (workspace_id, conversation_id) REFERENCES chat_conversations (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX chat_invitations_user ON chat_invitations (workspace_id, user_id, state, created_at);
+  CREATE UNIQUE INDEX chat_invitations_pending ON chat_invitations (workspace_id, conversation_id, user_id) WHERE state = 'pending';
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -573,13 +595,14 @@ export const chatMigrations: Migration[] = [
   { id: 365, name: "chat: meetings arranged from a space thread", sqlite: spaceMeetings("INTEGER"), postgres: spaceMeetings("BIGINT") },
   { id: 385, name: "chat: pinned messages, batched welcomes, rule violation flags and inactive member proposals", sqlite: spaceManagement("INTEGER"), postgres: spaceManagement("BIGINT") },
   { id: 390, name: "chat: polls, anonymous surveys, and daily stand-ups in a space", sqlite: spaceAsyncWork("INTEGER"), postgres: spaceAsyncWork("BIGINT") },
+  { id: 525, name: "chat: per-conversation history setting and pending invitations queue (BP33)", sqlite: chatPoliciesBp33("INTEGER"), postgres: chatPoliciesBp33("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
-  "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts"] as const;
+  "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -595,6 +618,7 @@ const conversationRow = (row: Row): StoredConversation => ({
   ...(row.department_id != null ? { department: String(row.department_id) } : {}),
   ...(row.description !== null ? { description: String(row.description) } : {}), ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
   ...(row.encrypted !== null ? { encrypted: Boolean(Number(row.encrypted)) } : {}),
+  ...(row.history_enabled !== undefined && row.history_enabled !== null ? { historyEnabled: Boolean(Number(row.history_enabled)) } : {}),
   allowsGuests: Boolean(Number(row.allows_guests)), discoverable: Boolean(Number(row.discoverable)), settings: JSON.parse(String(row.settings)) as SpaceSettings,
   ...(row.direct_key !== null ? { directKey: String(row.direct_key) } : {}), createdBy: String(row.created_by), createdAt: Number(row.created_at),
   changedAt: Number(row.changed_at), lastPosition: Number(row.last_position), lastActivityAt: Number(row.last_activity_at),
@@ -683,6 +707,13 @@ const inactiveRow = (row: Row): StoredInactiveProposal => ({
   lastActiveAt: Number(row.last_active_at), inactiveDays: Number(row.inactive_days), state: row.state as StoredInactiveProposal["state"],
   proposedBy: String(row.proposed_by), proposedAt: Number(row.proposed_at),
   ...(row.decided_by != null ? { decidedBy: String(row.decided_by) } : {}), ...(row.decided_at != null ? { decidedAt: Number(row.decided_at) } : {}),
+});
+
+const invitationRow = (row: Row): StoredChatInvitation => ({
+  workspace: String(row.workspace_id), id: String(row.id), conversation: String(row.conversation_id), user: String(row.user_id),
+  invitedBy: String(row.invited_by), role: row.role as StoredChatInvitation["role"],
+  history: JSON.parse(String(row.history)) as HistoryGrant, state: row.state as StoredChatInvitation["state"],
+  createdAt: Number(row.created_at), ...(row.responded_at !== null && row.responded_at !== undefined ? { respondedAt: Number(row.responded_at) } : {}),
 });
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -1268,13 +1299,14 @@ export const chatStatements: ChatStatements = {
   },
   *putConversation(entry) {
     yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
-        changed_at, last_position, last_activity_at, deleted_at, version, encrypted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, room_id = excluded.room_id,
         allows_guests = excluded.allows_guests, discoverable = excluded.discoverable, settings = excluded.settings, direct_key = excluded.direct_key,
         changed_at = excluded.changed_at, last_position = excluded.last_position, last_activity_at = excluded.last_activity_at, deleted_at = excluded.deleted_at,
-        version = excluded.version, encrypted = excluded.encrypted`,
+        version = excluded.version, encrypted = excluded.encrypted, history_enabled = excluded.history_enabled`,
     entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
-    entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted);
+    entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted,
+    entry.historyEnabled ?? true);
   },
   *setDepartment(workspace, id, department) {
     yield q("UPDATE chat_conversations SET department_id = ? WHERE workspace_id = ? AND id = ?", department, workspace, id);
@@ -1606,10 +1638,32 @@ export const chatStatements: ChatStatements = {
       : yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND conversation_id = ? AND position > ? ORDER BY position LIMIT ?", workspace, conversation, position, limit)
     ).map(messageRow);
   },
-  *expired(workspace, kinds, before, limit) {
+  *expired(workspace, kinds, before, limit, afterPosition = 0) {
     if (!kinds.length) return [];
     return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
-      WHERE m.workspace_id = ? AND c.kind IN (${list(kinds)}) AND (m.sent_at < ? OR m.retaining = 1) ORDER BY m.position LIMIT ?`, workspace, ...kinds, before, limit)).map(messageRow);
+      WHERE m.workspace_id = ? AND c.kind IN (${list(kinds)}) AND m.position > ? AND (m.sent_at < ? OR m.retaining = 1) ORDER BY m.position LIMIT ?`, workspace, ...kinds, afterPosition, before, limit)).map(messageRow);
+  },
+  *invitationsForUser(workspace, user, state) {
+    return (state === undefined
+      ? yield q("SELECT * FROM chat_invitations WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC, id ASC", workspace, user)
+      : yield q("SELECT * FROM chat_invitations WHERE workspace_id = ? AND user_id = ? AND state = ? ORDER BY created_at DESC, id ASC", workspace, user, state)
+    ).map(invitationRow);
+  },
+  *invitationsForConversation(workspace, conversation, state) {
+    return (state === undefined
+      ? yield q("SELECT * FROM chat_invitations WHERE workspace_id = ? AND conversation_id = ? ORDER BY created_at DESC, id ASC", workspace, conversation)
+      : yield q("SELECT * FROM chat_invitations WHERE workspace_id = ? AND conversation_id = ? AND state = ? ORDER BY created_at DESC, id ASC", workspace, conversation, state)
+    ).map(invitationRow);
+  },
+  *invitation(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_invitations WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && invitationRow(row);
+  },
+  *putInvitation(entry) {
+    yield q(`INSERT INTO chat_invitations (workspace_id, id, conversation_id, user_id, invited_by, role, history, state, created_at, responded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET role = excluded.role, history = excluded.history, state = excluded.state, responded_at = excluded.responded_at`,
+    entry.workspace, entry.id, entry.conversation, entry.user, entry.invitedBy, entry.role, JSON.stringify(entry.history), entry.state, entry.createdAt, entry.respondedAt);
   },
   *stats(workspace) {
     const [conversations] = yield q("SELECT COUNT(*) AS n FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL", workspace);

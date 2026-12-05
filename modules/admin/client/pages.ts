@@ -16,6 +16,8 @@ export const reportPages: AdminPage[] = [
   // Organization data export (Takeout; BP18, ADP-050): queued per-app ZIP archive with SHA-256 manifest.
   { id: "console.dataExport", section: "security", name: "Data export", messages: "admin", order: 29, Page: lazy(() => import("./data-export")),
     managedSettings: Object.values(dataExportSettingKeys) },
+  // Organization retention rules and legal holds (BP21; RET-001 to RET-006).
+  { id: "console.retention", section: "security", name: "Retention", messages: "admin", order: 28, Page: lazy(() => import("./retention")) },
   // The region module's pages (G9). The first takes the place the console kept for it and stands above the module's
   // settings, which are the residency policy; the second is the deployment's administrators'.
   { id: "region.settings", section: "account", name: "Data regions", messages: "admin", order: 40, Page: lazy(() => import("./regions")) },

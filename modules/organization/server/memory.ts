@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDescendantPath, rewriteSubtreePath, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
@@ -23,6 +24,9 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groups: new Map<string, Omit<Group, "memberCount">>(),
     administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
+    departments: new Map<string, Omit<Department, "displayPath" | "heads" | "directMemberCount">>(),
+    departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
+    departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
   };
@@ -106,7 +110,12 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeMember: async (workspace, userId) => {
       state.members.delete(key(workspace, userId));
       state.arrivals.delete(key(workspace, userId));
+      for (const entry of state.members.values()) {
+        if (entry.workspace === workspace && entry.managerId === userId) delete entry.managerId;
+      }
       for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.userId === userId) state.administrators.delete(at);
+      for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
+      for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
     },
     owners: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace && entry.role === "owner" && entry.state === "active").length,
     invitations: async (workspace) => [...state.invitations.values()].filter((entry) => entry.workspace === workspace)
@@ -218,6 +227,163 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
+    departments: async (workspace, options) => {
+      const includeArchived = options?.includeArchived === true;
+      return [...state.departments.values()]
+        .filter((entry) => entry.workspaceId === workspace && (includeArchived || entry.state === "active"))
+        .sort((left, right) => left.path.length - right.path.length || left.sortOrder - right.sortOrder || byName(left, right) || left.id.localeCompare(right.id))
+        .map((entry) => ({
+          ...structuredClone(entry),
+          directMemberCount: [...state.departmentMembers.values()].filter((dm) => dm.workspace === workspace && dm.departmentId === entry.id).length,
+        }));
+    },
+    department: async (workspace, id) => {
+      const found = state.departments.get(id);
+      if (!found || found.workspaceId !== workspace) return undefined;
+      return {
+        ...structuredClone(found),
+        directMemberCount: [...state.departmentMembers.values()].filter((dm) => dm.workspace === workspace && dm.departmentId === id).length,
+      };
+    },
+    departmentSubtree: async (workspace, path) => [...state.departments.values()]
+      .filter((entry) => entry.workspaceId === workspace && isDescendantPath(entry.path, path))
+      .sort((left, right) => left.path.length - right.path.length || left.sortOrder - right.sortOrder || byName(left, right) || left.id.localeCompare(right.id))
+      .map((entry) => structuredClone(entry)),
+    createDepartment: async (entry) => {
+      state.departments.set(entry.id, structuredClone(entry));
+    },
+    updateDepartment: async (workspace, id, fields) => {
+      const found = state.departments.get(id);
+      if (!found || found.workspaceId !== workspace) return;
+      const next = { ...found, name: fields.name, sortOrder: fields.sortOrder, state: fields.state, updatedAt: fields.updatedAt, version: fields.version };
+      if (fields.code === undefined) delete next.code;
+      else next.code = fields.code;
+      state.departments.set(id, next);
+    },
+    moveDepartmentSubtree: async (workspace, id, newParentId, newSortOrder, oldPath, newPath, now) => {
+      const affected = [...state.departments.values()]
+        .filter((entry) => entry.workspaceId === workspace && isDescendantPath(entry.path, oldPath))
+        .sort((left, right) => left.path.length - right.path.length || left.id.localeCompare(right.id));
+      for (const entry of affected) {
+        const nextPath = rewriteSubtreePath(entry.path, oldPath, newPath);
+        state.departments.set(entry.id, {
+          ...entry,
+          ...(entry.id === id ? { parentId: newParentId, sortOrder: newSortOrder } : {}),
+          path: nextPath,
+          updatedAt: now,
+          version: entry.version + 1,
+        });
+      }
+      return affected.map((entry) => entry.id);
+    },
+    departmentHeads: async (workspace, departmentId) => [...state.departmentHeads.values()]
+      .filter((entry) => entry.workspace === workspace && (departmentId === undefined || entry.departmentId === departmentId))
+      .sort((left, right) => left.departmentId.localeCompare(right.departmentId) || left.sortOrder - right.sortOrder || left.memberId.localeCompare(right.memberId))
+      .map((entry): DepartmentHead => {
+        const who = person(entry.memberId);
+        return {
+          departmentId: entry.departmentId, memberId: entry.memberId, sortOrder: entry.sortOrder,
+          name: who?.name ?? entry.memberId, ...(who?.email ? { email: who.email } : {}), ...(who?.picture ? { picture: who.picture } : {}),
+        };
+      }),
+    setDepartmentHeads: async (workspace, departmentId, memberIds) => {
+      for (const [at, entry] of state.departmentHeads) {
+        if (entry.workspace === workspace && entry.departmentId === departmentId) state.departmentHeads.delete(at);
+      }
+      memberIds.forEach((memberId, index) => {
+        state.departmentHeads.set(key(departmentId, memberId), { workspace, departmentId, memberId, sortOrder: index });
+      });
+    },
+    departmentMemberCount: async (workspace, departmentId) =>
+      [...state.departmentMembers.values()].filter((entry) => entry.workspace === workspace && entry.departmentId === departmentId).length,
+    departmentMembers: async (workspace, departmentId, includeDescendants) => {
+      const target = state.departments.get(departmentId);
+      if (!target || target.workspaceId !== workspace) return [];
+      const matchingDepartments = new Map<string, Omit<Department, "displayPath" | "heads" | "directMemberCount">>();
+      for (const dept of state.departments.values()) {
+        if (dept.workspaceId !== workspace) continue;
+        if (includeDescendants ? isDescendantPath(dept.path, target.path) : dept.id === departmentId) {
+          matchingDepartments.set(dept.id, dept);
+        }
+      }
+      const rows = [...state.departmentMembers.values()]
+        .filter((entry) => entry.workspace === workspace && matchingDepartments.has(entry.departmentId))
+        .map((entry) => {
+          const dept = matchingDepartments.get(entry.departmentId)!;
+          const m = state.members.get(key(workspace, entry.memberId));
+          const who = person(entry.memberId);
+          return {
+            pathLen: dept.path.length,
+            row: {
+              departmentId: entry.departmentId,
+              departmentName: dept.name,
+              memberId: entry.memberId,
+              isPrimary: entry.isPrimary,
+              addedAt: entry.addedAt,
+              name: who?.name ?? entry.memberId,
+              ...(who?.email ? { email: who.email } : {}),
+              ...(who?.picture ? { picture: who.picture } : {}),
+              ...(m?.title ? { title: m.title } : {}),
+              ...(m?.managerId ? { managerId: m.managerId } : {}),
+              ...(m?.employeeId ? { employeeId: m.employeeId } : {}),
+              ...(m?.costCenter ? { costCenter: m.costCenter } : {}),
+            } as DepartmentMember,
+          };
+        })
+        .sort((left, right) => (left.row.isPrimary === right.row.isPrimary ? 0 : left.row.isPrimary ? -1 : 1)
+          || left.pathLen - right.pathLen || byName(left.row, right.row) || left.row.memberId.localeCompare(right.row.memberId));
+      if (!includeDescendants) return rows.map((entry) => entry.row);
+      const seen = new Set<string>();
+      const deduped: DepartmentMember[] = [];
+      for (const { row } of rows) {
+        if (seen.has(row.memberId)) continue;
+        seen.add(row.memberId);
+        deduped.push(row);
+      }
+      return deduped;
+    },
+    memberDepartments: async (workspace, userId) => {
+      let primaryDepartmentId: string | null = null;
+      const secondaryDepartmentIds: string[] = [];
+      for (const entry of [...state.departmentMembers.values()].filter((dm) => dm.workspace === workspace && dm.memberId === userId).sort((a, b) => a.addedAt - b.addedAt || a.departmentId.localeCompare(b.departmentId))) {
+        if (entry.isPrimary) primaryDepartmentId = entry.departmentId;
+        else secondaryDepartmentIds.push(entry.departmentId);
+      }
+      return { primaryDepartmentId, secondaryDepartmentIds };
+    },
+    allMemberDepartments: async (workspace, userIds) => {
+      const filter = userIds ? new Set(userIds) : undefined;
+      const map = new Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>();
+      for (const entry of [...state.departmentMembers.values()].filter((dm) => dm.workspace === workspace && (!filter || filter.has(dm.memberId))).sort((a, b) => a.addedAt - b.addedAt || a.departmentId.localeCompare(b.departmentId))) {
+        let bucket = map.get(entry.memberId);
+        if (!bucket) { bucket = { primaryDepartmentId: null, secondaryDepartmentIds: [] }; map.set(entry.memberId, bucket); }
+        if (entry.isPrimary) bucket.primaryDepartmentId = entry.departmentId;
+        else bucket.secondaryDepartmentIds.push(entry.departmentId);
+      }
+      return map;
+    },
+    setMemberDepartments: async (workspace, userId, primaryDepartmentId, secondaryDepartmentIds, at) => {
+      for (const [atKey, entry] of state.departmentMembers) {
+        if (entry.workspace === workspace && entry.memberId === userId) state.departmentMembers.delete(atKey);
+      }
+      if (primaryDepartmentId !== null) {
+        state.departmentMembers.set(key(primaryDepartmentId, userId), { workspace, departmentId: primaryDepartmentId, memberId: userId, isPrimary: true, addedAt: at });
+        for (const deptId of secondaryDepartmentIds) {
+          state.departmentMembers.set(key(deptId, userId), { workspace, departmentId: deptId, memberId: userId, isPrimary: false, addedAt: at });
+        }
+      }
+    },
+    updateMemberProfile: async (workspace, userId, profile) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there) return false;
+      const next = { ...there };
+      if ("title" in profile) { if (profile.title) next.title = profile.title; else delete next.title; }
+      if ("managerId" in profile) { if (profile.managerId) next.managerId = profile.managerId; else delete next.managerId; }
+      if ("employeeId" in profile) { if (profile.employeeId) next.employeeId = profile.employeeId; else delete next.employeeId; }
+      if ("costCenter" in profile) { if (profile.costCenter) next.costCenter = profile.costCenter; else delete next.costCenter; }
+      state.members.set(key(workspace, userId), next);
+      return true;
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
       const before = structuredClone(state);

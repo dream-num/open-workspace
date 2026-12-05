@@ -1,9 +1,10 @@
+import { rewriteSubtreePath } from "@open-workspace/core/departments";
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -23,7 +24,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -38,6 +39,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   `);
   const arrival = sql("SELECT invitation_destination FROM memberships WHERE workspace_id = ? AND user_id = ? AND state = 'active'");
   const acceptedDestination = (workspace: string, userId: string) => destinationOf((arrival.get(workspace, userId) as { invitation_destination: string | null } | undefined)?.invitation_destination ?? null);
+  const clearDirectReportManager = sql("UPDATE memberships SET manager_id = NULL WHERE workspace_id = ? AND manager_id = ?");
   const removeMember = sql("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?");
   const setReading = sql("UPDATE memberships SET reading = ? WHERE workspace_id = ? AND user_id = ?");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
@@ -122,6 +124,87 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
         ON outer_group.member_kind = 'group' AND outer_group.member_id = holding.id WHERE outer_group.workspace_id = ?1
     ) SELECT id FROM holding ORDER BY id
   `);
+  const departmentColumns = `workspace_departments.*, (SELECT COUNT(*) FROM workspace_department_members WHERE workspace_id = workspace_departments.workspace_id AND department_id = workspace_departments.id) AS direct_member_count
+    FROM workspace_departments`;
+  const activeDepartments = sql(`SELECT ${departmentColumns} WHERE workspace_id = ? AND state = 'active' ORDER BY length(path), sort_order, lower(name), id`);
+  const allDepartments = sql(`SELECT ${departmentColumns} WHERE workspace_id = ? ORDER BY length(path), sort_order, lower(name), id`);
+  const department = sql(`SELECT ${departmentColumns} WHERE workspace_id = ? AND id = ?`);
+  const departmentSubtree = sql(`
+    SELECT * FROM workspace_departments
+    WHERE workspace_id = ?1 AND (path = ?2 OR (path >= ?3 AND path < ?4))
+    ORDER BY length(path), sort_order, lower(name), id
+  `);
+  const createDepartment = sql(`
+    INSERT INTO workspace_departments (id, workspace_id, parent_id, name, code, sort_order, path, state, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateDepartment = sql(`
+    UPDATE workspace_departments SET name = ?, code = ?, sort_order = ?, state = ?, updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const updateMovedRoot = sql(`
+    UPDATE workspace_departments SET parent_id = ?, sort_order = ?, path = ?, updated_at = ?, version = version + 1
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const updateMovedDescendant = sql(`
+    UPDATE workspace_departments SET path = ?, updated_at = ?, version = version + 1
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const allDepartmentHeads = sql(`
+    SELECT h.department_id, h.member_id, h.sort_order, u.name, u.email, u.picture
+    FROM workspace_department_heads AS h JOIN users AS u ON u.id = h.member_id
+    WHERE h.workspace_id = ? ORDER BY h.department_id, h.sort_order, h.member_id
+  `);
+  const singleDepartmentHeads = sql(`
+    SELECT h.department_id, h.member_id, h.sort_order, u.name, u.email, u.picture
+    FROM workspace_department_heads AS h JOIN users AS u ON u.id = h.member_id
+    WHERE h.workspace_id = ? AND h.department_id = ? ORDER BY h.sort_order, h.member_id
+  `);
+  const clearDepartmentHeads = sql("DELETE FROM workspace_department_heads WHERE workspace_id = ? AND department_id = ?");
+  const addDepartmentHead = sql("INSERT INTO workspace_department_heads (workspace_id, department_id, member_id, sort_order) VALUES (?, ?, ?, ?)");
+  const departmentMemberCount = sql("SELECT COUNT(*) AS count FROM workspace_department_members WHERE workspace_id = ? AND department_id = ?");
+  const directDepartmentMembers = sql(`
+    SELECT dm.department_id, d.name AS department_name, length(d.path) AS department_path_len, dm.member_id, dm.is_primary, dm.added_at,
+      u.name, u.email, u.picture, m.title, m.manager_id, m.employee_id, m.cost_center
+    FROM workspace_department_members AS dm
+    JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
+    JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
+    JOIN users AS u ON u.id = dm.member_id
+    WHERE dm.workspace_id = ? AND dm.department_id = ?
+    ORDER BY dm.is_primary DESC, lower(u.name), u.id
+  `);
+  const subtreeDepartmentMembers = sql(`
+    SELECT dm.department_id, d.name AS department_name, length(d.path) AS department_path_len, dm.member_id, dm.is_primary, dm.added_at,
+      u.name, u.email, u.picture, m.title, m.manager_id, m.employee_id, m.cost_center
+    FROM workspace_department_members AS dm
+    JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
+    JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
+    JOIN users AS u ON u.id = dm.member_id
+    WHERE dm.workspace_id = ?1 AND (d.path = ?2 OR (d.path >= ?3 AND d.path < ?4))
+    ORDER BY dm.is_primary DESC, length(d.path), lower(u.name), u.id
+  `);
+  const memberDepartments = sql(`
+    SELECT department_id, is_primary FROM workspace_department_members
+    WHERE workspace_id = ? AND member_id = ? ORDER BY added_at, department_id
+  `);
+  const allMemberDepartments = sql(`
+    SELECT member_id, department_id, is_primary FROM workspace_department_members
+    WHERE workspace_id = ? ORDER BY added_at, department_id
+  `);
+  const selectedMemberDepartments = sql(`
+    SELECT member_id, department_id, is_primary FROM workspace_department_members
+    WHERE workspace_id = ? AND member_id IN (SELECT value FROM json_each(?)) ORDER BY added_at, department_id
+  `);
+  const clearMemberDepartments = sql("DELETE FROM workspace_department_members WHERE workspace_id = ? AND member_id = ?");
+  const addMemberDepartment = sql("INSERT INTO workspace_department_members (workspace_id, department_id, member_id, is_primary, added_at) VALUES (?, ?, ?, ?, ?)");
+  const updateMemberProfile = sql(`
+    UPDATE memberships SET
+      title = CASE WHEN ?1 = 1 THEN ?2 ELSE title END,
+      manager_id = CASE WHEN ?3 = 1 THEN ?4 ELSE manager_id END,
+      employee_id = CASE WHEN ?5 = 1 THEN ?6 ELSE employee_id END,
+      cost_center = CASE WHEN ?7 = 1 THEN ?8 ELSE cost_center END
+    WHERE workspace_id = ?9 AND user_id = ?10
+  `);
 
   const store = repositoryOf<OrganizationRepository>(database, {
     organization: (id) => {
@@ -147,7 +230,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => void putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null),
     acceptedDestination,
     arrival: (workspace, userId) => publicDestination(acceptedDestination(workspace, userId)),
-    removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
+    removeMember: (workspace, userId) => {
+      clearDirectReportManager.run(workspace, userId);
+      removeMember.run(workspace, userId);
+    },
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,
     invitations: (workspace) => (invitations.all(workspace) as InvitationRow[]).map(invitationRow),
@@ -201,6 +287,78 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
-  }, { readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups"] });
+    departments: (workspace, options) => ((options?.includeArchived ? allDepartments.all(workspace) : activeDepartments.all(workspace)) as DepartmentRow[]).map(departmentRow),
+    department: (workspace, id) => {
+      const row = department.get(workspace, id) as DepartmentRow | undefined;
+      return row && departmentRow(row);
+    },
+    departmentSubtree: (workspace, path) => (departmentSubtree.all(workspace, path, `${path}/`, `${path}0`) as DepartmentRow[]).map(departmentRow),
+    createDepartment: (entry) => void createDepartment.run(entry.id, entry.workspaceId, entry.parentId, entry.name, entry.code ?? null, entry.sortOrder, entry.path, entry.state, entry.createdAt, entry.updatedAt, entry.version),
+    updateDepartment: (workspace, id, fields) => void updateDepartment.run(fields.name, fields.code ?? null, fields.sortOrder, fields.state, fields.updatedAt, fields.version, workspace, id),
+    moveDepartmentSubtree: (workspace, id, newParentId, newSortOrder, oldPath, newPath, now) => {
+      const rows = departmentSubtree.all(workspace, oldPath, `${oldPath}/`, `${oldPath}0`) as DepartmentRow[];
+      for (const row of rows) {
+        const rewritten = rewriteSubtreePath(row.path, oldPath, newPath);
+        if (row.id === id) updateMovedRoot.run(newParentId, newSortOrder, rewritten, now, workspace, row.id);
+        else updateMovedDescendant.run(rewritten, now, workspace, row.id);
+      }
+      return rows.map((row) => row.id);
+    },
+    departmentHeads: (workspace, departmentId) => ((departmentId === undefined ? allDepartmentHeads.all(workspace) : singleDepartmentHeads.all(workspace, departmentId)) as DepartmentHeadRow[]).map(departmentHeadRow),
+    setDepartmentHeads: (workspace, departmentId, memberIds) => {
+      clearDepartmentHeads.run(workspace, departmentId);
+      memberIds.forEach((memberId, index) => void addDepartmentHead.run(workspace, departmentId, memberId, index));
+    },
+    departmentMemberCount: (workspace, departmentId) => (departmentMemberCount.get(workspace, departmentId) as { count: number }).count,
+    departmentMembers: (workspace, departmentId, includeDescendants) => {
+      const target = department.get(workspace, departmentId) as DepartmentRow | undefined;
+      if (!target) return [];
+      if (!includeDescendants) return (directDepartmentMembers.all(workspace, departmentId) as DepartmentMemberRow[]).map(departmentMemberRow);
+      const rows = (subtreeDepartmentMembers.all(workspace, target.path, `${target.path}/`, `${target.path}0`) as DepartmentMemberRow[]).map(departmentMemberRow);
+      const seen = new Set<string>();
+      const deduped = [];
+      for (const row of rows) {
+        if (seen.has(row.memberId)) continue;
+        seen.add(row.memberId);
+        deduped.push(row);
+      }
+      return deduped;
+    },
+    memberDepartments: (workspace, userId) => {
+      const rows = memberDepartments.all(workspace, userId) as { department_id: string; is_primary: number }[];
+      let primaryDepartmentId: string | null = null;
+      const secondaryDepartmentIds: string[] = [];
+      for (const row of rows) {
+        if (Number(row.is_primary) === 1) primaryDepartmentId = row.department_id;
+        else secondaryDepartmentIds.push(row.department_id);
+      }
+      return { primaryDepartmentId, secondaryDepartmentIds };
+    },
+    allMemberDepartments: (workspace, userIds) => {
+      const rows = (userIds ? selectedMemberDepartments.all(workspace, JSON.stringify(userIds)) : allMemberDepartments.all(workspace)) as { member_id: string; department_id: string; is_primary: number }[];
+      const map = new Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>();
+      for (const row of rows) {
+        let bucket = map.get(row.member_id);
+        if (!bucket) { bucket = { primaryDepartmentId: null, secondaryDepartmentIds: [] }; map.set(row.member_id, bucket); }
+        if (Number(row.is_primary) === 1) bucket.primaryDepartmentId = row.department_id;
+        else bucket.secondaryDepartmentIds.push(row.department_id);
+      }
+      return map;
+    },
+    setMemberDepartments: (workspace, userId, primaryDepartmentId, secondaryDepartmentIds, at) => {
+      clearMemberDepartments.run(workspace, userId);
+      if (primaryDepartmentId !== null) {
+        addMemberDepartment.run(workspace, primaryDepartmentId, userId, 1, at);
+        for (const deptId of secondaryDepartmentIds) addMemberDepartment.run(workspace, deptId, userId, 0, at);
+      }
+    },
+    updateMemberProfile: (workspace, userId, profile) => updateMemberProfile.run(
+      "title" in profile ? 1 : 0, profile.title ?? null,
+      "managerId" in profile ? 1 : 0, profile.managerId ?? null,
+      "employeeId" in profile ? 1 : 0, profile.employeeId ?? null,
+      "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
+      workspace, userId,
+    ).changes > 0,
+  }, { readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups", "departments", "department", "memberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

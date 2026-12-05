@@ -93,6 +93,30 @@ An organization can restrict external collaboration to an allowlist of trusted p
 - **Port (`TRUSTED_DOMAINS`, `platform/server-core/src/trusted-domains.ts`).** Exposes `checkAddress`, `checkAddresses` and `checkUser` for `"share"`, `"invite"` and `"message"` contexts. When `organization.trustedDomainsOnly` is enabled (failing closed on policy or database read errors), internal active non-guest members and addresses at the organization's own verified domains or listed partner domains are allowed; any other external address is refused with the domain and reason.
 - **Enforcement surfaces.** Checked in guest invitation creation and redemption (`modules/organization`), external file sharing grants (`modules/authorization`), shared drive guest additions (`modules/drive`), external Chat DMs and spaces (`modules/chat`), and outgoing Mail delivery (`modules/mail`). Existing grants and memberships remain intact until revoked; removing a domain takes effect on new actions immediately.
 
+## Departments (BP51)
+
+An organization may structure its members into a rooted tree of departments inside one workspace ([decision 0074](../../docs/decisions/0074-departments.md); `DEP-001` to `DEP-030`). Flat organizations that create no departments require no switch and behave identically to before.
+
+- **Core contracts (`platform/core/src/departments.ts`).** Declares runtime JSON schemas, TypeScript models and pure path helpers for `Department`, `DepartmentMember`, `DepartmentHead`, `MemberProfileFields` (`title`, `managerId`, `employeeId`, `costCenter`), `DepartmentAudience` (`departmentId`, `includeDescendants` defaulting to `true`), `DepartmentPath` (`/Sales/East` formatting, parsing and validation), setting keys (`organization.departmentDepthLimit`), capabilities and events.
+- **Storage (migration `470`, both SQLite and PostgreSQL).**
+  - `workspace_departments` (`id`, `workspace_id`, `parent_id`, `name`, `code`, `sort_order`, `path`, `state`, `created_at`, `updated_at`, `version`) with indexed ancestor-id `path` (`/rootId/childId/nodeId`) so ancestor and subtree queries run as single indexed lookups, and partial unique indexes enforcing active sibling name uniqueness and per-workspace `code` uniqueness when set.
+  - `workspace_department_members` (`workspace_id`, `department_id`, `member_id`, `is_primary`, `added_at`) with a partial unique index guaranteeing at most one primary department per member in a workspace.
+  - `workspace_department_heads` (`workspace_id`, `department_id`, `member_id`, `sort_order`) storing ordered business-role department heads (separate from IT administrators).
+  - Profile columns added to `memberships`: `title`, `manager_id`, `employee_id`, `cost_center`.
+- **Transactional invariants (`OrganizationRepository` + `modules/organization/server/departments.ts`).**
+  - Sibling name uniqueness among active departments under the same parent (case-insensitive, trimmed) and optional `code` uniqueness per workspace.
+  - Depth bounded by `organization.departmentDepthLimit` (default `15`, Feishu's limit) checked on create and move across the full height of the moved subtree.
+  - Cycle refusal when moving a department under itself or any descendant; moving atomically rewrites `path` and increments `version` for the moved department and its entire subtree.
+  - Archiving refused while the department has any assigned members or active sub-departments; permanent deletion is not offered.
+  - Exactly one primary department per member whenever the member holds any department assignments (`organization.member.departments.set`), plus zero or more distinct secondary departments.
+  - `organization.member.profile.update` validates `managerId` belongs to the same organization and refuses self-assignment or transitive reporting cycles; removing a member clears `manager_id` on their direct reports so they show no manager.
+- **Capabilities and events (`modules/organization/server/departments.ts`).**
+  - Directory queries (HTTP, MCP, CLI, flows, non-guest members): `organization.department.list`, `organization.department.get`, `organization.department.members` (`includeDescendants` defaults to `true`).
+  - Administrative commands (HTTP, CLI, and MCP when `workspace.mcpAdministration` is enabled): `organization.department.create`, `organization.department.update`, `organization.department.move`, `organization.department.archive`, `organization.member.departments.set`, `organization.member.profile.update`.
+  - Declared events: `organization.department.created`, `organization.department.changed`, `organization.department.moved`, `organization.department.archived`, and `organization.member.changed` extended with `primaryDepartmentId`, `secondaryDepartmentIds`, `managerId` and `title`.
+- **Admin interface (`modules/organization/client/Departments.tsx`).** Replaces the `organization.units` placeholder in Admin › Directory › Departments with a searchable tree view, department detail panel (path, code, heads, members with primary/secondary management, member title/manager editor), and dialogs to add departments/sub-departments, rename/edit, move (re-parent) and archive.
+- **Later steps.** Step B adds the `department` configuration layer, ordered IT group exceptions, safety floors, IT-locked groups, removal of W16 group administrators, `workspace_admin_scopes` delegated administration and directory visibility. Step C adds automatic department groups, optional department Chat spaces, org chart, person card, CSV dry-run import and SCIM mapping.
+
 ## Open
 
 - **A dictionary for readings.** Readings are given by hand today. Whether to add a dictionary (and which, under decision 0019) is the owner's choice; it would fill readings and initials for names nobody gave one.
